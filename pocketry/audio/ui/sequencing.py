@@ -6,11 +6,13 @@ A step cell:
     hold A + up/down  change its note (hold Y too: by octaves)
     hold A + l/r      change how long it holds
     X                 clear the step (notes and locks)
+    Y                 its parameter locks (StepLocks)
 """
 from __future__ import annotations
 
-from .views import note_name
-from ...core.ui import Box, Column, Dot, Grid, List, Row, Text, component, use_app, use_ref, use_state, use_watch
+from .views import note_name, use_audio
+from ...core.ui import (Box, Column, Dot, Grid, List, Menu, Row, Screen, Text, ValueRow, component, use_app, use_ref,
+                        use_state, use_watch)
 from ..sequencing.sequencer import PATTERN_NAMES, PATTERNS
 
 PAGE = 32  # steps on screen at once
@@ -28,7 +30,8 @@ def StepCell(track, index: int):
     music = use_music()
     seq = music.sequencer
     step = track.steps[index]
-    pending = use_ref(lambda: [False])  # A went down here and nothing was adjusted yet
+    pending = use_ref(lambda: [False, False])  # [A went down and nothing was adjusted yet, A is down]
+    app = use_app()
     on, notes, gate, locked, now = use_watch(
         lambda: (step.on, tuple(step.notes), round(step.gate, 3), bool(step.locks),
                  seq.current_step(track) == index))
@@ -36,10 +39,16 @@ def StepCell(track, index: int):
     def on_button(ev) -> bool:
         if ev.button == "A":
             if ev.kind == "press":
-                pending.current[0] = True
-            elif ev.kind == "release" and pending.current[0]:
-                pending.current[0] = False
-                track.toggle(index)
+                pending.current[0] = pending.current[1] = True
+            elif ev.kind == "release":
+                pending.current[1] = False
+                if pending.current[0]:
+                    pending.current[0] = False
+                    track.toggle(index)
+            return True
+        if ev.button == "Y" and ev.kind == "press" and not pending.current[1]:  # Y alone, not the fine key
+            app.push(Screen(StepLocks(track, index, pattern=track.pattern), title=f"{track.name.upper()} STEP {index + 1}",
+                            hints="d-pad left/right value   X remove   B back"))
             return True
         if ev.button == "X" and ev.kind == "press":
             track.clear(index)
@@ -186,3 +195,57 @@ def MusicStatus():
     playing, bpm, rec = use_watch(lambda: (music.playing, round(music.transport.bpm), music.recording))
     return Row(playing and Dot("accent_alt", 4), rec and Dot("danger", 4),
                Text(str(bpm), style="header.load"), style="header.status")
+
+
+@component
+def StepLocks(track, index: int, pattern: int | None = None):
+    """A step's parameter locks, one row each: left/right change the value
+    (hold Y for fine steps), X removes it; the last row adds a lock for a
+    control of the track's module, starting from its current value. Every
+    change is one undo step per run of moves."""
+    audio, app = use_audio(), use_app()
+    p = track.pattern if pattern is None else pattern
+    step = track.pattern_steps(p)[index]
+    locks = use_watch(lambda: tuple(sorted(step.locks.items())))
+    store = audio.params
+    shown = [(pid, v) for pid, v in locks if pid in store]
+
+    def change(pid, value):
+        track.edit(index, pattern=p, locks={**track.pattern_steps(p)[index].locks, pid: float(value)})
+
+    def lock_row(pid, value):
+        param = store[pid]
+
+        def on_adjust(steps: int, fine: bool) -> None:
+            if param.spec.stepped:
+                v = max(param.spec.min, min(param.spec.max, round(value) + (1 if steps > 0 else -1)))
+            else:
+                v = param.from_norm(param.norm_of(value) + steps * (0.002 if fine else 0.02))
+            change(pid, v)
+
+        def on_button(ev) -> bool:
+            if ev.kind == "press" and ev.button == "X":
+                rest = {k: v for k, v in track.pattern_steps(p)[index].locks.items() if k != pid}
+                track.edit(index, merge=False, pattern=p, locks=rest)
+                return True
+            return False
+
+        label = pid.split(".", 1)[1].upper() if "." in pid else pid
+        return ValueRow(f"{pid.split('.')[0].upper()} {label}", param.norm_of(value), param.text_of(value),
+                        focusable=True, focus_id=f"lock:{pid}", adjust="x", on_adjust=on_adjust,
+                        on_button=on_button, key=pid)
+
+    def add():
+        prefix = f"{track.slot}." if track.slot else ""
+        have = set(track.pattern_steps(p)[index].locks)
+        choices = [pid for pid in store.ids() if pid.startswith(prefix) and pid not in have
+                   and not pid.startswith("lfo")]
+
+        def pick(pid):
+            return lambda: change(pid, store[pid].value)
+        app.push(Menu("Lock which control", [(pid, pick(pid)) for pid in choices], dismiss="before"))
+
+    adder = Box(Text("+  lock a control", style="item.label item.label.folder"), style="item",
+                focusable=True, focus_id="lock:add", on_button=lambda ev: (
+                    ev.kind == "press" and ev.button == "A" and (add() or True)), key="add")
+    return Column(*[lock_row(pid, v) for pid, v in shown], adder, gap="sm")

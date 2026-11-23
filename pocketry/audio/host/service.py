@@ -367,6 +367,58 @@ class Audio:
             self.chop(slot_key, 16, chop)
         return Path(take)
 
+    # -- editing samples -------------------------------------------------------
+    def edit_sample(self, slot_key: str, op: str, **kw) -> Path:
+        """Edit the sample a module holds: "trim" (to the sampler's START and
+        END, or `start`/`end`), "normalize", "fade" (`fade_in`/`fade_out`
+        seconds), "reverse" or "gain" (`db`). The result is a new file in
+        samples/edits; the original is never touched. One undo step puts
+        the previous sample (and START/END) back. Returns the new path."""
+        from . import edit
+        from .kit import write_wav
+
+        sample = self.samples.get(slot_key)
+        if sample is None:
+            raise ValueError(f"no sample in {slot_key}")
+        p = self.params
+        bounds = [f"{slot_key}.start", f"{slot_key}.end"]
+        has_bounds = all(b in p for b in bounds)
+        if op == "trim":
+            a = kw.get("start", p[bounds[0]].value if has_bounds else 0.0)
+            b = kw.get("end", p[bounds[1]].value if has_bounds else 1.0)
+            new = edit.trim(sample, a, b)
+        elif op == "normalize":
+            new = edit.normalize(sample, kw.get("to_db", -0.3))
+        elif op == "fade":
+            new = edit.fade(sample, kw.get("fade_in", 0.01), kw.get("fade_out", 0.05))
+        elif op == "reverse":
+            new = edit.reverse(sample)
+        elif op == "gain":
+            new = edit.gain(sample, kw.get("db", 0.0))
+        else:
+            raise ValueError(f"unknown edit {op!r}")
+        stem = Path(sample.path).stem.split(" EDIT")[0] if sample.path else slot_key.upper()
+        folder = self.samples_dir / "edits"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = self.app.files.unique(folder, f"{stem} EDIT {op.upper()}", ".wav")
+        write_wav(path, new.data, new.frames, new.sample_rate)
+        old_path = sample.path
+        old_bounds = [p[b].value for b in bounds] if has_bounds else None
+
+        def put(src, bvals):
+            self.load_sample(slot_key, src)
+            if bvals is not None:
+                for b, v in zip(bounds, bvals):
+                    p[b].value = v
+                    p[b]._send(v)
+
+        with self.app.history.paused():
+            put(path, [0.0, 1.0] if (op == "trim" and has_bounds) else old_bounds)
+        new_bounds = [p[b].value for b in bounds] if has_bounds else None
+        self.app.history.record(f"{op} {slot_key}", lambda: put(old_path, old_bounds),
+                                lambda: put(path, new_bounds))
+        return path
+
     # -- audio input -----------------------------------------------------------
     def add_input(self, key: str = "input", channel=0):
         """Put the device's input on a mixer channel (give the channel a strip
@@ -544,6 +596,29 @@ class Audio:
                     ("Chop into 16", go(16, "even")), ("Chop into 8", go(8, "even")),
                     ("Chop into 4", go(4, "even"))]
 
+        def edit_items(slot):
+            def go(op, label, **kw):
+                def run():
+                    try:
+                        self.edit_sample(slot.key, op, **kw)
+                        app.toast(label)
+                    except (OSError, ValueError) as exc:
+                        app.toast(f"Cannot edit: {exc}")
+                    return True
+                return run
+            items_ = []
+            if f"{slot.key}.start" in self.params:
+                items_.append(("Trim to START-END", go("trim", "Trimmed")))
+            items_ += [("Normalize", go("normalize", "Normalized")),
+                       ("Fade in and out", go("fade", "Faded", fade_in=0.01, fade_out=0.05)),
+                       ("Reverse", go("reverse", "Reversed")),
+                       ("Gain -6 dB", go("gain", "-6 dB", db=-6.0)), ("Gain +6 dB", go("gain", "+6 dB", db=6.0))]
+            return items_
+
+        for s in takers:
+            if s.key in self.samples:
+                items.append((f"Edit sample ({s.key})",
+                              lambda s=s: app.push(ui.Menu(f"Edit {s.key}", edit_items(s))) or True))
         for s in self.engine.slots:  # the sampler's pads
             if s.module.id == "sampler":
                 items.append((f"Kit from folder ({s.key})", lambda s=s: kit_from_folder(s)))

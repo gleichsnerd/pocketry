@@ -79,7 +79,11 @@ class Param:
         self.set(self.spec.default)
 
     def text(self) -> str:
-        s, v = self.spec, self.value
+        return self.text_of(self.value)
+
+    def text_of(self, v: float) -> str:
+        """Any value of this control as it would be shown."""
+        s = self.spec
         if s.choices:
             i = int(round(v))
             return s.choices[i] if 0 <= i < len(s.choices) else "?"

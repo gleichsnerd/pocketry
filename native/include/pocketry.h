@@ -271,6 +271,8 @@ PK_EXPORT void pk_pair_to_s16(const float *in, int frames, int channels, int pai
 PK_EXPORT void pk_f32_to_mono_f32(const float *in, int frames, int channels, float *out);
 PK_EXPORT void pk_peaks(const float *mono, int frames, float *out, int bins);
 PK_EXPORT float pk_yin(const float *x, int n, float sr, float lo, float hi, float *aperiodicity);
+PK_EXPORT void pk_gain_ramp(float *x, int n, float g0, float g1);
+PK_EXPORT void pk_reverse(float *x, int n);
 PK_EXPORT void pk_resample(const float *in, int frames, double ratio, float *out, int out_frames);
 
 #ifdef __cplusplus

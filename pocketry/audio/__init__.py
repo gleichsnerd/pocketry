@@ -30,7 +30,7 @@ from .sequencing.service import Music  # noqa: F401
 from .host.kit import build_kit, chop, pad_id  # noqa: F401
 from .ui.browser import SampleBrowser, SampleOverview  # noqa: F401
 from .ui.sampler import KitPads, PadKnobs, SamplerView, pick_pad, picked_pad  # noqa: F401
-from .ui.sequencing import (MusicStatus, PatternRow, SongList, StepCell, StepGrid, TransportBar,  # noqa: F401
+from .ui.sequencing import (MusicStatus, PatternRow, SongList, StepCell, StepGrid, StepLocks, TransportBar,  # noqa: F401
                             bar_beat_step, use_music)
 from .ui.views import (ENV_IDS, AudioStatus, ChannelStrip, EnvelopeView, Fader, LfoView, MiniParam,  # noqa: F401
                        NotePads, ParamHandle, ParamKnob, ParamPages, ParamRow, SampleView, Toggle, lfo_shape,
@@ -42,5 +42,5 @@ __all__ = ["Audio", "Engine", "NativeError", "ParamStore", "Mixer", "Strip", "fa
            "bar_beat_step", "use_music", "AudioStatus", "EnvelopeView", "LfoView", "NotePads", "ParamHandle",
            "ParamKnob", "ParamPages", "ParamRow", "SampleView", "ENV_IDS", "lfo_shape", "midi_tag", "note_name",
            "use_audio", "use_param", "ChannelStrip", "Fader", "MiniParam", "Toggle", "build_kit", "chop", "pad_id",
-           "KitPads", "PadKnobs", "SamplerView", "pick_pad", "picked_pad", "PatternRow", "SongList", "PATTERNS",
+           "KitPads", "PadKnobs", "SamplerView", "pick_pad", "picked_pad", "PatternRow", "SongList", "StepLocks", "PATTERNS",
            "SongEntry"]

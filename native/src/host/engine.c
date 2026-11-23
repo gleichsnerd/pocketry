@@ -1124,6 +1124,23 @@ float pk_yin(const float *x, int n, float sr, float lo, float hi, float *aperiod
     return sr / ((float)best + shift);
 }
 
+/* In place: multiply by a gain going linearly from g0 to g1 across n frames. */
+void pk_gain_ramp(float *x, int n, float g0, float g1) {
+    if (!x || n < 1) return;
+    const float k = n > 1 ? (g1 - g0) / (float)(n - 1) : 0.f;
+    for (int i = 0; i < n; i++) x[i] *= g0 + k * (float)i;
+}
+
+/* In place: back to front. */
+void pk_reverse(float *x, int n) {
+    if (!x) return;
+    for (int i = 0, j = n - 1; i < j; i++, j--) {
+        float t = x[i];
+        x[i] = x[j];
+        x[j] = t;
+    }
+}
+
 void pk_peaks(const float *mono, int frames, float *out, int bins) {
     if (!mono || !out || bins < 1) return;
     for (int b = 0; b < bins; b++) {
