@@ -171,7 +171,7 @@ class NativeBackend(Backend):
         self.channels = int(channels)
         self.inputs = 0  # input channels actually opened
         self._rec_run = False
-        self._recorders = {}  # "output" / "input" -> (run flag, writer thread)
+        self._taps = {}  # 0 output / 1 input -> its reader: lock, wave file, watchers, thread
         super().__init__(engine, sample_rate, block)
         lib = self._load()
         device_backend = device_backend or os.environ.get("PK_AUDIO_DEVICE_BACKEND") or None
@@ -223,6 +223,9 @@ class NativeBackend(Backend):
     def stop(self) -> None:
         self.stop_recording()
         self.stop_recording("input")
+        for which in list(self._taps):  # watchers left behind
+            self._taps[which]["watchers"].clear()
+            self._release(which)
         if self._h:
             self._lib.pk_audio_stop(self._h)
             self._lib.pk_audio_close(self._h)
@@ -239,44 +242,90 @@ class NativeBackend(Backend):
         w.setnchannels(2)
         w.setsampwidth(2)
         w.setframerate(self.sample_rate)
-        lib, h = self._lib, self._h
-        chunk = 8192
-        buf = (C.c_int16 * (chunk * 2))()
-        run = {"on": True}
-
-        def drain() -> None:
-            while True:
-                n = lib.pk_audio_tap_read(h, which, buf, chunk)
-                if n <= 0:
-                    return
-                w.writeframesraw(bytes(buf)[: n * 4])
-
-        def writer() -> None:
-            while run["on"]:
-                drain()
-                time.sleep(0.015)
-            lib.pk_audio_tap(h, which, 0)
-            drain()
-            w.close()
-
-        lib.pk_audio_tap(h, which, 1)
-        thread = threading.Thread(target=writer, name=f"pk-recorder-{source}", daemon=True)
-        self._recorders[source] = (run, thread)
+        tap = self._tap(which)
+        with tap["lock"]:
+            tap["wave"] = w
         if which == 0:
             self._rec_run, self._rec = True, True
-        thread.start()
 
     def stop_recording(self, source: str = "output") -> None:
-        got = self._recorders.pop(source, None)
-        if got:
-            run, thread = got
-            run["on"] = False
-            thread.join(timeout=5.0)
-        if source == "output":
+        which = 1 if source == "input" else 0
+        tap = self._taps.get(which)
+        if tap is None or tap["wave"] is None:
+            return
+        with tap["lock"]:
+            self._drain(which, tap)
+            w, tap["wave"] = tap["wave"], None
+        w.close()
+        self._release(which)
+        if which == 0:
             self._rec_run, self._rec = False, None
 
     def recording_input(self) -> bool:
-        return "input" in self._recorders
+        tap = self._taps.get(1)
+        return bool(tap and tap["wave"] is not None)
+
+    def watch_input(self, fn) -> None:
+        """Call fn(frames) with each batch of what comes in, as interleaved
+        stereo int16 bytes, from a reader thread (every 15 ms or so), until
+        unwatch_input. Works alongside recording the input."""
+        if not self.inputs:
+            raise OSError("this device has no input open")
+        tap = self._tap(1)
+        with tap["lock"]:
+            tap["watchers"].append(fn)
+
+    def unwatch_input(self, fn) -> None:
+        tap = self._taps.get(1)
+        if tap is None:
+            return
+        with tap["lock"]:
+            if fn in tap["watchers"]:
+                tap["watchers"].remove(fn)
+        self._release(1)
+
+    # -- the taps: one reader thread each while anything uses them ----------
+    def _drain(self, which, tap) -> None:
+        lib, h, buf = self._lib, self._h, tap["buf"]
+        while True:
+            n = lib.pk_audio_tap_read(h, which, buf, len(buf) // 2)
+            if n <= 0:
+                return
+            data = bytes(buf)[: n * 4]
+            if tap["wave"] is not None:
+                tap["wave"].writeframesraw(data)
+            for fn in list(tap["watchers"]):
+                fn(data)
+
+    def _tap(self, which):
+        tap = self._taps.get(which)
+        if tap is not None:
+            return tap
+        tap = {"lock": threading.Lock(), "wave": None, "watchers": [], "run": True,
+               "buf": (C.c_int16 * (8192 * 2))()}
+
+        def reader() -> None:
+            while tap["run"]:
+                with tap["lock"]:
+                    self._drain(which, tap)
+                time.sleep(0.015)
+
+        self._lib.pk_audio_tap(self._h, which, 1)
+        tap["thread"] = threading.Thread(target=reader, name=f"pk-tap-{which}", daemon=True)
+        self._taps[which] = tap
+        tap["thread"].start()
+        return tap
+
+    def _release(self, which) -> None:
+        """Stop a tap's reader once nothing uses it."""
+        tap = self._taps.get(which)
+        if tap is None or tap["wave"] is not None or tap["watchers"]:
+            return
+        del self._taps[which]
+        tap["run"] = False
+        tap["thread"].join(timeout=5.0)
+        if self._h:
+            self._lib.pk_audio_tap(self._h, which, 0)
 
 
 class AlsaBackend(Backend):

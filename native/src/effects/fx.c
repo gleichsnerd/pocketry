@@ -72,7 +72,7 @@ static void filter_process(void *self, float *io, int frames) {
 /* delay -- stereo / ping-pong delay with damped feedback (EFFECT)        */
 /* ====================================================================== */
 
-enum { DP_TIME, DP_FEEDBACK, DP_TONE, DP_PINGPONG, DP_MIX, DP_SYNC, DP_COUNT };
+enum { DP_TIME, DP_FEEDBACK, DP_TONE, DP_PINGPONG, DP_MIX, DP_SYNC, DP_SPEED, DP_COUNT };
 static const pk_param_info delay_params[DP_COUNT] = {
     {"time", "TIME", "ms", 10.f, 1500.f, 420.f, PK_PARAM_LOG},
     {"feedback", "FEEDBACK", "", 0.f, 0.95f, 0.45f, 0},
@@ -81,6 +81,8 @@ static const pk_param_info delay_params[DP_COUNT] = {
     {"mix", "MIX", "", 0.f, 1.f, 0.3f, 0},
     /* OFF uses TIME; a note value follows the tempo (up to 3 seconds) */
     {"sync", "SYNC", PK_DIVISIONS, 0.f, 12.f, 0.f, PK_PARAM_STEPPED},
+    /* a slow wobble of the time, like a worn tape: 0 holds it steady */
+    {"speed", "SPEED", "Hz", 0.f, 8.f, 0.f, 0},
 };
 #define DELAY_MAX_S 3.f
 typedef struct {
@@ -90,6 +92,7 @@ typedef struct {
     int size, w;
     float d;     /* current delay in samples, slewed for click-free changes */
     float lp[2]; /* feedback damping state */
+    float wob;   /* SPEED's phase, 0..1 */
 } delay_mod;
 
 static void *delay_create(const pk_ctx *ctx) {
@@ -127,6 +130,7 @@ static void delay_reset(void *self) {
     memset(m->buf[0], 0, sizeof(float) * (size_t)m->size);
     memset(m->buf[1], 0, sizeof(float) * (size_t)m->size);
     m->lp[0] = m->lp[1] = 0.f;
+    m->wob = 0.f;
     m->w = 0;               /* the read position's rounding depends on it: same start, same echoes */
     m->d = delay_target(m); /* already at its time, not sliding there */
 }
@@ -149,10 +153,19 @@ static void delay_process(void *self, float *io, int frames) {
     float tc = 1.f - expf(-2.f * (float)M_PI * m->p[DP_TONE] / m->sr);
     int pp = m->p[DP_PINGPONG] > 0.5f;
     const float dry = pk_dry_gain(mix);
+    const float speed = m->p[DP_SPEED] / m->sr;
     for (int i = 0; i < frames; i++) {
         m->d += (target - m->d) * 0.0004f;
-        float yl = delay_tap(m->buf[0], m->size, m->w, m->d);
-        float yr = delay_tap(m->buf[1], m->size, m->w, m->d);
+        float d = m->d;
+        if (speed > 0.f) { /* +-0.4% of the time, plus a quarter millisecond */
+            d *= 1.f + 0.004f * sinf(2.f * (float)M_PI * m->wob);
+            d += 0.00025f * m->sr * sinf(2.f * (float)M_PI * m->wob);
+            d = clampf(d, 1.f, (float)m->size - 4.f);
+            m->wob += speed;
+            if (m->wob >= 1.f) m->wob -= 1.f;
+        }
+        float yl = delay_tap(m->buf[0], m->size, m->w, d);
+        float yr = delay_tap(m->buf[1], m->size, m->w, d);
         m->lp[0] += (yl - m->lp[0]) * tc + TINY;
         m->lp[1] += (yr - m->lp[1]) * tc + TINY;
         float inl = io[2 * i], inr = io[2 * i + 1];
@@ -518,6 +531,140 @@ static void transient_process(void *self, float *io, int frames) {
 }
 
 /* ====================================================================== */
+/* amp -- the input's channel strip: VOLUME, COMPRESSOR, TONE, OVERDRIVE  */
+/* (EFFECT). Put it straight after an input. One knob each: COMPRESSOR    */
+/* lowers the threshold and raises the ratio together, with makeup;       */
+/* TONE tilts around 800 Hz (+-6 dB at the ends); OVERDRIVE drives a      */
+/* lopsided curve, as a small valve amp does. At their defaults nothing   */
+/* but VOLUME acts, and at 0 dB the sound passes untouched.               */
+/* ====================================================================== */
+
+enum { AM_VOLUME, AM_COMP, AM_TONE, AM_DRIVE, AM_COUNT };
+static const pk_param_info amp_params[AM_COUNT] = {
+    {"volume", "VOLUME", "dB", -24.f, 24.f, 0.f, 0},
+    {"compressor", "COMPRESSOR", "", 0.f, 1.f, 0.f, 0},
+    {"tone", "TONE", "", -1.f, 1.f, 0.f, 0},
+    {"overdrive", "OVERDRIVE", "", 0.f, 1.f, 0.f, 0},
+};
+typedef struct {
+    float sr, p[AM_COUNT];
+    float env, lp[2];
+} amp_mod;
+static void *amp_create(const pk_ctx *ctx) {
+    amp_mod *m = (amp_mod *)calloc(1, sizeof(*m));
+    if (!m) return NULL;
+    m->sr = ctx->sample_rate;
+    for (int i = 0; i < AM_COUNT; i++) m->p[i] = amp_params[i].def;
+    return m;
+}
+static void amp_destroy(void *self) { free(self); }
+static void amp_reset(void *self) {
+    amp_mod *m = (amp_mod *)self;
+    m->env = m->lp[0] = m->lp[1] = 0.f;
+}
+static void amp_set_param(void *self, int i, float v) {
+    if (i >= 0 && i < AM_COUNT) ((amp_mod *)self)->p[i] = v;
+}
+static inline float amp_curve(float x) { /* softer on the way down than up: even harmonics */
+    return x >= 0.f ? x / (1.f + x) : x / (1.f - 0.7f * x);
+}
+static void amp_process(void *self, float *io, int frames) {
+    amp_mod *m = (amp_mod *)self;
+    const float vol = powf(10.f, m->p[AM_VOLUME] / 20.f), c = m->p[AM_COMP], t = m->p[AM_TONE];
+    const float od = m->p[AM_DRIVE];
+    const float thr = powf(10.f, (-6.f - 30.f * c) / 20.f), ratio = 1.f + 7.f * c;
+    const float makeup = powf(10.f, (6.f + 30.f * c) * (1.f - 1.f / ratio) * 0.5f / 20.f);
+    const float att = expf(-1.f / (0.005f * m->sr)), rel = expf(-1.f / (0.12f * m->sr));
+    const float tc = 1.f - expf(-2.f * (float)M_PI * 800.f / m->sr);
+    const float lo = powf(10.f, -t * 6.f / 20.f), hi = powf(10.f, t * 6.f / 20.f);
+    const float pre = 1.f + 30.f * od * od, post = 1.f / sqrtf(pre);
+    for (int i = 0; i < frames; i++) {
+        float l = io[2 * i] * vol, r = io[2 * i + 1] * vol;
+        if (c > 0.f) {
+            float lvl = fmaxf(fabsf(l), fabsf(r));
+            m->env = lvl + (m->env - lvl) * (lvl > m->env ? att : rel);
+            float g = m->env > thr ? powf(m->env / thr, 1.f / ratio - 1.f) : 1.f;
+            l *= g * makeup;
+            r *= g * makeup;
+        }
+        if (od > 0.f) {
+            l = amp_curve(l * pre) * post;
+            r = amp_curve(r * pre) * post;
+        }
+        if (t != 0.f) {
+            m->lp[0] += (l - m->lp[0]) * tc + TINY;
+            m->lp[1] += (r - m->lp[1]) * tc + TINY;
+            l = m->lp[0] * lo + (l - m->lp[0]) * hi;
+            r = m->lp[1] * lo + (r - m->lp[1]) * hi;
+        }
+        io[2 * i] = l;
+        io[2 * i + 1] = r;
+    }
+}
+static float amp_readout(void *self, int what) { return what == 0 ? ((amp_mod *)self)->env : 0.f; }
+
+/* ====================================================================== */
+/* master_out -- the last stage (EFFECT, for the master chain): LEFT and  */
+/* RIGHT levels (LINK: RIGHT follows LEFT), and DRIVE, which pushes the   */
+/* mix up to 18 dB into a compressor whose ratio rises with it and whose  */
+/* RELEASE sets how it lets go: long releases pump. Overs are rounded off */
+/* by a soft clip, so high DRIVE distorts. At DRIVE 0 only the levels act.*/
+/* ====================================================================== */
+
+enum { MO_LEFT, MO_RIGHT, MO_LINK, MO_DRIVE, MO_RELEASE, MO_COUNT };
+static const pk_param_info master_out_params[MO_COUNT] = {
+    {"left", "LEFT", "dB", -60.f, 6.f, 0.f, 0},
+    {"right", "RIGHT", "dB", -60.f, 6.f, 0.f, 0},
+    {"link", "STEREO LINK", "", 0.f, 1.f, 1.f, PK_PARAM_TOGGLE},
+    {"drive", "DRIVE", "", 0.f, 1.f, 0.f, 0},
+    {"release", "RELEASE", "ms", 10.f, 2000.f, 200.f, PK_PARAM_LOG},
+};
+typedef struct {
+    float sr, p[MO_COUNT];
+    float env;
+} master_out_mod;
+static void *master_out_create(const pk_ctx *ctx) {
+    master_out_mod *m = (master_out_mod *)calloc(1, sizeof(*m));
+    if (!m) return NULL;
+    m->sr = ctx->sample_rate;
+    for (int i = 0; i < MO_COUNT; i++) m->p[i] = master_out_params[i].def;
+    return m;
+}
+static void master_out_destroy(void *self) { free(self); }
+static void master_out_reset(void *self) { ((master_out_mod *)self)->env = 0.f; }
+static void master_out_set_param(void *self, int i, float v) {
+    if (i >= 0 && i < MO_COUNT) ((master_out_mod *)self)->p[i] = v;
+}
+static void master_out_process(void *self, float *io, int frames) {
+    master_out_mod *m = (master_out_mod *)self;
+    const float gl = powf(10.f, m->p[MO_LEFT] / 20.f);
+    const float gr = m->p[MO_LINK] > 0.5f ? gl : powf(10.f, m->p[MO_RIGHT] / 20.f);
+    const float dr = m->p[MO_DRIVE];
+    const float pre = powf(10.f, dr * 18.f / 20.f), ratio = 1.f + 19.f * dr, thr = 0.5f;
+    const float makeup = 1.f + 0.8f * dr; /* up toward full scale: louder as well as flatter */
+    const float att = expf(-1.f / (0.001f * m->sr)), rel = expf(-1.f / (m->p[MO_RELEASE] * 0.001f * m->sr));
+    for (int i = 0; i < frames; i++) {
+        float l = io[2 * i], r = io[2 * i + 1];
+        if (dr > 0.f) {
+            l *= pre;
+            r *= pre;
+            float lvl = fmaxf(fabsf(l), fabsf(r));
+            m->env = lvl + (m->env - lvl) * (lvl > m->env ? att : rel);
+            float g = m->env > thr ? powf(m->env / thr, 1.f / ratio - 1.f) : 1.f;
+            l = pk_soft(l * g * makeup);
+            r = pk_soft(r * g * makeup);
+        }
+        io[2 * i] = l * gl;
+        io[2 * i + 1] = r * gr;
+    }
+}
+static float master_out_readout(void *self, int what) {
+    master_out_mod *m = (master_out_mod *)self;
+    if (what != 0 || m->env <= 0.5f || m->p[MO_DRIVE] <= 0.f) return 1.f;
+    return powf(m->env / 0.5f, 1.f / (1.f + 19.f * m->p[MO_DRIVE]) - 1.f); /* the gain it is applying */
+}
+
+/* ====================================================================== */
 /* registry                                                               */
 /* ====================================================================== */
 
@@ -534,6 +681,10 @@ static const pk_module_desc modules[] = {
      drive_set_param, drive_process, NULL, NULL, NULL},
     {PK_ABI_VERSION, "transient", "Drum envelope", PK_EFFECT, TR_COUNT, transient_params, transient_create,
      transient_destroy, transient_reset, transient_set_param, transient_process, NULL, NULL, NULL},
+    {PK_ABI_VERSION, "amp", "Amp", PK_EFFECT, AM_COUNT, amp_params, amp_create, amp_destroy, amp_reset,
+     amp_set_param, amp_process, NULL, amp_readout, NULL},
+    {PK_ABI_VERSION, "master_out", "Master out", PK_EFFECT, MO_COUNT, master_out_params, master_out_create,
+     master_out_destroy, master_out_reset, master_out_set_param, master_out_process, NULL, master_out_readout, NULL},
     {PK_ABI_VERSION, "limiter", "Limiter", PK_EFFECT, LM_COUNT, limiter_params, limiter_create, limiter_destroy,
      limiter_reset, limiter_set_param, limiter_process, NULL, limiter_readout, NULL},
 };

@@ -78,6 +78,7 @@ class Audio:
         if inputs and not getattr(self.backend, "inputs", 0):
             log.warning("no audio input could be opened; inputs will be silent")
         self.sampling = None      # (slot key, path) while recording the input into a slot
+        self.tuner = None         # a Tuner while start_tuner listens
         self.loading: set = set()  # slot keys with a sample loading in the background
         if outputs > 2 and getattr(self.backend, "channels", 2) < outputs:
             log.warning("%d outputs asked for, %s backend plays 2: output pairs go to main",
@@ -450,6 +451,24 @@ class Audio:
         if load:
             self.load_sample(slot_key, path, background=True, done=done)
 
+    def start_tuner(self):
+        """Listen to the input and return a Tuner: read `tuner.pitch` (name,
+        cents) as often as the screen wants. stop_tuner ends it."""
+        from .pitch import Tuner
+
+        self.stop_tuner()
+        if not self.has_input:
+            raise OSError("no audio input is open")
+        self.tuner = Tuner(self.backend.sample_rate)
+        self.backend.watch_input(self.tuner.feed)
+        return self.tuner
+
+    def stop_tuner(self) -> None:
+        t = self.tuner
+        if t is not None:
+            self.backend.unwatch_input(t.feed)
+            self.tuner = None
+
     # -- playing notes -------------------------------------------------------
     def _where(self, slot: str | None = None) -> dict:
         key = slot or self.note_slot
@@ -720,6 +739,7 @@ class Audio:
         if self._closed:
             return
         self._closed = True
+        self.stop_tuner()
         self.backend.stop()
         if self.midi:
             self.midi.close()

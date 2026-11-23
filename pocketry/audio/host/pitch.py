@@ -11,8 +11,10 @@ clearly periodic; `confidence` says how clearly.
 """
 from __future__ import annotations
 
+import array
 import ctypes as C
 import math
+import threading
 from dataclasses import dataclass
 
 from .native import engine_lib
@@ -129,3 +131,55 @@ def _lowest_harmonic(sample, at: int, n: int, hz: float) -> int:
         if m >= 0.25 * top:
             return k
     return 1
+
+
+class Tuner:
+    """A running pitch reading for a tuner: feed it what comes in, read
+    `pitch` whenever you like (a Pitch, or None while nothing clear sounds).
+    Feeding takes interleaved stereo int16 bytes (what Backend.watch_input
+    hands over) or a list of floats (mono)."""
+
+    def __init__(self, sample_rate: float = 48000.0, low: float = LOW, high: float = HIGH):
+        self.sample_rate = float(sample_rate)
+        self.low, self.high = low, high
+        self.span = int(2 * sample_rate / low) + 2
+        self._buf = array.array("f", bytes(4 * self.span))
+        self._lock = threading.Lock()
+        self._fresh = 0       # frames fed since the last reading
+        self._pitch = None
+        self._note = None     # smoothed, so the needle doesn't jitter
+
+    def feed(self, data) -> None:
+        if isinstance(data, (bytes, bytearray, memoryview)):
+            pcm = array.array("h", bytes(data))
+            mono = array.array("f", ((pcm[i] + pcm[i + 1]) / 65536.0 for i in range(0, len(pcm) - 1, 2)))
+        else:
+            mono = array.array("f", data)
+        with self._lock:
+            if len(mono) >= self.span:
+                self._buf = mono[-self.span:]
+            else:
+                self._buf = self._buf[len(mono):] + mono
+            self._fresh += len(mono)
+
+    @property
+    def pitch(self) -> "Pitch | None":
+        with self._lock:
+            if self._fresh < self.sample_rate * 0.03:   # a reading every 30 ms at most
+                return self._pitch
+            self._fresh = 0
+            win = (C.c_float * self.span)(*self._buf)
+        if max(abs(x) for x in win) < 0.003:          # about -50 dBFS: nothing playing
+            self._pitch = self._note = None
+            return None
+        ap = C.c_float()
+        hz = engine_lib().pk_yin(win, self.span, self.sample_rate, self.low, self.high, C.byref(ap))
+        if hz <= 0 or ap.value >= CLEAR:
+            return self._pitch
+        note = note_of(hz)
+        if self._note is None or abs(note - self._note) > 0.5:
+            self._note = note                          # a new note: jump straight there
+        else:
+            self._note += (note - self._note) * 0.4
+        self._pitch = Pitch(440.0 * 2 ** ((self._note - 69) / 12), self._note, round(1.0 - ap.value, 3))
+        return self._pitch

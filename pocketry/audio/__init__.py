@@ -27,6 +27,7 @@ from .sequencing.clock import Transport  # noqa: F401
 from .sequencing.render import render_wav  # noqa: F401
 from .sequencing.sequencer import PATTERNS, RATES, Sequencer, SongEntry, Step, Track  # noqa: F401
 from .sequencing.service import Music  # noqa: F401
+from .host.pitch import Pitch, Tuner, detect  # noqa: F401
 from .host.kit import build_kit, chop, pad_id  # noqa: F401
 from .ui.browser import SampleBrowser, SampleOverview  # noqa: F401
 from .ui.sampler import KitPads, PadKnobs, SamplerView, pick_pad, picked_pad  # noqa: F401
@@ -43,4 +44,4 @@ __all__ = ["Audio", "Engine", "NativeError", "ParamStore", "Mixer", "Strip", "fa
            "ParamKnob", "ParamPages", "ParamRow", "SampleView", "ENV_IDS", "lfo_shape", "midi_tag", "note_name",
            "use_audio", "use_param", "ChannelStrip", "Fader", "MiniParam", "Toggle", "build_kit", "chop", "pad_id",
            "KitPads", "PadKnobs", "SamplerView", "pick_pad", "picked_pad", "PatternRow", "SongList", "StepLocks", "PATTERNS",
-           "SongEntry"]
+           "SongEntry", "Pitch", "Tuner", "detect"]
