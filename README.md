@@ -46,8 +46,8 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | Mixer | `native/src/host/engine.c`, `audio/host/mixer.py` | 8 channels and 2 send buses with strips (level, pan, mute, solo, sends, output), a master chain, and separate outputs for an external mixer |
 | Control surfaces | `audio/host/surface.py` | MIDI controllers drive the strips, with feedback to motor faders and lights: a generic 8-fader layout and Mackie Control |
 | Module ABI | `native/include/pocketry.h`, `pk_voice.h` | One C struct per module; any library exporting `pk_module_entry` plugs in. Notes arrive as timed events; `pk_voice.h` helps with voices and envelopes |
-| Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `string` (`pk_string`, 8-voice plucked-string model: TENSION, DECAY, DETUNE, IMPULSE), `fm` (`pk_fm`, 8-voice four-operator FM: AMOUNT, FREQUENCY, six TOPOLOGY wirings, DETUNE, FEEDBACK, FADE), `sampler` (`pk_sampler`, 8 voices: a sample across the keys with loops, or a kit of 16 pads) |
-| Effects | `native/src/effects/` | `pk_fx`: `filter`, `delay`, `reverb`, `comp` (compressor), `drive` (SOFT, HARD, FOLD), `limiter` (lookahead, for the master chain) |
+| Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `string` (`pk_string`, 8-voice plucked-string model: TENSION, DECAY, DETUNE, IMPULSE), `fm` (`pk_fm`, 8-voice four-operator FM: AMOUNT, FREQUENCY, six TOPOLOGY wirings, DETUNE, FEEDBACK, FADE), `sampler` (`pk_sampler`, 8 voices: a sample across the keys with loops, or a kit of 16 pads), and eleven more, listed under [More engines](#more-engines) |
+| Effects | `native/src/effects/` | `pk_fx`: `filter`, `delay`, `reverb`, `comp` (compressor), `drive` (SOFT, HARD, FOLD), `transient` (drum envelope: attack, gain, release, timing), `limiter` (lookahead, for the master chain). `pk_fxbox`: nine character effects, listed under [More engines](#more-engines) |
 | Modulation | `native/include/pk_voice.h`, `native/src/host/engine.c` | A shared ADSR envelope for every note engine, and four engine LFOs that can move any control of any module, or a note engine's pitch |
 | Audio in and out | `native/src/host/audio.c`, `audio/host/device.py` | The sound card's callback runs the engine in C (ALSA, PulseAudio, CoreAudio, WASAPI), with the input in the same callback. Python fallbacks, recording the output or the input |
 | Samples | `audio/host/samples.py` | WAV, FLAC and MP3, mixed down to mono in C, loaded in the background without interrupting the rest |
@@ -378,6 +378,38 @@ modulators feed back on themselves).
   top operator modulate itself. **FADE** lets the modulation die away after
   the note starts: bright attack, mellow tail.
 
+### More engines
+
+Every engine, drum engine and effect named in the OP-1 field guide now has
+a module here, with the guide's control names and original insides (the
+guide describes controls, not workings). Each is its own library except
+the effects pack.
+
+| Module | Library | Controls |
+|---|---|---|
+| `cluster` | `pk_cluster` | NUMBER of detuned saws, WAVE ENV, SPREAD, UNITOR |
+| `digital` | `pk_digital` | SHAPER, OCTAVE, RING, DIGITALNESS |
+| `dimension` | `pk_dimension` | WAVEFORM, MODULATION, CUTOFF, RESONANCE |
+| `dna` | `pk_dna` | FILTER, NUMBER, MODIFIER, NOISE |
+| `drwave` | `pk_drwave` | TYPE, FILTER, PHASE, CHORUS |
+| `dsynth` | `pk_dsynth` | CROSSFADER, FREQUENCY, WAVE 1/2, ENV 1/2, CROSS, CUTOFF (drum synth, per key) |
+| `dbox` | `pk_dbox` | PITCH, WAVE and ENV for two layers, CROSS, CUTOFF, LEVEL (drum synth, one shot) |
+| `phase` | `pk_phase` | SHIFT, AMOUNT, FILTER, TILT |
+| `pulse` | `pk_pulse` | FILTER, AMPLITUDE, SECOND, MODULATION |
+| `voltage` | `pk_voltage` | MODULATION, GROUND, FILTER, DETUNE |
+| `vocoder` | `pk_vocoder` | WAVEFORM, FORMANT, BANDS, MIX; whatever reaches its channel is the voice |
+| `cwo` | `pk_fxbox` | FREQUENCY, DELAY, FEEDBACK, SIDEBAND (frequency shift in a feedback delay) |
+| `fazer` | `pk_fxbox` | FREQUENCY, FEEDBACK, SPEED, DEPTH |
+| `grid` | `pk_fxbox` | X SIZE, Y SIZE, Z FEEDBACK, MIX |
+| `mother` | `pk_fxbox` | DISTANCE, GATE, COLOR, MIX (reverb) |
+| `nitro` | `pk_fxbox` | FREQUENCY, FOLLOW, FEEDBACK, FREQUENCY 2 (envelope filter) |
+| `phone` | `pk_fxbox` | TONE, GSM, BAUD, TELEMETRY |
+| `punch` | `pk_fxbox` | FREQUENCY, PUNCH, ROUNDS, POWER |
+| `spring` | `pk_fxbox` | TONE, TURNS, DAMPING, MIX |
+| `terminal` | `pk_fxbox` | RATE, BITS, MODEL (LINEAR, MU-LAW, 1-BIT), MIX |
+
+The note engines also take the shared envelope, LEVEL and GLIDE.
+
 ### Both engines
 
 They are original designs. Their controls were chosen after the engines in
@@ -400,7 +432,15 @@ wheel). Shapes: sine, triangle, saw, square, random (a new value each
 cycle) and drift (gliding between random values). Depth is in the
 control's own terms, logarithmic for a log control, so a cutoff sweep
 sounds even. The value the user set is never changed, and comes back when
-the LFO lets go. RETRIG restarts the cycle on every note.
+the LFO lets go. RETRIG restarts the cycle on every note. Further shapes:
+ramp (rising saw), exp (a falling curve) and blip (a short tick each cycle).
+
+**Sources.** SOURCE swaps the wave for a level to follow: INPUT (the
+device input), MIX (the main out), NOTES (open while any key is held) or
+VELOCITY (the last note's). RATE then sets how quickly it follows. FADE IN
+brings the LFO in over that many milliseconds after each note. Tremolo is
+an LFO on a strip's level; an LFO on the pitch with a NOTES source and a
+long FADE IN gives delayed vibrato.
 
 **Tempo sync.** An LFO's SYNC picks a note value (1/32 to 4 bars, with
 triplets and dotted values); RATE is then ignored and the phase is taken
@@ -779,6 +819,13 @@ built for an older version are refused with a clear error; rebuild them
 against the new header. Give a module a `reset` that returns it to a known
 state (empty buffers, reseeded noise): bounces rely on it.
 
+A polyphonic note engine needs very little beyond its sound: `pk_poly.h`
+handles voices, glide, the envelope, LEVEL and the module boilerplate.
+Write a voice struct with `init`, `start` and `process`, list your
+controls followed by `PK_POLY_PARAMS(...)`, and end the file with
+`PK_POLY_MODULE(my_synth, "my_synth", "MY SYNTH")`. `native/src/instruments/pulse.c`
+is a short example.
+
 A stepped control can name its steps in its unit, separated by `|`
 (`"STACK|TWIN|FAN"`): the UI shows the names instead of numbers.
 
@@ -811,7 +858,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 418 automated tests:
+Tested here (desktop Linux, x86_64, no sound card), 458 automated tests:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -839,6 +886,22 @@ Tested here (desktop Linux, x86_64, no sound card), 418 automated tests:
   brighter above, harmonic and inharmonic ratios, exact snapping, all six
   topologies distinct, ORGAN partials, FADE, DETUNE, FEEDBACK, velocity,
   stability.
+- Every new engine and effect: listed, in tune (note engines), silent
+  after release, every control changing the output, and bounded at every
+  control's limits and with a full chord. Specific checks, measured:
+  cluster's UNITOR locking a chord, DIGITALNESS quantizing, dimension's
+  resonance, dna's waves repeating and differing, dsynth's second
+  oscillator, phase at zero a pure tone, pulse's SECOND an octave down,
+  voltage's hum; dbox ringing out by itself, its thump falling to pitch
+  and each key its own sound; the vocoder following its voice, silent
+  without notes and MIX passing the voice; the transient shaper's
+  neutral setting, attack, release and gain; cwo shifting by hertz,
+  fazer's notches, the rooms ringing on, mother's gate, nitro opening
+  with level, phone's narrow band, punch's thump, terminal's steps.
+- LFO sources, measured: velocity, notes held and let go, the main mix,
+  the input through the duplex render, RATE setting how fast a source is
+  followed, and FADE IN at a quarter, half and full after a note.
+  Mutation check: removing the fade or the velocity fails them.
 - The envelope's stages and their timing, a quick tap still sounding, and
   retriggering without a dropout. LFO rate, every shape, depth in the
   control's own scale, put-back on release, vibrato together with the
@@ -980,7 +1043,10 @@ Known limits:
   outside song mode are per track (no scene switch for all at once).
 - The limiter delays only what it processes: on the master chain, the main
   mix is a millisecond or two behind separate outputs and stems.
-- Drive is not oversampled: driven hard, high notes alias.
+- Drive, the fxbox effects, drwave and phase are not oversampled: driven
+  hard or played high, they alias.
+- How close any of the new engines sound to anything is untested by ear;
+  the tests check behaviour, not taste.
 - MIDI out timing follows the audio block (5 ms at 256 frames), not the
   sample.
 - LFOs run at control rate (every 64 frames, 750 times a second at 48 kHz):
