@@ -280,7 +280,7 @@ class Music:
     def _heard_control(self, param) -> None:
         if not (self.recording and self.armed is not None and self.playing):
             return
-        if param.slot.module.id == "lfo" and param.spec.id == "target":
+        if param.slot.module.id == "lfo" and param.spec.id in ("target", "target2"):
             return  # an LFO's target is not something a step can lock
         self.sequencer.record_lock(self.armed, param.id, param.value)
 

@@ -52,12 +52,13 @@ typedef struct {
     float wheel, pitch_mod; /* semitones: from bend events, from LFOs */
     int where;              /* channel, PK_WHERE_BUS(i) or PK_WHERE_MASTER */
     unsigned char pitch_modded, pitch_was;
+    float level; /* audio thread: the peak of its place's sound just after it ran, for ENVELOPE LFOs */
     _Atomic float live[PK_MAX_PARAMS];
 } pk_slot;
 
 typedef struct {
     float f[PK_LFO_FIELDS]; /* audio thread copy of the fields */
-    float depth;            /* smoothed */
+    float depth, depth2;    /* smoothed */
     double phase;           /* 0..1 */
     long long cycle;        /* synced: which cycle of the beat grid we are in */
     float a, b;             /* random shapes: last and next value */
@@ -66,10 +67,12 @@ typedef struct {
     float since;            /* seconds since the last note-on, for FADE */
 } pk_lfo;
 
-static const float lfo_min[PK_LFO_FIELDS] = {0.f, 0.01f, -1.f, -1.f, -1.f, 0.f, 0.f, 0.f, 0.f};
+static const float lfo_min[PK_LFO_FIELDS] = {0.f, 0.01f, -1.f, -1.f, -1.f, 0.f, 0.f, 0.f, 0.f, -1.f, -1.f, -1.f};
 static const float lfo_max[PK_LFO_FIELDS] = {PK_SHAPE_COUNT - 1, 50.f, 1.f, PK_MAX_SLOTS - 1, PK_MAX_PARAMS - 1, 1.f,
-                                             PK_DIVISION_COUNT - 1, PK_SOURCE_COUNT - 1, 10000.f};
-static const float lfo_def[PK_LFO_FIELDS] = {0.f, 2.f, 0.f, -1.f, 0.f, 0.f, 0.f, 0.f, 0.f};
+                                             PK_DIVISION_COUNT - 1, PK_SOURCE_COUNT - 1, 10000.f,
+                                             PK_MAX_SLOTS - 1, PK_MAX_PARAMS - 1, 1.f};
+static const float lfo_def[PK_LFO_FIELDS] = {0.f, 2.f, 0.f, -1.f, 0.f, 0.f, 0.f, 0.f, 0.f, -1.f, 0.f, 0.f};
+static int lfo_continuous(int f) { return f == PK_LFO_RATE || f == PK_LFO_DEPTH || f == PK_LFO_DEPTH2; }
 
 typedef struct {
     const float *data; /* mono, or NULL for nothing */
@@ -534,6 +537,7 @@ void pk_engine_reset(pk_engine *e) {
         if (sl->desc->reset) sl->desc->reset(sl->self);
         sl->pitch_mod = 0.f;
         sl->pitch_modded = sl->pitch_was = 0;
+        sl->level = 0.f;
     }
     for (int i = 0; i < PK_MAX_LFOS; i++) {
         pk_lfo *l = &e->lfo[i];
@@ -543,6 +547,7 @@ void pk_engine_reset(pk_engine *e) {
         l->a = 0.f;
         l->b = lfo_rand(l);
         l->depth = l->f[PK_LFO_DEPTH]; /* settled, as if it had always been there */
+        l->depth2 = l->f[PK_LFO_DEPTH2];
         l->follow = 0.f;
         l->since = 1e9f;
     }
@@ -562,7 +567,7 @@ int pk_engine_set_param(pk_engine *e, int slot, int param, float value) {
     } else if (li >= 0) {
         if (param < 0 || param >= PK_LFO_FIELDS) return -1;
         value = clampf(value, lfo_min[param], lfo_max[param]);
-        if (param != PK_LFO_RATE && param != PK_LFO_DEPTH) value = floorf(value + 0.5f);
+        if (!lfo_continuous(param)) value = floorf(value + 0.5f);
         e->lfo_shadow[li][param] = value;
     } else {
         if (slot < 0 || slot >= e->num_slots) return -1;
@@ -608,7 +613,7 @@ int pk_engine_set_param_at(pk_engine *e, int slot, int param, float value, uint6
     if (li >= 0) {
         if (param < 0 || param >= PK_LFO_FIELDS) return -1;
         value = clampf(value, lfo_min[param], lfo_max[param]);
-        if (param != PK_LFO_RATE && param != PK_LFO_DEPTH) value = floorf(value + 0.5f);
+        if (!lfo_continuous(param)) value = floorf(value + 0.5f);
     } else {
         if (slot < 0 || slot >= e->num_slots) return -1;
         const pk_module_desc *d = e->slots[slot].desc;
@@ -787,6 +792,26 @@ static float from_norm(const pk_param_info *pi, float n) {
     return pi->min + (pi->max - pi->min) * n;
 }
 
+/* ENVELOPE source: how loud the LFO's own target sounds (its slot's place, just after it). */
+static float lfo_envelope(const pk_engine *e, int ts) {
+    return ts >= 0 && ts < e->num_slots ? fminf(1.f, e->slots[ts].level) : 0.f;
+}
+
+/* What one LFO destination adds: semitones to a note engine's pitch, or to a parameter. */
+static void lfo_apply(pk_engine *e, int ts, int tp, float amount) {
+    if (ts < 0 || ts >= e->num_slots || amount == 0.f) return;
+    pk_slot *s = &e->slots[ts];
+    if (tp == PK_TARGET_PITCH) {
+        if (!s->desc->event) return;
+        s->pitch_mod += 12.f * amount;
+        s->pitch_modded = 1;
+    } else if (tp >= 0 && tp < s->desc->num_params) {
+        if (!s->modded[tp]) s->mod[tp] = 0.f;
+        s->mod[tp] += amount;
+        s->modded[tp] = 1;
+    }
+}
+
 /* Run the LFOs for one chunk and gather what they add to each target. */
 static void run_lfos(pk_engine *e, int n) {
     for (int si = 0; si < e->num_slots; si++) {
@@ -799,13 +824,16 @@ static void run_lfos(pk_engine *e, int n) {
         pk_lfo *l = &e->lfo[i];
         l->depth += (l->f[PK_LFO_DEPTH] - l->depth) * e->coef;
         if (fabsf(l->depth - l->f[PK_LFO_DEPTH]) < 1e-5f) l->depth = l->f[PK_LFO_DEPTH];
+        l->depth2 += (l->f[PK_LFO_DEPTH2] - l->depth2) * e->coef;
+        if (fabsf(l->depth2 - l->f[PK_LFO_DEPTH2]) < 1e-5f) l->depth2 = l->f[PK_LFO_DEPTH2];
         float v = lfo_step(l, n, e->ctx.sample_rate, beat_at(e, e->pos));
         int src = (int)(l->f[PK_LFO_SOURCE] + 0.5f);
         if (src != PK_SOURCE_WAVE) { /* follow a level, RATE setting how quickly */
             float x = src == PK_SOURCE_INPUT ? e->in_level
                       : src == PK_SOURCE_MIX ? e->mix_level
                       : src == PK_SOURCE_NOTES ? (e->notes_held > 0 ? 1.f : 0.f)
-                                               : e->last_vel;
+                      : src == PK_SOURCE_VELOCITY ? e->last_vel
+                                                  : lfo_envelope(e, (int)l->f[PK_LFO_TARGET_SLOT]);
             float k = 1.f - expf(-2.f * 3.14159265f * l->f[PK_LFO_RATE] * (float)n / e->ctx.sample_rate);
             l->follow += (x - l->follow) * k;
             v = l->follow;
@@ -814,18 +842,8 @@ static void run_lfos(pk_engine *e, int n) {
         if (l->f[PK_LFO_FADE] > 0.f) v *= fminf(1.f, l->since / (l->f[PK_LFO_FADE] * 0.001f));
         atomic_store_explicit(&e->lfo_out[i], v, memory_order_relaxed);
         atomic_store_explicit(&e->lfo_phase[i], (float)l->phase, memory_order_relaxed);
-        int ts = (int)l->f[PK_LFO_TARGET_SLOT], tp = (int)l->f[PK_LFO_TARGET_PARAM];
-        if (ts < 0 || ts >= e->num_slots || l->depth == 0.f) continue;
-        pk_slot *s = &e->slots[ts];
-        if (tp == PK_TARGET_PITCH) {
-            if (!s->desc->event) continue;
-            s->pitch_mod += l->depth * 12.f * v;
-            s->pitch_modded = 1;
-        } else if (tp >= 0 && tp < s->desc->num_params) {
-            if (!s->modded[tp]) s->mod[tp] = 0.f;
-            s->mod[tp] += l->depth * v;
-            s->modded[tp] = 1;
-        }
+        lfo_apply(e, (int)l->f[PK_LFO_TARGET_SLOT], (int)l->f[PK_LFO_TARGET_PARAM], l->depth * v);
+        lfo_apply(e, (int)l->f[PK_LFO_TARGET2_SLOT], (int)l->f[PK_LFO_TARGET2_PARAM], l->depth2 * v);
     }
 }
 
@@ -911,6 +929,9 @@ static void run_chain(pk_engine *e, int where, int strip, float *io, int n) {
         if (s->where != where || si == strip) continue;
         if (atomic_load_explicit(&s->loading, memory_order_acquire)) continue;
         if (!atomic_load_explicit(&s->bypass, memory_order_relaxed)) s->desc->process(s->self, io, n);
+        float pk = 0.f;
+        for (int i = 0; i < 2 * n; i++) pk = fmaxf(pk, fabsf(io[i]));
+        s->level = pk;
     }
 }
 

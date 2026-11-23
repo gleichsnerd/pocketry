@@ -153,24 +153,66 @@ class Audio:
         return self.engine.readout(self.engine.slot(slot_key).index, 0)
 
     def add_lfo(self, target: str | None = None, shape="SINE", rate: float | None = None,
-                depth: float | None = None, retrig: bool | None = None) -> str:
+                depth: float | None = None, retrig: bool | None = None, *, source: str | None = None,
+                sync: str | None = None, fade: float | None = None, target2: str | None = None,
+                depth2: float | None = None) -> str:
         """Bring in one of the engine's LFOs and return its key ("lfo1").
-        `target` is a parameter id such as "string.tension", "<slot>.pitch",
-        or None to leave it off; `shape` is a name from native.SHAPES."""
-        from .native import SHAPES
+        `target` (and `target2`, moved by the same value at its own `depth2`)
+        is a parameter id such as "string.tension", "<slot>.pitch", or None
+        to leave it off; `shape` is a name from native.SHAPES, `source` one
+        from native.SOURCES ("WAVE" unless it should follow a level), `sync`
+        one from native.DIVISIONS, `fade` in ms."""
+        from .native import DIVISIONS, SHAPES, SOURCES
         key = self.params.register_lfo()
         p = self.params
         if shape is not None:
             p.set(f"{key}.shape", SHAPES.index(shape.upper()) if isinstance(shape, str) else shape)
-        if rate is not None:
-            p.set(f"{key}.rate", rate)
-        if depth is not None:
-            p.set(f"{key}.depth", depth)
+        if source is not None:
+            p.set(f"{key}.source", SOURCES.index(source.upper()) if isinstance(source, str) else source)
+        if sync is not None:
+            p.set(f"{key}.sync", DIVISIONS.index(sync.upper()) if isinstance(sync, str) else sync)
+        for name, v in (("rate", rate), ("depth", depth), ("fade", fade), ("depth2", depth2)):
+            if v is not None:
+                p.set(f"{key}.{name}", v)
         if retrig is not None:
             p.set(f"{key}.retrig", 1 if retrig else 0)
         if target:
             p.set_lfo_target(key, target)
+        if target2:
+            p.set_lfo_target(key, target2, "target2")
         return key
+
+    # The kinds of LFO a sound can have, built from the engine's LFO. Each
+    # returns the LFO's key, an ordinary LFO the LFO page can then show.
+    def add_tremolo(self, slot: str, rate: float = 5.0, pitch: float = 0.2, volume: float = 0.3,
+                    shape: str = "SINE", fade: float = 0.0) -> str:
+        """Pitch (in semitones either way) and volume (a share of LEVEL)
+        moved together by one wave: vibrato and tremolo at once."""
+        return self.add_lfo(f"{slot}.pitch", shape, rate, pitch / 12.0, fade=fade,
+                            target2=f"{slot}.level", depth2=volume)
+
+    def add_value_lfo(self, target: str, shape: str = "SINE", rate: float = 1.0, depth: float = 0.3,
+                      on_notes: bool = False, sync: str | None = None) -> str:
+        """One parameter moved by a wave, running free or restarting on each note."""
+        return self.add_lfo(target, shape, rate, depth, on_notes, sync=sync)
+
+    def add_random_lfo(self, target: str, rate: float = 4.0, depth: float = 0.3, fade: float = 0.0,
+                       smooth: bool = False) -> str:
+        """A new value RATE times a second (gliding between them if smooth)."""
+        return self.add_lfo(target, "DRIFT" if smooth else "RANDOM", rate, depth, fade=fade)
+
+    def add_velocity_lfo(self, target: str, depth: float = 0.5, volume: float = 0.0,
+                         slot: str | None = None) -> str:
+        """How hard the last note was played moves `target`, and (with
+        `volume`) the LEVEL of `slot` as well."""
+        return self.add_lfo(target, rate=40.0, depth=depth, source="VELOCITY",
+                            target2=f"{slot}.level" if slot and volume else None, depth2=volume or None)
+
+    def add_element_lfo(self, target: str, source: str = "INPUT", depth: float = 0.5,
+                        speed: float = 20.0) -> str:
+        """Something heard moves `target`: "INPUT" (what comes in), "MIX"
+        (the main out) or "ENVELOPE" (how loud `target`'s own module is)."""
+        return self.add_lfo(target, rate=speed, depth=depth, source=source)
 
     # -- kits (the sampler) ---------------------------------------------------
     def set_pads(self, slot_key: str, regions, reset: bool = True) -> None:

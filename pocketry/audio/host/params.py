@@ -25,7 +25,10 @@ _LFO_PARAMS = (
     ParamSpec(native.LFO_SYNC, "sync", "SYNC", "", 0, len(native.DIVISIONS) - 1, 0, 2, native.DIVISIONS),
     ParamSpec(native.LFO_SOURCE, "source", "SOURCE", "", 0, len(native.SOURCES) - 1, 0, 2, native.SOURCES),
     ParamSpec(native.LFO_FADE, "fade", "FADE IN", "ms", 0.0, 10000.0, 0.0, 0),
+    ParamSpec(native.LFO_TARGET2_SLOT, "target2", "TARGET 2", "", 0, 0, 0, 2, ("OFF",)),
+    ParamSpec(native.LFO_DEPTH2, "depth2", "DEPTH 2", "", -1.0, 1.0, 0.0, 0),
 )
+TARGETS = ("target", "target2")  # an LFO's destinations, each with its depth: "depth", "depth2"
 LFO_MODULE = ModuleSpec("lfo", "LFO", 2, _LFO_PARAMS, False)
 
 
@@ -116,7 +119,9 @@ class _nothing:
 
 
 class LfoTarget(Param):
-    """An LFO's target: a step per entry in ParamStore.targets()."""
+    """An LFO's target (or second target): a step per entry in
+    ParamStore.targets(). Its engine fields are the slot field (the spec's
+    index) and the parameter field just after it."""
 
     def __init__(self, store, slot, spec):
         super().__init__(store, slot, spec)
@@ -128,10 +133,11 @@ class LfoTarget(Param):
         slot, param = self.store.resolve_target(self.target_id)
         lfo = self.slot.index
         engine = self.store.engine
-        engine.set_param(lfo, native.LFO_TARGET_SLOT, -1)  # let go first: never half-retargeted
+        f = self.spec.index
+        engine.set_param(lfo, f, -1)  # let go first: never half-retargeted
         if slot >= 0:
-            engine.set_param(lfo, native.LFO_TARGET_PARAM, param)
-            engine.set_param(lfo, native.LFO_TARGET_SLOT, slot)
+            engine.set_param(lfo, f + 1, param)
+            engine.set_param(lfo, f, slot)
 
     def saved(self):
         return self.target_id
@@ -162,7 +168,7 @@ class ParamStore:
             raise ValueError(f"the engine has {native.MAX_LFOS} LFOs")
         slot = Slot(native.lfo_slot(i), f"lfo{i + 1}", LFO_MODULE)
         for spec in LFO_MODULE.params:
-            p = (LfoTarget if spec.id == "target" else Param)(self, slot, spec)
+            p = (LfoTarget if spec.id in TARGETS else Param)(self, slot, spec)
             self._params[p.id] = p
             p._send(p.value)
         self.lfos.append(slot.key)
@@ -222,20 +228,23 @@ class ParamStore:
         labels = tuple(label for _id, label in targets)
         ids = [tid for tid, _label in targets]
         for key in self.lfos:
-            p = self._params[f"{key}.target"]
-            p.spec = dataclasses.replace(p.spec, max=len(labels) - 1, choices=labels)
-            p.value = float(ids.index(p.target_id)) if p.target_id in ids else 0.0
+            for name in TARGETS:
+                p = self._params[f"{key}.{name}"]
+                p.spec = dataclasses.replace(p.spec, max=len(labels) - 1, choices=labels)
+                p.value = float(ids.index(p.target_id)) if p.target_id in ids else 0.0
 
-    def set_lfo_target(self, lfo_key: str, target_id: str) -> None:
+    def set_lfo_target(self, lfo_key: str, target_id: str, which: str = "target") -> None:
+        """Aim an LFO's first destination ("target") or its second ("target2")."""
         ids = self.target_ids()
         if target_id not in ids:
             raise KeyError(f"no such target: {target_id} (have {', '.join(ids)})")
-        self.set(f"{lfo_key}.target", ids.index(target_id))
+        self.set(f"{lfo_key}.{which}", ids.index(target_id))
 
     def modulation(self, pid: str) -> float:
         """How far LFOs can move a parameter: the sum of their depths."""
-        return sum(abs(self._params[f"{k}.depth"].value) for k in self.lfos
-                   if self._params[f"{k}.target"].target_id == pid)
+        return sum(abs(self._params[f"{k}.{d}"].value) for k in self.lfos
+                   for t, d in (("target", "depth"), ("target2", "depth2"))
+                   if self._params[f"{k}.{t}"].target_id == pid)
 
     def __getitem__(self, pid: str) -> Param:
         return self._params[pid]
@@ -260,9 +269,9 @@ class ParamStore:
         h = self.history
         if h is not None and old != value and not h.replaying:
             if is_target:  # undone by name: the list of targets can change in between
-                key, new_target = p.slot.key, p.target_id
-                h.record(s.label, lambda: self.set_lfo_target(key, old_target),
-                         lambda: self.set_lfo_target(key, new_target), merge=("param", pid))
+                key, new_target, which = p.slot.key, p.target_id, p.spec.id
+                h.record(s.label, lambda: self.set_lfo_target(key, old_target, which),
+                         lambda: self.set_lfo_target(key, new_target, which), merge=("param", pid))
             else:
                 h.record(s.label, lambda: self.set(pid, old), lambda: self.set(pid, value), merge=("param", pid))
         for fn in self._listeners:
@@ -290,7 +299,7 @@ class ParamStore:
         for pid, v in values.items():
             p = self._params.get(pid)
             if isinstance(p, LfoTarget) and isinstance(v, str) and v in self.target_ids():
-                self.set_lfo_target(p.slot.key, v)
+                self.set_lfo_target(p.slot.key, v, p.spec.id)
             elif p is not None and not isinstance(p, LfoTarget) and isinstance(v, (int, float)):
                 self.set(pid, v)
             else:

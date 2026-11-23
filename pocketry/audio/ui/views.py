@@ -374,12 +374,15 @@ def LfoView(lfo_key: str, height: int = 64):
     params = audio.params
     index = params.lfo_index(lfo_key)
     shape_p, depth_p, target_p = (params[f"{lfo_key}.{n}"] for n in ("shape", "depth", "target"))
+    depth2_p, target2_p = params[f"{lfo_key}.depth2"], params[f"{lfo_key}.target2"]
 
     def active() -> bool:
-        return target_p.target_id != "off" and depth_p.value != 0
+        return ((target_p.target_id != "off" and depth_p.value != 0)
+                or (target2_p.target_id != "off" and depth2_p.value != 0))
 
     def watch():
-        base = (int(shape_p.value), round(depth_p.value, 3), target_p.target_id)
+        base = (int(shape_p.value), round(depth_p.value, 3), target_p.target_id,
+                round(depth2_p.value, 3), target2_p.target_id)
         return base + ((app.frame_no,) if active() else ())
 
     def painter(surf, rect, states) -> None:
@@ -387,8 +390,9 @@ def LfoView(lfo_key: str, height: int = 64):
         mid = box.centery
         pygame.draw.line(surf, t.color("track"), (box.left, mid), (box.right, mid), 1)
         on = active()
-        amp = box.height / 2 * (abs(depth_p.value) if on else 1.0)
-        sign = -1 if depth_p.value < 0 else 1
+        d = depth_p.value if target_p.target_id != "off" and depth_p.value else depth2_p.value
+        amp = box.height / 2 * (abs(d) if on else 1.0)
+        sign = -1 if d < 0 else 1
         shape = int(shape_p.value)
         pts = [(box.left + box.width * i / 96, mid - sign * amp * lfo_shape(shape, i / 96, index))
                for i in range(97)]

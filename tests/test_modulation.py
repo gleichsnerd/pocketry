@@ -320,6 +320,39 @@ class LfoEngineTests(unittest.TestCase):
         self.assertAlmostEqual(min(values[4 * q + 2:]), 1.0, places=3)
         e.close()
 
+    def test_a_second_destination_moves_with_the_first(self):
+        e, store = rig("filter", "osc", filter__cutoff=1000.0)
+        self.lfo(e, shape=3, rate=5.0, depth=0.25, target_slot=0, target_param=0,
+                 target2_slot=1, target2_param=store["osc.level"].spec.index, depth2=-0.3)
+        render(e, SR // 4)
+        cut, lvl = [], []
+        for _ in range(SR // 2 // CHUNK):
+            render(e, CHUNK)
+            cut.append(e.param_live(0, 0))
+            lvl.append(e.param_live(1, store["osc.level"].spec.index))
+        base = store["osc.level"].value
+        self.assertGreater(max(cut), 1500)
+        self.assertEqual({round(v - base, 3) for v in lvl}, {-0.3, 0.3})    # its own depth, the same square
+        hi = [c > 1000 for c in cut]
+        lo = [v < base for v in lvl]
+        self.assertEqual(hi, lo)                                              # negative depth: inverted together
+        e.close()
+
+    def test_envelope_source_follows_its_targets_sound(self):
+        e, store = rig("osc", osc__env_release=50.0)
+        self.lfo(e, source=native.SOURCES.index("ENVELOPE"), rate=40.0, depth=0.0,
+                 target_slot=0, target_param=store["osc.shape"].spec.index)
+        render(e, SR // 4)
+        self.assertLess(e.lfo_value(0), 0.001)
+        e.note_on(60, 1.0)
+        render(e, SR // 4)
+        playing = e.lfo_value(0)
+        self.assertGreater(playing, 0.05)
+        e.note_off(60)
+        render(e, SR // 2)
+        self.assertLess(e.lfo_value(0), 0.05 * playing)                      # it fell with the sound
+        e.close()
+
     def test_stepped_parameters_move_in_steps(self):
         e, _ = rig("filter")
         self.lfo(e, shape=0, rate=5.0, depth=1.0, target_slot=0, target_param=2)  # filter mode: 0, 1, 2
@@ -338,6 +371,23 @@ class LfoEngineTests(unittest.TestCase):
 
 
 class LfoStoreTests(unittest.TestCase):
+    def test_second_target_saves_by_name_and_counts_as_modulation(self):
+        e, store = rig("osc", "filter")
+        key = store.register_lfo()
+        store.set_lfo_target(key, "filter.cutoff")
+        store.set_lfo_target(key, "osc.level", "target2")
+        store.set(f"{key}.depth2", 0.5)
+        self.assertEqual(store.modulation("osc.level"), 0.5)
+        saved = store.to_dict()
+        self.assertEqual(saved[f"{key}.target2"], "osc.level")
+        e.close()
+        e2, other = rig("filter", "osc")
+        other.register_lfo()
+        self.assertEqual(other.load_dict(saved), [])
+        self.assertEqual(e2.get_param(native.lfo_slot(0), native.LFO_TARGET2_SLOT), 1.0)
+        self.assertEqual(e2.get_param(native.lfo_slot(0), native.LFO_TARGET_SLOT), 0.0)
+        e2.close()
+
     def test_targets_are_named_and_disambiguated(self):
         e, store = rig("osc", "filter")
         store.register_slot(e.add("osc", "bass"))
@@ -380,6 +430,60 @@ class LfoStoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             store.register_lfo()
         e.close()
+
+
+class LfoKindTests(unittest.TestCase):
+    """The service's ready-made kinds of LFO, measured through the engine."""
+
+    def setUp(self):
+        import tempfile
+        from pocketry.audio import Audio
+        from pocketry.core.app import App
+        self._tmp = tempfile.TemporaryDirectory()
+        self.app = App("Test", Path(self._tmp.name) / "app")
+        self.audio = Audio(self.app, backend="null")
+        for lib in ("pk_osc", "pk_fx"):
+            self.audio.load_plugin(lib)
+        self.audio.add("osc")
+        self.e = self.audio.engine
+        self.p = self.audio.params
+
+    def tearDown(self):
+        self.app.close()
+        self._tmp.cleanup()
+
+    def field(self, key, f):
+        return self.e.get_param(native.lfo_slot(self.p.lfo_index(key)), f)
+
+    def test_tremolo_moves_pitch_and_volume_together(self):
+        self.p.set("osc.shape", 0.0)
+        self.p.set("osc.detune", 0.0)
+        key = self.audio.add_tremolo("osc", rate=4.0, pitch=1.0, volume=0.3, shape="SQUARE")
+        self.assertEqual(self.p[f"{key}.target"].target_id, "osc.pitch")
+        self.assertEqual(self.p[f"{key}.target2"].target_id, "osc.level")
+        self.e.note_on(69)
+        render(self.e, SR // 4)
+        found = []
+        for _ in range(4):                             # eighth-second windows: the two halves of the square
+            x = render(self.e, SR // 8)[0::2][1200:]
+            found.append((round(peak_hz(x, 400, 480)), rms(x)))
+        found.sort()
+        self.assertEqual([f for f, _ in found], [415, 415, 466, 466])          # a semitone either way
+        self.assertGreater(found[2][1], 1.5 * found[0][1])                     # louder when higher
+
+    def test_value_random_velocity_and_element(self):
+        v = self.audio.add_value_lfo("osc.shape", "RAMP", 2.0, 0.4, on_notes=True)
+        self.assertEqual(self.field(v, native.LFO_SHAPE), native.SHAPES.index("RAMP"))
+        self.assertEqual(self.field(v, native.LFO_RETRIG), 1.0)
+        r = self.audio.add_random_lfo("osc.detune", smooth=True, fade=300)
+        self.assertEqual(self.field(r, native.LFO_SHAPE), native.SHAPES.index("DRIFT"))
+        self.assertEqual(self.field(r, native.LFO_FADE), 300.0)
+        vel = self.audio.add_velocity_lfo("osc.shape", 0.5, volume=0.4, slot="osc")
+        self.assertEqual(self.field(vel, native.LFO_SOURCE), native.SOURCES.index("VELOCITY"))
+        self.assertEqual(self.p[f"{vel}.target2"].target_id, "osc.level")
+        self.assertAlmostEqual(self.field(vel, native.LFO_DEPTH2), 0.4, places=6)
+        el = self.audio.add_element_lfo("osc.shape", "ENVELOPE")
+        self.assertEqual(self.field(el, native.LFO_SOURCE), native.SOURCES.index("ENVELOPE"))
 
 
 class ModulationScreenTests(AppCase):

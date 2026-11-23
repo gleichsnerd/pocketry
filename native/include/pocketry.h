@@ -166,6 +166,9 @@ enum {
     PK_LFO_SYNC,         /* 0: free at RATE; else a PK_DIVISIONS step, locked to the beat */
     PK_LFO_SOURCE,       /* PK_SOURCE_*: the shape, or something heard or played */
     PK_LFO_FADE,         /* ms: after each note-on the depth rises from 0 over this long (0: no fade) */
+    PK_LFO_TARGET2_SLOT, /* a second destination, moved by the same value: -1 (off) .. slot */
+    PK_LFO_TARGET2_PARAM,
+    PK_LFO_DEPTH2,       /* -1 .. 1, its own depth */
     PK_LFO_FIELDS
 };
 enum { PK_SHAPE_SINE, PK_SHAPE_TRIANGLE, PK_SHAPE_SAW, PK_SHAPE_SQUARE, PK_SHAPE_RANDOM, PK_SHAPE_DRIFT,
@@ -174,7 +177,7 @@ enum { PK_SHAPE_SINE, PK_SHAPE_TRIANGLE, PK_SHAPE_SAW, PK_SHAPE_SQUARE, PK_SHAPE
  * 0..1 and use RATE as how quickly they follow: INPUT and MIX the level of
  * the device input and of the main mix, NOTES an envelope that opens while
  * any note is held, VELOCITY the last note-on's velocity. */
-enum { PK_SOURCE_WAVE, PK_SOURCE_INPUT, PK_SOURCE_MIX, PK_SOURCE_NOTES, PK_SOURCE_VELOCITY, PK_SOURCE_COUNT };
+enum { PK_SOURCE_WAVE, PK_SOURCE_INPUT, PK_SOURCE_MIX, PK_SOURCE_NOTES, PK_SOURCE_VELOCITY, PK_SOURCE_ENVELOPE, PK_SOURCE_COUNT };
 
 PK_EXPORT int pk_abi_version(void);
 PK_EXPORT pk_engine *pk_engine_create(float sample_rate, int max_block);
