@@ -1,0 +1,21 @@
+[package]
+name = "pk_chimera"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Pocketry module around CHIMERA, Jameson Hodge's physically modelled voice (MIT)"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+# pinned: the engine is young and changes often; move the pin on purpose
+chimera = { git = "https://github.com/jamesondh/chimera-vocal-synth", rev = "616b9af366ce43d5b41094aee2503e64afb795a0" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+panic = "abort"

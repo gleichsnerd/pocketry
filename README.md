@@ -469,6 +469,26 @@ the pattern and its step, Sketch's notes, Tombola's balls) and
 kept, and the active one's controls); `SketchPad()` to draw; `TunerView()`.
 Pocketbox has PLAY, SKETCH and TAPE pages built from them.
 
+**A voice (CHIMERA).** `pk_chimera` wraps CHIMERA, Jameson Hodge's
+physically modelled voice: air pushed through a simulated throat, mouth and
+nose, no samples. The `voice` module sings the key held last (letting go
+returns to the one still held): VOWEL A and VOWEL B (EE, IH, EH, AE, AH, AW,
+OH, UU, OO, UH) with MORPH between them, NASAL, BODY (male, female, child),
+and the source: BREATH, PRESSED, BREATHY, BRIGHT, ROUGH, VIBRATO, VIB RATE,
+GLIDE. MORPH and NASAL are ordinary controls, so an LFO can make it talk.
+
+Speech and song render into samples, off the audio thread:
+
+    audio.speak("lead", "Hello from the pocket.", body="female")       # into a sampler slot
+    audio.sing("lead", "hap-py birth-day", [(60, .75), (60, .25), (62, 1), (60, 1)], bpm=100)
+    tape.put(audio.speak(None, "Take two.", background=False), track=1)  # or onto the tape
+
+Each is saved in the recordings folder; MENU has "Speak into (slot)" for
+every sample slot. Words come from the CMU dictionary, with letter-to-sound
+rules for the rest. It is a Rust library: `tools/build_native.py` builds it
+when cargo is installed (cross builds need `rustup target add` and
+`cargo install cargo-zigbuild`), and apps without it simply lack it.
+
 **Input.** `amp` shapes what comes in, and `audio.start_tuner()` listens
 to the input and returns a Tuner: read `tuner.pitch` (a name and cents)
 as often as the screen wants. It shares the input with a recording.
@@ -934,7 +954,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 534 automated tests:
+Tested here (desktop Linux, x86_64, no sound card), 543 automated tests:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -1006,6 +1026,13 @@ Tested here (desktop Linux, x86_64, no sound card), 534 automated tests:
   knobs following the selected track; the PLAYER knob switching and
   keeping players; every player's picture; a still picture not
   repainting; the sketch pad drawing, stretching and erasing.
+- The CHIMERA voice, measured: in tune within 15 cents for each body,
+  silent before and after, the last key winning and letting go returning,
+  AH and EE brighter than OO, MORPH in between, NASAL changing it; speech
+  and song into samples, a mismatched song refused, the service filling a
+  sampler slot and the tape, and the menu item.
+- The moo engine: the scoop and the sag, the mouth opening, the herd's
+  spread and the pasture's reflections.
 - The tape, measured: a take back sample for sample, at half speed an
   octave down, reversed, recorded at 50 % and 200 % and in tune at that
   speed with no holes, the recording track silent while it records,
@@ -1167,6 +1194,12 @@ Known limits:
 - PLAY MODE is on the engines built on `pk_poly.h`; fm, osc, string and the
   sampler stay polyphonic. Drum sampler pads have no per-pad attack and
   release or stacked channels.
+- The CHIMERA voice costs about a third of a desktop core
+  (0.35 of real time on a 2.1 GHz Xeon), so one live voice will likely not
+  keep up on a handheld; speak and sing into samples there. Its handheld and
+  Windows builds were not made here (the Rust targets could not be
+  downloaded); CI builds them. Engine changes upstream are taken by moving
+  the pinned commit on purpose.
 - The OP-1's g-force, radio and FM transmitter need hardware the handheld
   does not have and are left out.
 - MIDI out timing follows the audio block (5 ms at 256 frames), not the
@@ -1181,7 +1214,11 @@ Known limits:
 
 `native/third_party/miniaudio.h` (audio device access) is by David Reid,
 public domain or MIT No Attribution. `themes/fonts/` holds DejaVu Sans Mono
-Bold with its licence. Everything else is original.
+Bold with its licence. The `voice` module and speech (`native/rust/pk_chimera`)
+are built on CHIMERA by Jameson Hodge (github.com/jamesondh/chimera-vocal-synth,
+MIT, `native/rust/pk_chimera/CHIMERA-LICENSE.txt`), fetched by cargo at a
+pinned commit; `pocketry/audio/data/cmudict.txt.gz` is the CMU Pronouncing
+Dictionary with its licence beside it. Everything else is original.
 
 ## License
 

@@ -6,3 +6,4 @@ user/
 examples/*/samples/DEMO CHORD.wav
 examples/drift/samples/SHORE.wav
 examples/scrapbook/samples/FOUND.wav
+native/rust/target/

@@ -49,6 +49,10 @@ jobs:
           python-version: "3.12"
       - name: Install dependencies
         run: python -m pip install pygame ziglang
+      - name: Rust targets for the CHIMERA module
+        run: |
+          rustup target add aarch64-unknown-linux-gnu x86_64-pc-windows-gnu
+          cargo install cargo-zigbuild --locked
       - name: Cross-build native libraries
         run: |
           python tools/build_native.py --target linux-aarch64

@@ -364,6 +364,58 @@ class Audio:
         self.loading.add(slot_key)
         threading.Thread(target=run, name="pk-load", daemon=True).start()
 
+    # -- speaking and singing (CHIMERA) ---------------------------------------
+    def speak(self, slot_key: str | None, text: str, body: str = "male", pitch: float = 1.0,
+              background: bool = True, done=None):
+        """Speak English `text` into a sample (see speech.py), saved in the
+        recordings folder and loaded into `slot_key` (None: just the file).
+        Slow: by default it runs on a thread and calls `done(sample or error)`."""
+        from . import speech
+        return self._voice_job(slot_key, lambda: speech.say(text, body, pitch, int(self.engine.sample_rate)),
+                               "SAY " + text, background, done)
+
+    def sing(self, slot_key: str | None, lyrics: str, notes, bpm: float | None = None, body: str = "male",
+             background: bool = True, done=None):
+        """Sing `lyrics` on `notes` ((MIDI note, beats) pairs, 0 a rest) at
+        `bpm` (default: the engine's tempo) into a sample, as speak does."""
+        from . import speech
+        bpm = bpm or self.engine.bpm or 120.0
+        return self._voice_job(slot_key, lambda: speech.sing(lyrics, notes, bpm, body, int(self.engine.sample_rate)),
+                               "SING " + lyrics, background, done)
+
+    def _voice_job(self, slot_key, render, name: str, background: bool, done):
+        from . import speech
+
+        def work():
+            sample = render()
+            stem = "".join(c if c.isalnum() or c in " -" else "" for c in name)[:40].strip() or "VOICE"
+            path = self.app.files.unique(self.recordings_dir, stem, ".wav")
+            speech.save_wav(sample, path)
+            if slot_key is not None:
+                self.engine.load_sample(self.engine.slot(slot_key).index, sample.data, sample.frames,
+                                        sample.sample_rate)
+                self.samples[slot_key] = sample
+            return sample
+
+        if not background:
+            return work()
+
+        def run():
+            try:
+                result = work()
+            except (OSError, ValueError) as exc:
+                result = exc
+            finally:
+                if slot_key is not None:
+                    self.loading.discard(slot_key)
+            if done:
+                done(result)
+
+        if slot_key is not None:
+            self.loading.add(slot_key)
+        threading.Thread(target=run, name="pk-voice", daemon=True).start()
+        return None
+
     # -- bouncing -------------------------------------------------------------
     def bounce(self, seconds: float, path=None, stems=False, prepare=None, before_block=None,
                background: bool = False, done=None, mix: bool = True):
@@ -632,6 +684,24 @@ class Audio:
 
         takers = [s for s in self.engine.slots if s.module.accepts_sample]
         items += [(f"Load sample ({s.key})", lambda s=s: pick_sample(s)) for s in takers]
+        from . import speech
+        if speech.available():
+            def speak_into(slot):
+                def said(result):
+                    if isinstance(result, Exception):
+                        app.toast(f"Cannot speak: {result}")
+                    else:
+                        app.toast(f"Said it: {result.seconds:.1f}s in {slot.key}")
+
+                def typed(text):
+                    text = text.replace("_", " ").strip()   # the keyboard's _ is a space
+                    if text:
+                        app.toast("Speaking...")
+                        self.speak(slot.key, text, done=said)
+                from ...core.ui import TextEntry
+                app.push(TextEntry("Say (_ for a space)", "", typed, max_len=60))
+                return True
+            items += [(f"Speak into ({s.key})", lambda s=s: speak_into(s)) for s in takers]
         def kit_from_folder(slot):
             def chosen(path):
                 files = sorted(f for f in Path(path).parent.iterdir()

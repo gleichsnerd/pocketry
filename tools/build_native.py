@@ -54,6 +54,51 @@ def compiler(target: str, host: str) -> list[str]:
     return [sys.executable, "-m", "ziglang", "cc", "-target", ZIG_TARGETS[target]]
 
 
+# Rust modules (native/rust/<name>, crates of type cdylib): built with cargo when it is there,
+# and optional: without them, the apps that use them say so. Cross builds use cargo-zigbuild
+# with the same glibc floor as the C libraries.
+RUST_TARGETS = {"linux-x86_64": "x86_64-unknown-linux-gnu", "linux-aarch64": "aarch64-unknown-linux-gnu",
+                "linux-armv7l": "armv7-unknown-linux-gnueabihf", "windows-x86_64": "x86_64-pc-windows-gnu",
+                "darwin-arm64": "aarch64-apple-darwin", "darwin-x86_64": "x86_64-apple-darwin"}
+
+
+def build_rust(target: str, host: str, out: Path, ext: str) -> tuple[int, int]:
+    crates = sorted(p.parent for p in (ROOT / "native" / "rust").glob("*/Cargo.toml"))
+    if not crates:
+        return 0, 0
+    if not shutil.which("cargo"):
+        print(f"  note: cargo not found; skipping {', '.join(c.name for c in crates)}")
+        return 0, len(crates)
+    triple = RUST_TARGETS.get(target)
+    if triple is None:
+        print(f"  note: no Rust target for {target}; skipping the Rust modules")
+        return 0, len(crates)
+    built = 0
+    for crate in crates:
+        target_dir = ROOT / "native" / "rust" / "target"
+        if target == host:
+            cmd = ["cargo", "build", "--release", "--manifest-path", str(crate / "Cargo.toml"),
+                   "--target-dir", str(target_dir)]
+            made = target_dir / "release"
+        else:
+            if not shutil.which("cargo-zigbuild"):
+                print(f"  note: cross-building {crate.name} needs cargo-zigbuild (cargo install cargo-zigbuild)")
+                continue
+            floor = ".2.27" if target.startswith("linux") and "gnu" in triple else ""
+            cmd = ["cargo", "zigbuild", "--release", "--manifest-path", str(crate / "Cargo.toml"),
+                   "--target-dir", str(target_dir), "--target", triple + floor]
+            made = target_dir / triple / "release"
+        print(f"{crate.name} (rust) -> {(out / f'lib{crate.name}{ext}').relative_to(ROOT)}")
+        if subprocess.run(cmd).returncode != 0:
+            print(f"  note: {crate.name} did not build (for {target} it needs the Rust target installed: "
+                  f"rustup target add {triple})")
+            continue
+        name = f"{crate.name}{ext}" if target.startswith("windows") else f"lib{crate.name}{ext}"
+        shutil.copy2(made / name, out / f"lib{crate.name}{ext}")
+        built += 1
+    return built, len(crates)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     host = platform_tag()
@@ -91,6 +136,9 @@ def main() -> None:
             sys.exit(f"failed to build {name}")
         else:
             print(f"  note: {name} did not build; apps will use the Python audio backends")
+    rust_built, rust_jobs = build_rust(args.target, host, out, ext)
+    built += rust_built
+    jobs += [None] * rust_jobs
     for junk in out.glob("*.lib"):  # import libraries the Windows linker leaves behind
         junk.unlink()
     for junk in out.glob("*.pdb"):

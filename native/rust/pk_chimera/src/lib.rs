@@ -1,0 +1,467 @@
+//! pk_chimera: CHIMERA (github.com/jamesondh/chimera-vocal-synth, MIT, Jameson Hodge), a voice
+//! made by simulating air through a throat, mouth and nose, as a Pocketry module, plus calls that
+//! speak or sing text into a buffer.
+//!
+//! The module "voice" plays one voice (the last key held wins, as a singer would): the keys set
+//! its pitch and open its breath, VOWEL A / VOWEL B / MORPH shape the mouth between two calibrated
+//! vowels, NASAL opens the nose, and the source controls are the engine's own. BODY switches
+//! between the three bodies; all three are built when the module is created, so switching on the
+//! audio thread allocates nothing.
+//!
+//! Text: `pk_chimera_load_dict` (the CMU dictionary as text, optional: without it words are read
+//! by letter-to-sound rules), then `pk_chimera_say` or `pk_chimera_sing`, which allocate and take
+//! longer than real time on slow machines: call them off the audio thread. Free what they return
+//! with `pk_chimera_free`.
+
+use std::ffi::{CStr, c_char, c_int, c_void};
+use std::sync::{Mutex, OnceLock};
+
+use chimera::anatomy::human::{ArticKey, ArticPatch, BodyMix, BODY_CHILD, BODY_FEMALE, BODY_MALE, HumanBody};
+use chimera::engine::Engine;
+use chimera::math::midi_to_hz;
+use chimera::phonetics::english::EnglishG2P;
+use chimera::phonetics::mandarin::MandarinLexicon;
+use chimera::phonetics::planner::{PhraseInput, PlanOptions, plan_phrases, vowel_artic};
+use chimera::phonetics::sing::{SongOptions, SungNote, plan_song};
+use chimera::phonetics::syllables::{Lang, lyrics_in};
+use chimera::voice::human_voice::{HumanVoice, SourcePatch};
+
+// ---- the Pocketry ABI (native/include/pocketry.h, version 3) -----------------------------------
+const PK_ABI_VERSION: c_int = 3;
+const PK_SOURCE: c_int = 0;
+const PK_PARAM_LOG: c_int = 1;
+const PK_PARAM_STEPPED: c_int = 2;
+const PK_EV_NOTE_ON: c_int = 1;
+const PK_EV_NOTE_OFF: c_int = 2;
+const PK_EV_ALL_OFF: c_int = 3;
+const PK_EV_BEND: c_int = 4;
+
+#[repr(C)]
+pub struct PkParamInfo {
+    id: *const c_char,
+    label: *const c_char,
+    unit: *const c_char,
+    min: f32,
+    max: f32,
+    def: f32,
+    flags: c_int,
+}
+unsafe impl Sync for PkParamInfo {}
+
+#[repr(C)]
+pub struct PkEvent {
+    kind: c_int,
+    note: c_int,
+    channel: c_int,
+    value: f32,
+}
+
+#[repr(C)]
+pub struct PkCtx {
+    sample_rate: f32,
+    max_block: c_int,
+    bpm: f32,
+}
+
+#[repr(C)]
+pub struct PkModuleDesc {
+    abi: c_int,
+    id: *const c_char,
+    name: *const c_char,
+    kind: c_int,
+    num_params: c_int,
+    params: *const PkParamInfo,
+    create: unsafe extern "C" fn(*const PkCtx) -> *mut c_void,
+    destroy: unsafe extern "C" fn(*mut c_void),
+    reset: unsafe extern "C" fn(*mut c_void),
+    set_param: unsafe extern "C" fn(*mut c_void, c_int, f32),
+    process: unsafe extern "C" fn(*mut c_void, *mut f32, c_int),
+    load_sample: Option<unsafe extern "C" fn(*mut c_void, *const f32, c_int, f32) -> c_int>,
+    readout: Option<unsafe extern "C" fn(*mut c_void, c_int) -> f32>,
+    event: Option<unsafe extern "C" fn(*mut c_void, *const PkEvent)>,
+}
+unsafe impl Sync for PkModuleDesc {}
+
+macro_rules! cs {
+    ($s:expr) => {
+        concat!($s, "\0").as_ptr() as *const c_char
+    };
+}
+macro_rules! param {
+    ($id:expr, $label:expr, $unit:expr, $min:expr, $max:expr, $def:expr, $flags:expr) => {
+        PkParamInfo { id: cs!($id), label: cs!($label), unit: cs!($unit), min: $min, max: $max, def: $def, flags: $flags }
+    };
+}
+
+/// The vowels the VOWEL controls offer, by name and IPA.
+const VOWELS: [&str; 10] = ["i", "ɪ", "ɛ", "æ", "ɑ", "ɔ", "o", "ʊ", "u", "ʌ"];
+const BODIES: [BodyMix; 3] = [BodyMix::MALE, BodyMix::FEMALE, BodyMix::CHILD];
+
+enum P {
+    VowelA,
+    VowelB,
+    Morph,
+    Nasal,
+    Body,
+    Breath,
+    Pressed,
+    Breathy,
+    Bright,
+    Rough,
+    Vibrato,
+    VibRate,
+    Glide,
+    Level,
+    Count,
+}
+const N: usize = P::Count as usize;
+
+static PARAMS: [PkParamInfo; N] = [
+    param!("vowel_a", "VOWEL A", "EE|IH|EH|AE|AH|AW|OH|UU|OO|UH", 0.0, 9.0, 4.0, PK_PARAM_STEPPED),
+    param!("vowel_b", "VOWEL B", "EE|IH|EH|AE|AH|AW|OH|UU|OO|UH", 0.0, 9.0, 8.0, PK_PARAM_STEPPED),
+    param!("morph", "MORPH", "", 0.0, 1.0, 0.0, 0),
+    param!("nasal", "NASAL", "", 0.0, 1.0, 0.0, 0),
+    param!("body", "BODY", "MALE|FEMALE|CHILD", 0.0, 2.0, 0.0, PK_PARAM_STEPPED),
+    param!("breath", "BREATH", "cmH2O", 2.0, 22.0, 9.0, 0),
+    param!("pressed", "PRESSED", "", 0.0, 1.0, 0.55, 0),
+    param!("breathy", "BREATHY", "", 0.0, 1.0, 0.15, 0),
+    param!("bright", "BRIGHT", "", 0.0, 1.0, 0.5, 0),
+    param!("rough", "ROUGH", "", 0.0, 1.0, 0.0, 0),
+    param!("vibrato", "VIBRATO", "ct", 0.0, 120.0, 35.0, 0),
+    param!("vib_rate", "VIB RATE", "Hz", 3.5, 7.5, 5.5, 0),
+    param!("glide", "GLIDE", "ms", 5.0, 600.0, 60.0, PK_PARAM_LOG),
+    param!("level", "LEVEL", "", 0.0, 1.0, 0.7, 0),
+];
+
+struct Voice {
+    engine: Engine,
+    spares: [Option<Box<HumanVoice>>; 3],
+    body: usize,
+    p: [f32; N],
+    applied: [f32; N],
+    vowels: [[ArticPatch; 10]; 3],
+    keys: Vec<(i32, f32)>,
+    bend: f32,
+    scratch: Vec<f32>,
+    level_now: f32,
+}
+
+fn vowel_patch(ipa: &str, body: BodyMix) -> ArticPatch {
+    vowel_artic(ipa, body).unwrap_or_default()
+}
+
+impl Voice {
+    fn new(sr: f64, max_block: usize) -> Voice {
+        let engine = Engine::new(sr);
+        let spares = [None, Some(Engine::prepare_voice(sr, BodyMix::FEMALE)), Some(Engine::prepare_voice(sr, BodyMix::CHILD))];
+        let vowels = BODIES.map(|b| VOWELS.map(|v| vowel_patch(v, b)));
+        let mut v = Voice {
+            engine,
+            spares,
+            body: 0,
+            p: std::array::from_fn(|i| PARAMS[i].def),
+            applied: [f32::NAN; N],
+            vowels,
+            keys: Vec::with_capacity(128),
+            bend: 0.0,
+            scratch: vec![0.0; max_block.max(128)],
+            level_now: 0.0,
+        };
+        v.apply();
+        // let the airway settle into its first posture before anyone hears it (it moves there
+        // from neutral, which is audible as a faint puff)
+        let mut quiet = vec![0f32; (sr * 0.25) as usize];
+        v.engine.render(&mut quiet);
+        v
+    }
+
+    fn changed(&self, k: P) -> bool {
+        let i = k as usize;
+        self.p[i] != self.applied[i]
+    }
+
+    /// Hand the controls to the engine, only those that moved.
+    fn apply(&mut self) {
+        let body = (self.p[P::Body as usize].round() as usize).min(2);
+        if body != self.body {
+            if let Some(mut next) = self.spares[body].take() {
+                self.engine.install_voice(&mut next, BODIES[body]);
+                self.spares[self.body] = Some(next);
+                self.body = body;
+                self.applied = [f32::NAN; N]; // the new voice hears everything again
+                self.pitch();                 // and the note being sung (it starts at its own pitch)
+            }
+        }
+        if self.changed(P::VowelA) || self.changed(P::VowelB) || self.changed(P::Morph) || self.changed(P::Nasal) || self.changed(P::Body) {
+            let a = (self.p[P::VowelA as usize].round() as usize).min(9);
+            let b = (self.p[P::VowelB as usize].round() as usize).min(9);
+            let m = self.p[P::Morph as usize] as f64;
+            let mut patch = ArticPatch::blend(&[(1.0 - m, self.vowels[self.body][a]), (m, self.vowels[self.body][b])]);
+            patch.set(ArticKey::Velum, -0.15 + 0.75 * self.p[P::Nasal as usize] as f64);
+            self.engine.set_artic(&patch, None);
+        }
+        let src = [P::Breath, P::Pressed, P::Breathy, P::Bright, P::Rough, P::Vibrato, P::VibRate, P::Glide];
+        if src.into_iter().any(|k| self.changed(k)) {
+            let g = |k: P| self.p[k as usize] as f64;
+            self.engine.set_source(&SourcePatch {
+                pressure: Some(g(P::Breath)),
+                tension: Some(g(P::Pressed)),
+                breathiness: Some(g(P::Breathy)),
+                brightness: Some(g(P::Bright)),
+                roughness: Some(g(P::Rough)),
+                vibrato_depth: Some(g(P::Vibrato)),
+                vibrato_rate: Some(g(P::VibRate)),
+                glide: Some(g(P::Glide) * 0.001),
+                ..Default::default()
+            });
+        }
+        self.applied = self.p;
+    }
+
+    fn pitch(&mut self) {
+        if let Some(&(note, _)) = self.keys.last() {
+            self.engine.set_source(&SourcePatch { f0: Some(midi_to_hz(note as f64)), voiced: Some(true), ..Default::default() });
+        }
+        self.engine.set_gate(if self.keys.is_empty() { 0.0 } else { 1.0 });
+    }
+
+    fn event(&mut self, ev: &PkEvent) {
+        match ev.kind {
+            PK_EV_NOTE_ON => {
+                self.keys.retain(|k| k.0 != ev.note);
+                if self.keys.len() < self.keys.capacity() {
+                    self.keys.push((ev.note, ev.value));
+                }
+                self.pitch();
+            }
+            PK_EV_NOTE_OFF => {
+                self.keys.retain(|k| k.0 != ev.note);
+                self.pitch();
+            }
+            PK_EV_ALL_OFF => {
+                self.keys.clear();
+                self.pitch();
+            }
+            PK_EV_BEND => {
+                self.bend = ev.value;
+                self.engine.set_bend(2f64.powf(ev.value as f64 / 12.0));
+            }
+            _ => {}
+        }
+    }
+
+    fn process(&mut self, io: &mut [f32]) {
+        self.apply();
+        let frames = io.len() / 2;
+        let vel = self.keys.last().map_or(1.0, |k| k.1);
+        let target = self.p[P::Level as usize] * (0.5 + 0.5 * vel);
+        let mut done = 0;
+        while done < frames {
+            let n = (frames - done).min(self.scratch.len());
+            let buf = &mut self.scratch[..n];
+            self.engine.render(buf);
+            for (i, x) in buf.iter().enumerate() {
+                self.level_now += (target - self.level_now) * 0.002;
+                let y = x * self.level_now;
+                io[2 * (done + i)] += y;
+                io[2 * (done + i) + 1] += y;
+            }
+            done += n;
+        }
+    }
+}
+
+unsafe extern "C" fn create(ctx: *const PkCtx) -> *mut c_void {
+    let ctx = unsafe { &*ctx };
+    let v = Box::new(Voice::new(ctx.sample_rate as f64, ctx.max_block.max(1) as usize));
+    Box::into_raw(v) as *mut c_void
+}
+unsafe extern "C" fn destroy(s: *mut c_void) {
+    drop(unsafe { Box::from_raw(s as *mut Voice) });
+}
+unsafe extern "C" fn reset(s: *mut c_void) {
+    let v = unsafe { &mut *(s as *mut Voice) };
+    v.keys.clear();
+    v.engine.stop_speech();
+    v.engine.set_gate(0.0);
+    v.level_now = v.p[P::Level as usize];
+}
+unsafe extern "C" fn set_param(s: *mut c_void, i: c_int, x: f32) {
+    let v = unsafe { &mut *(s as *mut Voice) };
+    if (0..N as c_int).contains(&i) {
+        v.p[i as usize] = x;
+    }
+}
+unsafe extern "C" fn process(s: *mut c_void, io: *mut f32, frames: c_int) {
+    let v = unsafe { &mut *(s as *mut Voice) };
+    let io = unsafe { std::slice::from_raw_parts_mut(io, 2 * frames.max(0) as usize) };
+    v.process(io);
+}
+unsafe extern "C" fn event(s: *mut c_void, ev: *const PkEvent) {
+    let v = unsafe { &mut *(s as *mut Voice) };
+    v.event(unsafe { &*ev });
+}
+unsafe extern "C" fn readout(s: *mut c_void, what: c_int) -> f32 {
+    let v = unsafe { &*(s as *mut Voice) };
+    match what {
+        0 => v.keys.last().map_or(-1.0, |k| k.0 as f32), // the note being sung, -1 for none
+        1 => v.body as f32,
+        _ => 0.0,
+    }
+}
+
+static DESC: PkModuleDesc = PkModuleDesc {
+    abi: PK_ABI_VERSION,
+    id: cs!("voice"),
+    name: cs!("Voice (CHIMERA)"),
+    kind: PK_SOURCE,
+    num_params: N as c_int,
+    params: &PARAMS as *const PkParamInfo,
+    create,
+    destroy,
+    reset,
+    set_param,
+    process,
+    load_sample: None,
+    readout: Some(readout),
+    event: Some(event),
+};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pk_module_entry(index: c_int) -> *const PkModuleDesc {
+    if index == 0 { &DESC } else { std::ptr::null() }
+}
+
+// ---- text: speak and sing into a buffer ------------------------------------------------------
+fn g2p() -> &'static Mutex<EnglishG2P> {
+    static G: OnceLock<Mutex<EnglishG2P>> = OnceLock::new();
+    G.get_or_init(|| Mutex::new(EnglishG2P::new()))
+}
+
+fn body_of(i: c_int) -> (HumanBody, &'static str, f64) {
+    match i {
+        1 => (BODY_FEMALE, "female", 205.0),
+        2 => (BODY_CHILD, "child", 250.0),
+        _ => (BODY_MALE, "male", 112.0),
+    }
+}
+
+fn hand_over(mut out: Vec<f32>, dst: *mut *mut f32) -> c_int {
+    out.shrink_to_fit();
+    let n = out.len();
+    let mut b = out.into_boxed_slice();
+    unsafe { *dst = b.as_mut_ptr() };
+    std::mem::forget(b);
+    n as c_int
+}
+
+fn text_arg(p: *const c_char) -> Option<String> {
+    if p.is_null() {
+        return None;
+    }
+    unsafe { CStr::from_ptr(p) }.to_str().ok().map(str::to_owned)
+}
+
+/// The CMU dictionary as text ("word\tPHONES" lines). Optional; returns 0.
+#[unsafe(no_mangle)]
+pub extern "C" fn pk_chimera_load_dict(text: *const c_char) -> c_int {
+    match text_arg(text) {
+        Some(t) => {
+            g2p().lock().unwrap().load_dict(&t);
+            0
+        }
+        None => -1,
+    }
+}
+
+/// Speak English `text` with `body` (0 male, 1 female, 2 child), its pitch scaled by `pitch`
+/// (1: the body's own). Writes a new mono buffer to `*out` and returns its length in frames
+/// (negative: an error). Not for the audio thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn pk_chimera_say(text: *const c_char, body: c_int, sample_rate: f32, pitch: f32, out: *mut *mut f32) -> c_int {
+    let Some(text) = text_arg(text) else { return -1 };
+    if out.is_null() || sample_rate <= 0.0 {
+        return -1;
+    }
+    let (b, name, f0) = body_of(body);
+    let f0 = f0 * (pitch.max(0.1) as f64);
+    let fs = sample_rate as f64;
+    let phrases = g2p().lock().unwrap().to_phrases(&text);
+    let inputs: Vec<PhraseInput> = phrases
+        .iter()
+        .map(|p| PhraseInput { segments: p.segments.clone(), intonation: Some(p.intonation), pause: Some(p.pause) })
+        .collect();
+    let plan = plan_phrases(&inputs, &PlanOptions { body: name.into(), t0: 0.05, f0: Some(f0), ..Default::default() });
+    let mut voice = HumanVoice::new(fs, b, 2);
+    voice.set_source(&SourcePatch::f0(f0));
+    voice.schedule(&plan.gestures);
+    let mut buf = vec![0f32; (fs * (plan.end + 0.3)).round() as usize];
+    for block in buf.chunks_mut(128) {
+        voice.render(block);
+    }
+    hand_over(buf, out)
+}
+
+/// Sing `lyrics` (English, one syllable per note) on `count` notes: `notes` holds pairs of
+/// (MIDI note, length in beats), a note <= 0 being a rest, at `bpm`. Returns frames written to
+/// `*out`, or a negative number: -2 when the syllables and the notes do not match.
+#[unsafe(no_mangle)]
+pub extern "C" fn pk_chimera_sing(lyrics: *const c_char, notes: *const f32, count: c_int, bpm: f32, body: c_int,
+                                  sample_rate: f32, out: *mut *mut f32) -> c_int {
+    let Some(lyrics) = text_arg(lyrics) else { return -1 };
+    if notes.is_null() || count <= 0 || bpm <= 0.0 || out.is_null() {
+        return -1;
+    }
+    let raw = unsafe { std::slice::from_raw_parts(notes, 2 * count as usize) };
+    let (b, name, _) = body_of(body);
+    let fs = sample_rate as f64;
+    let syl = {
+        let g = g2p().lock().unwrap();
+        lyrics_in(&lyrics, &*g, &MandarinLexicon::new(), Lang::En)
+    };
+    let sounding = raw.chunks(2).filter(|n| n[0] > 0.0).count();
+    if syl.len() != sounding {
+        return -2;
+    }
+    let bpm = bpm as f64;
+    let beat = 60.0 / bpm;
+    let first = raw.chunks(2).find(|n| n[0] > 0.0).map_or(60.0, |n| n[0] as f64);
+    let mut v = HumanVoice::new(fs, b, 2);
+    v.set_source(&SourcePatch { f0: Some(midi_to_hz(first)), voiced: Some(true), pressure: Some(9.0), tension: Some(0.55), ..Default::default() });
+    let (mut t, mut k, mut end, mut start) = (0.2f64, 0usize, 0.0f64, 0.2f64);
+    let mut phrase: Vec<SungNote> = Vec::new();
+    let mut flush = |phrase: &mut Vec<SungNote>, start: f64, v: &mut HumanVoice| {
+        if !phrase.is_empty() {
+            let plan = plan_song(phrase, &SongOptions { body: name.into(), bpm, t0: start, vibrato: 35.0, ..Default::default() });
+            v.schedule(&plan.gestures);
+            end = end.max(plan.end);
+            phrase.clear();
+        }
+    };
+    for n in raw.chunks(2) {
+        if n[0] > 0.0 {
+            if phrase.is_empty() {
+                start = t;
+            }
+            phrase.push(SungNote { midi: n[0] as f64, beats: n[1] as f64, syl: syl[k].clone() });
+            k += 1;
+        } else {
+            flush(&mut phrase, start, &mut v);
+        }
+        t += n[1] as f64 * beat;
+    }
+    flush(&mut phrase, start, &mut v);
+    let mut buf = vec![0f32; (fs * (end + 0.4)).round() as usize];
+    for block in buf.chunks_mut(128) {
+        v.render(block);
+    }
+    hand_over(buf, out)
+}
+
+/// Free a buffer from pk_chimera_say or pk_chimera_sing.
+#[unsafe(no_mangle)]
+pub extern "C" fn pk_chimera_free(data: *mut f32, frames: c_int) {
+    if !data.is_null() && frames > 0 {
+        drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(data, frames as usize)) });
+    }
+}

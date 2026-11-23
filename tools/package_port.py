@@ -88,6 +88,8 @@ def detect_plugins(app: Path) -> set | None:
     text = app_source(app)
     calls = re.findall(r"load_plugin\(", text)
     names = set(re.findall(r"load_plugin\(\s*[\"']([\w.-]+)[\"']\s*\)", text))
+    if re.search(r"\.(speak|sing)\(|speech\.(say|sing)\(", text):
+        names.add("pk_chimera")                      # speaking and singing use CHIMERA's library
     return names if len(calls) == len(re.findall(r"load_plugin\(\s*[\"'][\w.-]+[\"']\s*\)", text)) else None
 
 
@@ -157,6 +159,8 @@ def main() -> None:
                     return False
                 lib = rel.stem[3:] if rel.stem.startswith("lib") else rel.stem
                 return plugins is None or lib in ENGINE_LIBS or lib in plugins  # only modules it loads
+            if rel.name.startswith(("cmudict", "CMUDICT")):  # the speech dictionary: only with CHIMERA
+                return plugins is None or "pk_chimera" in plugins
             return True
 
         add_tree(z, ROOT / "pocketry", f"{slug}/pocketry", wanted)

@@ -177,6 +177,18 @@ class Tape:
         memoryview(self._map)[a * 4:b * 4] = data.tobytes()[: (b - a) * 4]
         self.version += 1
 
+    def put(self, sample, track: int, at: float | None = None) -> None:
+        """Lay a (mono) Sample onto a track from `at` (default: the playhead),
+        such as one from Audio.speak. The tape stops first."""
+        self._halt()
+        at = self.position if at is None else at
+        n = min(sample.frames, max(0, int((self.length - at) * self.sample_rate)))
+        mono = array.array("f", bytes(memoryview(sample.data).cast("B")[: n * 4]))
+        stereo = array.array("f", bytes(8 * n))
+        stereo[0::2] = mono
+        stereo[1::2] = mono
+        self.write(track, at, stereo)
+
     def erase(self, track: int, start: float, end: float) -> None:
         self._halt()
         a, b = self._range(track, start, end)
