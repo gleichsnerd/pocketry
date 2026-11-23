@@ -266,3 +266,105 @@ class VocoderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DboxTests(unittest.TestCase):
+    def setUp(self):
+        self.s = Synth("dbox")
+
+    def tearDown(self):
+        self.s.close()
+
+    def hit(self, note=60, n=SR // 2):
+        self.s.e.reset()
+        self.s.e.note_on(note, 1.0)
+        return self.s.left(n)
+
+    def test_listed(self):
+        ids = [p.id for p in self.s.e.modules["dbox"].params]
+        self.assertEqual(ids, ["pitch1", "wave1", "env1", "cross", "pitch2", "wave2", "env2", "cutoff", "level"])
+
+    def test_a_hit_rings_out_by_itself(self):
+        self.s.set(env1=100.0, env2=50.0)
+        self.s.e.note_on(60, 1.0)
+        self.s.e.note_off(60)            # key up does nothing
+        x = self.s.left(SR // 4)
+        self.assertGreater(rms(x[:2400]), 0.05)
+        self.assertLess(rms(x[-2400:]), 1e-4)
+        self.assertEqual(self.s.e.readout(self.s.slot.index, 0), 0.0)
+
+    def test_thump_falls_to_its_pitch(self):
+        self.s.set(wave1=0.0, env1=2000.0, env2=5.0, pitch1=110.0)
+        x = self.hit(60, SR)
+        late = x[SR // 2:]
+        self.assertLess(abs(cents(peak_hz(late, 100, 120), 110.0)), 10.0)
+        early = x[200:1400]
+        self.assertGreater(magnitude(early, 330), magnitude(late[:1200], 330))
+
+    def test_every_key_its_own_sound(self):
+        takes = [spectrum(self.hit(n, SR // 8), PROBE) for n in (60, 61, 62, 72)]
+        for i in range(len(takes)):
+            for j in range(i + 1, len(takes)):
+                diff = sum(abs(p - q) for p, q in zip(takes[i], takes[j])) / (sum(takes[i]) + sum(takes[j]))
+                self.assertGreater(diff, 0.05)
+
+    def test_every_control_changes_it_and_extremes_are_bounded(self):
+        for p in self.s.e.modules["dbox"].params:
+            self.s.set(wave2=0.5 if p.id == "pitch2" else 1.0)  # a noise has no pitch to move
+            takes = []
+            for v in (p.min, p.max):
+                self.s.set(**{p.id: v})
+                x = self.hit(60, SR // 4)
+                takes.append(spectrum(x, PROBE) + [rms(x) * 1000])
+                self.assertTrue(all(math.isfinite(t) for t in x))
+                self.assertLess(max(abs(t) for t in x), 1.5)
+            self.s.set(**{p.id: p.default})
+            a, b = takes
+            self.assertGreater(sum(abs(p_ - q) for p_, q in zip(a, b)) / (sum(a) + sum(b) + 1e-9), 0.03, p.id)
+
+
+class TransientTests(unittest.TestCase):
+    def setUp(self):
+        self.e = Engine(SR, 1024)
+        self.e.load_plugin("pk_fx")
+        self.p = ParamStore(self.e)
+        self.p.register_slot(self.e.add_input(0, "in"))
+        self.p.register_slot(self.e.add("transient", "tr", 0))
+
+    def tearDown(self):
+        self.e.close()
+
+    def shape(self, **params):
+        for k, v in params.items():
+            self.p.set(f"tr.{k}", v)
+        self.e.reset()
+        hit = [0.5 * math.exp(-i / 4000) * math.sin(2 * math.pi * 120 * i / SR) for i in range(SR // 2)]
+        out = array.array("f")
+        for at in range(0, len(hit), 1024):
+            chunk = hit[at:at + 1024]
+            buf = (C.c_float * (2 * len(chunk)))()
+            self.e.render_duplex(buf, len(chunk), 2, (C.c_float * len(chunk))(*chunk), 1)
+            out.extend(array.array("f", bytes(buf))[0::2])
+        return hit, out
+
+    def test_neutral_passes(self):
+        x, y = self.shape()
+        self.assertLess(max(abs(a - b) for a, b in zip(x, y)), 1e-6)
+
+    def test_attack_sharpens_and_softens(self):
+        x, sharp = self.shape(attack=1.0)
+        _, soft = self.shape(attack=-1.0)
+        head = lambda y: rms(y[:960]) / rms(x[:960])  # noqa: E731
+        self.assertGreater(head(sharp), 1.3)
+        self.assertLess(head(soft), 0.8)
+
+    def test_release_lengthens_and_shortens(self):
+        x, long_ = self.shape(release=1.0)
+        _, short = self.shape(release=-1.0)
+        tail = lambda y: rms(y[12000:20000]) / rms(x[12000:20000])  # noqa: E731
+        self.assertGreater(tail(long_), 1.3)
+        self.assertLess(tail(short), 0.8)
+
+    def test_gain(self):
+        x, y = self.shape(gain=-6.0206)
+        self.assertAlmostEqual(max(abs(v) for v in y) / max(abs(v) for v in x), 0.5, places=3)

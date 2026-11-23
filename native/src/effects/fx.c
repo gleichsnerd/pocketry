@@ -462,6 +462,62 @@ static void limiter_process(void *self, float *io, int frames) {
 static float limiter_readout(void *self, int what) { return what == 0 ? ((limiter_mod *)self)->red : 0.f; }
 
 /* ====================================================================== */
+/* transient -- the drum envelope: a transient shaper (EFFECT)            */
+/* Two followers, a fast and a slow one: where the fast is above the slow  */
+/* a hit is starting, where it is below a sound is ringing out. ATTACK     */
+/* (-1..1) softens or sharpens the hits, RELEASE (-1..1) shortens or        */
+/* lengthens the tails, GAIN sets the level after, TIMING (0..1) makes     */
+/* both followers slower, for longer hits.                                */
+/* ====================================================================== */
+
+enum { TR_ATTACK, TR_GAIN, TR_RELEASE, TR_TIMING, TR_COUNT };
+static const pk_param_info transient_params[TR_COUNT] = {
+    {"attack", "ATTACK", "", -1.f, 1.f, 0.f, 0},
+    {"gain", "GAIN", "dB", -24.f, 12.f, 0.f, 0},
+    {"release", "RELEASE", "", -1.f, 1.f, 0.f, 0},
+    {"timing", "TIMING", "", 0.f, 1.f, 0.3f, 0},
+};
+typedef struct {
+    float sr, p[TR_COUNT];
+    float fast, slow;
+} transient_mod;
+static void *transient_create(const pk_ctx *ctx) {
+    transient_mod *m = (transient_mod *)calloc(1, sizeof(*m));
+    if (!m) return NULL;
+    m->sr = ctx->sample_rate;
+    for (int i = 0; i < TR_COUNT; i++) m->p[i] = transient_params[i].def;
+    return m;
+}
+static void transient_destroy(void *self) { free(self); }
+static void transient_reset(void *self) {
+    transient_mod *m = (transient_mod *)self;
+    m->fast = m->slow = 0.f;
+}
+static void transient_set_param(void *self, int i, float v) {
+    if (i >= 0 && i < TR_COUNT) ((transient_mod *)self)->p[i] = v;
+}
+static void transient_process(void *self, float *io, int frames) {
+    transient_mod *m = (transient_mod *)self;
+    const float a = m->p[TR_ATTACK], r = m->p[TR_RELEASE], out = powf(10.f, m->p[TR_GAIN] / 20.f);
+    const float scale = powf(4.f, m->p[TR_TIMING] * 2.f - 1.f); /* x0.25 .. x4 */
+    const float fa = expf(-1.f / (0.0005f * scale * m->sr)), fr = expf(-1.f / (0.02f * scale * m->sr));
+    const float sa = expf(-1.f / (0.02f * scale * m->sr)), sr = expf(-1.f / (0.2f * scale * m->sr));
+    for (int i = 0; i < frames; i++) {
+        float lvl = fmaxf(fabsf(io[2 * i]), fabsf(io[2 * i + 1]));
+        m->fast = lvl + (m->fast - lvl) * (lvl > m->fast ? fa : fr);
+        m->slow = lvl + (m->slow - lvl) * (lvl > m->slow ? sa : sr);
+        float g = 1.f;
+        if (m->fast > 1e-6f && m->slow > 1e-6f) {
+            float ratio = m->fast / m->slow;
+            g = ratio > 1.f ? powf(ratio, a) : powf(1.f / ratio, r);
+            g = clampf(g, 0.06f, 8.f);
+        }
+        io[2 * i] *= g * out;
+        io[2 * i + 1] *= g * out;
+    }
+}
+
+/* ====================================================================== */
 /* registry                                                               */
 /* ====================================================================== */
 
@@ -476,6 +532,8 @@ static const pk_module_desc modules[] = {
      comp_set_param, comp_process, NULL, comp_readout, NULL},
     {PK_ABI_VERSION, "drive", "Drive", PK_EFFECT, DV_COUNT, drive_params, drive_create, drive_destroy, drive_reset,
      drive_set_param, drive_process, NULL, NULL, NULL},
+    {PK_ABI_VERSION, "transient", "Drum envelope", PK_EFFECT, TR_COUNT, transient_params, transient_create,
+     transient_destroy, transient_reset, transient_set_param, transient_process, NULL, NULL, NULL},
     {PK_ABI_VERSION, "limiter", "Limiter", PK_EFFECT, LM_COUNT, limiter_params, limiter_create, limiter_destroy,
      limiter_reset, limiter_set_param, limiter_process, NULL, limiter_readout, NULL},
 };
