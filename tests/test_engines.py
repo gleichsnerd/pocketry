@@ -310,7 +310,8 @@ class DboxTests(unittest.TestCase):
 
     def test_every_control_changes_it_and_extremes_are_bounded(self):
         for p in self.s.e.modules["dbox"].params:
-            self.s.set(wave2=0.5 if p.id == "pitch2" else 1.0)  # a noise has no pitch to move
+            # a noise has no pitch to move, and a 60 ms one is hard to hear move
+            self.s.set(**({"wave2": 0.5, "env2": 1000.0} if p.id == "pitch2" else {"wave2": 1.0, "env2": 60.0}))
             takes = []
             for v in (p.min, p.max):
                 self.s.set(**{p.id: v})
