@@ -17,9 +17,9 @@ sys.path.insert(0, str(HERE))
 
 from pocketry.audio import EnvelopeView, LfoView, ParamKnob, ParamPages  # noqa: E402
 from pocketry.core.ui import Column, Grid  # noqa: E402
-from pocketry.audio import native  # noqa: E402
-from pocketry.audio.native import Engine  # noqa: E402
-from pocketry.audio.params import ParamStore  # noqa: E402
+from pocketry.audio.host import native  # noqa: E402
+from pocketry.audio.host.native import Engine  # noqa: E402
+from pocketry.audio.host.params import ParamStore  # noqa: E402
 from test_screens import AppCase  # noqa: E402
 from test_string import peak_hz  # noqa: E402
 
@@ -39,7 +39,8 @@ def envelope_page(slot):
 
 def rig(*modules, **params):
     e = Engine(SR, 1024)
-    e.load_plugin("pk_std")
+    for _lib in ("pk_grain", "pk_osc", "pk_fx"):
+        e.load_plugin(_lib)
     e.load_plugin("pk_string")
     store = ParamStore(e)
     for m in modules:
@@ -139,7 +140,7 @@ class EnvelopeTests(unittest.TestCase):
         import struct
         import tempfile
         import wave
-        from pocketry.audio.samples import load_wav
+        from pocketry.audio.host.samples import load_wav
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "tone.wav"
             with wave.open(str(path), "wb") as w:

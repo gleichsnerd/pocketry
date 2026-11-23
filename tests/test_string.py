@@ -18,8 +18,8 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from pocketry.audio.native import Engine  # noqa: E402
-from pocketry.audio.params import ParamStore  # noqa: E402
+from pocketry.audio.host.native import Engine  # noqa: E402
+from pocketry.audio.host.params import ParamStore  # noqa: E402
 
 SR = 48000
 

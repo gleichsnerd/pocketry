@@ -14,11 +14,11 @@ so an app can lay out its own browser the same way.
 """
 from __future__ import annotations
 
-from ..core.settings import use_setting
-from ..core.ui import (Column, FileBrowser, List, Menu, Row, Screen, Tabs, Text, TextEntry, Waveform, component,
+from ...core.settings import use_setting
+from ...core.ui import (Column, FileBrowser, List, Menu, Row, Screen, Tabs, Text, TextEntry, Waveform, component,
                        use_app, use_rect, use_state, use_theme, use_watch)
-from .samples import EXTENSIONS
-from .ui import use_audio
+from ..host.samples import EXTENSIONS
+from .views import use_audio
 
 VIEWS = ("ALL", "FAVORITES", "RECENT")
 AUTO_KEY = "library.auto_audition"

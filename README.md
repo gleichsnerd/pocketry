@@ -6,16 +6,17 @@ Anbernic RG series and similar) running KNULLI-style firmware, in layers:
 | Layer | What it is | Needs |
 |---|---|---|
 | `pocketry.core` | The general app toolkit: app shell, React-style UI, themes, input, files, projects | pygame. Pure Python, no native code |
-| `pocketry.audio` | Sound: a C engine and modules, the audio device, samples, parameters, MIDI | core, plus the native libraries |
-| `pocketry.music` | Musical time: a tempo clock and a step sequencer with parameter locks, recording and MIDI clock | core and audio |
+| `pocketry.audio` | Everything that makes sound: the engine host, instruments and effects, the device, mixer, samples, MIDI, and musical time (transport and step sequencer) | core, plus the native libraries |
 
-Each layer may use the ones above it and never the ones below; a test
-enforces this. Take only what an app needs: a reader or a file manager uses
+Audio may use core, never the reverse; a test enforces this. Inside audio,
+`host/` (engine, device, mixer, parameters, MIDI, samples) never imports
+`sequencing/` (transport, sequencer), also enforced, so the host can serve
+an app with its own sequencer. Take only what an app needs: a reader or a file manager uses
 core alone and runs on any processor, an instrument adds audio.
 
 An app is a folder plus a launcher script in the firmware's `ports` directory.
 
-Status: 0.12, written from scratch. Tested on desktop Linux (x86_64) with a
+Status: 0.13, written from scratch. Tested on desktop Linux (x86_64) with a
 headless display and a null audio device. **Not yet run on a handheld.** See
 "What has and hasn't been tested" below.
 
@@ -40,33 +41,32 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 
 | Area | Module | What it does |
 |---|---|---|
-| Service | `audio/service.py` | `Audio(app)`: owns everything below and plugs it into the app |
-| Audio engine | `native/src/engine.c` | Hosts modules on mixer channels, lock-free parameter queue, smoothing, output limiter, meters |
-| Mixer | `native/src/engine.c`, `audio/mixer.py` | 8 channels and 2 send buses with strips (level, pan, mute, solo, sends, output), a master chain, and separate outputs for an external mixer |
-| Control surfaces | `audio/surface.py` | MIDI controllers drive the strips, with feedback to motor faders and lights: a generic 8-fader layout and Mackie Control |
+| Service | `audio/host/service.py` | `Audio(app)`: owns everything below and plugs it into the app |
+| Audio engine | `native/src/host/engine.c` | Hosts modules on mixer channels, lock-free parameter queue, smoothing, output limiter, meters |
+| Mixer | `native/src/host/engine.c`, `audio/host/mixer.py` | 8 channels and 2 send buses with strips (level, pan, mute, solo, sends, output), a master chain, and separate outputs for an external mixer |
+| Control surfaces | `audio/host/surface.py` | MIDI controllers drive the strips, with feedback to motor faders and lights: a generic 8-fader layout and Mackie Control |
 | Module ABI | `native/include/pocketry.h`, `pk_voice.h` | One C struct per module; any library exporting `pk_module_entry` plugs in. Notes arrive as timed events; `pk_voice.h` helps with voices and envelopes |
-| Standard modules | `native/src/pk_std.c` | `grain` (notes transpose it), `osc` (8-voice synth with an optional drone), `filter`, `delay`, `reverb` |
-| String synth | `native/src/pk_string.c` | `string`: an 8-voice plucked-string model with TENSION, DECAY, DETUNE and IMPULSE. Its own library, as a third-party module would be |
-| FM synth | `native/src/pk_fm.c` | `fm`: an 8-voice, four-operator FM synth with AMOUNT, FREQUENCY, six TOPOLOGY wirings and DETUNE, plus FEEDBACK and FADE |
-| Modulation | `native/include/pk_voice.h`, `native/src/engine.c` | A shared ADSR envelope for every note engine, and four engine LFOs that can move any control of any module, or a note engine's pitch |
-| Audio in and out | `native/src/pk_audio.c`, `audio/device.py` | The sound card's callback runs the engine in C (ALSA, PulseAudio, CoreAudio, WASAPI), with the input in the same callback. Python fallbacks, recording the output or the input |
-| Samples | `audio/samples.py` | WAV, FLAC and MP3, mixed down to mono in C, loaded in the background without interrupting the rest |
-| Sample library | `audio/library.py`, `audio/browser.py` | Every sample in the app's folders indexed with a waveform, length and level; favourites, recently used, search, auditioning; SampleBrowser on screen |
-| Bouncing | `audio/bounce.py` | The mix, and one file per mixer strip (stems), faster than real time |
-| Parameters | `audio/params.py` | Dotted ids (`grain.density`), log and stepped ranges |
-| MIDI | `audio/midi.py`, `audio/blemidi.py` | Wired MIDI in/out (raw device nodes on the handheld with hot-plug, PortMidi on desktops), CC learn, clock in and out; Bluetooth MIDI codec and BlueZ connection (experimental) |
-| Notes | `audio/service.py` | `audio.note_on/off`, sustain, pitch bend; MIDI keyboards play straight away (handled on the MIDI thread) |
-| Components | `audio/ui.py` | ParamRow, ParamKnob (with a live dot while an LFO moves it), ParamPages, NotePads, SampleView, EnvelopeView, LfoView, ChannelStrip, Fader, Toggle, MiniParam, and the header's lights and meters |
+| Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `string` (`pk_string`, 8-voice plucked-string model: TENSION, DECAY, DETUNE, IMPULSE), `fm` (`pk_fm`, 8-voice four-operator FM: AMOUNT, FREQUENCY, six TOPOLOGY wirings, DETUNE, FEEDBACK, FADE) |
+| Effects | `native/src/effects/` | `pk_fx`: `filter`, `delay`, `reverb` |
+| Modulation | `native/include/pk_voice.h`, `native/src/host/engine.c` | A shared ADSR envelope for every note engine, and four engine LFOs that can move any control of any module, or a note engine's pitch |
+| Audio in and out | `native/src/host/audio.c`, `audio/host/device.py` | The sound card's callback runs the engine in C (ALSA, PulseAudio, CoreAudio, WASAPI), with the input in the same callback. Python fallbacks, recording the output or the input |
+| Samples | `audio/host/samples.py` | WAV, FLAC and MP3, mixed down to mono in C, loaded in the background without interrupting the rest |
+| Sample library | `audio/host/library.py`, `audio/ui/browser.py` | Every sample in the app's folders indexed with a waveform, length and level; favourites, recently used, search, auditioning; SampleBrowser on screen |
+| Bouncing | `audio/host/bounce.py` | The mix, and one file per mixer strip (stems), faster than real time |
+| Parameters | `audio/host/params.py` | Dotted ids (`grain.density`), log and stepped ranges |
+| MIDI | `audio/host/midi.py`, `audio/host/blemidi.py` | Wired MIDI in/out (raw device nodes on the handheld with hot-plug, PortMidi on desktops), CC learn, clock in and out; Bluetooth MIDI codec and BlueZ connection (experimental) |
+| Notes | `audio/host/service.py` | `audio.note_on/off`, sustain, pitch bend; MIDI keyboards play straight away (handled on the MIDI thread) |
+| Components | `audio/ui/views.py` | ParamRow, ParamKnob (with a live dot while an LFO moves it), ParamPages, NotePads, SampleView, EnvelopeView, LfoView, ChannelStrip, Fader, Toggle, MiniParam, and the header's lights and meters |
 
-**pocketry.music**
+**pocketry.audio, sequencing**
 
 | Area | Module | What it does |
 |---|---|---|
-| Transport | `music/clock.py` | Tempo, play/stop, and the mapping between beats and the engine's frames |
-| Sequencer | `music/sequencer.py` | Tracks of up to 64 steps, each with notes (chords too), velocity, gate, chance and parameter locks; swing; scheduled to the exact frame |
-| Service | `music/service.py` | `Music(app)`: a scheduling thread, project files, menu, header, recording notes and knob moves, MIDI clock in and out |
-| Components | `music/ui.py` | StepCell, StepGrid, TransportBar, and the header's tempo readout |
-| Rendering | `music/render.py`, `music/service.py` | A sequence to a WAV file, faster than real time; `music.bounce()` for the song and its stems |
+| Transport | `audio/sequencing/clock.py` | Tempo, play/stop, and the mapping between beats and the engine's frames |
+| Sequencer | `audio/sequencing/sequencer.py` | Tracks of up to 64 steps, each with notes (chords too), velocity, gate, chance and parameter locks; swing; scheduled to the exact frame |
+| Service | `audio/sequencing/service.py` | `Music(app)`, attached only by apps that want it: a scheduling thread, project files, menu, header, recording notes and knob moves, MIDI clock in and out |
+| Components | `audio/ui/sequencing.py` | StepCell, StepGrid, TransportBar, and the header's tempo readout |
+| Rendering | `audio/sequencing/render.py`, `audio/sequencing/service.py` | A sequence to a WAV file, faster than real time; `music.bounce()` for the song and its stems |
 
 **Tools**
 
@@ -153,7 +153,8 @@ An instrument attaches the audio service:
 
     app = App("MySynth", app_dir)
     audio = Audio(app)                 # also reachable as app.audio
-    audio.load_plugin("pk_std")
+    audio.load_plugin("pk_grain")      # one library per instrument; "pk_fx" for the effects
+    audio.load_plugin("pk_fx")
     audio.add("grain")                 # modules process in the order they are added
     audio.add("delay")
     audio.load_sample("grain", "samples/pad.wav")
@@ -223,7 +224,7 @@ Input rules worth knowing:
 - Prefer `set_n(lambda n: n + 1)` over `set_n(n + 1)` when the new value
   depends on the old one.
 
-`pocketry/core/ui/screens.py` and `pocketry/audio/ui.py` are the best examples: every built-in screen
+`pocketry/core/ui/screens.py` and `pocketry/audio/ui/views.py` are the best examples: every built-in screen
 is written with the same public pieces.
 
 ## How updates work
@@ -404,7 +405,7 @@ the LFO lets go. RETRIG restarts the cycle on every note.
 triplets and dotted values); RATE is then ignored and the phase is taken
 from the beat itself, so it stays locked through tempo changes and starts
 in the same place every time the song does. The delay has the same SYNC
-control for its time. The engine learns the tempo from the music layer's
+control for its time. The engine learns the tempo from the sequencer's
 transport (`engine.set_tempo(bpm, anchor_frame, anchor_beat)` without it);
 a change lands on the frame it names.
 
@@ -514,8 +515,8 @@ has "Bounce song" and "Bounce stems". It runs faster than real time (a
 minute of Pocketbox in well under a second here) with the device paused.
 Every pass starts from the same state (`engine.reset()` settles controls,
 empties delay lines and reseeds the random generators) and chance steps
-use a fixed seed, so a bounce is the same every time. Without the music
-layer: `audio.bounce(seconds, path, stems, prepare=...)`.
+use a fixed seed, so a bounce is the same every time. Without a sequencer:
+`audio.bounce(seconds, path, stems, prepare=...)`.
 
 The bounce plays a copy of the sequence as it was when it began, and the
 engine is held for it (`engine.hold()`): knobs turned meanwhile reach the
@@ -552,6 +553,7 @@ project starts a new history. Apps record their own changes the same way:
 
 ## Sequencing
 
+    from pocketry.audio import Music
     music = Music(app, bpm=104)
     bass = music.add_track("bass", slot="fm")            # notes go to the fm slot only
     bass.set(0, 36)                                      # step 1: C2
@@ -632,7 +634,8 @@ Pocketbox.
 ## Writing a module
 
 A module is a C struct of function pointers. Sources add into the stereo
-buffer, effects process it in place. Copy any module in `pk_std.c`, then:
+buffer, effects process it in place. Copy any of `native/src/instruments/`
+or `native/src/effects/fx.c` (`pk_dsp.h` has the small helpers they share), then:
 
     python3 tools/build_native.py --module my_module.c
     app.engine.load_plugin("my_module")
@@ -646,7 +649,7 @@ To play notes, give the module an `event` function. Note on and off, pitch
 bend and pressure arrive on the audio thread between `process` calls, on a
 64-frame boundary (1.3 ms at 48 kHz). `pk_voice.h` has voice allocation
 (reuse, idle, quietest released, then oldest) and an attack/release
-envelope; `osc` in `pk_std.c` is a complete example.
+envelope; `native/src/instruments/osc.c` is a complete example.
 
 From Python, notes go to every module that takes them, or to one:
 
@@ -655,8 +658,8 @@ From Python, notes go to every module that takes them, or to one:
     audio.note_slot = "lead"        # only the slot keyed "lead" hears notes
     engine.note_on(64, when=engine.frames + 24000)   # half a second from now
 
-`when` is a position on the engine's frame clock, which is what the sequencer
-in `pocketry.music` schedules against.
+`when` is a position on the engine's frame clock, which is what the
+sequencer schedules against.
 
 ABI version 2 added `event`; version 3 added the tempo to `pk_ctx` (`ctx->bpm`,
 for tempo-synced effects, with `pk_division_beats` for note values). Modules
@@ -685,7 +688,7 @@ The pieces are separable, so adoption can be gradual:
 1. **Tooling only.** Use `package_port.py` and the relocatable launcher,
    which finds its own folder instead of assuming an install path.
 2. **Core pieces.** `core/input.py` (button mapper) and `core/files.py`
-   stand alone; `audio/midi.py` and `audio/blemidi.py` are plain Python with
+   stand alone; `audio/host/midi.py` and `audio/host/blemidi.py` are plain Python with
    no dependency on the engine.
 3. **Core UI.** The whole of `pocketry.core` works with an app's own audio
    code: attach it as a service and keep its engine.
@@ -696,7 +699,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 325 automated tests:
+Tested here (desktop Linux, x86_64, no sound card), 326 automated tests:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -775,7 +778,8 @@ Tested here (desktop Linux, x86_64, no sound card), 325 automated tests:
 - Incremental updates, with every test frame compared pixel for pixel
   against a from-scratch redraw.
 - Every built-in screen driven by button presses, and the packaging tool.
-- The layering: no layer imports one below it, core loads and runs with no
+- The layering: core never imports audio, the audio host never imports
+  sequencing, core loads and runs with no
   audio layer and no native libraries, and services can join projects, the
   menu, the header and the life cycle.
 - Cross-compiling all three libraries for aarch64 Linux (needs glibc 2.27

@@ -14,7 +14,7 @@ needs only this layer runs on any machine pygame does.
 
     App("Hello", app_dir).run(Hello())
 
-This layer imports nothing from pocketry.audio or pocketry.music.
+This layer imports nothing from pocketry.audio.
 """
 from . import ui  # noqa: F401
 from .app import App  # noqa: F401

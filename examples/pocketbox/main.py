@@ -23,7 +23,7 @@ from pocketry.audio import (Audio, ChannelStrip, EnvelopeView, LfoView, NotePads
                             ParamPages, use_audio)
 from pocketry.core import App  # noqa: E402
 from pocketry.core.ui import Column, Grid, KnobCard, Row, Text, component, use_watch  # noqa: E402
-from pocketry.music import RATES, Music, StepGrid, TransportBar, use_music  # noqa: E402
+from pocketry.audio import RATES, Music, StepGrid, TransportBar, use_music  # noqa: E402
 
 KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
 
@@ -142,7 +142,7 @@ def build(engine, params, make_strip=None):
     """The instrument on any engine. `make_strip(place, name)` gives a
     channel or bus its strip: the app's mixer, or the engine directly when
     rendering offline."""
-    for lib in ("pk_std", "pk_fm", "pk_string"):
+    for lib in ("pk_fx", "pk_fm", "pk_string"):
         engine.load_plugin(lib)
     for module, key, place in CHAIN:
         params.register_slot(engine.add(module, key, place))
@@ -184,9 +184,9 @@ def tracks(seq_or_music):
 
 
 def render_demo(path: Path, seconds: float = 16.0, sample_rate: int = 48000) -> None:
-    from pocketry.audio.native import Engine
-    from pocketry.audio.params import ParamStore
-    from pocketry.music import Sequencer, render_wav
+    from pocketry.audio.host.native import Engine
+    from pocketry.audio.host.params import ParamStore
+    from pocketry.audio import Sequencer, render_wav
 
     engine = Engine(sample_rate, 1024)
     params = ParamStore(engine)

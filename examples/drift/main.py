@@ -72,7 +72,8 @@ def main() -> None:
 
     app = App("Drift", HERE)
     audio = Audio(app, inputs=int(os.environ.get("PK_INPUTS", "0")))  # 1 or 2: MENU > Sample input
-    audio.load_plugin("pk_std")
+    audio.load_plugin("pk_grain")
+    audio.load_plugin("pk_fx")
     for module in ("grain", "filter", "delay", "reverb"):  # processed in this order
         audio.add(module)
     if "grain" not in audio.samples:  # a reopened project brings its own sound

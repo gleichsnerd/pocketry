@@ -9,8 +9,8 @@ A step cell:
 """
 from __future__ import annotations
 
-from ..audio.ui import note_name
-from ..core.ui import Box, Dot, Grid, Row, Text, component, use_app, use_ref, use_watch
+from .views import note_name
+from ...core.ui import Box, Dot, Grid, Row, Text, component, use_app, use_ref, use_watch
 
 
 def use_music():

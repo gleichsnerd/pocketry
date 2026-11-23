@@ -1,4 +1,4 @@
-"""pocketry.music: timed control changes in the engine, the transport, the
+"""Sequencing: timed control changes in the engine, the transport, the
 step sequencer's scheduling (to the exact frame), recording, projects, and
 the SEQ and TEMPO pages.  python3 -m unittest discover -s tests -v
 """
@@ -16,11 +16,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio.native import SLOT_ALL, Engine  # noqa: E402
-from pocketry.audio.params import ParamStore  # noqa: E402
+from pocketry.audio.host.native import SLOT_ALL, Engine  # noqa: E402
+from pocketry.audio.host.params import ParamStore  # noqa: E402
 from pocketry.core.input import InputEvent  # noqa: E402
 from pocketry.core.ui import Column  # noqa: E402
-from pocketry.music import Music, Sequencer, StepGrid, Transport, TransportBar, render_wav  # noqa: E402
+from pocketry.audio import Music, Sequencer, StepGrid, Transport, TransportBar, render_wav  # noqa: E402
 from pocketry.audio import ParamPages  # noqa: E402
 from test_screens import AppCase  # noqa: E402
 
@@ -98,7 +98,8 @@ def fake_params():
 class TimedChangeTests(unittest.TestCase):
     def setUp(self):
         self.e = Engine(SR, 1024)
-        self.e.load_plugin("pk_std")
+        for _lib in ("pk_grain", "pk_osc", "pk_fx"):
+            self.e.load_plugin(_lib)
         self.store = ParamStore(self.e)
         for m in ("osc", "filter"):
             self.store.register_slot(self.e.add(m))
@@ -345,7 +346,8 @@ class ScheduleTests(unittest.TestCase):
 class SoundTests(unittest.TestCase):
     def test_steps_sound_on_time_and_locks_are_heard(self):
         e = Engine(SR, 1024)
-        e.load_plugin("pk_std")
+        for _lib in ("pk_grain", "pk_osc", "pk_fx"):
+            e.load_plugin(_lib)
         store = ParamStore(e)
         for m in ("osc", "filter"):
             store.register_slot(e.add(m))
@@ -384,7 +386,8 @@ class SoundTests(unittest.TestCase):
         import tempfile
         import wave
         e = Engine(SR, 1024)
-        e.load_plugin("pk_std")
+        for _lib in ("pk_grain", "pk_osc", "pk_fx"):
+            e.load_plugin(_lib)
         store = ParamStore(e)
         store.register_slot(e.add("osc"))
         seq = Sequencer(e, store)

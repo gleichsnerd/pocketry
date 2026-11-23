@@ -62,7 +62,7 @@ def add_tree(z: zipfile.ZipFile, src: Path, arc: str, keep=lambda p: True) -> No
         z.write(p, f"{arc}/{rel.as_posix()}")
 
 
-LAYERS = ("core", "audio", "music")  # each may use the ones before it
+LAYERS = ("core", "audio")  # each may use the ones before it
 
 
 def detect_layers(app: Path) -> list[str]:
@@ -70,8 +70,6 @@ def detect_layers(app: Path) -> list[str]:
     brings the ones it builds on."""
     text = app_source(app)
     used = {layer for layer in LAYERS if re.search(rf"\bpocketry\.{layer}\b", text)}
-    if "music" in used:
-        used.add("audio")
     return [layer for layer in LAYERS if layer == "core" or layer in used]
 
 
@@ -84,7 +82,7 @@ def app_source(app: Path) -> str:
 
 
 def detect_plugins(app: Path) -> set | None:
-    """Module libraries the app loads by name, such as {"pk_std"}. None if a
+    """Module libraries the app loads by name, such as {"pk_fm"}. None if a
     load_plugin call is given something other than a plain string: then the
     package carries them all, to be safe."""
     text = app_source(app)
@@ -127,7 +125,7 @@ def main() -> None:
             sys.exit(f"no native libraries for {args.target} in {native}")
     plugins = detect_plugins(app)
     if plugins is not None and args.with_bench:
-        plugins.add("pk_std")  # the benchmark plays the standard modules
+        plugins |= {"pk_grain", "pk_osc", "pk_fx"}  # what the benchmark plays
 
     sys.path.insert(0, str(ROOT))
     from pocketry import __version__

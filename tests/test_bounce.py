@@ -18,7 +18,7 @@ sys.path.insert(0, str(HERE.parent))
 
 from pocketry.audio import Audio  # noqa: E402
 from pocketry.core.app import App  # noqa: E402
-from pocketry.music import Music  # noqa: E402
+from pocketry.audio import Music  # noqa: E402
 
 SR = 48000
 
@@ -42,7 +42,8 @@ class BounceCase(unittest.TestCase):
         self.app = App("Test", self.dir / "app")
         a = self.audio = Audio(self.app, backend="null")
         a.load_plugin("pk_string")
-        a.load_plugin("pk_std")
+        for _lib in ("pk_grain", "pk_osc", "pk_fx"):
+            a.load_plugin(_lib)
         a.add("string", "low", 0)
         a.add("string", "high", 1)
         a.add("delay", "echo", "a")
@@ -156,7 +157,7 @@ class AudioBounceTests(BounceCase):
     def test_one_bounce_at_a_time(self):
         with self.audio.engine.hold():
             with self.assertRaises(RuntimeError):
-                from pocketry.audio.bounce import bounce
+                from pocketry.audio.host.bounce import bounce
                 bounce(self.audio, self.dir / "x.wav", 0.1)
             self.assertFalse(self.audio.backend._paused)
 

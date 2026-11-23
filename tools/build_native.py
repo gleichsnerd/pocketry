@@ -10,13 +10,15 @@ ziglang) unless CC is set. macOS libraries must be built on a Mac.
 Extra module sources can be added with --module path/to/my_module.c (each
 becomes lib<name>).
 
-Three libraries are built:
-  libpocketry   the engine
-  libpk_std     the standard modules
-  libpk_string  the plucked-string synth
-  libpk_fm      the FM synth
+Libraries built, one per instrument so an app ships only what it plays:
+  libpocketry   the engine (native/src/host)
   libpk_audio   the audio device (optional: without it apps fall back to a
                 slower Python-driven backend)
+  libpk_grain   the granular instrument      (native/src/instruments)
+  libpk_osc     the oscillator instrument
+  libpk_string  the plucked-string instrument
+  libpk_fm      the FM instrument
+  libpk_fx      filter, delay and reverb     (native/src/effects)
 """
 from __future__ import annotations
 
@@ -30,7 +32,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from pocketry.audio.native import lib_ext, platform_tag  # noqa: E402
+from pocketry.audio.host.native import lib_ext, platform_tag  # noqa: E402
 
 ZIG_TARGETS = {"linux-aarch64": "aarch64-linux-gnu.2.28", "linux-x86_64": "x86_64-linux-gnu.2.28",
                "linux-armv7l": "arm-linux-gnueabihf.2.28", "windows-x86_64": "x86_64-windows-gnu"}
@@ -71,11 +73,10 @@ def main() -> None:
     math = [] if windows else ["-lm"]
     src = ROOT / "native" / "src"
     # (name, source, extra flags, libraries, required)
-    jobs = [("pocketry", src / "engine.c", [], math, True),
-            ("pk_std", src / "pk_std.c", [], math, True),
-            ("pk_string", src / "pk_string.c", [], math, True),
-            ("pk_fm", src / "pk_fm.c", [], math, True),
-            ("pk_audio", src / "pk_audio.c", ["-w", "-std=gnu11"],  # third-party header: quiet, and needs POSIX
+    jobs = [("pocketry", src / "host" / "engine.c", [], math, True)]
+    jobs += [(f"pk_{c.stem}", c, [], math, True) for c in sorted((src / "instruments").glob("*.c"))]
+    jobs += [(f"pk_{c.stem}", c, [], math, True) for c in sorted((src / "effects").glob("*.c"))]
+    jobs += [("pk_audio", src / "host" / "audio.c", ["-w", "-std=gnu11"],  # third-party header: quiet, and needs POSIX
              [] if windows or args.target.startswith("darwin") else ["-ldl", "-lpthread", "-lm"], False)]
     jobs += [(Path(m).stem, Path(m), [], math, True) for m in args.module]
     built = 0

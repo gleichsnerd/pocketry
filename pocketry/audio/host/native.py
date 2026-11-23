@@ -65,7 +65,7 @@ LIB_EXT = lib_ext()
 
 def native_dir() -> Path:
     override = os.environ.get("PK_NATIVE_DIR")
-    return Path(override) if override else Path(__file__).parent / "_native" / platform_tag()
+    return Path(override) if override else Path(__file__).parent.parent / "_native" / platform_tag()
 
 
 class _ParamInfo(C.Structure):
@@ -258,8 +258,8 @@ class Engine:
 
     # -- modules ---------------------------------------------------------
     def load_plugin(self, name_or_path) -> list[str]:
-        """Load a module library. A bare name such as "pk_std" is looked up
-        in the native directory as libpk_std.so."""
+        """Load a module library. A bare name such as "pk_fm" is looked up
+        in the native directory as libpk_fm.so."""
         p = Path(name_or_path)
         if not p.exists():
             p = native_dir() / f"lib{name_or_path}{LIB_EXT}"

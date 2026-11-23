@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 import pygame  # noqa: E402
 
 from pocketry.audio import Audio, ParamPages, SampleView  # noqa: E402
-from pocketry.audio import ui as audio_ui  # noqa: E402
+from pocketry.audio.ui import views as audio_ui  # noqa: E402
 from pocketry.core import App, paint, theme as themes  # noqa: E402
 from pocketry.core.input import BUTTONS, InputEvent  # noqa: E402
 from pocketry.core.ui import (ButtonMapper, Button, Column, FileBrowser, Menu, Screen, Text, TextEntry,  # noqa: E402
@@ -46,7 +46,8 @@ class AppCase(unittest.TestCase):
         self.dir = Path(self._tmp.name)
         self.app = App("Test", self.dir)
         self.audio = Audio(self.app, backend="null")
-        self.audio.load_plugin("pk_std")
+        for _lib in ("pk_grain", "pk_osc", "pk_fx"):
+            self.audio.load_plugin(_lib)
         for m in ("grain", "delay", "reverb"):
             self.audio.add(m)
 

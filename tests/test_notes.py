@@ -20,10 +20,10 @@ sys.path.insert(0, str(ROOT))
 import pygame  # noqa: E402
 
 from pocketry.audio import Audio, NotePads, ParamPages, note_name  # noqa: E402
-from pocketry.audio.midi import MidiMessage  # noqa: E402
-from pocketry.audio.native import Engine, SLOT_ALL  # noqa: E402
-from pocketry.audio.params import ParamStore  # noqa: E402
-from pocketry.audio.samples import load_wav  # noqa: E402
+from pocketry.audio.host.midi import MidiMessage  # noqa: E402
+from pocketry.audio.host.native import Engine, SLOT_ALL  # noqa: E402
+from pocketry.audio.host.params import ParamStore  # noqa: E402
+from pocketry.audio.host.samples import load_wav  # noqa: E402
 from pocketry.core import App, theme as themes  # noqa: E402
 from pocketry.core.input import InputEvent  # noqa: E402
 
@@ -50,7 +50,8 @@ def strength(samples, hz, sr=SR):
 
 def synth():
     e = Engine(SR, 1024)
-    e.load_plugin("pk_std")
+    for _lib in ("pk_grain", "pk_osc", "pk_fx"):
+        e.load_plugin(_lib)
     store = ParamStore(e)
     store.register_slot(e.add("osc"))
     store.set("osc.detune", 0.0)
@@ -62,7 +63,8 @@ def synth():
 class EngineNoteTests(unittest.TestCase):
     def test_modules_say_whether_they_play_notes(self):
         e = Engine(SR)
-        e.load_plugin("pk_std")
+        for _lib in ("pk_grain", "pk_osc", "pk_fx"):
+            e.load_plugin(_lib)
         self.assertEqual({k for k, m in e.modules.items() if m.accepts_notes}, {"grain", "osc"})
         e.close()
 
@@ -144,7 +146,8 @@ class EngineNoteTests(unittest.TestCase):
 
     def test_events_only_reach_modules_that_take_them(self):
         e = Engine(SR, 1024)
-        e.load_plugin("pk_std")
+        for _lib in ("pk_grain", "pk_osc", "pk_fx"):
+            e.load_plugin(_lib)
         for m in ("delay", "osc"):
             e.add(m)
         self.assertFalse(e.note_on(60, slot=0))            # the delay does not play notes
@@ -184,7 +187,8 @@ class GrainNoteTests(unittest.TestCase):
             w.writeframes(b"".join(struct.pack("<h", int(12000 * math.sin(2 * math.pi * 220.0 * i / SR)))
                                    for i in range(SR)))
         self.e = Engine(SR, 1024)
-        self.e.load_plugin("pk_std")
+        for _lib in ("pk_grain", "pk_osc", "pk_fx"):
+            self.e.load_plugin(_lib)
         self.store = ParamStore(self.e)
         self.store.register_slot(self.e.add("grain"))
         s = load_wav(path)
@@ -234,7 +238,8 @@ class ServiceCase(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.app = App("Test", Path(self._tmp.name))
         self.audio = Audio(self.app, backend="null")
-        self.audio.load_plugin("pk_std")
+        for _lib in ("pk_grain", "pk_osc", "pk_fx"):
+            self.audio.load_plugin(_lib)
         for m in ("osc", "delay"):
             self.audio.add(m)
         self.audio.params.set("delay.mix", 0.0)

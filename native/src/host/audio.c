@@ -15,7 +15,7 @@
 #define MA_NO_NODE_GRAPH
 #define MA_NO_ENGINE
 #define MINIAUDIO_IMPLEMENTATION
-#include "../third_party/miniaudio.h"
+#include "../../third_party/miniaudio.h"
 
 #include <stdatomic.h>
 #include <stdint.h>

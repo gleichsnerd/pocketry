@@ -32,12 +32,12 @@ class PackageTests(unittest.TestCase):
             bench = z.read("Slow Drift Benchmark.sh").decode()
             mode = z.getinfo("Slow Drift.sh").external_attr >> 16
         self.assertTrue({"slow-drift/main.py", "slow-drift/pocketry/__init__.py", "slow-drift/pocketry/core/app.py",
-                         "slow-drift/pocketry/core/ui/runtime.py", "slow-drift/pocketry/audio/service.py",
+                         "slow-drift/pocketry/core/ui/runtime.py", "slow-drift/pocketry/audio/host/service.py",
                          "slow-drift/pocketry/bench.py", "slow-drift/port.json"} <= names)
         libs = sorted(n.rsplit("/", 1)[1] for n in names if "_native" in n)
-        self.assertEqual(libs, ["libpk_audio.so", "libpk_std.so", "libpocketry.so"])
+        self.assertEqual(libs, ["libpk_audio.so", "libpk_fx.so", "libpk_grain.so", "libpk_osc.so",
+                                "libpocketry.so"])  # Drift's two, and the benchmark's osc
         self.assertTrue(all("/audio/_native/linux-aarch64/" in n for n in names if "_native" in n))
-        self.assertFalse(any("/pocketry/music/" in n for n in names))            # not imported, not shipped
         self.assertFalse(any("/user/" in n or "__pycache__" in n for n in names))
         self.assertEqual(mode & 0o111, 0o111)                                     # executable
         self.assertIn('PYTHONPYCACHEPREFIX="$APPDIR/user/pycache"', launcher)
@@ -49,14 +49,14 @@ class PackageTests(unittest.TestCase):
         if not any(native.glob("libpk_string.*")):
             self.skipTest("no handheld build present (python3 tools/build_native.py --target linux-aarch64)")
         path, log = package("strings", "Strings")
-        self.assertIn("modules: pk_std, pk_string", log)
+        self.assertIn("modules: pk_fx, pk_string", log)
         with zipfile.ZipFile(path) as z:
             libs = sorted(n.rsplit("/", 1)[1] for n in z.namelist() if "_native" in n)
-        self.assertEqual(libs, ["libpk_audio.so", "libpk_std.so", "libpk_string.so", "libpocketry.so"])
+        self.assertEqual(libs, ["libpk_audio.so", "libpk_fx.so", "libpk_string.so", "libpocketry.so"])
         with tempfile.TemporaryDirectory() as d:  # a name the packager cannot read: ship them all
             app = Path(d) / "dyn"
             app.mkdir()
-            (app / "main.py").write_text("import pocketry.audio\nNAME = 'pk_std'\naudio.load_plugin(NAME)\n")
+            (app / "main.py").write_text("import pocketry.audio\nNAME = 'pk_fx'\naudio.load_plugin(NAME)\n")
             out = subprocess.run([sys.executable, TOOL, str(app), "--name", "Dyn", "--no-build", "--out", d],
                                  check=True, capture_output=True, text=True).stdout
             self.assertIn("modules: all", out)
@@ -73,10 +73,10 @@ class PackageTests(unittest.TestCase):
                              or n.endswith((".so", ".dll", ".dylib", "bench.py")) for n in names))
 
     def test_layers_can_be_forced_and_unknown_ones_are_refused(self):
-        path, log = package("checklist", "Checklist", "--layers", "core,music")
-        self.assertIn("layers: core, music", log)
+        path, log = package("checklist", "Checklist", "--layers", "core,audio")
+        self.assertIn("layers: core, audio", log)
         with zipfile.ZipFile(path) as z:
-            self.assertIn("checklist/pocketry/music/__init__.py", z.namelist())
+            self.assertIn("checklist/pocketry/audio/sequencing/sequencer.py", z.namelist())
         bad = subprocess.run([sys.executable, TOOL, str(ROOT / "examples" / "checklist"), "--name", "X",
                               "--no-build", "--layers", "core,video"], capture_output=True, text=True)
         self.assertNotEqual(bad.returncode, 0)

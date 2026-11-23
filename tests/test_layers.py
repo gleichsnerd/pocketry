@@ -18,7 +18,7 @@ from pocketry.core import App, theme as themes  # noqa: E402
 from pocketry.core.input import InputEvent  # noqa: E402
 from pocketry.core.ui import Screen, Text, component, use_app, use_watch  # noqa: E402
 
-LAYERS = ["core", "audio", "music"]  # each may import the ones before it, never the ones after
+LAYERS = ["core", "audio"]  # each may import the ones before it, never the ones after
 
 
 def imported_layers(path: Path, layer: str) -> set:
@@ -52,6 +52,26 @@ class DependencyTests(unittest.TestCase):
                 extra = imported_layers(path, layer) - allowed
                 if extra:
                     problems.append(f"{path.relative_to(ROOT)} imports {sorted(extra)}")
+        self.assertEqual(problems, [])
+
+    def test_the_host_never_imports_sequencing(self):
+        """Inside audio: the host stands on its own, so an app (or another
+        app's sequencer) can use it without the transport and step sequencer."""
+        problems = []
+        for path in sorted((ROOT / "pocketry" / "audio" / "host").rglob("*.py")):
+            pkg = ["pocketry"] + list(path.relative_to(ROOT / "pocketry").parts[:-1])
+            for node in ast.walk(ast.parse(path.read_text())):
+                if isinstance(node, ast.ImportFrom):
+                    base = pkg[: len(pkg) - node.level + 1] if node.level else []
+                    name = ".".join(base + ([node.module] if node.module else []))
+                    names = [name] + [f"{name}.{a.name}" for a in node.names]
+                elif isinstance(node, ast.Import):
+                    names = [a.name for a in node.names]
+                else:
+                    continue
+                if any(n.startswith("pocketry.audio.sequencing") or n.startswith("pocketry.audio.ui.sequencing")
+                       for n in names):
+                    problems.append(str(path.relative_to(ROOT)))
         self.assertEqual(problems, [])
 
     def test_importing_core_loads_nothing_from_other_layers(self):

@@ -5,7 +5,7 @@
 
     app = App("Drift", app_dir)
     audio = Audio(app)                    # also reachable as app.audio
-    audio.load_plugin("pk_std")
+    audio.load_plugin("pk_grain")
     audio.add("grain")
     audio.load_sample("grain", "samples/pad.wav")
 
@@ -22,7 +22,7 @@ import threading
 import time
 from pathlib import Path
 
-from ..core import ui
+from ...core import ui
 from .device import open_backend
 from .midi import MidiHub
 from .native import Engine
@@ -43,7 +43,7 @@ class Audio:
 
     def __init__(self, app, sample_rate: int = 48000, block: int = 256, backend: str = "auto",
                  midi: bool = True, status="default", outputs: int = 2, inputs: int = 0):
-        from .ui import AudioStatus  # here, not at the top: audio.ui imports this module's package
+        from ..ui.views import AudioStatus  # here, not at the top: the views import this package
 
         self.app = app
         self.sample_rate = sample_rate
@@ -346,7 +346,7 @@ class Audio:
             def chosen(path):
                 app.toast("Loading...")
                 self.load_sample(slot.key, path, background=True, done=loaded)
-            from .browser import SampleBrowser
+            from ..ui.browser import SampleBrowser
             app.push(SampleBrowser(f"Sample for {slot.key}", chosen))
             return True
 

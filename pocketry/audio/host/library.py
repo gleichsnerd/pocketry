@@ -28,7 +28,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..core.files import write_json_atomic
+from ...core.files import write_json_atomic
 from .samples import EXTENSIONS, load_sample
 
 log = logging.getLogger("pocketry")

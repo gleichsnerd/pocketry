@@ -21,9 +21,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import SampleBrowser, library as library_mod  # noqa: E402
-from pocketry.audio.library import SampleLibrary  # noqa: E402
-from pocketry.audio.native import Engine  # noqa: E402
+from pocketry.audio import SampleBrowser  # noqa: E402
+from pocketry.audio.host import library as library_mod  # noqa: E402
+from pocketry.audio.host.library import SampleLibrary  # noqa: E402
+from pocketry.audio.host.native import Engine  # noqa: E402
 from pocketry.core.files import FileStore  # noqa: E402
 from test_screens import AppCase  # noqa: E402
 
@@ -336,7 +337,7 @@ class BrowserTests(AppCase):
         self.assertEqual(self.picked, [self.audio.samples_dir / "drums" / "snare.wav"])
 
     def test_menu_load_sample_opens_the_library(self):
-        from pocketry.audio.browser import SampleBrowser as B
+        from pocketry.audio.ui.browser import SampleBrowser as B
         self.assertIs(B, SampleBrowser)
         items = dict(self.audio._menu_items())
         label = next(k for k in items if k.startswith("Load sample"))

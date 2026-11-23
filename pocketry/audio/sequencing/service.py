@@ -29,7 +29,7 @@ class Music:
     def __init__(self, app, bpm: float = 120.0, lookahead: float = 0.12, status="default"):
         """`status` is the header component: "default" for MusicStatus, None
         for nothing, or your own (it can use `use_music()`)."""
-        from .ui import MusicStatus  # here, not at the top: music.ui imports this package
+        from ..ui.sequencing import MusicStatus  # here, not at the top: the views import this package
 
         audio = app.service("audio")
         self.app, self.audio = app, audio
@@ -87,7 +87,7 @@ class Music:
         self.sequencer.play()
         self.sequencer.advance()
         if self.send_midi and self.audio.midi:
-            from ..audio.midi import ClockOut
+            from ..host.midi import ClockOut
             self._clock_out = ClockOut(self.audio.midi, self.transport.bpm)
             self._clock_out.start()
 

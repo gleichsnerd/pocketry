@@ -1,26 +1,41 @@
-"""pocketry.audio -- sound for a Pocketry app.
+"""pocketry.audio -- everything that makes sound in a Pocketry app.
 
-The engine and its C modules, the audio device, samples, parameters and
-MIDI, plus the components that show them. Attach it to an app:
+  host/         the engine and module format, the audio device, parameters,
+                mixer, MIDI, control surfaces, samples and the sample
+                library, bouncing, and the Audio service
+  sequencing/   the transport, the step sequencer and the Music service
+  ui/           the components that show and play all of the above
 
-    from pocketry.audio import Audio
+The instruments and effects themselves are C modules, one library each
+(native/src/instruments, native/src/effects), loaded by name:
+
+    from pocketry.audio import Audio, Music
     audio = Audio(app)
+    audio.load_plugin("pk_fm")
+    audio.add("fm")
+    music = Music(app)                    # only if the app wants a sequencer
 
-This layer needs the native libraries (python3 tools/build_native.py). It
-builds on pocketry.core and knows nothing about pocketry.music.
+Needs the native libraries (python3 tools/build_native.py). Builds on
+pocketry.core; core knows nothing about it.
 """
-from .native import Engine, NativeError  # noqa: F401
-from .params import ParamStore  # noqa: F401
-from .service import Audio  # noqa: F401
-from .mixer import Mixer, Strip, fader_db, fader_position  # noqa: F401
-from .library import SampleInfo, SampleLibrary  # noqa: F401
-from .browser import SampleBrowser, SampleOverview  # noqa: F401
-from .ui import (ENV_IDS, AudioStatus, ChannelStrip, EnvelopeView, Fader, LfoView, MiniParam,  # noqa: F401
-                 NotePads, ParamHandle, ParamKnob, ParamPages, ParamRow, SampleView, Toggle, lfo_shape, midi_tag,
-                 note_name, use_audio, use_param)
+from .host.native import Engine, NativeError  # noqa: F401
+from .host.params import ParamStore  # noqa: F401
+from .host.service import Audio  # noqa: F401
+from .host.mixer import Mixer, Strip, fader_db, fader_position  # noqa: F401
+from .host.library import SampleInfo, SampleLibrary  # noqa: F401
+from .sequencing.clock import Transport  # noqa: F401
+from .sequencing.render import render_wav  # noqa: F401
+from .sequencing.sequencer import RATES, Sequencer, Step, Track  # noqa: F401
+from .sequencing.service import Music  # noqa: F401
+from .ui.browser import SampleBrowser, SampleOverview  # noqa: F401
+from .ui.sequencing import MusicStatus, StepCell, StepGrid, TransportBar, bar_beat_step, use_music  # noqa: F401
+from .ui.views import (ENV_IDS, AudioStatus, ChannelStrip, EnvelopeView, Fader, LfoView, MiniParam,  # noqa: F401
+                       NotePads, ParamHandle, ParamKnob, ParamPages, ParamRow, SampleView, Toggle, lfo_shape,
+                       midi_tag, note_name, use_audio, use_param)
 
-__all__ = ["Audio", "Engine", "NativeError", "ParamStore", "AudioStatus", "EnvelopeView", "LfoView", "NotePads",
-           "ParamHandle", "ParamKnob", "ParamPages", "ParamRow", "SampleView", "ENV_IDS", "lfo_shape", "midi_tag",
-           "note_name", "use_audio", "use_param", "ChannelStrip", "Fader", "MiniParam", "Toggle", "Mixer",
-           "Strip", "fader_db", "fader_position", "SampleBrowser", "SampleOverview", "SampleInfo",
-           "SampleLibrary"]
+__all__ = ["Audio", "Engine", "NativeError", "ParamStore", "Mixer", "Strip", "fader_db", "fader_position",
+           "SampleInfo", "SampleLibrary", "Transport", "render_wav", "RATES", "Sequencer", "Step", "Track",
+           "Music", "SampleBrowser", "SampleOverview", "MusicStatus", "StepCell", "StepGrid", "TransportBar",
+           "bar_beat_step", "use_music", "AudioStatus", "EnvelopeView", "LfoView", "NotePads", "ParamHandle",
+           "ParamKnob", "ParamPages", "ParamRow", "SampleView", "ENV_IDS", "lfo_shape", "midi_tag", "note_name",
+           "use_audio", "use_param", "ChannelStrip", "Fader", "MiniParam", "Toggle"]

@@ -21,9 +21,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
 from pocketry.audio import Audio  # noqa: E402
-from pocketry.audio.native import DIVISIONS, LFO_RATE, LFO_SYNC, Engine  # noqa: E402
-from pocketry.audio.params import ParamStore  # noqa: E402
-from pocketry.audio.samples import load_sample  # noqa: E402
+from pocketry.audio.host.native import DIVISIONS, LFO_RATE, LFO_SYNC, Engine  # noqa: E402
+from pocketry.audio.host.params import ParamStore  # noqa: E402
+from pocketry.audio.host.samples import load_sample  # noqa: E402
 from pocketry.core.app import App  # noqa: E402
 
 SR = 48000
@@ -81,7 +81,8 @@ class TempoTests(unittest.TestCase):
 class InputCase(unittest.TestCase):
     def setUp(self):
         self.e = Engine(SR, 1024)
-        self.e.load_plugin("pk_std")
+        for _lib in ("pk_grain", "pk_osc", "pk_fx"):
+            self.e.load_plugin(_lib)
         self.p = ParamStore(self.e)
         self.p.register_slot(self.e.add_input(0, "in"))
 
@@ -263,7 +264,8 @@ class BackgroundLoadTests(unittest.TestCase):
         self.dir = Path(self._tmp.name)
         self.app = App("Test", self.dir / "app")
         self.audio = Audio(self.app, backend="null")
-        self.audio.load_plugin("pk_std")
+        for _lib in ("pk_grain", "pk_osc", "pk_fx"):
+            self.audio.load_plugin(_lib)
         self.audio.add("grain")
 
     def tearDown(self):

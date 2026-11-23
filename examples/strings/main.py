@@ -110,7 +110,7 @@ def StringView(height: int = 96):
 
 def build(engine, params):
     """The instrument, on any engine: the app's, or an offline one."""
-    engine.load_plugin("pk_std")
+    engine.load_plugin("pk_fx")
     engine.load_plugin("pk_string")
     for module in CHAIN:
         params.register_slot(engine.add(module)) if params else engine.add(module)
@@ -118,9 +118,9 @@ def build(engine, params):
 
 def render_demo(path: Path, sample_rate: int = 48000) -> None:
     """Four short phrases that walk the controls, rendered faster than real time."""
-    from pocketry.audio.device import render_wav
-    from pocketry.audio.native import Engine
-    from pocketry.audio.params import ParamStore
+    from pocketry.audio.host.device import render_wav
+    from pocketry.audio.host.native import Engine
+    from pocketry.audio.host.params import ParamStore
 
     engine = Engine(sample_rate, 1024)
     params = ParamStore(engine)

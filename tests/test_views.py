@@ -26,10 +26,10 @@ import pygame  # noqa: E402
 # public imports only, as an app would write them
 from pocketry.audio import ParamKnob, ParamPages, lfo_shape, use_audio, use_param  # noqa: E402
 from pocketry.core.ui import Draw, Row, Text, component  # noqa: E402
-from pocketry.music import Music, bar_beat_step, use_music  # noqa: E402
+from pocketry.audio import Music, bar_beat_step, use_music  # noqa: E402
 from test_screens import AppCase  # noqa: E402
 
-VIEW_MODULES = ["pocketry/audio/ui.py", "pocketry/audio/browser.py", "pocketry/music/ui.py"]
+VIEW_MODULES = ["pocketry/audio/ui/views.py", "pocketry/audio/ui/browser.py", "pocketry/audio/ui/sequencing.py"]
 DRAWING_HELPERS = {"_panel"}  # private helpers a view module may keep: pure drawing, no state
 
 

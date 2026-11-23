@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pygame
 
-from ..core.ui import (Bar, Box, Column, Dot, Draw, Grid, KnobCard, Meter, Row, Screen, Tabs, Text, ValueRow, Waveform,
+from ...core.ui import (Bar, Box, Column, Dot, Draw, Grid, KnobCard, Meter, Row, Screen, Tabs, Text, ValueRow, Waveform,
                        component, use_app, use_memo, use_rect, use_ref, use_state, use_theme, use_watch)
 
 
@@ -206,7 +206,7 @@ def Fader(pid: str, meter=None, **props):
         return None
 
     def paint_fader(surf, rect, states) -> None:
-        from .mixer import fader_position
+        from ..host.mixer import fader_position
         pos = fader_position(h.param.value)
         track, _meters = geometry(rect)
         pygame.draw.rect(surf, t.color("track"), track, border_radius=3)
@@ -230,7 +230,7 @@ def Fader(pid: str, meter=None, **props):
                                      (bar.left, bar.bottom - lit, bar.width, lit))
 
     def adjust(steps: int, fine: bool) -> None:
-        from .mixer import fader_db, fader_position
+        from ..host.mixer import fader_db, fader_position
         if abs(steps) == 5:  # up / down move the fader; left / right do nothing here
             pos = fader_position(h.param.value) + (0.004 if fine else 0.02) * (1 if steps > 0 else -1)
             h.param.set(fader_db(min(1.0, max(0.0, pos))))

@@ -184,7 +184,7 @@ class AppStateTests(AppCase):
         self.assertEqual(p[f"{key}.target"].target_id, "delay.mix")
 
     def test_sequencer_steps_undo(self):
-        from pocketry.music import Music
+        from pocketry.audio import Music
         music = Music(self.app)
         track = music.add_track("t", slot="grain")
         track.set(0, 60)
@@ -248,7 +248,8 @@ class ReopenTests(unittest.TestCase):
             theme = Path(__file__).resolve().parent.parent / "themes" / "amber.json"
             app = App("R", d)
             audio = Audio(app, backend="null")
-            audio.load_plugin("pk_std")
+            for _lib in ("pk_grain", "pk_osc", "pk_fx"):
+                audio.load_plugin(_lib)
             audio.add("delay")
             app.set_theme(theme)
             audio.params.set("delay.mix", 0.66)
@@ -259,7 +260,8 @@ class ReopenTests(unittest.TestCase):
                 app = App("R", d)
                 self.assertEqual(app.theme.color("accent"), themes.Theme.load(theme).color("accent"))
                 audio = Audio(app, backend="null")
-                audio.load_plugin("pk_std")
+                for _lib in ("pk_grain", "pk_osc", "pk_fx"):
+                    audio.load_plugin(_lib)
                 audio.add("delay")
                 self.assertTrue(app.reopen_last_project())          # what run() does at start
                 self.assertEqual(app.project_name, "song")

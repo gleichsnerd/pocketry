@@ -20,7 +20,7 @@ import random
 import threading
 from dataclasses import dataclass, field
 
-from ..audio.native import SLOT_ALL
+from ..host.native import SLOT_ALL
 from .clock import Transport
 
 MAX_STEPS = 64

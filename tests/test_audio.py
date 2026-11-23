@@ -18,12 +18,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from pocketry.audio import blemidi  # noqa: E402
-from pocketry.audio.device import AlsaBackend, NativeBackend, NullBackend, open_backend, render_wav  # noqa: E402
-from pocketry.audio.midi import FdPort, MidiHub, MidiMessage, MidiParser, PmPort  # noqa: E402
-from pocketry.audio.native import Engine, NativeError, lib_ext  # noqa: E402
-from pocketry.audio.params import ParamStore  # noqa: E402
-from pocketry.audio.samples import load_wav  # noqa: E402
+from pocketry.audio.host import blemidi  # noqa: E402
+from pocketry.audio.host.device import AlsaBackend, NativeBackend, NullBackend, open_backend, render_wav  # noqa: E402
+from pocketry.audio.host.midi import FdPort, MidiHub, MidiMessage, MidiParser, PmPort  # noqa: E402
+from pocketry.audio.host.native import Engine, NativeError, lib_ext  # noqa: E402
+from pocketry.audio.host.params import ParamStore  # noqa: E402
+from pocketry.audio.host.samples import load_wav  # noqa: E402
 
 SR = 48000
 
@@ -50,7 +50,8 @@ def rms(samples):
 
 def make_engine(*modules):
     e = Engine(SR, 1024)
-    e.load_plugin("pk_std")
+    for _lib in ("pk_grain", "pk_osc", "pk_fx"):
+        e.load_plugin(_lib)
     store = ParamStore(e)
     for m in modules:
         store.register_slot(e.add(m))
@@ -60,7 +61,8 @@ def make_engine(*modules):
 class EngineTests(unittest.TestCase):
     def test_modules_listed(self):
         e = Engine(SR)
-        self.assertEqual(e.load_plugin("pk_std"), ["grain", "osc", "filter", "delay", "reverb"])
+        self.assertEqual(e.load_plugin("pk_fx"), ["filter", "delay", "reverb"])
+        self.assertEqual(e.load_plugin("pk_grain"), ["grain"])
         self.assertTrue(e.modules["grain"].accepts_sample)
         self.assertFalse(e.modules["delay"].accepts_sample)
         e.close()

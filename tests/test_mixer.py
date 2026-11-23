@@ -18,9 +18,9 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
 from pocketry.audio import fader_db, fader_position  # noqa: E402
-from pocketry.audio.midi import MidiMessage  # noqa: E402
-from pocketry.audio.native import Engine  # noqa: E402
-from pocketry.audio.params import ParamStore  # noqa: E402
+from pocketry.audio.host.midi import MidiMessage  # noqa: E402
+from pocketry.audio.host.native import Engine  # noqa: E402
+from pocketry.audio.host.params import ParamStore  # noqa: E402
 from test_screens import AppCase  # noqa: E402
 
 SR = 48000
@@ -35,7 +35,8 @@ class Rig:
 
     def __init__(self, channels=(0,), strips=True):
         self.e = Engine(SR, 1024)
-        self.e.load_plugin("pk_std")
+        for _lib in ("pk_grain", "pk_osc", "pk_fx"):
+            self.e.load_plugin(_lib)
         self.p = ParamStore(self.e)
         for c in channels:
             key = f"osc{c}"
@@ -216,7 +217,8 @@ class RoutingTests(unittest.TestCase):
 
     def test_many_channels_and_strips_fit(self):
         e = Engine(SR, 1024)
-        e.load_plugin("pk_std")
+        for _lib in ("pk_grain", "pk_osc", "pk_fx"):
+            e.load_plugin(_lib)
         for c in range(8):
             e.add("osc", f"o{c}", c)
             e.add_strip(c, f"s{c}")

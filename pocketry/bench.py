@@ -59,13 +59,14 @@ def bench_startup() -> dict:
 
 
 def bench_engine(seconds: float, sr: int = 48000) -> dict:
-    from .audio.native import Engine
-    from .audio.params import ParamStore
-    from .audio.samples import load_wav
+    from .audio.host.native import Engine
+    from .audio.host.params import ParamStore
+    from .audio.host.samples import load_wav
 
     def speed(build, label: str) -> dict:
         e = Engine(sr, 1024)
-        e.load_plugin("pk_std")
+        for _lib in ("pk_grain", "pk_osc", "pk_fx"):
+            e.load_plugin(_lib)
         store = ParamStore(e)
         build(e, store)
         frames = int(seconds * sr)
@@ -110,14 +111,15 @@ def bench_engine(seconds: float, sr: int = 48000) -> dict:
 def bench_audio(seconds: float, sr: int = 48000) -> dict:
     """Open the real audio device if there is one (else the null device) and
     let the C callback run for a while at a few block sizes."""
-    from .audio.device import NativeBackend
-    from .audio.native import Engine
-    from .audio.params import ParamStore
+    from .audio.host.device import NativeBackend
+    from .audio.host.native import Engine
+    from .audio.host.params import ParamStore
 
     results = []
     for block in (128, 256, 512):
         e = Engine(sr, 1024)
-        e.load_plugin("pk_std")
+        for _lib in ("pk_grain", "pk_osc", "pk_fx"):
+            e.load_plugin(_lib)
         store = ParamStore(e)
         for m in ("osc", "filter", "delay", "reverb"):
             store.register_slot(e.add(m))
@@ -153,7 +155,8 @@ def bench_ui(frames: int) -> dict:
     d = Path(tempfile.mkdtemp())
     app = App("Bench", d)
     audio = Audio(app, backend="null", midi=False)
-    audio.load_plugin("pk_std")
+    for _lib in ("pk_grain", "pk_osc", "pk_fx"):
+        audio.load_plugin(_lib)
     for m in ("grain", "osc", "filter", "delay", "reverb"):
         audio.add(m)
     _demo_wav(d / "s.wav")
