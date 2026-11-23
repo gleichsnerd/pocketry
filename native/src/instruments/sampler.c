@@ -18,6 +18,11 @@
  * (from LOOP START, cut short by END), so a loop stays in time with the
  * sequencer; FREE leaves it to END.
  *
+ * PLAY: RESAMPLE ties pitch and speed together, as tape does; STRETCH
+ * keeps them apart: the part moves at SPEED whatever the key, and the key
+ * sets the pitch (two overlapping 50 ms grains). GLIDE slides each KEYS
+ * note from the one before.
+ *
  * Both: eight voices, the shared envelope on every note, ONE SHOT (play to
  * the end whatever the key does; no loop), REVERSE, VELOCITY (how much
  * velocity sets the level), pitch bend. Reading uses 4-point Hermite
@@ -38,7 +43,8 @@
 
 enum {
     SP_MODE, SP_ROOT, SP_BASE, SP_TUNE, SP_FINE, SP_START, SP_END, SP_LOOP, SP_LOOP_START, SP_XFADE, SP_LOOP_BEATS,
-    SP_ONESHOT, SP_REVERSE, SP_LEVEL, SP_VELOCITY, SP_ATTACK, SP_DECAY, SP_SUSTAIN, SP_RELEASE, SP_PADS
+    SP_ONESHOT, SP_REVERSE, SP_LEVEL, SP_VELOCITY, SP_ATTACK, SP_DECAY, SP_SUSTAIN, SP_RELEASE, SP_GLIDE,
+    SP_PLAY, SP_SPEED, SP_PADS
 };
 enum { PD_START, PD_END, PD_TUNE, PD_LEVEL, PD_PAN, PD_REVERSE, PD_CHOKE, PD_FIELDS };
 #define SP_COUNT (SP_PADS + SM_PADS * PD_FIELDS)
@@ -74,6 +80,9 @@ static const pk_param_info sampler_params[SP_COUNT] = {
     {"level", "LEVEL", "", 0.f, 1.f, 0.8f, 0},
     {"velocity", "VELOCITY", "", 0.f, 1.f, 0.7f, 0},
     PK_ENV_PARAMS(0.5f, 1000.f, 1.f, 150.f),
+    PK_GLIDE_PARAM,
+    {"play", "PLAY", "RESAMPLE|STRETCH", 0.f, 1.f, 0.f, PK_PARAM_STEPPED},
+    {"speed", "SPEED", "x", 0.25f, 4.f, 1.f, PK_PARAM_LOG},
     PAD_PARAMS(1), PAD_PARAMS(2), PAD_PARAMS(3), PAD_PARAMS(4), PAD_PARAMS(5), PAD_PARAMS(6),
     PAD_PARAMS(7), PAD_PARAMS(8), PAD_PARAMS(9), PAD_PARAMS(10), PAD_PARAMS(11), PAD_PARAMS(12),
     PAD_PARAMS(13), PAD_PARAMS(14), PAD_PARAMS(15), PAD_PARAMS(16),
@@ -86,6 +95,9 @@ typedef struct {
     int fresh;     /* frames into the note, for the fade-in */
     float fade;    /* 1, or falling towards 0 while the voice is let go fast (choke, steal) */
     int dying;     /* fading out fast */
+    pk_glide glide;
+    double tap[2];  /* STRETCH: where each grain began, in u */
+    float gph;      /* STRETCH: grain phase 0..1 of the first tap (the second is half a grain on) */
     int has_next;  /* a note waiting for this voice to finish fading */
     int next_note;
     float next_vel;
@@ -102,6 +114,7 @@ typedef struct {
     uint32_t clock;
     float bend;
     float fast_mul; /* per-sample factor of a 2 ms fade */
+    float last_note; /* for GLIDE; -1 before the first */
 } sampler_mod;
 
 static void *sampler_create(const pk_ctx *ctx) {
@@ -111,6 +124,7 @@ static void *sampler_create(const pk_ctx *ctx) {
     m->sr = ctx->sample_rate;
     for (int i = 0; i < SP_COUNT; i++) m->p[i] = sampler_params[i].def;
     m->fast_mul = expf(-6.9078f / pk_frames(2.f, m->sr));
+    m->last_note = -1.f;
     return m;
 }
 static void sampler_destroy(void *self) {
@@ -166,6 +180,38 @@ static inline float read_frame(const sampler_mod *m, double f) {
     return ((c3 * t + c2) * t + c1) * t + x0;
 }
 
+/* STRETCH: where a new grain should start near `u` so that it lines up
+ * with the grain already playing (which continues from `other`): the start,
+ * within 6 ms either way, whose next few milliseconds best match what the
+ * other grain is about to play. Without this, grains meet out of phase and
+ * the pitch wobbles at the grain rate. Positions are in playing order. */
+static double align(const sampler_mod *m, double u, double other, double r, double a, double b, int rev, double len) {
+    const int n = 96;
+    double span = 0.006 * m->buf_sr, best = u, best_score = -1e30;
+    double stride = span / 40.0 < 1.0 ? 1.0 : span / 40.0;
+    float ref[96];
+    for (int j = 0; j < n; j++) {
+        double q = other + j * r;
+        ref[j] = q < len ? read_frame(m, rev ? b - q : a + q) : 0.f;
+    }
+    for (double c = u - span; c <= u + span; c += stride) {
+        if (c < 0.0) continue;
+        double dot = 0.0, energy = 1e-9;
+        for (int j = 0; j < n; j++) {
+            double q = c + j * r;
+            float x = q < len ? read_frame(m, rev ? b - q : a + q) : 0.f;
+            dot += (double)x * ref[j];
+            energy += (double)x * x;
+        }
+        double score = dot / sqrt(energy);
+        if (score > best_score) {
+            best_score = score;
+            best = c;
+        }
+    }
+    return best;
+}
+
 static int pad_of(const sampler_mod *m, int note) {
     if ((int)(m->p[SP_MODE] + 0.5f) != MODE_KIT) return -1;
     int pad = note - (int)(m->p[SP_BASE] + 0.5f);
@@ -185,6 +231,12 @@ static void start_voice(sampler_mod *m, int i, int note, float vel) {
     s->dir = 1;
     s->pad = pad_of(m, note);
     s->fade = 1.f;
+    s->gph = 0.f;
+    s->tap[0] = s->tap[1] = 0.0;
+    if (s->pad < 0) { /* KEYS: GLIDE from the note before */
+        pk_glide_start(&s->glide, m->last_note, note, m->p[SP_GLIDE]);
+        m->last_note = (float)note;
+    }
     if (s->pad >= 0) { /* a pad in a choke group silences the rest of its group */
         int g = (int)(m->p[PADP(s->pad, PD_CHOKE)] + 0.5f);
         if (g > 0)
@@ -287,9 +339,14 @@ static void sampler_process(void *self, float *io, int frames) {
             if (pan > 0.f) gl = cosf(pan * 1.5707963f);
             if (pan < 0.f) gr = cosf(-pan * 1.5707963f);
         } else {
-            semis += (float)(v->note - (int)(m->p[SP_ROOT] + 0.5f));
+            semis += pk_glide_step(&s->glide, v->note, m->p[SP_GLIDE], frames, m->sr) - (float)(int)(m->p[SP_ROOT] + 0.5f);
         }
-        const double step = rate * pow(2.0, semis / 12.0);
+        const int stretch = m->p[SP_PLAY] > 0.5f;
+        /* RESAMPLE: pitch and speed together, as tape. STRETCH: the part moves
+         * at SPEED, and pitch comes from reading short grains faster or slower */
+        const double pitch = pow(2.0, semis / 12.0);
+        const double step = stretch ? rate * m->p[SP_SPEED] : rate * pitch;
+        const double gdur = 0.05 * m->sr; /* a grain: 50 ms of output */
         const double lsu = loop ? clampf(m->p[SP_LOOP_START], 0.f, 0.98f) * len : 0.0;
         const int lb = (int)(m->p[SP_LOOP_BEATS] + 0.5f);
         if (loop && lb > 0 && lb < 10 && m->ctx->bpm > 0.f) { /* the loop lasts whole beats at the tempo */
@@ -308,8 +365,31 @@ static void sampler_process(void *self, float *io, int frames) {
                 stop(m, vi);
                 break; /* a waiting note begins next chunk */
             }
-            float x = read_frame(m, rev ? b - u : a + u);
-            if (loop == LOOP_FORWARD && X > 0.0 && u > len - X) {
+            float x;
+            if (stretch) { /* two grains half a grain apart, each Hann-windowed: they sum to one */
+                if (s->fresh == 0) s->tap[1] = -0.5 * gdur * rate * pitch; /* both start at the start */
+                x = 0.f;
+                for (int k = 0; k < 2; k++) {
+                    float ph = s->gph + 0.5f * (float)k;
+                    if (ph >= 1.f) ph -= 1.f;
+                    double q = s->tap[k] + (double)ph * gdur * rate * pitch;
+                    if (loop == LOOP_FORWARD && L > 0.0)
+                        while (q >= len) q -= L;
+                    float w = sinf(3.14159265f * ph);
+                    if (q < len) x += read_frame(m, rev ? b - q : a + q) * w * w;
+                }
+                s->gph += (float)(1.0 / gdur);
+                const double rp = rate * pitch, half = 0.5 * gdur * rp;
+                if (s->gph >= 1.f) { /* tap 0 starts a new grain where the part has got to, lined up with tap 1 */
+                    s->gph -= 1.f;
+                    s->tap[0] = align(m, u, s->tap[1] + half, rp, a, b, rev, len);
+                }
+                if (s->gph >= 0.5f && s->gph - (float)(1.0 / gdur) < 0.5f)
+                    s->tap[1] = align(m, u, s->tap[0] + half, rp, a, b, rev, len);
+            } else {
+                x = read_frame(m, rev ? b - u : a + u);
+            }
+            if (!stretch && loop == LOOP_FORWARD && X > 0.0 && u > len - X) {
                 float t = (float)((u - (len - X)) / X); /* towards the loop start, which comes next */
                 double u2 = u - L;
                 x += (read_frame(m, rev ? b - u2 : a + u2) - x) * t;

@@ -35,7 +35,8 @@ def describe(info) -> str:
     if info.pitch is not None and info.pitch_confidence >= 0.85:
         n = round(info.pitch)
         key = f"   {NOTE_NAMES[n % 12]}{n // 12 - 1} {(info.pitch - n) * 100:+.0f}ct"
-    return f"{info.root}/{where}{info.name}   {info.sample_rate / 1000:g} kHz {ch}   peak {info.peak_db:.0f} dB{key}"
+    tags = ("   #" + " #".join(info.tags)) if info.tags else ""
+    return f"{info.root}/{where}{info.name}   {info.sample_rate / 1000:g} kHz {ch}   peak {info.peak_db:.0f} dB{key}{tags}"
 
 
 def short_time(seconds: float) -> str:
@@ -118,6 +119,11 @@ def SampleBrowser(title: str = "Samples", on_pick=None, exts=EXTENSIONS):
         if current is not None:
             items_.append(("Remove from favorites" if current.favorite else "Add to favorites",
                            lambda: lib.toggle_favorite(current)))
+            items_.append(("Tag...", lambda: app.push(TextEntry(
+                "Tags (words)", " ".join(current.tags).upper(),
+                lambda s: lib.set_tags(current, s.split())))))
+        for t in lib.all_tags()[:8]:
+            items_.append((f"Show #{t}", lambda t=t: (set_text(t), set_row(0))))
         items_.append((f"Auto-audition: {'on' if auto else 'off'}", lambda: set_auto(not auto)))
         items_.append(("Search..." if not text else "Clear search", search if not text else lambda: set_text("")))
         items_.append(("Rescan library", lambda: lib.scan(background=True)))

@@ -14,6 +14,7 @@ that step's parameter locks.
 """
 from __future__ import annotations
 
+import heapq
 import logging
 import math
 import threading
@@ -24,6 +25,63 @@ from .clock import Transport
 from .sequencer import Sequencer
 
 log = logging.getLogger("pocketry")
+
+
+class MidiNoteOut:
+    """Sequenced notes to MIDI out, each sent when the engine reaches its
+    frame (checked every millisecond, so within a millisecond or so plus the
+    audio block). "stop" drops what is queued, lets go of every note still
+    sounding on that channel and sends All Notes Off."""
+
+    def __init__(self, hub, engine, lead_frames: int = 0):
+        self.hub, self.engine, self.lead = hub, engine, lead_frames
+        self._heap: list = []
+        self._seq = 0
+        self._on: set = set()   # (channel, note) sounding
+        self._lock = threading.Lock()
+        self._alive = True
+        self._thread = threading.Thread(target=self._loop, name="pk-midi-notes", daemon=True)
+        self._thread.start()
+
+    def __call__(self, kind: str, channel: int, note: int, velocity: float, frame: int) -> None:
+        from ..host.midi import MidiMessage
+        if kind == "stop":
+            with self._lock:
+                self._heap = [e for e in self._heap if e[3].channel != channel - 1]
+                heapq.heapify(self._heap)
+                held = [n for c, n in self._on if c == channel]
+                self._on = {(c, n) for c, n in self._on if c != channel}
+            for n in held:
+                self.hub.send(MidiMessage("note_off", channel - 1, n, 0))
+            self.hub.send(MidiMessage("cc", channel - 1, 123, 0))
+            return
+        msg = MidiMessage("note_on" if kind == "on" else "note_off", channel - 1, note,
+                          max(1, int(round(velocity * 127))) if kind == "on" else 0)
+        with self._lock:
+            self._seq += 1  # equal frames keep their order; a note-off before a note-on
+            heapq.heappush(self._heap, (frame, 0 if kind == "off" else 1, self._seq, msg))
+
+    def _loop(self) -> None:
+        while self._alive:
+            now = self.engine.frames + self.lead
+            due = []
+            with self._lock:
+                while self._heap and self._heap[0][0] <= now:
+                    due.append(heapq.heappop(self._heap)[3])
+                for m in due:
+                    key = (m.channel + 1, m.a)
+                    if m.kind == "note_on":
+                        self._on.add(key)
+                    else:
+                        self._on.discard(key)
+            for m in due:
+                self.hub.send(m)
+            time.sleep(0.001)
+
+    def close(self) -> None:
+        self._alive = False
+        if self._thread.is_alive():
+            self._thread.join(timeout=1.0)
 
 
 class Music:
@@ -37,6 +95,8 @@ class Music:
         latency = getattr(audio.backend, "period", 0) or 0
         self.transport = Transport(audio.engine, bpm, latency=2 * latency)
         self.sequencer = Sequencer(audio.engine, audio.params, self.transport, lookahead)
+        self.note_out = MidiNoteOut(audio.midi, audio.engine) if audio.midi else None
+        self.sequencer.midi_out = self.note_out
         self.armed = None           # the track recording and the on-screen keys play
         self.recording = False
         self.follow_midi = False    # take tempo and start/stop from incoming MIDI clock
@@ -326,6 +386,22 @@ class Music:
             items += [("Bounce song", bounce(False)), ("Bounce stems", bounce(True))]
             items += [(f"Resample into {s.key}", resample_into(s.key)) for s in self.audio.engine.slots
                       if s.module.id == "sampler"]
+        def midi_channel():
+            t = self.armed
+            t.midi_channel = None if t.midi_channel == 16 else (t.midi_channel or 0) + 1
+            app.toast(f"{t.name}: MIDI out " + (f"channel {t.midi_channel}" if t.midi_channel else "off"))
+            return True
+
+        def local():
+            self.armed.local = not self.armed.local
+            app.toast(f"{self.armed.name}: " + ("plays here too" if self.armed.local else "MIDI out only"))
+            return True
+
+        if self.armed is not None and self.audio.midi:
+            ch = self.armed.midi_channel
+            items.append((f"MIDI out: {self.armed.name} " + (f"ch {ch}" if ch else "off"), midi_channel))
+            if ch:
+                items.append((f"Play inside: {'on' if self.armed.local else 'off'}", local))
         if self.armed is not None:
             items.append((f"Clear track: {self.armed.name}", clear))
             items.append((f"Quantize track: {self.armed.name}", quantize_track))
@@ -339,6 +415,8 @@ class Music:
 
     def close(self) -> None:
         self._run = False
+        if self.note_out:
+            self.note_out.close()
         if self.playing:
             self.stop()
         if self._thread.is_alive():

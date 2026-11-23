@@ -58,6 +58,7 @@ class SampleInfo:
     pitch_confidence: float = 0.0
     favorite: bool = False
     used: float = 0.0         # when it was last loaded into a module (time.time())
+    tags: tuple = ()          # words the user gave it: "kick", "dusty", "mine"
 
     def overview(self, columns: int) -> list[tuple[float, float]]:
         """(min, max) per column, for a Waveform of any width."""
@@ -251,7 +252,8 @@ class SampleLibrary:
                     channels=m.get("channels", 0), peak_db=m.get("peak_db", -120.0),
                     peaks=bytes.fromhex(m.get("peaks", "")), error=m.get("error", ""),
                     pitch=m.get("pitch"), pitch_confidence=m.get("pconf", 0.0),
-                    favorite=bool(u.get("favorite")), used=float(u.get("used", 0.0)))
+                    favorite=bool(u.get("favorite")), used=float(u.get("used", 0.0)),
+                    tags=tuple(u.get("tags", ())))
             if out != self._items:  # an unchanged listing repaints nothing
                 self._items = out
                 self.version += 1
@@ -281,7 +283,8 @@ class SampleLibrary:
         return None
 
     def query(self, text: str = "", root: str | None = None, folder: str | None = None,
-              favorites: bool = False, recent: bool = False, sort: str = "name") -> list[SampleInfo]:
+              favorites: bool = False, recent: bool = False, sort: str = "name",
+              tag: str | None = None) -> list[SampleInfo]:
         """Samples matching every condition given. `text` matches words in
         the name and folder, in any order ("kick 808"). `sort` is "name",
         "length" or "recent" (recent=True sorts by recency and keeps only
@@ -299,7 +302,9 @@ class SampleLibrary:
                 continue
             if recent and not info.used:
                 continue
-            hay = f"{info.folder}/{info.name}".lower()
+            if tag is not None and tag.lower() not in info.tags:
+                continue
+            hay = f"{info.folder}/{info.name} {' '.join(info.tags)}".lower()
             if any(w not in hay for w in words):
                 continue
             out.append(info)
@@ -318,7 +323,7 @@ class SampleLibrary:
         with self._lock:
             entry = dict(self._user.get(info.key, {}))
             entry.update(values)
-            self._user[info.key] = {k: v for k, v in entry.items() if v}
+            self._user[info.key] = {k: (list(v) if isinstance(v, tuple) else v) for k, v in entry.items() if v}
             if not self._user[info.key]:
                 del self._user[info.key]
             for k, v in values.items():
@@ -328,6 +333,28 @@ class SampleLibrary:
 
     def set_favorite(self, info: SampleInfo, on: bool) -> None:
         self._set_user(info, favorite=bool(on))
+
+    def set_tags(self, info: SampleInfo, tags) -> tuple:
+        """Replace a sample's tags: words, lower case, each once."""
+        clean = []
+        for t in tags:
+            for word in str(t).lower().replace(",", " ").split():
+                if word not in clean:
+                    clean.append(word)
+        self._set_user(info, tags=tuple(clean))
+        return info.tags
+
+    def add_tags(self, info: SampleInfo, text: str) -> tuple:
+        return self.set_tags(info, list(info.tags) + [text])
+
+    def all_tags(self) -> list[str]:
+        """Every tag in use, most used first."""
+        counts: dict = {}
+        with self._lock:
+            for info in self._items.values():
+                for t in info.tags:
+                    counts[t] = counts.get(t, 0) + 1
+        return sorted(counts, key=lambda t: (-counts[t], t))
 
     def toggle_favorite(self, info: SampleInfo) -> bool:
         self.set_favorite(info, not info.favorite)

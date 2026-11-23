@@ -71,7 +71,7 @@ class FmTests(unittest.TestCase):
         topo = next(p for p in spec.params if p.id == "topology")
         self.assertEqual(topo.choices, TOPOLOGIES)
         self.assertEqual(topo.unit, "")
-        self.assertEqual([p.id for p in spec.params][-4:], ["env_attack", "env_decay", "env_sustain", "env_release"])
+        self.assertEqual([p.id for p in spec.params][-5:], ["env_attack", "env_decay", "env_sustain", "env_release", "glide"])
         e.close()
 
     def test_in_tune(self):

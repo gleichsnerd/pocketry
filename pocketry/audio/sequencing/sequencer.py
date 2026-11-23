@@ -89,6 +89,7 @@ class Track:
         self.note = int(note)     # what a newly switched-on step plays
         self.mute = False
         self.midi_channel = None  # 1..16: also send this track's notes to MIDI out
+        self.local = True         # play the engine too (off: a track only for MIDI out)
         self.history = None       # a core History: step edits are recorded into it
         self._next = 0            # the next step number (counting from play) to schedule
         self._skip = set()        # step numbers already played by hand while recording
@@ -225,6 +226,8 @@ class Track:
                           for p in range(1, PATTERNS) if self.pattern_used(p) or self._lengths[p] != 16}}
         if self.midi_channel:
             d["midi_channel"] = self.midi_channel
+        if not self.local:
+            d["local"] = False
         return d
 
     def load_dict(self, d: dict) -> None:
@@ -234,6 +237,7 @@ class Track:
         self.mute = bool(d.get("mute", False))
         ch = d.get("midi_channel")
         self.midi_channel = int(ch) if ch and 1 <= int(ch) <= 16 else None
+        self.local = bool(d.get("local", True))
         self._patterns = [[Step() for _ in range(MAX_STEPS)] for _ in range(PATTERNS)]
         self._lengths = [16] * PATTERNS
         stored = {"0": {"length": d.get("length", 16), "steps": d.get("steps", {})}, **d.get("patterns", {})}
@@ -260,6 +264,7 @@ class Sequencer:
         self.quantize = 1.0           # how hard recorded notes snap to the steps, 0..1
         self.song: list[SongEntry] = []
         self.song_mode = False        # play the song (entries in turn) rather than each track's pattern
+        self.midi_out = None          # fn(kind, channel 1-16, note, velocity 0-1, frame): see Music
         self.dropped = 0              # events the engine's queue refused
         self.late = 0                 # steps scheduled after their frame was rendered (a stalled scheduler)
         self._horizon = 0
@@ -382,6 +387,9 @@ class Sequencer:
                     p = self.params[pid]
                     self.engine.set_param(p.slot.index, p.spec.index, p.value)
             self._held_locks.clear()
+            if self.midi_out:
+                for ch in sorted({t.midi_channel for t in self.tracks if t.midi_channel}):
+                    self.midi_out("stop", ch, 0, 0.0, 0)
 
     def set_bpm(self, bpm: float) -> None:
         """Change tempo for everything not yet scheduled, keeping the beat
@@ -449,8 +457,12 @@ class Sequencer:
         at = frame + nudge  # the notes move with the step's offset; its locks stay on the grid
         off = at + max(1, int(length * step.gate))
         for note in step.notes:
-            self._send(self.engine.note_on(note, step.velocity, slot=slot, when=at))
-            self._send(self.engine.note_off(note, slot=slot, when=off))
+            if track.local:
+                self._send(self.engine.note_on(note, step.velocity, slot=slot, when=at))
+                self._send(self.engine.note_off(note, slot=slot, when=off))
+            if track.midi_channel and self.midi_out:
+                self.midi_out("on", track.midi_channel, note, step.velocity, at)
+                self.midi_out("off", track.midi_channel, note, 0.0, off)
 
     # -- recording ------------------------------------------------------------------
     def record_note(self, track: Track, note: int, velocity: float) -> int | None:

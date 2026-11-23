@@ -36,7 +36,7 @@
 #define FM_TABLE 2048
 
 enum { FP_AMOUNT, FP_FREQ, FP_TOPOLOGY, FP_DETUNE, FP_FEEDBACK, FP_FADE, FP_LEVEL,
-       FP_ATTACK, FP_DECAY, FP_SUSTAIN, FP_RELEASE, FP_COUNT };
+       FP_ATTACK, FP_DECAY, FP_SUSTAIN, FP_RELEASE, FP_GLIDE, FP_COUNT };
 
 /* A stepped parameter can name its steps in its unit, separated by "|". */
 static const pk_param_info fm_params[FP_COUNT] = {
@@ -48,6 +48,7 @@ static const pk_param_info fm_params[FP_COUNT] = {
     {"fade", "FADE", "ms", 20.f, 20000.f, 1500.f, PK_PARAM_LOG},
     {"level", "LEVEL", "", 0.f, 1.f, 0.7f, 0},
     PK_ENV_PARAMS(2.f, 800.f, 0.7f, 400.f),
+    PK_GLIDE_PARAM,
 };
 
 /* Per topology, for operators 1..4 (index 0..3):
@@ -87,6 +88,8 @@ typedef struct {
     fm_voice ops[FM_VOICES];
     uint32_t clock;
     float bend;
+    pk_glide glide[FM_VOICES];
+    float last_note; /* for GLIDE; -1 before the first */
     float table[FM_TABLE + 1];
 } fm_mod;
 
@@ -108,6 +111,7 @@ static void *fm_create(const pk_ctx *ctx) {
     fm_mod *m = (fm_mod *)calloc(1, sizeof(*m));
     if (!m) return NULL;
     m->sr = ctx->sample_rate;
+    m->last_note = -1.f;
     for (int i = 0; i <= FM_TABLE; i++) m->table[i] = sinf(2.f * 3.14159265f * (float)i / FM_TABLE);
     for (int i = 0; i < FP_COUNT; i++) m->p[i] = fm_params[i].def;
     m->ratio = snap_ratio(m->p[FP_FREQ]);
@@ -138,6 +142,8 @@ static void fm_event(void *self, const pk_event *ev) {
         i = pk_voice_on(m->v, FM_VOICES, &m->clock, ev->note, ev->value, &fresh);
         if (fresh) memset(&m->ops[i], 0, sizeof(m->ops[i])); /* start in phase: a clean attack */
         m->ops[i].fade = 1.f;
+        pk_glide_start(&m->glide[i], m->last_note, ev->note, m->p[FP_GLIDE]);
+        m->last_note = (float)ev->note;
         break;
     case PK_EV_NOTE_OFF: pk_voice_off(m->v, FM_VOICES, ev->note); break;
     case PK_EV_ALL_OFF: pk_voice_all_off(m->v, FM_VOICES); break;
@@ -171,7 +177,7 @@ static void fm_process(void *self, float *io, int frames) {
         pk_voice *v = &m->v[vi];
         if (pk_voice_idle(v)) continue;
         fm_voice *o = &m->ops[vi];
-        const float hz = pk_note_hz((float)v->note + m->bend);
+        const float hz = pk_note_hz(pk_glide_step(&m->glide[vi], v->note, m->p[FP_GLIDE], frames, m->sr) + m->bend);
         float inc[FM_OPS];
         for (int k = 0; k < FM_OPS; k++) {
             float r = t->carry[k] > 0.f ? t->ratio[k] : m->ratio * t->ratio[k];

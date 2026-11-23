@@ -15,7 +15,7 @@
 #define OSC_VOICES 8
 #define OSC_DRONE OSC_VOICES /* one extra voice, never given to a note */
 
-enum { OP_FREQ, OP_DETUNE, OP_SHAPE, OP_LEVEL, OP_ATTACK, OP_DECAY, OP_SUSTAIN, OP_RELEASE, OP_DRONE, OP_COUNT };
+enum { OP_FREQ, OP_DETUNE, OP_SHAPE, OP_LEVEL, OP_ATTACK, OP_DECAY, OP_SUSTAIN, OP_RELEASE, OP_DRONE, OP_GLIDE, OP_COUNT };
 static const pk_param_info osc_params[OP_COUNT] = {
     {"freq", "FREQ", "Hz", 20.f, 2000.f, 110.f, PK_PARAM_LOG},
     {"detune", "DETUNE", "ct", 0.f, 50.f, 7.f, 0},
@@ -23,6 +23,7 @@ static const pk_param_info osc_params[OP_COUNT] = {
     {"level", "LEVEL", "", 0.f, 1.f, 0.6f, 0},
     PK_ENV_PARAMS(5.f, 600.f, 1.f, 250.f),
     {"drone", "DRONE", "", 0.f, 1.f, 0.f, PK_PARAM_TOGGLE},
+    PK_GLIDE_PARAM,
 };
 typedef struct {
     float sr, p[OP_COUNT];
@@ -30,11 +31,16 @@ typedef struct {
     float ph[OSC_VOICES + 1][2];
     uint32_t clock;
     float bend;
+    pk_glide glide[OSC_VOICES];
+    float last_note; /* for GLIDE; -1 before the first */
 } osc_mod;
 
 static void *osc_create(const pk_ctx *ctx) {
     osc_mod *m = (osc_mod *)calloc(1, sizeof(*m));
-    if (m) m->sr = ctx->sample_rate;
+    if (m) {
+        m->sr = ctx->sample_rate;
+        m->last_note = -1.f;
+    }
     return m;
 }
 static void osc_destroy(void *self) { free(self); }
@@ -54,6 +60,8 @@ static void osc_event(void *self, const pk_event *ev) {
     case PK_EV_NOTE_ON:
         i = pk_voice_on(m->v, OSC_VOICES, &m->clock, ev->note, ev->value, &fresh);
         if (fresh) m->ph[i][0] = m->ph[i][1] = 0.f;
+        pk_glide_start(&m->glide[i], m->last_note, ev->note, m->p[OP_GLIDE]);
+        m->last_note = (float)ev->note;
         break;
     case PK_EV_NOTE_OFF: pk_voice_off(m->v, OSC_VOICES, ev->note); break;
     case PK_EV_ALL_OFF: pk_voice_all_off(m->v, OSC_VOICES); break;
@@ -90,7 +98,9 @@ static void osc_process(void *self, float *io, int frames) {
     for (int vi = 0; vi <= OSC_VOICES; vi++) {
         pk_voice *v = &m->v[vi];
         if (pk_voice_idle(v)) continue;
-        float hz = vi == OSC_DRONE ? m->p[OP_FREQ] : pk_note_hz((float)v->note + m->bend);
+        float hz = vi == OSC_DRONE ? m->p[OP_FREQ]
+                                   : pk_note_hz(pk_glide_step(&m->glide[vi], v->note, m->p[OP_GLIDE], frames, m->sr) +
+                                                m->bend);
         float d0 = clampf(hz / ratio / m->sr, 0.f, 0.45f), d1 = clampf(hz * ratio / m->sr, 0.f, 0.45f);
         float p0 = m->ph[vi][0], p1 = m->ph[vi][1];
         const float amp = v->vel * level;

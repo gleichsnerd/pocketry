@@ -134,4 +134,29 @@ static inline void pk_voice_all_off(pk_voice *v, int n) {
 
 static inline float pk_note_hz(float note) { return 440.f * powf(2.f, (note - 69.f) / 12.f); }
 
+/* GLIDE (portamento): a new note's pitch slides from the note played before
+ * it, reaching it (to -60 dB of the distance) in the time given. Put
+ * PK_GLIDE_PARAM in a module's controls, keep a pk_glide per voice and the
+ * last note played, start each note with pk_glide_start and read its pitch
+ * with pk_glide_step once per process call. */
+#define PK_GLIDE_PARAM {"glide", "GLIDE", "ms", 0.f, 2000.f, 0.f, 0}
+
+typedef struct pk_glide {
+    float now; /* the pitch sounding, as a fractional note */
+} pk_glide;
+
+static inline void pk_glide_start(pk_glide *g, float last_note, int note, float ms) {
+    g->now = (ms > 0.f && last_note >= 0.f) ? last_note : (float)note;
+}
+
+static inline float pk_glide_step(pk_glide *g, int note, float ms, int frames, float sample_rate) {
+    if (ms <= 0.f) {
+        g->now = (float)note;
+    } else {
+        float k = 1.f - expf(-6.9078f * (float)frames / (ms * 0.001f * sample_rate));
+        g->now += ((float)note - g->now) * k;
+    }
+    return g->now;
+}
+
 #endif /* PK_VOICE_H */
