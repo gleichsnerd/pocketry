@@ -80,6 +80,7 @@ class Audio:
             log.warning("no audio input could be opened; inputs will be silent")
         self.sampling = None      # (slot key, path) while recording the input into a slot
         self.tuner = None         # a Tuner while start_tuner listens
+        self.tape = None          # the Tape, once add_tape made one
         self.loading: set = set()  # slot keys with a sample loading in the background
         if outputs > 2 and getattr(self.backend, "channels", 2) < outputs:
             log.warning("%d outputs asked for, %s backend plays 2: output pairs go to main",
@@ -214,6 +215,12 @@ class Audio:
         """Something heard moves `target`: "INPUT" (what comes in), "MIX"
         (the main out) or "ENVELOPE" (how loud `target`'s own module is)."""
         return self.add_lfo(target, rate=speed, depth=depth, source=source)
+
+    def add_tape(self, channel=0, minutes: float = 6.0, key: str = "tape"):
+        """A four-track tape machine after whatever is on `channel`: see Tape."""
+        from .tape import Tape
+        self.tape = Tape(self, channel, minutes, key)
+        return self.tape
 
     # -- kits (the sampler) ---------------------------------------------------
     def set_pads(self, slot_key: str, regions, reset: bool = True) -> None:
@@ -794,3 +801,5 @@ class Audio:
             self.midi.close()
         self.library.close()
         self.engine.close()
+        if self.tape is not None:
+            self.tape.close()     # after the engine: the module pointed into it

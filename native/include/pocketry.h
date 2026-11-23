@@ -94,7 +94,9 @@ typedef struct pk_module_desc {
     void (*process)(void *self, float *io, int frames);
 
     /* Optional (may be NULL). Never called concurrently with process().
-     * The module must copy the data; the caller frees it afterwards. */
+     * The module must copy the data; the caller frees it afterwards. (One
+     * exception, documented in it: the tape keeps and writes the memory it
+     * is given, which its owner keeps alive.) */
     int (*load_sample)(void *self, const float *mono, int frames, float sample_rate);
     /* Optional (may be NULL). Cheap read-only values for the UI, such as a
      * playhead position. May be called while process() runs. */

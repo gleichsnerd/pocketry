@@ -29,6 +29,7 @@ from .sequencing.sequencer import PATTERNS, RATES, Sequencer, SongEntry, Step, T
 from .sequencing.service import Music  # noqa: F401
 from .sequencing.players import PLAYERS, Arpeggio, Endless, Finger, Hold, Sketch, Tombola  # noqa: F401
 from .host.pitch import Pitch, Tuner, detect  # noqa: F401
+from .host.tape import STYLES as TAPE_STYLES, Tape  # noqa: F401
 from .host.kit import build_kit, chop, pad_id  # noqa: F401
 from .ui.browser import SampleBrowser, SampleOverview  # noqa: F401
 from .ui.sampler import KitPads, PadKnobs, SamplerView, pick_pad, picked_pad  # noqa: F401
@@ -45,5 +46,5 @@ __all__ = ["Audio", "Engine", "NativeError", "ParamStore", "Mixer", "Strip", "fa
            "ParamKnob", "ParamPages", "ParamRow", "SampleView", "ENV_IDS", "lfo_shape", "midi_tag", "note_name",
            "use_audio", "use_param", "ChannelStrip", "Fader", "MiniParam", "Toggle", "build_kit", "chop", "pad_id",
            "KitPads", "PadKnobs", "SamplerView", "pick_pad", "picked_pad", "PatternRow", "SongList", "StepLocks", "PATTERNS",
-           "SongEntry", "Pitch", "Tuner", "detect",
+           "SongEntry", "Pitch", "Tuner", "detect", "Tape", "TAPE_STYLES",
            "PLAYERS", "Arpeggio", "Endless", "Finger", "Hold", "Sketch", "Tombola"]
