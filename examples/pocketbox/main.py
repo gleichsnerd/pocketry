@@ -23,7 +23,7 @@ from pocketry.audio import (Audio, ChannelStrip, EnvelopeView, LfoView, NotePads
                             ParamPages, use_audio)
 from pocketry.core import App  # noqa: E402
 from pocketry.core.ui import Column, Grid, KnobCard, Row, Text, component, use_watch  # noqa: E402
-from pocketry.audio import RATES, Music, StepGrid, TransportBar, use_music  # noqa: E402
+from pocketry.audio import RATES, Music, PatternRow, SongList, StepGrid, TransportBar, use_music  # noqa: E402
 
 KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
 
@@ -215,6 +215,9 @@ def main() -> None:
     audio.add_lfo(target="string.tension", shape="DRIFT", rate=0.3)
     pages = [
         sequencer_page(),
+        ("SONG", Column(PatternRow(music.sequencer.track("bass")), PatternRow(music.sequencer.track("lead")),
+                        SongList(), gap="sm", flex=1),
+         "A pattern / add   Y copy here   X remove part   MENU song mode"),
         tempo_page(),
         ("BASS", ["fm.amount", "fm.frequency", "fm.feedback", "fm.fade"], "knobs"),
         ("LEAD", ["string.tension", "string.decay", "string.impulse", "string.detune"], "knobs"),

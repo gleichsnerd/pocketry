@@ -108,9 +108,44 @@ class Music:
 
     # -- bouncing ----------------------------------------------------------------
     def song_beats(self) -> float:
-        """The sequence's length in beats: whole bars covering the longest track."""
-        beats = max((t.length * t.rate for t in self.sequencer.tracks), default=4.0)
+        """The sequence's length in beats: in song mode the whole song once,
+        otherwise whole bars covering the longest track's pattern."""
+        seq = self.sequencer
+        if seq.song_mode and seq.song:
+            return seq.song_beats()
+        beats = max((t.length * t.rate for t in seq.tracks), default=4.0)
         return 4.0 * math.ceil(beats / 4.0 - 1e-9)
+
+    # -- the song ------------------------------------------------------------------
+    def _song_edit(self, label: str, change) -> None:
+        import copy as _copy
+        seq = self.sequencer
+        before = (_copy.deepcopy(seq.song), seq.song_mode)
+        change()
+        after = (_copy.deepcopy(seq.song), seq.song_mode)
+
+        def put(state):
+            seq.song, seq.song_mode = _copy.deepcopy(state[0]), state[1]
+        self.app.history.record(label, lambda: put(before), lambda: put(after))
+
+    def add_entry(self, repeats: int = 1) -> None:
+        """Add the patterns every track shows now to the end of the song."""
+        self._song_edit("add to song", lambda: self.sequencer.add_entry(repeats))
+
+    def remove_entry(self, index: int) -> None:
+        self._song_edit("remove from song", lambda: self.sequencer.song.pop(index))
+
+    def set_repeats(self, index: int, repeats: int) -> None:
+        def change():
+            self.sequencer.song[index].repeats = max(1, int(repeats))
+        self._song_edit("song repeats", change)
+
+    def set_song_mode(self, on: bool) -> None:
+        """Play the song (its parts in turn, looping) instead of each track's
+        shown pattern. Takes effect from the next play."""
+        def change():
+            self.sequencer.song_mode = bool(on) and bool(self.sequencer.song)
+        self._song_edit("song mode", change)
 
     def bounce(self, path=None, bars: float | None = None, tail: float = 2.0, stems=False,
                background: bool = False, done=None, seed: int = 1, mix: bool = True):
@@ -277,7 +312,16 @@ class Music:
                 return True
             return go
 
+        def song_mode():
+            self.set_song_mode(not self.sequencer.song_mode)
+            app.toast("Song mode on" if self.sequencer.song_mode else
+                      ("Song mode off" if self.sequencer.song else "The song is empty: add a part first"))
+            return True
+
         items = [("Stop" if self.playing else "Play", lambda: self.toggle() or True)]
+        items.append((f"Song mode: {'on' if self.sequencer.song_mode else 'off'}", song_mode))
+        items.append(("Song: add the patterns shown", lambda: self.add_entry() or app.toast(
+            f"Part {len(self.sequencer.song)} added") or True))
         if self.sequencer.tracks:
             items += [("Bounce song", bounce(False)), ("Bounce stems", bounce(True))]
             items += [(f"Resample into {s.key}", resample_into(s.key)) for s in self.audio.engine.slots

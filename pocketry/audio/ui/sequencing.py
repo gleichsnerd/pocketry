@@ -10,7 +10,10 @@ A step cell:
 from __future__ import annotations
 
 from .views import note_name
-from ...core.ui import Box, Dot, Grid, Row, Text, component, use_app, use_ref, use_watch
+from ...core.ui import Box, Column, Dot, Grid, List, Row, Text, component, use_app, use_ref, use_state, use_watch
+from ..sequencing.sequencer import PATTERN_NAMES, PATTERNS
+
+PAGE = 32  # steps on screen at once
 
 
 def use_music():
@@ -68,10 +71,90 @@ def StepCell(track, index: int):
 
 
 @component
-def StepGrid(track, cols: int = 8):
-    """A track's steps, up to 32 on screen."""
-    count = min(track.length, 32)
-    return Grid(*[StepCell(track, i, key=f"{track.name}:{i}") for i in range(count)], cols=cols)
+def StepGrid(track, cols: int = 8, page: int | None = None):
+    """The steps of the pattern a track shows, 32 at a time. `page` picks
+    which 32; left unset it follows the playhead (the first page when
+    stopped). A line under the grid says which page when there are more."""
+    music = use_music()
+    seq = music.sequencer
+    pattern, length, playing_page = use_watch(
+        lambda: (track.pattern, track.length,
+                 (seq.current_step(track) or 0) // PAGE if music.playing else 0))
+    pages = max(1, -(-length // PAGE))
+    pg = max(0, min(pages - 1, playing_page if page is None else page))
+    cells = [StepCell(track, i, key=f"{track.name}:{pattern}:{i}") for i in range(pg * PAGE, min(length, (pg + 1) * PAGE))]
+    grid = Grid(*cells, cols=cols)
+    if pages == 1:
+        return grid
+    return Column(grid, Text(f"STEPS {pg * PAGE + 1}-{min(length, (pg + 1) * PAGE)} OF {length}", style="caption"))
+
+
+@component
+def PatternRow(track):
+    """A track's eight patterns. A shows one (while playing, it takes over
+    when the playing one comes round); Y copies the shown pattern there
+    first. Lit: shown; marked: has steps; dot: cued next."""
+    music = use_music()
+    seq = music.sequencer
+    shown, cued, used, playing = use_watch(lambda: (
+        track.pattern, track.cued, tuple(track.pattern_used(i) for i in range(PATTERNS)),
+        seq.locate(track, int(music.transport.position() // track.rate))[0] if music.playing else None))
+
+    def cell(i: int):
+        def on_button(ev) -> bool:
+            if ev.kind != "press" or ev.button not in ("A", "Y"):
+                return False
+            if ev.button == "Y" and i != track.pattern:
+                track.copy_pattern(track.pattern, i)
+            if music.playing and not seq.song_mode:
+                track.cue(i)
+            else:
+                track.select(i)
+            return True
+        mark = "*" if used[i] else ""
+        return Box(Text(PATTERN_NAMES[i] + mark, style="step.label"),
+                   cued == i and Dot("accent_alt", 2),
+                   style="step step.now" if playing == i else "step", active=shown == i,
+                   focusable=True, focus_id=f"pattern:{track.name}:{i}", on_button=on_button, key=i)
+
+    return Row(Text(track.name.upper(), style="seq.track"), *[cell(i) for i in range(PATTERNS)], gap="sm")
+
+
+@component
+def SongList():
+    """The song, one row per part: each track's pattern and the repeats. A on
+    a part adds a repeat (up to 16, then back to 1), X removes it; the last
+    row adds the patterns shown now. The part playing is marked."""
+    music = use_music()
+    seq = music.sequencer
+    row, set_row = use_state(0)
+    entries, mode, now = use_watch(lambda: (tuple((tuple(sorted(e.patterns.items())), e.repeats) for e in seq.song),
+                                            seq.song_mode, seq.playing_entry))
+    names = [t.name for t in seq.tracks]
+    items = []
+    for i, (pats, repeats) in enumerate(entries):
+        d = dict(pats)
+        letters = " ".join(PATTERN_NAMES[d.get(n, 0)] for n in names)
+        items.append((f"{'>' if now == i else ' '} {i + 1:>2}  {letters}", f"x{repeats}", ""))
+    items.append(("  +  add the patterns shown", "", "folder"))
+
+    def choose(i: int) -> None:
+        if i >= len(seq.song):
+            music.add_entry()
+            set_row(len(seq.song))
+        else:
+            music.set_repeats(i, seq.song[i].repeats % 16 + 1)
+
+    def on_button(ev) -> bool:
+        if ev.kind == "press" and ev.button == "X" and row < len(seq.song):
+            music.remove_entry(row)
+            return True
+        return False
+
+    header = "SONG " + ("ON" if mode else "OFF") + "   " + " ".join(n.upper()[:4] for n in names)
+    return Column(Text(header, style="caption"),
+                  List(items, on_select=choose, index=row, on_change=set_row, empty=""),
+                  on_button=on_button, flex=1)
 
 
 def bar_beat_step(beat: float) -> str:

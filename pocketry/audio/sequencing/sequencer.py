@@ -24,6 +24,8 @@ from ..host.native import SLOT_ALL
 from .clock import Transport
 
 MAX_STEPS = 64
+PATTERNS = 8                   # per track: A .. H
+PATTERN_NAMES = "ABCDEFGH"
 MAX_OFFSET = 0.49  # a step may be nudged up to just under half a step either way
 RATES = {"1/4": 1.0, "1/8": 0.5, "1/16": 0.25, "1/32": 0.125}  # beats per step
 
@@ -57,6 +59,21 @@ class Step:
         return not self.on and not self.notes and not self.locks
 
 
+@dataclass
+class SongEntry:
+    """One part of a song: which pattern each track plays, how many times.
+    A track not named plays the pattern it shows."""
+    patterns: dict = field(default_factory=dict)  # track name -> pattern index
+    repeats: int = 1
+
+    def to_dict(self) -> dict:
+        return {"patterns": dict(self.patterns), "repeats": self.repeats}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "SongEntry":
+        return cls({str(k): int(v) for k, v in d.get("patterns", {}).items()}, max(1, int(d.get("repeats", 1))))
+
+
 class Track:
     """A row of steps for one engine slot (or every note engine, slot=None)."""
 
@@ -64,26 +81,83 @@ class Track:
                  note: int = 60):
         self.name = name
         self.slot = slot
-        self.length = max(1, min(MAX_STEPS, int(length)))
+        self._patterns = [[Step() for _ in range(MAX_STEPS)] for _ in range(PATTERNS)]
+        self._lengths = [max(1, min(MAX_STEPS, int(length)))] * PATTERNS
+        self.pattern = 0          # the pattern shown and edited (and played, outside song mode)
+        self.cued = None          # a pattern to switch to when the playing one comes round
         self.rate = float(rate)   # beats per step
         self.note = int(note)     # what a newly switched-on step plays
         self.mute = False
-        self.steps = [Step() for _ in range(MAX_STEPS)]
+        self.midi_channel = None  # 1..16: also send this track's notes to MIDI out
         self.history = None       # a core History: step edits are recorded into it
         self._next = 0            # the next step number (counting from play) to schedule
         self._skip = set()        # step numbers already played by hand while recording
+        self._origin = 0          # the step number the playing pattern started at
+
+    # -- patterns ------------------------------------------------------------------
+    @property
+    def steps(self) -> list:
+        """The steps of the pattern being shown and edited."""
+        return self._patterns[self.pattern]
+
+    @steps.setter
+    def steps(self, value) -> None:
+        self._patterns[self.pattern] = list(value)
+
+    @property
+    def length(self) -> int:
+        return self._lengths[self.pattern]
+
+    @length.setter
+    def length(self, value) -> None:
+        self._lengths[self.pattern] = max(1, min(MAX_STEPS, int(value)))
+
+    def pattern_steps(self, p: int) -> list:
+        return self._patterns[p]
+
+    def pattern_length(self, p: int) -> int:
+        return self._lengths[p]
+
+    def pattern_used(self, p: int) -> bool:
+        return any(not st.empty for st in self._patterns[p])
+
+    def select(self, p: int) -> None:
+        """Show, edit and (outside song mode) play pattern `p` from now."""
+        self.pattern = max(0, min(PATTERNS - 1, int(p)))
+        self.cued = None
+
+    def cue(self, p: int) -> None:
+        """Switch to pattern `p` when the playing one next comes round to its
+        first step, so a change lands on the bar."""
+        self.cued = max(0, min(PATTERNS - 1, int(p)))
+
+    def copy_pattern(self, src: int, dst: int) -> None:
+        def change():
+            self._patterns[dst] = copy.deepcopy(self._patterns[src])
+            self._lengths[dst] = self._lengths[src]
+        before = (copy.deepcopy(self._patterns[dst]), self._lengths[dst])
+        change()
+        after = (copy.deepcopy(self._patterns[dst]), self._lengths[dst])
+        if self.history is not None:
+            def put(state):
+                self._patterns[dst] = copy.deepcopy(state[0])
+                self._lengths[dst] = state[1]
+            self.history.record(f"{self.name} copy {PATTERN_NAMES[src]} to {PATTERN_NAMES[dst]}",
+                                lambda: put(before), lambda: put(after))
 
     # Every edit goes through _edit, which records it for undo. Changing
-    # step objects directly works too, but cannot be undone.
-    def _edit(self, label: str, indexes, change, merge=None):
-        before = {i: copy.deepcopy(self.steps[i]) for i in indexes}
+    # step objects directly works too, but cannot be undone. An edit belongs
+    # to the pattern it was made in, whichever is shown when it is undone.
+    def _edit(self, label: str, indexes, change, merge=None, pattern: int | None = None):
+        steps = self._patterns[self.pattern if pattern is None else pattern]
+        before = {i: copy.deepcopy(steps[i]) for i in indexes}
         result = change()
-        after = {i: copy.deepcopy(self.steps[i]) for i in indexes}
+        after = {i: copy.deepcopy(steps[i]) for i in indexes}
         h = self.history
         if h is not None and before != after:
             def put(states):
                 for i, s in states.items():
-                    self.steps[i] = copy.deepcopy(s)
+                    steps[i] = copy.deepcopy(s)
             h.record(label, lambda: put(before), lambda: put(after), merge=merge)
         return result
 
@@ -97,18 +171,21 @@ class Track:
             return self.steps[index]
         return self._edit(f"{self.name} step {index + 1}", [index], change)
 
-    def edit(self, index: int, merge: bool = True, **fields) -> Step:
+    def edit(self, index: int, merge: bool = True, pattern: int | None = None, **fields) -> Step:
         """Change some of a step's fields (on, notes, velocity, gate, chance,
-        locks). Quick runs of edits to one step are one undo."""
+        locks, offset), in the shown pattern or `pattern`. Quick runs of
+        edits to one step are one undo."""
+        steps = self._patterns[self.pattern if pattern is None else pattern]
+
         def change():
-            step = self.steps[index]
+            step = steps[index]
             for name, value in fields.items():
                 if not hasattr(step, name):
                     raise AttributeError(f"a step has no '{name}'")
                 setattr(step, name, list(value) if name == "notes" else dict(value) if name == "locks" else value)
             return step
         return self._edit(f"{self.name} step {index + 1}", [index], change,
-                          merge=("step", self.name, index) if merge else None)
+                          merge=("step", self.name, index) if merge else None, pattern=pattern)
 
     def toggle(self, index: int) -> Step:
         def change():
@@ -140,19 +217,35 @@ class Track:
         self._edit(label, indexes, change)
 
     def to_dict(self) -> dict:
-        return {"name": self.name, "slot": self.slot, "length": self.length, "rate": self.rate,
-                "note": self.note, "mute": self.mute,
-                "steps": {str(i): s.to_dict() for i, s in enumerate(self.steps) if not s.empty}}
+        def steps_of(p):
+            return {str(i): s.to_dict() for i, s in enumerate(self._patterns[p]) if not s.empty}
+        d = {"name": self.name, "slot": self.slot, "length": self._lengths[0], "rate": self.rate,
+             "note": self.note, "mute": self.mute, "steps": steps_of(0), "pattern": self.pattern,
+             "patterns": {str(p): {"length": self._lengths[p], "steps": steps_of(p)}
+                          for p in range(1, PATTERNS) if self.pattern_used(p) or self._lengths[p] != 16}}
+        if self.midi_channel:
+            d["midi_channel"] = self.midi_channel
+        return d
 
     def load_dict(self, d: dict) -> None:
-        self.length = max(1, min(MAX_STEPS, int(d.get("length", self.length))))
+        """Pattern A is "length" and "steps" (as before patterns existed)."""
         self.rate = float(d.get("rate", self.rate))
         self.note = int(d.get("note", self.note))
         self.mute = bool(d.get("mute", False))
-        self.clear()
-        for i, s in d.get("steps", {}).items():
-            if 0 <= int(i) < MAX_STEPS:
-                self.steps[int(i)] = Step.from_dict(s)
+        ch = d.get("midi_channel")
+        self.midi_channel = int(ch) if ch and 1 <= int(ch) <= 16 else None
+        self._patterns = [[Step() for _ in range(MAX_STEPS)] for _ in range(PATTERNS)]
+        self._lengths = [16] * PATTERNS
+        stored = {"0": {"length": d.get("length", 16), "steps": d.get("steps", {})}, **d.get("patterns", {})}
+        for p, pd in stored.items():
+            if not 0 <= int(p) < PATTERNS:
+                continue
+            self._lengths[int(p)] = max(1, min(MAX_STEPS, int(pd.get("length", 16))))
+            for i, sd in pd.get("steps", {}).items():
+                if 0 <= int(i) < MAX_STEPS:
+                    self._patterns[int(p)][int(i)] = Step.from_dict(sd)
+        self.pattern = max(0, min(PATTERNS - 1, int(d.get("pattern", 0))))
+        self.cued = None
 
 
 class Sequencer:
@@ -165,6 +258,8 @@ class Sequencer:
         self.tracks: list[Track] = []
         self.swing = 50.0             # percent: 50 straight, 75 a heavy shuffle
         self.quantize = 1.0           # how hard recorded notes snap to the steps, 0..1
+        self.song: list[SongEntry] = []
+        self.song_mode = False        # play the song (entries in turn) rather than each track's pattern
         self.dropped = 0              # events the engine's queue refused
         self.late = 0                 # steps scheduled after their frame was rendered (a stalled scheduler)
         self._horizon = 0
@@ -196,11 +291,63 @@ class Sequencer:
         return beat
 
     def current_step(self, track: Track) -> int | None:
-        """The step being heard on a track, or None when stopped."""
+        """The step being heard on a track in the pattern it shows, or None
+        when stopped or when another of its patterns is playing."""
         if not self.transport.playing:
             return None
         n = int(self.transport.position() // track.rate)
-        return n % track.length
+        p, index = self.locate(track, n)
+        return index if p == track.pattern else None
+
+    # -- song -----------------------------------------------------------------------
+    def entry_beats(self, entry: SongEntry) -> float:
+        """How long a song entry lasts: its longest pattern, times its repeats."""
+        longest = max((t.pattern_length(entry.patterns.get(t.name, t.pattern)) * t.rate for t in self.tracks),
+                      default=4.0)
+        return longest * entry.repeats
+
+    def song_beats(self) -> float:
+        return sum(self.entry_beats(e) for e in self.song)
+
+    def add_entry(self, repeats: int = 1, patterns: dict | None = None) -> SongEntry:
+        """Add a part to the end of the song: the patterns every track shows
+        now (or `patterns`), `repeats` times."""
+        entry = SongEntry(dict(patterns) if patterns is not None else {t.name: t.pattern for t in self.tracks},
+                          max(1, int(repeats)))
+        self.song.append(entry)
+        return entry
+
+    def entry_at(self, beat: float):
+        """(index, entry, beat within it) of the song at `beat`; the song loops."""
+        total = self.song_beats()
+        if not self.song or total <= 0:
+            return None
+        beat %= total
+        start = 0.0
+        for i, e in enumerate(self.song):
+            length = self.entry_beats(e)
+            if beat < start + length - 1e-9:
+                return i, e, beat - start
+            start += length
+        return len(self.song) - 1, self.song[-1], 0.0
+
+    def locate(self, track: Track, n: int):
+        """(pattern, step index) that step number `n` of a track plays."""
+        if self.song_mode and self.song:
+            found = self.entry_at(n * track.rate)
+            if found:
+                _i, entry, local = found
+                p = entry.patterns.get(track.name, track.pattern)
+                return p, int(round(local / track.rate)) % track.pattern_length(p)
+        return track.pattern, (n - track._origin) % track.length
+
+    @property
+    def playing_entry(self) -> int | None:
+        """The song entry being heard, in song mode."""
+        if not (self.transport.playing and self.song_mode and self.song):
+            return None
+        found = self.entry_at(self.transport.position())
+        return found[0] if found else None
 
     # -- control -----------------------------------------------------------------
     @property
@@ -217,6 +364,7 @@ class Sequencer:
             self._horizon = start
             for t in self.tracks:
                 t._next = 0
+                t._origin = 0
                 t._skip.clear()
 
     def stop(self) -> None:
@@ -255,10 +403,14 @@ class Sequencer:
             count = 0
             for track in self.tracks:
                 while True:
-                    beat = self.step_beat(track, track._next)
+                    n = track._next
+                    if track.cued is not None and not self.song_mode and (n - track._origin) % track.length == 0:
+                        track.pattern, track.cued, track._origin = track.cued, None, n  # on the bar
+                    beat = self.step_beat(track, n)
                     frame = self.transport.frame_at(beat)
-                    end = self.transport.frame_at(self.step_beat(track, track._next + 1))  # where the next begins
-                    nudge = round(track.steps[track._next % track.length].offset * (end - frame))
+                    end = self.transport.frame_at(self.step_beat(track, n + 1))  # where the next begins
+                    p, index = self.locate(track, n)
+                    nudge = round(track.pattern_steps(p)[index].offset * (end - frame))
                     if min(frame, frame + nudge) >= until:  # an early step is scheduled in time for itself
                         break
                     self._emit(track, track._next, frame, max(1, end - frame), nudge)
@@ -277,7 +429,8 @@ class Sequencer:
     def _emit(self, track: Track, n: int, frame: int, length: int, nudge: int = 0) -> None:
         if min(frame, frame + nudge) < self.engine.frames:
             self.late += 1
-        step = track.steps[n % track.length]
+        p, index = self.locate(track, n)
+        step = track.pattern_steps(p)[index]
         if self.params is not None:
             for pid, value in step.locks.items():
                 if pid not in self.params:
@@ -314,13 +467,13 @@ class Sequencer:
                     key=lambda k: abs(pos - self.step_beat(track, k)))  # nearest, swing included
             offset = (pos - self.step_beat(track, n)) / track.rate * (1.0 - self.quantize)
             offset = max(-MAX_OFFSET, min(MAX_OFFSET, offset))
-            index = n % track.length
-            step = track.steps[index]
+            p, index = self.locate(track, n)  # into the pattern playing there
+            step = track.pattern_steps(p)[index]
             if n in track._skip and step.on:       # same pass, same step: a chord
                 if note not in step.notes:
-                    track.edit(index, notes=step.notes + [note])
+                    track.edit(index, pattern=p, notes=step.notes + [note])
             else:
-                track.edit(index, merge=False, on=True, notes=[note], velocity=velocity, offset=offset)
+                track.edit(index, merge=False, pattern=p, on=True, notes=[note], velocity=velocity, offset=offset)
             if n >= track._next:                   # not scheduled yet: it was just played by hand
                 track._skip.add(n)
             return index
@@ -330,8 +483,8 @@ class Sequencer:
         if not self.transport.playing:
             return None
         with self._lock:
-            index = self.current_step(track)
-            track.edit(index, locks={**track.steps[index].locks, pid: float(value)})
+            p, index = self.locate(track, int(self.transport.position() // track.rate))
+            track.edit(index, pattern=p, locks={**track.pattern_steps(p)[index].locks, pid: float(value)})
             return index
 
     # -- projects -------------------------------------------------------------------
@@ -344,12 +497,15 @@ class Sequencer:
         with self._lock:
             copy.swing = self.swing
             copy.quantize = self.quantize
+            copy.song = [SongEntry(dict(e.patterns), e.repeats) for e in self.song]
+            copy.song_mode = self.song_mode
             for t in self.tracks:
                 copy.add_track(t.name, t.slot).load_dict(t.to_dict())
         return copy
 
     def to_dict(self) -> dict:
         return {"bpm": self.transport.bpm, "swing": self.swing, "quantize": self.quantize,
+                "song": [e.to_dict() for e in self.song], "song_mode": self.song_mode,
                 "tracks": [t.to_dict() for t in self.tracks]}
 
     def load_dict(self, d: dict) -> list[str]:
@@ -358,6 +514,8 @@ class Sequencer:
         self.set_bpm(float(d.get("bpm", self.transport.bpm)))
         self.swing = min(75.0, max(50.0, float(d.get("swing", 50.0))))
         self.quantize = min(1.0, max(0.0, float(d.get("quantize", 1.0))))
+        self.song = [SongEntry.from_dict(e) for e in d.get("song", [])]
+        self.song_mode = bool(d.get("song_mode", False)) and bool(self.song)
         unknown = []
         for td in d.get("tracks", []):
             try:
