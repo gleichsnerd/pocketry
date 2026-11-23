@@ -30,14 +30,16 @@ from . import paint
 from . import theme as themes
 from . import ui
 from .files import FileStore, write_json_atomic
+from .history import History
 from .input import Input, InputEvent
+from .settings import Settings
 
 log = logging.getLogger("pocketry")
 PROJECT_FORMAT = 1
 
 
 class App:
-    def __init__(self, name: str, app_dir, fps: int = 60, theme=None):
+    def __init__(self, name: str, app_dir, fps: int = 60, theme=None, reopen_last: bool = True):
         self.name = name
         self.slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "app"
         self.app_dir = Path(app_dir).resolve()
@@ -47,6 +49,12 @@ class App:
                             level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
         self.fps = fps
         self.headless = bool(os.environ.get("PK_MAX_FRAMES"))
+        self.settings = Settings(self.user_dir / "settings.json")
+        self.history = History()
+        self.reopen_last = reopen_last
+        # hold Y and press one of these: undo / redo (also Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y)
+        self.undo_buttons = {"L1": "undo", "R1": "redo"}
+        self.undo_modifier = "Y"
 
         # Only the subsystems we use: pygame.init() would also open the
         # mixer and could take the sound device before an audio service does.
@@ -91,9 +99,13 @@ class App:
             self.toast("Theme error, using default", 4.0)
 
     def _pick_theme(self, theme):
-        """PK_THEME, then the `theme` argument (a Theme or a path), then
-        theme.json beside main.py, then the built-in default."""
-        choice = os.environ.get("PK_THEME") or theme
+        """PK_THEME, then the theme the user last chose (settings), then the
+        `theme` argument (a Theme or a path), then theme.json beside main.py,
+        then the built-in default."""
+        chosen = self.settings.get("theme")
+        if chosen and not Path(self.resolve(chosen)).is_file():
+            chosen = None
+        choice = os.environ.get("PK_THEME") or (self.resolve(chosen) if chosen else None) or theme
         if choice is None and (self.app_dir / "theme.json").is_file():
             choice = self.app_dir / "theme.json"
         try:
@@ -108,8 +120,11 @@ class App:
         return themes.use(themes.Theme())
 
     def set_theme(self, theme) -> None:
-        """Switch theme while running (a Theme, or a path to a theme file)."""
+        """Switch theme while running (a Theme, or a path to a theme file,
+        which is remembered for next time)."""
         self.theme = themes.use(theme if isinstance(theme, themes.Theme) else themes.Theme.load(theme))
+        if not isinstance(theme, themes.Theme):
+            self.settings["theme"] = self.relative(theme)
         self._toast_shown = None  # redraw any toast in the new colours
 
     # -- services and the hooks they use --------------------------------------
@@ -173,6 +188,7 @@ class App:
             doc[key] = dump()
         path = self.projects_dir / f"{self.project_name}.json"
         write_json_atomic(path, doc)
+        self.settings["last_project"] = self.relative(path)
         self.toast(f"Saved {self.project_name}")
         return path
 
@@ -181,11 +197,32 @@ class App:
             doc = json.load(f)
         if not isinstance(doc, dict) or doc.get("format", 0) > PROJECT_FORMAT:
             raise ValueError("unsupported project file")
-        for key, (_dump, load) in self._project_parts.items():
-            if key in doc:  # a part that is missing from an older file is simply left alone
-                load(doc[key])
+        with self.history.paused():  # loading is not an edit
+            for key, (_dump, load) in self._project_parts.items():
+                if key in doc:  # a part that is missing from an older file is simply left alone
+                    load(doc[key])
+        self.history.clear()
         self.project_name = Path(path).stem
+        self.settings["last_project"] = self.relative(path)
         self.toast(f"Loaded {self.project_name}")
+
+    def reopen_last_project(self) -> bool:
+        """Load the project last saved or loaded, if it is still there. `run`
+        does this at start unless the app was made with reopen_last=False."""
+        last = self.settings.get("last_project")
+        if last and self._project_parts and self.resolve(last).is_file():
+            self._load_guarded(self.resolve(last))
+            return True
+        return False
+
+    # -- undo ----------------------------------------------------------------
+    def undo(self) -> None:
+        label = self.history.undo()
+        self.toast(f"Undo {label}" if label else "Nothing to undo")
+
+    def redo(self) -> None:
+        label = self.history.redo()
+        self.toast(f"Redo {label}" if label else "Nothing to redo")
 
     # -- screens -----------------------------------------------------------
     @property
@@ -210,6 +247,10 @@ class App:
     # -- main menu -----------------------------------------------------------
     def open_menu(self) -> None:
         items = []
+        if self.history.can_undo:
+            items.append((f"Undo {self.history.undo_label}", lambda: self.undo() or True))
+        if self.history.can_redo:
+            items.append((f"Redo {self.history.redo_label}", lambda: self.redo() or True))
         if self._project_parts:
             items += [
                 ("Save project", lambda: self.save() and None),  # None: close the menu
@@ -240,6 +281,8 @@ class App:
         sys.setswitchinterval(0.001)  # hand the interpreter to other threads promptly
         gc.collect()
         gc.freeze()  # startup objects never need scanning again
+        if self.reopen_last:
+            self.reopen_last_project()
         for fn in self._start_hooks:
             fn()
         clock = pygame.time.Clock()
@@ -253,15 +296,19 @@ class App:
                 if any(e.type == pygame.QUIT for e in events):
                     break
                 inputs = self.input.poll(events, now)
+                for e in events:  # desktop: Ctrl+Z undo, Ctrl+Shift+Z or Ctrl+Y redo
+                    if e.type == pygame.KEYDOWN and e.mod & pygame.KMOD_CTRL:
+                        if e.key == pygame.K_z:
+                            self.redo() if e.mod & pygame.KMOD_SHIFT else self.undo()
+                        elif e.key == pygame.K_y:
+                            self.redo()
                 if self._script and frame % 4 == 2:
                     inputs.append(InputEvent(self._script.pop(0), "press"))
                 for ev in inputs:
-                    if ev.button == "MENU" and ev.kind == "press" and self.input.held("SELECT"):
-                        self.running = False
-                    elif self.top:
-                        self.top.dispatch(ev, self.input.held)
+                    self.handle(ev)
                 for fn in self._frame_hooks:
                     fn()
+                self.settings.tick(now)
                 self._draw(now)
                 frame += 1
                 if max_frames and frame >= max_frames:
@@ -274,6 +321,15 @@ class App:
             raise
         finally:
             self.shutdown()
+
+    def handle(self, ev) -> None:
+        """One button event: the app's own combinations first, then the screen."""
+        if ev.button == "MENU" and ev.kind == "press" and self.input.held("SELECT"):
+            self.running = False
+        elif ev.kind == "press" and ev.button in self.undo_buttons and self.input.held(self.undo_modifier):
+            self.undo() if self.undo_buttons[ev.button] == "undo" else self.redo()
+        elif self.top:
+            self.top.dispatch(ev, self.input.held)
 
     def _draw(self, now: float) -> None:
         """Update the canvas and push only what changed to the display."""
@@ -342,6 +398,7 @@ class App:
                 fn()
             except Exception:
                 log.exception("a service failed to shut down")
+        self.settings.save()
 
     def shutdown(self) -> None:
         try:

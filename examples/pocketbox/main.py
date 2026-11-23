@@ -1,14 +1,17 @@
 """Pocketbox -- two engines and a step sequencer.
 
-An FM bass and a plucked-string lead, each with its own track, into a
-delay and a reverb. The SEQ page edits the armed track (L2/R2 switches);
-START plays. With SELECT (record) on, notes from the KEYS page or a MIDI
-keyboard go into the armed track, and moving a knob locks that value into
-the step being heard.
+An FM bass and a plucked-string lead, each with its own track and its own
+mixer channel, sending to a delay bus and a reverb bus. The SEQ page edits
+the armed track (L2/R2 switches); START plays. With SELECT (record) on,
+notes from the KEYS page or a MIDI keyboard go into the armed track, and
+moving a knob locks that value into the step being heard. The MIX page has
+the four strips; a MIDI control surface can drive them (MENU > MIDI).
 
     python3 examples/pocketbox/main.py                  # play it
+    PK_OUTPUTS=8 python3 examples/pocketbox/main.py     # with an 8-output interface
     python3 examples/pocketbox/main.py --render out.wav # hear the pattern without a screen
 """
+import os
 import sys
 from pathlib import Path
 
@@ -16,9 +19,10 @@ HERE = Path(__file__).resolve().parent
 if not (HERE / "pocketry").is_dir():  # running from the repo, not a packaged port
     sys.path.insert(0, str(HERE.parent.parent))
 
-from pocketry.audio import Audio, EnvelopeView, LfoView, NotePads, ParamKnob, ParamPages  # noqa: E402
+from pocketry.audio import (Audio, ChannelStrip, EnvelopeView, LfoView, NotePads, ParamKnob,  # noqa: E402
+                            ParamPages, use_audio)
 from pocketry.core import App  # noqa: E402
-from pocketry.core.ui import Column, Grid, KnobCard, Text, component, use_watch  # noqa: E402
+from pocketry.core.ui import Column, Grid, KnobCard, Row, Text, component, use_watch  # noqa: E402
 from pocketry.music import RATES, Music, StepGrid, TransportBar, use_music  # noqa: E402
 
 KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
@@ -118,24 +122,46 @@ def tempo_page(title: str = "TEMPO"):
     return (title, Column(TransportBar(), TempoView(), gap="sm", flex=1), "A+d-pad adjust   Y fine")
 
 
-CHAIN = ("fm", "string", "delay", "reverb")
+# module, slot key, where it goes; then the strips: place, name
+CHAIN = (("fm", "fm", 0), ("string", "string", 1), ("delay", "delay", "a"), ("reverb", "reverb", "b"))
+STRIPS = ((0, "bass"), (1, "lead"), ("a", "echo"), ("b", "room"))
 SOUND = {
     "fm.topology": 0, "fm.frequency": 1.0, "fm.amount": 0.45, "fm.fade": 300.0, "fm.feedback": 0.35,
     "fm.detune": 0.0, "fm.level": 0.9, "fm.env_attack": 1.0, "fm.env_decay": 400.0, "fm.env_sustain": 0.5,
     "fm.env_release": 60.0,
     "string.tension": 0.6, "string.decay": 2.5, "string.impulse": 0.55, "string.detune": 8.0, "string.damp": 400.0,
     "string.level": 0.6,
-    "delay.time": 375.0, "delay.feedback": 0.35, "delay.mix": 0.2, "reverb.mix": 0.22, "reverb.size": 0.6,
+    "delay.time": 375.0, "delay.feedback": 0.35, "delay.mix": 1.0, "reverb.mix": 1.0, "reverb.size": 0.6,
+    # effects on buses are fully wet; the strips' sends decide how much of each channel goes in
+    "bass.send_a": 0.08, "bass.send_b": 0.12, "lead.send_a": 0.35, "lead.send_b": 0.3,
+    "echo.level": -4.0, "room.level": -3.0, "lead.pan": 0.25, "bass.pan": -0.1,
 }
 
 
-def build(engine, params):
+def build(engine, params, make_strip=None):
+    """The instrument on any engine. `make_strip(place, name)` gives a
+    channel or bus its strip: the app's mixer, or the engine directly when
+    rendering offline."""
     for lib in ("pk_std", "pk_fm", "pk_string"):
         engine.load_plugin(lib)
-    for module in CHAIN:
-        params.register_slot(engine.add(module))
+    for module, key, place in CHAIN:
+        params.register_slot(engine.add(module, key, place))
+    for place, name in STRIPS:
+        if make_strip:
+            make_strip(place, name)
+        else:
+            params.register_slot(engine.add_strip(place, name))
     for pid, value in SOUND.items():
         params.set(pid, value)
+
+
+@component
+def MixView():
+    """The MIX page: a strip for each channel and bus."""
+    audio = use_audio()
+    show_output = audio.mixer.outputs > 2
+    return Row(*[ChannelStrip(name, output=show_output, key=name) for _place, name in STRIPS],
+               gap="sm", flex=1)
 
 
 def write_pattern(seq):
@@ -179,8 +205,10 @@ def main() -> None:
         print(f"wrote {sys.argv[2]}")
         return
     app = App("Pocketbox", HERE)
-    audio = Audio(app)
-    build(audio.engine, audio.params)
+    audio = Audio(app, outputs=int(os.environ.get("PK_OUTPUTS", "2")))
+    mixer = audio.mixer
+    build(audio.engine, audio.params,
+          lambda place, name: mixer.channel(place, name) if isinstance(place, int) else mixer.bus(place, name))
     music = Music(app, bpm=104.0)
     tracks(music)
     write_pattern(music.sequencer)
@@ -191,7 +219,8 @@ def main() -> None:
         ("BASS", ["fm.amount", "fm.frequency", "fm.feedback", "fm.fade"], "knobs"),
         ("LEAD", ["string.tension", "string.decay", "string.impulse", "string.detune"], "knobs"),
         envelope_page("fm", "B.ENV"),
-        ("FX", ["delay.time", "delay.feedback", "delay.mix", "reverb.mix"], "knobs"),
+        ("MIX", MixView(), "A+d-pad adjust   A mute/solo   X reset"),
+        ("FX", ["delay.time", "delay.feedback", "reverb.size", "reverb.damp"], "knobs"),
         lfo_page("lfo1", "LFO"),
         ("KEYS", NotePads([36, 38, 41, 43, 46, 48, 55, 58, 60, 62, 65, 67]), "A play"),
     ]

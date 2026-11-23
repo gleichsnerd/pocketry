@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pygame
 
-from ..core.ui import (Box, Column, Dot, Draw, Grid, KnobCard, Meter, Row, Screen, Tabs, Text, ValueRow, Waveform,
+from ..core.ui import (Bar, Box, Column, Dot, Draw, Grid, KnobCard, Meter, Row, Screen, Tabs, Text, ValueRow, Waveform,
                        component, use_app, use_memo, use_rect, use_ref, use_state, use_theme, use_watch)
 
 
@@ -173,6 +173,128 @@ def ParamPages(pages, view=None, knob=ParamKnob, row=ParamRow, cols: int = 4):
         hints = "L1/R1 page   Y fine   X reset   SELECT learn   START menu"
     return Screen(len(pages) > 1 and Tabs([p[0] for p in pages], page), view, body,
                   title=project, hints=hints, on_button=on_button)
+
+
+# ---------------------------------------------------------------------------
+# the mixer
+# ---------------------------------------------------------------------------
+@component
+def Fader(pid: str, meter=None, **props):
+    """A vertical fader for a strip's level, with the mixer's fader law (0 dB
+    at three quarters). Hold A and press up or down (Y for fine). `meter`
+    is an optional function returning (left, right) peaks; only the fader
+    repaints as they move."""
+    h = use_param(pid)
+    t = use_theme()
+    seen = {"m": (0.0, 0.0)}
+
+    def watch():
+        if meter is not None:
+            left, right = meter()
+            seen["m"] = (round(left, 2), round(right, 2))
+        return (h.param.value, seen["m"], h.modulated and round(h.live(), 3))
+
+    def geometry(rect):
+        track = pygame.Rect(rect.centerx - 3, rect.top + 4, 6, rect.height - 8)
+        meters = pygame.Rect(track.right + 8, track.top, 8, track.height)
+        return track, meters
+
+    def damage(rect, old, new):
+        """Only the meters moved: repaint just them."""
+        if old is not None and old[0] == new[0] and old[2] == new[2]:
+            return [geometry(rect)[1]]
+        return None
+
+    def paint_fader(surf, rect, states) -> None:
+        from .mixer import fader_position
+        pos = fader_position(h.param.value)
+        track, _meters = geometry(rect)
+        pygame.draw.rect(surf, t.color("track"), track, border_radius=3)
+        fill = track.copy()
+        fill.height = round(track.height * pos)
+        fill.bottom = track.bottom
+        pygame.draw.rect(surf, t.color("accent" if "focus" in states else "accent_alt"), fill, border_radius=3)
+        unity = track.bottom - round(track.height * 0.75)
+        pygame.draw.line(surf, t.color("muted"), (track.left - 6, unity), (track.left - 2, unity))
+        cap = pygame.Rect(0, 0, 22, 8)
+        cap.center = (track.centerx, track.bottom - round(track.height * pos))
+        pygame.draw.rect(surf, t.color("text"), cap, border_radius=2)
+        if meter is not None:  # two thin bars to the right, on the same dB scale as the fader
+            for k, peak in enumerate(seen["m"]):
+                db = 20 * math.log10(peak) if peak > 1e-4 else -70.0
+                bar = pygame.Rect(track.right + 8 + 5 * k, track.top, 3, track.height)
+                pygame.draw.rect(surf, t.color("track"), bar)
+                lit = round(track.height * fader_position(db))
+                if lit:
+                    pygame.draw.rect(surf, t.color("danger" if db > -0.5 else "accent"),
+                                     (bar.left, bar.bottom - lit, bar.width, lit))
+
+    def adjust(steps: int, fine: bool) -> None:
+        from .mixer import fader_db, fader_position
+        if abs(steps) == 5:  # up / down move the fader; left / right do nothing here
+            pos = fader_position(h.param.value) + (0.004 if fine else 0.02) * (1 if steps > 0 else -1)
+            h.param.set(fader_db(min(1.0, max(0.0, pos))))
+
+    props = {**h.props("hold"), "on_adjust": adjust, **props}
+    return Draw(paint_fader, watch=watch, damage=damage, style="strip.fader", **props)
+
+
+@component
+def Toggle(pid: str, label: str | None = None, **props):
+    """An on/off parameter as a lit button: A switches it."""
+    h = use_param(pid)
+
+    def on_button(ev) -> bool:
+        if ev.button == "A" and ev.kind == "press":
+            h.param.set(0.0 if h.param.value > 0.5 else 1.0)
+            return True
+        return h.on_button(ev)
+
+    return Box(Text(label or h.label[:1], style="toggle.label"), style="toggle", active=h.param.value > 0.5,
+               **{**h.props("hold"), "on_button": on_button, **props})
+
+
+@component
+def MiniParam(pid: str, label: str | None = None, **props):
+    """A small labelled bar for a strip: pan, sends, output. Hold A and
+    press left or right."""
+    h = use_param(pid)
+    return Row(Text(label or h.label, style="mini.label"), Bar(h.norm, h.bipolar, flex=1),
+               Text(h.tag or short_value(h), style="mini.value"), style="mini", **h.props("hold"), **props)
+
+
+def short_value(h) -> str:
+    """A parameter's value in four or five characters: \"L20\", \"3-4\", \"35\"."""
+    p = h.param
+    if p.spec.id == "pan":
+        v = round(p.value * 100)
+        return "C" if v == 0 else (f"L{-v}" if v < 0 else f"R{v}")
+    if p.spec.choices:
+        return p.text().replace("OUT ", "")
+    return f"{round(p.value * 100)}"
+
+
+@component
+def ChannelStrip(key: str, sends: bool = True, output: bool = False):
+    """One mixer strip: name, fader with meters, pan, sends, mute and solo,
+    and the output it goes to. Built only from Fader, MiniParam and Toggle,
+    so an app can lay out its own strip from the same parts."""
+    audio = use_audio()
+    strip = audio.mixer.strip(key)
+    parts = [Text(strip.name, style="strip.name"),
+             Fader(strip.pid("level"), strip.meter, key="fader"),
+             MiniParam(strip.pid("pan"), "PAN", key="pan")]
+    if sends and not strip.is_bus:
+        parts += [MiniParam(strip.pid("send_a"), "A", key="a"), MiniParam(strip.pid("send_b"), "B", key="b")]
+    elif sends:  # a bus has no sends: keep its fader level with the channels beside it
+        parts += [Box(style="mini", key="a"), Box(style="mini", key="b")]
+    if output:
+        parts.append(MiniParam(strip.pid("output"), "OUT", key="out"))
+    buttons = [Toggle(strip.pid("mute"), "M", key="m")]
+    if not strip.is_bus:
+        buttons.append(Toggle(strip.pid("solo"), "S", key="s"))
+    parts.append(Row(*buttons, style="strip.row"))
+    return Column(*parts, style="strip")
 
 
 ENV_IDS = ("env_attack", "env_decay", "env_sustain", "env_release")

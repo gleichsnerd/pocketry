@@ -7,4 +7,4 @@
 Each layer may use the ones above it in this list and never the ones below.
 Import what you need from the layer itself, e.g. `from pocketry.core import App`.
 """
-__version__ = "0.9.0"
+__version__ = "0.10.0"

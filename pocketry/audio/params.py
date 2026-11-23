@@ -95,6 +95,14 @@ class Param:
         return f"{body} {s.unit}".strip()
 
 
+class _nothing:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
 class LfoTarget(Param):
     """An LFO's target: a step per entry in ParamStore.targets()."""
 
@@ -123,6 +131,7 @@ class ParamStore:
         self._params: dict[str, Param] = {}
         self._listeners = []
         self.lfos: list[str] = []  # keys: "lfo1", ...
+        self.history = None         # a core History: changes are recorded into it
 
     def register_slot(self, slot: Slot) -> list[Param]:
         made = []
@@ -231,8 +240,19 @@ class ParamStore:
         value = min(s.max, max(s.min, float(value)))
         if s.stepped:
             value = float(round(value))
+        old = p.value
+        is_target = isinstance(p, LfoTarget)
+        old_target = p.target_id if is_target else None
         p.value = value
         p._send(value)
+        h = self.history
+        if h is not None and old != value and not h.replaying:
+            if is_target:  # undone by name: the list of targets can change in between
+                key, new_target = p.slot.key, p.target_id
+                h.record(s.label, lambda: self.set_lfo_target(key, old_target),
+                         lambda: self.set_lfo_target(key, new_target), merge=("param", pid))
+            else:
+                h.record(s.label, lambda: self.set(pid, old), lambda: self.set(pid, value), merge=("param", pid))
         for fn in self._listeners:
             fn(p)
 
@@ -249,6 +269,12 @@ class ParamStore:
         """Apply saved values. Unknown ids are returned, not treated as errors,
         so old projects keep loading as an app's module list changes."""
         unknown = []
+        paused = self.history.paused() if self.history is not None else _nothing()
+        with paused:
+            self._load(values, unknown)
+        return unknown
+
+    def _load(self, values: dict, unknown: list) -> None:
         for pid, v in values.items():
             p = self._params.get(pid)
             if isinstance(p, LfoTarget) and isinstance(v, str) and v in self.target_ids():
@@ -257,4 +283,3 @@ class ParamStore:
                 self.set(pid, v)
             else:
                 unknown.append(pid)
-        return unknown

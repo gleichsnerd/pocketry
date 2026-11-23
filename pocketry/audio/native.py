@@ -17,6 +17,22 @@ LFO_SHAPE, LFO_RATE, LFO_DEPTH, LFO_TARGET_SLOT, LFO_TARGET_PARAM, LFO_RETRIG = 
 SHAPES = ("SINE", "TRI", "SAW", "SQUARE", "RANDOM", "DRIFT")
 
 
+CHANNELS, BUSES, MAX_OUTPUTS = 8, 2, 16
+WHERE_MASTER = 32
+
+
+def where(place) -> int:
+    """A place for a module: a channel number (0-7), "a" or "b" for a send
+    bus, or "master" for the master chain."""
+    if isinstance(place, int) and 0 <= place < CHANNELS:
+        return place
+    if place in ("a", "b", "A", "B"):
+        return 16 + "ab".index(place.lower())
+    if place == "master":
+        return WHERE_MASTER
+    raise ValueError(f"no such place: {place!r} (a channel 0-{CHANNELS - 1}, 'a', 'b' or 'master')")
+
+
 def lfo_slot(i: int) -> int:
     """The engine slot number LFO i is set through."""
     return -10 - i
@@ -101,6 +117,7 @@ class Slot:
     index: int
     key: str
     module: ModuleSpec
+    where: int = 0  # the channel, bus (16, 17) or master chain (32) it runs in
 
 
 def _param_spec(k: int, info) -> ParamSpec:
@@ -126,6 +143,11 @@ def _load_core() -> C.CDLL:
         "pk_engine_create": (vp, [C.c_float, C.c_int]),
         "pk_engine_destroy": (None, [vp]),
         "pk_engine_add": (C.c_int, [vp, C.POINTER(_ModuleDesc)]),
+        "pk_engine_add_to": (C.c_int, [vp, C.POINTER(_ModuleDesc), C.c_int]),
+        "pk_engine_add_strip": (C.c_int, [vp, C.c_int]),
+        "pk_strip_desc": (C.POINTER(_ModuleDesc), []),
+        "pk_engine_slot_where": (C.c_int, [vp, C.c_int]),
+        "pk_engine_render_multi": (None, [vp, vp, C.c_int, C.c_int]),
         "pk_engine_load_sample": (C.c_int, [vp, C.c_int, f32p, C.c_int, C.c_float]),
         "pk_engine_reset": (None, [vp]),
         "pk_engine_set_param": (C.c_int, [vp, C.c_int, C.c_int, C.c_float]),
@@ -209,19 +231,42 @@ class Engine:
             i += 1
         return found
 
-    def add(self, module_id: str, key: str | None = None) -> Slot:
+    def add(self, module_id: str, key: str | None = None, place=0) -> Slot:
+        """Add a module to a channel (0-7, default 0), a send bus ("a", "b")
+        or the master chain ("master")."""
         spec = self.modules.get(module_id)
         if spec is None:
             raise NativeError(f"unknown module '{module_id}' (load its library first)")
         key = key or module_id
         if any(s.key == key for s in self.slots):
             raise NativeError(f"slot key '{key}' already in use")
-        idx = self.lib.pk_engine_add(self._h, spec._ptr)
+        w = where(place)
+        idx = self.lib.pk_engine_add_to(self._h, spec._ptr, w)
         if idx < 0:
-            raise NativeError(f"pk_engine_add({module_id}) failed with {idx}")
-        slot = Slot(idx, key, spec)
+            raise NativeError(f"adding {module_id} failed with {idx}")
+        slot = Slot(idx, key, spec, w)
         self.slots.append(slot)
         return slot
+
+    def add_strip(self, place, key: str) -> Slot:
+        """Give a channel or bus its mixer strip (level, pan, mute, solo,
+        sends, output)."""
+        if any(s.key == key for s in self.slots):
+            raise NativeError(f"slot key '{key}' already in use")
+        w = where(place)
+        idx = self.lib.pk_engine_add_strip(self._h, w)
+        if idx < 0:
+            raise NativeError(f"{place!r} cannot have a strip ({'it already has one' if idx == -8 else idx})")
+        slot = Slot(idx, key, self.strip_spec, w)
+        self.slots.append(slot)
+        return slot
+
+    @property
+    def strip_spec(self) -> ModuleSpec:
+        ptr = self.lib.pk_strip_desc()
+        d = ptr.contents
+        return ModuleSpec("strip", "Strip", d.kind, tuple(_param_spec(k, d.params[k]) for k in range(d.num_params)),
+                          False, ptr, False)
 
     def slot(self, key: str) -> Slot:
         for s in self.slots:
@@ -314,6 +359,10 @@ class Engine:
 
     def render_f32(self, buf, frames: int) -> None:
         self.lib.pk_engine_render_f32(self._h, buf, frames)
+
+    def render_multi(self, buf, frames: int, channels: int) -> None:
+        """`channels` interleaved outputs: main first, then output pairs."""
+        self.lib.pk_engine_render_multi(self._h, buf, frames, channels)
 
     def peaks(self) -> tuple[float, float]:
         return self.lib.pk_engine_peak(self._h, 0), self.lib.pk_engine_peak(self._h, 1)

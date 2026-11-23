@@ -172,6 +172,18 @@ class FileStore:
             shutil.move(str(src), str(dst))
         return dst
 
+    def restore(self, trashed, original) -> Path:
+        """Put a file back from the trash where it was (or beside, if that
+        name has been taken since). Returns where it went."""
+        src, dst = Path(trashed), Path(original)
+        if dst.exists():
+            dst = self.unique(dst.parent, dst.stem, dst.suffix)
+        try:
+            src.rename(dst)
+        except OSError:
+            shutil.move(str(src), str(dst))
+        return dst
+
     def empty_trash(self) -> int:
         n = 0
         for root in self.roots.values():

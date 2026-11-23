@@ -15,7 +15,7 @@ core alone and runs on any processor, an instrument adds audio.
 
 An app is a folder plus a launcher script in the firmware's `ports` directory.
 
-Status: 0.9, written from scratch. Tested on desktop Linux (x86_64) with a
+Status: 0.10, written from scratch. Tested on desktop Linux (x86_64) with a
 headless display and a null audio device. **Not yet run on a handheld.** See
 "What has and hasn't been tested" below.
 
@@ -32,14 +32,18 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | Theme | `core/theme.py` | Design tokens plus a stylesheet of named style classes, loaded from JSON, with validation and contrast checks |
 | Painters | `core/paint.py` | The pixel drawing behind the components, for use inside a `Draw` element |
 | Input | `core/input.py` | Logical buttons, key repeat, keyboard for desktop, on-device button mapper |
-| Files | `core/files.py` | Sandboxed browse, rename, duplicate, delete-to-trash, import from USB storage, atomic JSON writes |
+| Files | `core/files.py` | Sandboxed browse, rename, duplicate, delete-to-trash (undoable), import from USB storage, atomic JSON writes |
+| Settings | `core/settings.py` | `app.settings`: values that last between launches, saved atomically a moment after they change; theme, last project and volume use it |
+| Undo | `core/history.py` | `app.history`: undo and redo with labels, runs of changes merged into one step, groups. Parameters, steps and file deletions record themselves |
 
 **pocketry.audio**
 
 | Area | Module | What it does |
 |---|---|---|
 | Service | `audio/service.py` | `Audio(app)`: owns everything below and plugs it into the app |
-| Audio engine | `native/src/engine.c` | Hosts a chain of modules, lock-free parameter queue, smoothing, output limiter, meters |
+| Audio engine | `native/src/engine.c` | Hosts modules on mixer channels, lock-free parameter queue, smoothing, output limiter, meters |
+| Mixer | `native/src/engine.c`, `audio/mixer.py` | 8 channels and 2 send buses with strips (level, pan, mute, solo, sends, output), a master chain, and separate outputs for an external mixer |
+| Control surfaces | `audio/surface.py` | MIDI controllers drive the strips, with feedback to motor faders and lights: a generic 8-fader layout and Mackie Control |
 | Module ABI | `native/include/pocketry.h`, `pk_voice.h` | One C struct per module; any library exporting `pk_module_entry` plugs in. Notes arrive as timed events; `pk_voice.h` helps with voices and envelopes |
 | Standard modules | `native/src/pk_std.c` | `grain` (notes transpose it), `osc` (8-voice synth with an optional drone), `filter`, `delay`, `reverb` |
 | String synth | `native/src/pk_string.c` | `string`: an 8-voice plucked-string model with TENSION, DECAY, DETUNE and IMPULSE. Its own library, as a third-party module would be |
@@ -49,7 +53,7 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | Parameters | `audio/params.py` | Dotted ids (`grain.density`), log and stepped ranges |
 | MIDI | `audio/midi.py`, `audio/blemidi.py` | Wired MIDI in/out (raw device nodes on the handheld with hot-plug, PortMidi on desktops), CC learn, clock in and out; Bluetooth MIDI codec and BlueZ connection (experimental) |
 | Notes | `audio/service.py` | `audio.note_on/off`, sustain, pitch bend; MIDI keyboards play straight away (handled on the MIDI thread) |
-| Components | `audio/ui.py` | ParamRow, ParamKnob (with a live dot while an LFO moves it), ParamPages, NotePads, SampleView, EnvelopeView, LfoView, and the header's lights and meters |
+| Components | `audio/ui.py` | ParamRow, ParamKnob (with a live dot while an LFO moves it), ParamPages, NotePads, SampleView, EnvelopeView, LfoView, ChannelStrip, Fader, Toggle, MiniParam, and the header's lights and meters |
 
 **pocketry.music**
 
@@ -404,6 +408,72 @@ stores the target by name, so it survives changes to the module list.
 moves show a second dot for where the control is right now. Only those
 dots repaint.
 
+## Mixing
+
+    mixer = audio.mixer
+    audio.add("fm", "fm", channel=0)          # modules go on a channel (0-7) ...
+    audio.add("delay", "delay", channel="a")  # ... a send bus ("a", "b") ...
+    audio.add("filter", "tone", channel="master")   # ... or the master chain
+    mixer.channel(0, "bass")                  # channel 0's strip, keyed "bass"
+    mixer.bus("a", "echo")                    # bus a's return strip
+    audio.params.set("bass.send_a", 0.3)
+
+**Strips** have LEVEL (dB; -70 is silence), PAN (balance: the far side
+follows an equal-power curve, centre is unity), MUTE, SOLO, SEND A, SEND B
+(after the fader) and OUTPUT. They are ordinary parameters, so they are
+saved in projects, undoable, MIDI-learnable, and can be moved by LFOs and
+locked by sequencer steps. Every gain glides across 64 frames, so nothing
+clicks. Meters read peaks after the fader that fall back about 20 dB a
+second; reading them changes nothing.
+
+Channels without a strip play straight into the main mix, so an app that
+never touches the mixer sounds exactly as before. Buses always return to
+main, with or without effects on them. Solo silences the other channels
+and their sends; buses carry on.
+
+**An external mixer.** `Audio(app, outputs=8)` opens an 8-output interface.
+A strip's OUTPUT sends it to its own pair (OUT 3-4 ... OUT 15-16) instead of
+main, to mix on a hardware desk; buses can go out too. Main gets the master
+volume; the other pairs do not (the desk sets their levels). On a device
+with fewer outputs, a pair it does not have folds into main, so nothing is
+ever lost; `audio.backend.device_channels` says what the hardware has.
+
+**A control surface.** `audio.add_surface("generic")` or `("mackie")`, or
+from the menu (MIDI > Control surface), remembered between launches. Faders,
+pan knobs, mute, solo and select drive the strips in the order the mixer
+made them, eight at a time, with bank buttons to reach the rest. Values go
+back out to motor faders, LED rings and button lights. The generic layout
+uses soft takeover for faders that do not move by themselves: a control
+takes hold only once it reaches the strip's value. Messages a surface uses
+never reach CC bindings or play notes. A layout is a dict, so other
+controllers need no code (see `surface.py`).
+
+The fader law is shared by the screen and the hardware: 0 dB at three
+quarters of the travel, +5 at the top (`fader_db`, `fader_position`).
+
+`ChannelStrip(key)` draws a strip from `Fader`, `MiniParam` and `Toggle`,
+all built on `use_param`; the mixer page is the app's (Pocketbox has one).
+
+## Settings and undo
+
+**Settings** (`app.settings`) last between launches: a dict of JSON values,
+saved atomically a second after the last change and on exit. A damaged
+file is set aside and defaults are used. The framework keeps the theme last
+chosen, the last project (reopened at start; `App(reopen_last=False)` to
+turn that off), the volume and the control surface there. Components use
+`value, set_value = use_setting("key")`.
+
+**Undo** (`app.history`): hold Y and press L1 to undo, R1 to redo (Ctrl+Z,
+Ctrl+Shift+Z or Ctrl+Y on a desktop); the menu also offers both, with what
+they will undo. Parameter changes (including mixer strips, MIDI CC moves
+and surface moves), sequencer step edits and file deletions record
+themselves; a quick run of changes to one thing is one step. Loading a
+project starts a new history. Apps record their own changes the same way:
+
+    app.history.record("rename", undo=lambda: put(old), redo=lambda: put(new))
+    with app.history.group("clear pattern"):
+        ...
+
 ## Sequencing
 
     music = Music(app, bpm=104)
@@ -547,9 +617,22 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 208 automated tests:
+Tested here (desktop Linux, x86_64, no sound card), 263 automated tests:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
+- The mixer, measured: levels in dB, the pan law, mute without a click,
+  solo (sends included, buses carrying on), post-fader sends, buses with
+  and without effects, the master chain, separate output pairs with and
+  without the master volume and folding into main, meters, strips moved by
+  LFOs and locked by steps. Control surfaces with simulated messages: soft
+  takeover, buttons and their lights, motor-fader feedback without echo,
+  relative V-Pots, banks reaching the buses, the master fader, and that
+  surface messages never play notes or hit CC bindings. The MIX page drives
+  strips and its meters repaint only the meter bars.
+- Settings: defaults, debounced and atomic saving, a damaged file, the
+  theme and last project coming back. Undo: merging, groups, pauses,
+  depth, parameters, LFO targets, steps, file deletes through the browser,
+  the button combination and the menu, and loading not being an edit.
 - Notes, measured by frequency: pitch, velocity, chords, voice stealing,
   pitch bend, release, scheduled events landing within 64 frames, the event
   queue refusing a flood, grains transposed by notes, MIDI keyboards,
@@ -603,6 +686,12 @@ Not yet tested:
   until the code is pushed to GitHub. Every step was run here on Linux.
 - Real MIDI devices, wired or Bluetooth. The BlueZ code in `blemidi.py` has
   never been run.
+- Control surfaces: both layouts are written from published conventions
+  and tested with simulated messages, not with a controller. Check the CC
+  numbers against your own device; a layout is a dict.
+- A real multichannel interface. Separate outputs are tested in the
+  engine's render; opening more than two outputs has only run on
+  miniaudio's null device.
 
 Known limits:
 

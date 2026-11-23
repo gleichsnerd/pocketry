@@ -27,6 +27,7 @@ from .device import open_backend
 from .midi import MidiHub
 from .native import Engine
 from .params import ParamStore
+from .mixer import Mixer
 from .samples import load_wav
 
 log = logging.getLogger("pocketry")
@@ -34,16 +35,21 @@ log = logging.getLogger("pocketry")
 
 class Audio:
     """`status` is the component shown in the header: "default" for
-    AudioStatus, None for nothing, or your own (it can use `use_audio()`)."""
+    AudioStatus, None for nothing, or your own (it can use `use_audio()`).
+    `outputs` above 2 opens a multichannel interface, so mixer channels can
+    go to their own outputs (an external mixer); see `mixer`."""
 
     def __init__(self, app, sample_rate: int = 48000, block: int = 256, backend: str = "auto",
-                 midi: bool = True, status="default"):
+                 midi: bool = True, status="default", outputs: int = 2):
         from .ui import AudioStatus  # here, not at the top: audio.ui imports this module's package
 
         self.app = app
         self.sample_rate = sample_rate
         self.engine = Engine(sample_rate, max_block=max(block, 1024))
         self.params = ParamStore(self.engine)
+        self.params.history = app.history  # every parameter change can be undone
+        app.settings.define("volume", 1.0)
+        self.engine.set_gain(float(app.settings["volume"]))
         self.samples: dict = {}  # slot key -> Sample
         self.samples_dir = app.files.add_root("samples", app.user_dir / "samples")
         self.recordings_dir = app.files.add_root("recordings", app.user_dir / "recordings")
@@ -58,7 +64,12 @@ class Audio:
         self._sustained = set()
         if self.midi:
             self.midi.rt_handlers.append(self._midi_note)
-        self.backend = open_backend(self.engine, backend, sample_rate, block)
+        self.backend = open_backend(self.engine, backend, sample_rate, block, outputs)
+        if outputs > 2 and getattr(self.backend, "channels", 2) < outputs:
+            log.warning("%d outputs asked for, %s backend plays 2: output pairs go to main",
+                        outputs, self.backend.name)
+        self.mixer = Mixer(self)
+        self.surface = None
         log.info("audio backend: %s%s, %d Hz, block %d", self.backend.name,
                  f" ({self.backend.device_backend}, period {self.backend.period})"
                  if hasattr(self.backend, "device_backend") else "", sample_rate, block)
@@ -72,6 +83,7 @@ class Audio:
         if status is not None:
             app.add_status(AudioStatus if status == "default" else status)
         app.on_start(self.backend.start)
+        app.on_start(self._restore_surface)
         if self.midi:
             app.on_frame(self._frame)
         app.on_shutdown(self.close)
@@ -80,11 +92,46 @@ class Audio:
     def load_plugin(self, name_or_path) -> list[str]:
         return self.engine.load_plugin(name_or_path)
 
-    def add(self, module_id: str, key: str | None = None):
-        """Add a module to the chain and register its parameters."""
-        slot = self.engine.add(module_id, key)
+    def add(self, module_id: str, key: str | None = None, channel=0):
+        """Add a module and register its parameters. `channel` is a mixer
+        channel (0-7, default 0), a send bus ("a", "b") or "master"."""
+        slot = self.engine.add(module_id, key, channel)
         self.params.register_slot(slot)
         return slot
+
+    def _restore_surface(self) -> None:
+        chosen = self.app.settings.get("surface")
+        if chosen and self.midi is not None and self.mixer.strips and not self.surface:
+            self.add_surface(chosen)
+
+    def add_surface(self, layout="generic", port: str | None = None):
+        """Attach a MIDI control surface to the mixer ("generic", "mackie" or
+        a layout dict). Replaces any surface already attached."""
+        from .surface import ControlSurface
+        if self.midi is None:
+            raise RuntimeError("MIDI is off in this app")
+        if self.surface:
+            self.surface.close()
+        self.surface = ControlSurface(self, layout, port)
+        if isinstance(layout, str):
+            self.app.settings["surface"] = layout
+        return self.surface
+
+    def remove_surface(self) -> None:
+        if self.surface:
+            self.surface.close()
+            self.surface = None
+        self.app.settings["surface"] = None
+
+    @property
+    def volume(self) -> float:
+        """Output volume, 0..1, remembered between launches."""
+        return float(self.app.settings["volume"])
+
+    def set_volume(self, value: float) -> None:
+        value = min(1.0, max(0.0, float(value)))
+        self.app.settings["volume"] = value
+        self.engine.set_gain(value)
 
     def playhead(self, slot_key: str) -> float:
         """Where a sample-playing module is in its sample, 0..1."""
@@ -221,8 +268,23 @@ class Audio:
         if not os.path.isdir("/dev/snd"):  # desktops: PortMidi cannot notice new devices by itself
             items.append(("Rescan MIDI devices", self._midi_rescan))
         items.append(("Bluetooth: scan and connect", self._ble_scan))
+        if self.mixer.strips:
+            now = self.surface.name if self.surface else "off"
+            items.append((f"Control surface: {now}", self._cycle_surface))
         items.append((f"Clear {len(midi.bindings)} CC bindings", self._clear_bindings))
         return items
+
+    def _cycle_surface(self):
+        """off -> generic -> mackie -> off, remembered between launches."""
+        order = ["off", "generic", "mackie"]
+        now = self.surface.name if self.surface else "off"
+        nxt = order[(order.index(now) + 1) % len(order)] if now in order else "off"
+        if nxt == "off":
+            self.remove_surface()
+        else:
+            self.add_surface(nxt)
+        self.app.toast(f"Control surface: {nxt}")
+        return True
 
     def _midi_rescan(self):
         found = self.midi.rescan_desktop()

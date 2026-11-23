@@ -14,7 +14,7 @@
 #define pk_yield() sched_yield()
 #endif
 
-#define PK_MAX_SLOTS 16
+#define PK_MAX_SLOTS 32
 #define PK_MAX_PARAMS 32
 #define PK_RING 1024 /* power of two */
 #define PK_CHUNK 64  /* control-rate granularity in frames */
@@ -48,6 +48,7 @@ typedef struct {
     float mod[PK_MAX_PARAMS];
     unsigned char modded[PK_MAX_PARAMS], was_modded[PK_MAX_PARAMS];
     float wheel, pitch_mod; /* semitones: from bend events, from LFOs */
+    int where;              /* channel, PK_WHERE_BUS(i) or PK_WHERE_MASTER */
     unsigned char pitch_modded, pitch_was;
     _Atomic float live[PK_MAX_PARAMS];
 } pk_slot;
@@ -61,7 +62,7 @@ typedef struct {
 } pk_lfo;
 
 static const float lfo_min[PK_LFO_FIELDS] = {0.f, 0.01f, -1.f, -1.f, -1.f, 0.f};
-static const float lfo_max[PK_LFO_FIELDS] = {PK_SHAPE_COUNT - 1, 50.f, 1.f, 15.f, 31.f, 1.f};
+static const float lfo_max[PK_LFO_FIELDS] = {PK_SHAPE_COUNT - 1, 50.f, 1.f, PK_MAX_SLOTS - 1, 31.f, 1.f};
 static const float lfo_def[PK_LFO_FIELDS] = {0.f, 2.f, 0.f, -1.f, 0.f, 0.f};
 
 struct pk_engine {
@@ -90,7 +91,102 @@ struct pk_engine {
     pk_lfo lfo[PK_MAX_LFOS];
     float lfo_shadow[PK_MAX_LFOS][PK_LFO_FIELDS]; /* control thread */
     _Atomic float lfo_out[PK_MAX_LFOS], lfo_phase[PK_MAX_LFOS];
+
+    int strip_of[PK_CHANNELS + PK_BUSES]; /* slot of each channel's and bus's strip, or -1 */
 };
+
+/* ======================================================================
+ * The channel strip: a module built into the engine.
+ * ====================================================================== */
+static const pk_param_info strip_params[PK_STRIP_PARAMS] = {
+    {"level", "LEVEL", "dB", -70.f, 6.f, 0.f, 0},
+    {"pan", "PAN", "", -1.f, 1.f, 0.f, 0},
+    {"mute", "MUTE", "", 0.f, 1.f, 0.f, PK_PARAM_TOGGLE},
+    {"solo", "SOLO", "", 0.f, 1.f, 0.f, PK_PARAM_TOGGLE},
+    {"send_a", "SEND A", "", 0.f, 1.f, 0.f, 0},
+    {"send_b", "SEND B", "", 0.f, 1.f, 0.f, 0},
+    {"output", "OUTPUT", "MAIN|OUT 3-4|OUT 5-6|OUT 7-8|OUT 9-10|OUT 11-12|OUT 13-14|OUT 15-16", 0.f, 7.f, 0.f,
+     PK_PARAM_STEPPED},
+};
+
+typedef struct {
+    float p[PK_STRIP_PARAMS];
+    float gl, gr, sa, sb; /* gains applied at the end of the last chunk, ramped from */
+    int silenced;         /* set by the engine: another channel is soloed */
+    float *send_a, *send_b; /* set by the engine before process (NULL on a bus) */
+    float peak[2];
+    float fall; /* meter fall per frame: 20 dB a second at this sample rate */
+} pk_strip;
+
+static void *strip_create(const pk_ctx *ctx) {
+    pk_strip *s = (pk_strip *)calloc(1, sizeof(pk_strip));
+    if (s) {
+        s->gl = s->gr = 1.f;
+        s->fall = powf(10.f, -1.f / ctx->sample_rate); /* -20 dB = x0.1 over one second of frames */
+    }
+    return s;
+}
+static void strip_destroy(void *self) { free(self); }
+static void strip_set_param(void *self, int i, float v) {
+    if (i >= 0 && i < PK_STRIP_PARAMS) ((pk_strip *)self)->p[i] = v;
+}
+static void strip_process(void *self, float *io, int frames) {
+    pk_strip *s = (pk_strip *)self;
+    float g = s->p[PK_STRIP_LEVEL] <= -69.9f ? 0.f : powf(10.f, s->p[PK_STRIP_LEVEL] / 20.f);
+    if (s->p[PK_STRIP_MUTE] > 0.5f || s->silenced) g = 0.f;
+    /* balance: the side panned away from follows an equal-power curve,
+     * the other stays put, so centre is unity */
+    float pan = s->p[PK_STRIP_PAN], gl = g, gr = g;
+    if (pan < 0.f) gr = g * cosf(-pan * 1.5707963f);
+    if (pan > 0.f) gl = g * cosf(pan * 1.5707963f);
+    float sa = s->p[PK_STRIP_SEND_A], sb = s->p[PK_STRIP_SEND_B];
+    if (s->silenced) sa = sb = 0.f; /* a soloed-out channel sends nothing either */
+    const float k = 1.f / (float)(frames > 0 ? frames : 1);
+    float pl = 0.f, pr = 0.f;
+    for (int i = 0; i < frames; i++) { /* every gain glides across the chunk: no zipper, no click */
+        float t = (float)(i + 1) * k;
+        float l = io[2 * i] * (s->gl + (gl - s->gl) * t);
+        float r = io[2 * i + 1] * (s->gr + (gr - s->gr) * t);
+        io[2 * i] = l;
+        io[2 * i + 1] = r;
+        if (s->send_a) {
+            float a = s->sa + (sa - s->sa) * t;
+            s->send_a[2 * i] += l * a;
+            s->send_a[2 * i + 1] += r * a;
+        }
+        if (s->send_b) {
+            float b = s->sb + (sb - s->sb) * t;
+            s->send_b[2 * i] += l * b;
+            s->send_b[2 * i + 1] += r * b;
+        }
+        if (fabsf(l) > pl) pl = fabsf(l);
+        if (fabsf(r) > pr) pr = fabsf(r);
+    }
+    s->gl = gl;
+    s->gr = gr;
+    s->sa = sa;
+    s->sb = sb;
+    /* meter ballistics: instant rise, a fall of about 20 dB a second */
+    const float fall = powf(s->fall, (float)frames);
+    s->peak[0] = pl > s->peak[0] * fall ? pl : s->peak[0] * fall;
+    s->peak[1] = pr > s->peak[1] * fall ? pr : s->peak[1] * fall;
+}
+static float strip_readout(void *self, int what) {
+    pk_strip *s = (pk_strip *)self;
+    return what == 0 || what == 1 ? s->peak[what] : 0.f; /* reading changes nothing: any number of meters */
+}
+
+static const pk_module_desc strip_desc = {PK_ABI_VERSION, "strip", "Strip", PK_EFFECT, PK_STRIP_PARAMS, strip_params,
+                                          strip_create, strip_destroy, NULL, strip_set_param, strip_process,
+                                          NULL, strip_readout, NULL};
+
+const pk_module_desc *pk_strip_desc(void) { return &strip_desc; }
+
+static int where_index(int where) { /* channel or bus -> 0..PK_CHANNELS+PK_BUSES-1, else -1 */
+    if (where >= 0 && where < PK_CHANNELS) return where;
+    if (where >= PK_WHERE_BUS(0) && where < PK_WHERE_BUS(PK_BUSES)) return PK_CHANNELS + where - PK_WHERE_BUS(0);
+    return -1;
+}
 
 static inline float lfo_rand(pk_lfo *l);
 
@@ -127,6 +223,7 @@ pk_engine *pk_engine_create(float sample_rate, int max_block) {
         free(e);
         return NULL;
     }
+    for (int i = 0; i < PK_CHANNELS + PK_BUSES; i++) e->strip_of[i] = -1;
     /* ~20 ms time constant, evaluated once per chunk */
     e->coef = 1.f - expf(-(float)PK_CHUNK / (0.02f * sample_rate));
     e->gain_cur = e->gain_target = e->gain_shadow = 1.f;
@@ -150,8 +247,11 @@ void pk_engine_destroy(pk_engine *e) {
     free(e);
 }
 
-int pk_engine_add(pk_engine *e, const pk_module_desc *d) {
+int pk_engine_add(pk_engine *e, const pk_module_desc *d) { return pk_engine_add_to(e, d, 0); }
+
+int pk_engine_add_to(pk_engine *e, const pk_module_desc *d, int where) {
     if (!e || !d) return -1;
+    if (where_index(where) < 0 && where != PK_WHERE_MASTER) return -7;
     if (d->abi != PK_ABI_VERSION) return -2;
     if (d->num_params < 0 || d->num_params > PK_MAX_PARAMS) return -3;
     if (!d->create || !d->destroy || !d->process || !d->set_param) return -4;
@@ -164,6 +264,7 @@ int pk_engine_add(pk_engine *e, const pk_module_desc *d) {
     memset(s, 0, sizeof(*s));
     s->desc = d;
     s->self = self;
+    s->where = where;
     for (int p = 0; p < d->num_params; p++) {
         float v = clampf(d->params[p].def, d->params[p].min, d->params[p].max);
         s->cur[p] = s->target[p] = s->shadow[p] = v;
@@ -173,6 +274,24 @@ int pk_engine_add(pk_engine *e, const pk_module_desc *d) {
     e->num_slots = idx + 1;
     unlock(e);
     return idx;
+}
+
+int pk_engine_add_strip(pk_engine *e, int where) {
+    int w = where_index(where);
+    if (!e || w < 0) return -7;
+    if (e->strip_of[w] >= 0) return -8;
+    int idx = pk_engine_add_to(e, &strip_desc, where);
+    if (idx >= 0) {
+        lock_wait(e);
+        e->strip_of[w] = idx;
+        unlock(e);
+    }
+    return idx;
+}
+
+int pk_engine_slot_where(pk_engine *e, int slot) {
+    if (!e || slot < 0 || slot >= e->num_slots) return -1;
+    return e->slots[slot].where;
 }
 
 int pk_engine_load_sample(pk_engine *e, int slot, const float *mono, int frames, float sr) {
@@ -452,60 +571,120 @@ static inline float soft_clip(float x) {
     return x - (4.f / 27.f) * x * x * x;
 }
 
-static void render_block(pk_engine *e, float *out, int frames) {
+/* Bring a slot's parameters up to date for this chunk: glide, LFOs, pitch. */
+static void update_params(pk_engine *e, pk_slot *s) {
+    const pk_module_desc *d = s->desc;
+    for (int p = 0; p < d->num_params; p++) {
+        float diff = s->target[p] - s->cur[p];
+        int modded = s->modded[p], was = s->was_modded[p];
+        s->was_modded[p] = (unsigned char)modded;
+        if (diff == 0.f && !modded && !was) continue;
+        const pk_param_info *pi = &d->params[p];
+        if ((pi->flags & (PK_PARAM_STEPPED | PK_PARAM_TOGGLE)) || fabsf(diff) < 1e-4f * (pi->max - pi->min))
+            s->cur[p] = s->target[p];
+        else
+            s->cur[p] += diff * e->coef;
+        float v = s->cur[p];
+        if (modded) {
+            v = from_norm(pi, to_norm(pi, v) + s->mod[p]);
+            if (pi->flags & (PK_PARAM_STEPPED | PK_PARAM_TOGGLE)) v = floorf(v + 0.5f);
+        }
+        atomic_store_explicit(&s->live[p], v, memory_order_relaxed);
+        d->set_param(s->self, p, v);
+    }
+    if ((s->pitch_modded || s->pitch_was) && d->event) {
+        pk_event ev = {PK_EV_BEND, 0, 0, s->wheel + s->pitch_mod};
+        d->event(s->self, &ev);
+    }
+    s->pitch_was = s->pitch_modded;
+}
+
+/* Run every module placed at `where` except its strip, in the order added. */
+static void run_chain(pk_engine *e, int where, int strip, float *io, int n) {
+    for (int si = 0; si < e->num_slots; si++) {
+        pk_slot *s = &e->slots[si];
+        if (s->where != where || si == strip) continue;
+        if (!atomic_load_explicit(&s->bypass, memory_order_relaxed)) s->desc->process(s->self, io, n);
+    }
+}
+
+static inline void add_into(float *dst, const float *src, int n) {
+    for (int i = 0; i < 2 * n; i++) dst[i] += src[i];
+}
+
+/* Where a strip's output goes: 0 = main, k = output pair k, folded into
+ * main when this render has no pair k. */
+static inline int route(const pk_slot *s, int pairs) {
+    int k = (int)(((const pk_strip *)s->self)->p[PK_STRIP_OUTPUT] + 0.5f);
+    return k > 0 && k < pairs ? k : 0;
+}
+
+/* Render `frames` (<= max_block) frames of `nch` interleaved channels. */
+static void render_block(pk_engine *e, float *out, int frames, int nch) {
     if (!lock_try(e)) {
-        memset(out, 0, sizeof(float) * 2 * (size_t)frames);
+        memset(out, 0, sizeof(float) * (size_t)nch * (size_t)frames);
         atomic_fetch_add(&e->dropped, 1);
         return;
     }
     drain(e);
     drain_events(e);
+    const int pairs = nch / 2;
     float pk[2] = {0.f, 0.f};
+    float pair[PK_MAX_OUTPUTS / 2][2 * PK_CHUNK]; /* [0] is main */
+    float bus[PK_BUSES][2 * PK_CHUNK], ch[2 * PK_CHUNK];
     for (int off = 0; off < frames; off += PK_CHUNK) {
         int n = frames - off < PK_CHUNK ? frames - off : PK_CHUNK;
-        float *io = out + 2 * off;
-        memset(io, 0, sizeof(float) * 2 * (size_t)n);
+        const size_t bytes = sizeof(float) * 2 * (size_t)n;
+        for (int k = 0; k < pairs; k++) memset(pair[k], 0, bytes);
+        for (int b = 0; b < PK_BUSES; b++) memset(bus[b], 0, bytes);
         if (e->num_pending) run_events(e, e->pos + (uint64_t)(n + 1) / 2); /* nearest boundary */
         e->pos += (uint64_t)n;
         run_lfos(e, n);
-        for (int si = 0; si < e->num_slots; si++) {
-            pk_slot *s = &e->slots[si];
-            const pk_module_desc *d = s->desc;
-            for (int p = 0; p < d->num_params; p++) {
-                float diff = s->target[p] - s->cur[p];
-                int modded = s->modded[p], was = s->was_modded[p];
-                s->was_modded[p] = (unsigned char)modded;
-                if (diff == 0.f && !modded && !was) continue;
-                const pk_param_info *pi = &d->params[p];
-                if ((pi->flags & (PK_PARAM_STEPPED | PK_PARAM_TOGGLE)) ||
-                    fabsf(diff) < 1e-4f * (pi->max - pi->min))
-                    s->cur[p] = s->target[p];
-                else
-                    s->cur[p] += diff * e->coef;
-                float v = s->cur[p];
-                if (modded) {
-                    v = from_norm(pi, to_norm(pi, v) + s->mod[p]);
-                    if (pi->flags & (PK_PARAM_STEPPED | PK_PARAM_TOGGLE)) v = floorf(v + 0.5f);
-                }
-                atomic_store_explicit(&s->live[p], v, memory_order_relaxed);
-                d->set_param(s->self, p, v);
+        for (int si = 0; si < e->num_slots; si++) update_params(e, &e->slots[si]);
+
+        /* solo: if any channel is soloed, the others fall silent (buses carry on) */
+        int any_solo = 0;
+        for (int c = 0; c < PK_CHANNELS; c++)
+            if (e->strip_of[c] >= 0 && ((pk_strip *)e->slots[e->strip_of[c]].self)->p[PK_STRIP_SOLO] > 0.5f)
+                any_solo = 1;
+
+        /* channels, then buses */
+        for (int w = 0; w < PK_CHANNELS + PK_BUSES; w++) {
+            int where = w < PK_CHANNELS ? w : PK_WHERE_BUS(w - PK_CHANNELS);
+            int strip = e->strip_of[w], used = strip >= 0 || w >= PK_CHANNELS; /* a bus always returns */
+            for (int si = 0; si < e->num_slots && !used; si++) used = e->slots[si].where == where;
+            if (!used) continue;
+            float *io = w < PK_CHANNELS ? ch : bus[w - PK_CHANNELS];
+            if (w < PK_CHANNELS) memset(ch, 0, bytes);
+            run_chain(e, where, strip, io, n);
+            int dest = 0;
+            if (strip >= 0) {
+                pk_slot *ss = &e->slots[strip];
+                pk_strip *st = (pk_strip *)ss->self;
+                st->silenced = w < PK_CHANNELS && any_solo && st->p[PK_STRIP_SOLO] <= 0.5f;
+                st->send_a = w < PK_CHANNELS ? bus[0] : NULL;
+                st->send_b = w < PK_CHANNELS ? bus[1] : NULL;
+                if (!atomic_load_explicit(&ss->bypass, memory_order_relaxed)) strip_process(st, io, n);
+                dest = route(ss, pairs);
             }
-            if ((s->pitch_modded || s->pitch_was) && d->event) {
-                pk_event ev = {PK_EV_BEND, 0, 0, s->wheel + s->pitch_mod};
-                d->event(s->self, &ev);
-            }
-            s->pitch_was = s->pitch_modded;
-            if (!atomic_load_explicit(&s->bypass, memory_order_relaxed)) d->process(s->self, io, n);
+            add_into(pair[dest], io, n);
         }
+
+        /* the master chain, then the master gain, on main only */
+        run_chain(e, PK_WHERE_MASTER, -1, pair[0], n);
         e->gain_cur += (e->gain_target - e->gain_cur) * e->coef;
-        float g = e->gain_cur;
-        for (int i = 0; i < 2 * n; i++) {
-            float x = io[i] * g;
-            if (!(x == x)) x = 0.f; /* a NaN from a module must not reach the speaker */
-            x = soft_clip(x);
-            io[i] = x;
-            float a = fabsf(x);
-            if (a > pk[i & 1]) pk[i & 1] = a;
+        const float g = e->gain_cur;
+        for (int k = 0; k < pairs; k++) {
+            float *src = pair[k];
+            float *dst = out + (size_t)off * (size_t)nch + 2 * (size_t)k;
+            for (int i = 0; i < n; i++)
+                for (int c = 0; c < 2; c++) {
+                    float x = src[2 * i + c] * (k == 0 ? g : 1.f);
+                    if (!(x == x)) x = 0.f; /* a NaN from a module must not reach the speaker */
+                    x = soft_clip(x);
+                    dst[(size_t)i * (size_t)nch + (size_t)c] = x;
+                    if (k == 0 && fabsf(x) > pk[c]) pk[c] = fabsf(x);
+                }
         }
     }
     atomic_store(&e->peak[0], pk[0]);
@@ -514,21 +693,23 @@ static void render_block(pk_engine *e, float *out, int frames) {
     unlock(e);
 }
 
-void pk_engine_render_f32(pk_engine *e, float *out, int frames) {
-    if (!e || !out) return;
+void pk_engine_render_multi(pk_engine *e, float *out, int frames, int channels) {
+    if (!e || !out || channels < 2 || channels > PK_MAX_OUTPUTS || channels % 2) return;
     while (frames > 0) {
         int n = frames < e->ctx.max_block ? frames : e->ctx.max_block;
-        render_block(e, out, n);
-        out += 2 * n;
+        render_block(e, out, n, channels);
+        out += (size_t)channels * (size_t)n;
         frames -= n;
     }
 }
+
+void pk_engine_render_f32(pk_engine *e, float *out, int frames) { pk_engine_render_multi(e, out, frames, 2); }
 
 void pk_engine_render_s16(pk_engine *e, int16_t *out, int frames) {
     if (!e || !out) return;
     while (frames > 0) {
         int n = frames < e->ctx.max_block ? frames : e->ctx.max_block;
-        render_block(e, e->scratch, n);
+        render_block(e, e->scratch, n, 2);
         for (int i = 0; i < 2 * n; i++) out[i] = (int16_t)lrintf(e->scratch[i] * 32767.f);
         out += 2 * n;
         frames -= n;

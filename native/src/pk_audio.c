@@ -29,7 +29,8 @@
 #include <time.h>
 #endif
 
-typedef void (*pk_render_fn)(void *engine, int16_t *out, int frames);
+/* fills `channels` interleaved float channels: pk_engine_render_multi */
+typedef void (*pk_render_fn)(void *engine, float *out, int frames, int channels);
 
 #define TAP_FRAMES (1u << 16) /* about 1.4 s at 48 kHz; power of two */
 
@@ -39,6 +40,7 @@ typedef struct pk_audio {
     pk_render_fn render;
     void *engine;
     int rate;
+    int channels; /* what the engine renders; main is the first two */
     _Atomic float load; /* share of each period spent rendering, smoothed */
     atomic_uint callbacks;
     /* recording tap: single-producer, single-consumer ring of stereo frames */
@@ -67,7 +69,7 @@ static void on_data(ma_device *dev, void *out, const void *in, ma_uint32 frames)
     pk_audio *a = (pk_audio *)dev->pUserData;
     (void)in;
     double t0 = now_seconds();
-    a->render(a->engine, (int16_t *)out, (int)frames);
+    a->render(a->engine, (float *)out, (int)frames, a->channels);
     double frac = (now_seconds() - t0) / ((double)frames / (double)a->rate);
     float load = atomic_load_explicit(&a->load, memory_order_relaxed);
     atomic_store_explicit(&a->load, load + ((float)frac - load) * 0.1f, memory_order_relaxed);
@@ -79,11 +81,12 @@ static void on_data(ma_device *dev, void *out, const void *in, ma_uint32 frames)
         if (TAP_FRAMES - (w - r) < frames) {
             atomic_fetch_add_explicit(&a->tap_dropped, frames, memory_order_relaxed);
         } else {
-            const int16_t *src = (const int16_t *)out;
+            const float *src = (const float *)out; /* the main pair only */
+            const int nc = a->channels;
             for (ma_uint32 i = 0; i < frames; i++) {
                 unsigned k = (w + i) & (TAP_FRAMES - 1);
-                a->ring[2 * k] = src[2 * i];
-                a->ring[2 * k + 1] = src[2 * i + 1];
+                a->ring[2 * k] = (int16_t)lrintf(src[(size_t)i * nc] * 32767.f);
+                a->ring[2 * k + 1] = (int16_t)lrintf(src[(size_t)i * nc + 1] * 32767.f);
             }
             atomic_store_explicit(&a->tap_w, w + frames, memory_order_release);
         }
@@ -96,10 +99,12 @@ static void set_err(char *err, int errlen, const char *what, ma_result r) {
 
 /* backend: NULL or "" for the platform's best, or one of "alsa", "pulse",
  * "coreaudio", "wasapi", "null". device: an ALSA device name such as
- * "hw:0,0", or NULL for the default. Returns NULL and fills err on failure. */
-PK_EXPORT pk_audio *pk_audio_open(pk_render_fn render, void *engine, int rate, int block,
+ * "hw:0,0", or NULL for the default. channels: 2, or more (even) for a
+ * multichannel interface feeding an external mixer. Returns NULL and fills
+ * err on failure. */
+PK_EXPORT pk_audio *pk_audio_open(pk_render_fn render, void *engine, int rate, int block, int channels,
                                   const char *backend, const char *device, char *err, int errlen) {
-    if (!render || !engine || rate < 8000 || block < 16) {
+    if (!render || !engine || rate < 8000 || block < 16 || channels < 2 || channels > 16 || channels % 2) {
         if (err && errlen > 0) snprintf(err, (size_t)errlen, "bad arguments");
         return NULL;
     }
@@ -113,6 +118,7 @@ PK_EXPORT pk_audio *pk_audio_open(pk_render_fn render, void *engine, int rate, i
     a->render = render;
     a->engine = engine;
     a->rate = rate;
+    a->channels = channels;
 
     ma_backend order[4];
     ma_uint32 count = 0;
@@ -142,8 +148,8 @@ PK_EXPORT pk_audio *pk_audio_open(pk_render_fn render, void *engine, int rate, i
     }
 
     ma_device_config cfg = ma_device_config_init(ma_device_type_playback);
-    cfg.playback.format = ma_format_s16;
-    cfg.playback.channels = 2;
+    cfg.playback.format = ma_format_f32;
+    cfg.playback.channels = (ma_uint32)channels;
     cfg.sampleRate = (ma_uint32)rate;
     cfg.periodSizeInFrames = (ma_uint32)block;
     cfg.periods = 3;
@@ -200,6 +206,10 @@ PK_EXPORT int pk_audio_period(pk_audio *a) {
     return a && a->opened ? (int)a->device.playback.internalPeriodSizeInFrames : 0;
 }
 PK_EXPORT const char *pk_audio_backend(pk_audio *a) { return a ? a->backend : ""; }
+/* How many outputs the hardware really has. When it is fewer than asked
+ * for, the extra channels are mixed down by miniaudio and the separate
+ * outputs are not separate. */
+PK_EXPORT int pk_audio_device_channels(pk_audio *a) { return a ? (int)a->device.playback.internalChannels : 0; }
 
 /* Recording tap. Turn it on, then call pk_audio_tap_read regularly (every
  * 20 ms is plenty) from one thread to collect what was played. */

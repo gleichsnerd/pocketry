@@ -231,6 +231,7 @@ class MidiHub:
         self.running = False     # transport state from START/STOP
         self.last_activity = 0.0
         self.rt_handlers = []    # called on the MIDI thread; keep them fast
+        self.claimers = []       # fn(msg) -> True to take a message before anything else sees it
         self._queue: queue.Queue = queue.Queue(maxsize=2048)
         self._ticks: list[float] = []
         self._lock = threading.Lock()
@@ -381,7 +382,10 @@ class MidiHub:
             self._ticks.clear()
         elif msg.kind == "stop":
             self.running = False
-        elif msg.kind == "cc":
+        for fn in self.claimers:  # e.g. a control surface: its buttons must not play notes
+            if fn(msg):
+                return
+        if msg.kind == "cc":
             key = f"{msg.channel}:{msg.a}"
             if self.learn_target:
                 self.bindings = {k: v for k, v in self.bindings.items() if v != self.learn_target}

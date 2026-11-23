@@ -58,6 +58,7 @@ class Music:
     # -- building --------------------------------------------------------------
     def add_track(self, name: str, slot: str | None = None, **kw):
         track = self.sequencer.add_track(name, slot, **kw)
+        track.history = self.app.history
         if self.armed is None:
             self.arm(track)
         return track

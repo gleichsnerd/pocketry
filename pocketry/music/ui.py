@@ -46,14 +46,14 @@ def StepCell(track, index: int):
     def on_adjust(steps: int, fine: bool) -> None:
         pending.current[0] = False
         s = track.steps[index]
-        if not s.on:
-            track.toggle(index)
+        notes = s.notes or [track.note]
         if abs(steps) == 5:  # up / down: the note
             shift = (12 if fine else 1) * (1 if steps > 0 else -1)
-            s.notes = [min(127, max(0, n + shift)) for n in s.notes] or [track.note]
-            track.note = s.notes[0]  # new steps start from here
+            notes = [min(127, max(0, n + shift)) for n in notes]
+            track.edit(index, on=True, notes=notes)
+            track.note = notes[0]  # new steps start from here
         else:                # left / right: how long it holds
-            s.gate = min(1.0, max(0.125, s.gate + 0.125 * steps))
+            track.edit(index, on=True, notes=notes, gate=min(1.0, max(0.125, s.gate + 0.125 * steps)))
 
     if on and notes:
         label = note_name(notes[0]) + ("+" if len(notes) > 1 else "")

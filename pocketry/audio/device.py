@@ -27,6 +27,8 @@ SND_PCM_ACCESS_RW_INTERLEAVED = 3
 
 class Backend:
     name = "base"
+    channels = 2          # outputs rendered: main, then output pairs (only the native backend does more)
+    device_channels = 2   # outputs the hardware has
 
     def __init__(self, engine: Engine, sample_rate: int, block: int):
         self.engine = engine
@@ -126,7 +128,9 @@ class NativeBackend(Backend):
                 raise OSError(f"{path.name} is not built")
             lib = C.CDLL(str(path))
             vp, i16p = C.c_void_p, C.POINTER(C.c_int16)
-            sigs = {"pk_audio_open": (vp, [vp, vp, C.c_int, C.c_int, C.c_char_p, C.c_char_p, C.c_char_p, C.c_int]),
+            sigs = {"pk_audio_open": (vp, [vp, vp, C.c_int, C.c_int, C.c_int, C.c_char_p, C.c_char_p, C.c_char_p,
+                                           C.c_int]),
+                    "pk_audio_device_channels": (C.c_int, [vp]),
                     "pk_audio_start": (C.c_int, [vp]), "pk_audio_stop": (None, [vp]),
                     "pk_audio_close": (None, [vp]), "pk_audio_load": (C.c_float, [vp]),
                     "pk_audio_callbacks": (C.c_uint, [vp]), "pk_audio_rate": (C.c_int, [vp]),
@@ -139,8 +143,9 @@ class NativeBackend(Backend):
             cls._lib = lib
         return cls._lib
 
-    def __init__(self, engine, sample_rate=48000, block=256, device_backend=None, device=None):
+    def __init__(self, engine, sample_rate=48000, block=256, device_backend=None, device=None, channels=2):
         self._h = None
+        self.channels = int(channels)
         self._rec_run = False
         super().__init__(engine, sample_rate, block)
         lib = self._load()
@@ -149,8 +154,8 @@ class NativeBackend(Backend):
         if device and not device_backend:
             device_backend = "alsa"  # a device name only means something to ALSA
         err = C.create_string_buffer(256)
-        render = C.cast(engine.lib.pk_engine_render_s16, C.c_void_p)
-        self._h = lib.pk_audio_open(render, engine._h, sample_rate, block,
+        render = C.cast(engine.lib.pk_engine_render_multi, C.c_void_p)
+        self._h = lib.pk_audio_open(render, engine._h, sample_rate, block, self.channels,
                                     device_backend.encode() if device_backend else None,
                                     device.encode() if device else None, err, len(err))
         if not self._h:
@@ -161,6 +166,7 @@ class NativeBackend(Backend):
             self._h = None
             raise OSError(f"device opened at {got} Hz, wanted {sample_rate}")
         self.device_backend = lib.pk_audio_backend(self._h).decode()
+        self.device_channels = lib.pk_audio_device_channels(self._h)
         self.period = lib.pk_audio_period(self._h)
 
     @property
@@ -332,14 +338,17 @@ class NullBackend(Backend):
                 nxt = time.perf_counter()
 
 
-def open_backend(engine: Engine, kind: str = "auto", sample_rate: int = 48000, block: int = 256) -> Backend:
+def open_backend(engine: Engine, kind: str = "auto", sample_rate: int = 48000, block: int = 256,
+                 channels: int = 2) -> Backend:
+    """`channels` above 2 needs the native backend; the others play the main
+    pair, and the engine folds every output pair into it."""
     kind = os.environ.get("PK_AUDIO", kind)
     errors = []
     order = [kind] if kind != "auto" else ["native", "alsa", "sdl", "null"]
     for k in order:
         try:
             if k == "native":
-                return NativeBackend(engine, sample_rate, block)
+                return NativeBackend(engine, sample_rate, block, channels=channels)
             if k == "alsa":
                 return AlsaBackend(engine, sample_rate, block)
             if k == "sdl":

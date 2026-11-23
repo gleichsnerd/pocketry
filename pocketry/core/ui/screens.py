@@ -151,7 +151,23 @@ def FileBrowser(title, start=None, exts=None, on_pick=None):
                 if not label.startswith("USB:") and cur.is_file() and files.root_of(cur) != root:
                     items.append((f"Copy to {label}", guarded(lambda root=root: (
                         files.copy_into(cur, root), app.toast("Copied")))))
-            items.append(("Delete (to trash)", guarded(lambda: (files.delete(cur), app.toast("Moved to trash")))))
+            def delete():
+                trashed = files.delete(cur)
+                where = {"now": trashed, "was": cur}
+
+                def undo():  # back out of the trash (gone if the trash was emptied since)
+                    if where["now"].exists():
+                        where["was"] = files.restore(where["now"], cur)
+                    refresh()
+
+                def redo():
+                    if where["was"].exists():
+                        where["now"] = files.delete(where["was"])
+                    refresh()
+
+                app.history.record(f"delete {cur.name}", undo, redo)
+                app.toast("Moved to trash")
+            items.append(("Delete (to trash)", guarded(delete)))
         items.append(("New folder", lambda: app.push(TextEntry(
             "New folder", "", guarded(lambda name: files.mkdir(path, name))))))
         items.append(("Empty trash", guarded(lambda: app.toast(f"Removed {files.empty_trash()} items"))))

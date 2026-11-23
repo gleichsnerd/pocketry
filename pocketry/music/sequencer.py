@@ -15,6 +15,7 @@ long as it runs before the horizon is rendered.
 """
 from __future__ import annotations
 
+import copy
 import random
 import threading
 from dataclasses import dataclass, field
@@ -62,26 +63,64 @@ class Track:
         self.note = int(note)     # what a newly switched-on step plays
         self.mute = False
         self.steps = [Step() for _ in range(MAX_STEPS)]
+        self.history = None       # a core History: step edits are recorded into it
         self._next = 0            # the next step number (counting from play) to schedule
         self._skip = set()        # step numbers already played by hand while recording
+
+    # Every edit goes through _edit, which records it for undo. Changing
+    # step objects directly works too, but cannot be undone.
+    def _edit(self, label: str, indexes, change, merge=None):
+        before = {i: copy.deepcopy(self.steps[i]) for i in indexes}
+        result = change()
+        after = {i: copy.deepcopy(self.steps[i]) for i in indexes}
+        h = self.history
+        if h is not None and before != after:
+            def put(states):
+                for i, s in states.items():
+                    self.steps[i] = copy.deepcopy(s)
+            h.record(label, lambda: put(before), lambda: put(after), merge=merge)
+        return result
 
     def set(self, index: int, notes, velocity: float = 0.8, gate: float = 0.5, chance: float = 1.0,
             locks: dict | None = None) -> Step:
         """Switch a step on with these notes (one number or a list)."""
         notes = [notes] if isinstance(notes, int) else list(notes)
-        self.steps[index] = Step(True, notes, velocity, gate, chance, dict(locks or {}))
-        return self.steps[index]
+
+        def change():
+            self.steps[index] = Step(True, notes, velocity, gate, chance, dict(locks or {}))
+            return self.steps[index]
+        return self._edit(f"{self.name} step {index + 1}", [index], change)
+
+    def edit(self, index: int, merge: bool = True, **fields) -> Step:
+        """Change some of a step's fields (on, notes, velocity, gate, chance,
+        locks). Quick runs of edits to one step are one undo."""
+        def change():
+            step = self.steps[index]
+            for name, value in fields.items():
+                if not hasattr(step, name):
+                    raise AttributeError(f"a step has no '{name}'")
+                setattr(step, name, list(value) if name == "notes" else dict(value) if name == "locks" else value)
+            return step
+        return self._edit(f"{self.name} step {index + 1}", [index], change,
+                          merge=("step", self.name, index) if merge else None)
 
     def toggle(self, index: int) -> Step:
-        step = self.steps[index]
-        step.on = not step.on
-        if step.on and not step.notes:
-            step.notes = [self.note]
-        return step
+        def change():
+            step = self.steps[index]
+            step.on = not step.on
+            if step.on and not step.notes:
+                step.notes = [self.note]
+            return step
+        return self._edit(f"{self.name} step {index + 1}", [index], change)
 
     def clear(self, index: int | None = None) -> None:
-        for i in ([index] if index is not None else range(MAX_STEPS)):
-            self.steps[i] = Step()
+        indexes = list(range(MAX_STEPS)) if index is None else [index]
+
+        def change():
+            for i in indexes:
+                self.steps[i] = Step()
+        label = f"clear {self.name}" if index is None else f"{self.name} step {index + 1}"
+        self._edit(label, indexes, change)
 
     def to_dict(self) -> dict:
         return {"name": self.name, "slot": self.slot, "length": self.length, "rate": self.rate,
@@ -248,9 +287,9 @@ class Sequencer:
             step = track.steps[index]
             if n in track._skip and step.on:       # same pass, same step: a chord
                 if note not in step.notes:
-                    step.notes.append(note)
+                    track.edit(index, notes=step.notes + [note])
             else:
-                step.on, step.notes, step.velocity = True, [note], velocity
+                track.edit(index, merge=False, on=True, notes=[note], velocity=velocity)
             if n >= track._next:                   # not scheduled yet: it was just played by hand
                 track._skip.add(n)
             return index
@@ -261,7 +300,7 @@ class Sequencer:
             return None
         with self._lock:
             index = self.current_step(track)
-            track.steps[index].locks[pid] = float(value)
+            track.edit(index, locks={**track.steps[index].locks, pid: float(value)})
             return index
 
     # -- projects -------------------------------------------------------------------
