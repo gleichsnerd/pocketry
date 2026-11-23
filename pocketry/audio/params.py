@@ -20,6 +20,7 @@ _LFO_PARAMS = (
     ParamSpec(native.LFO_DEPTH, "depth", "DEPTH", "", -1.0, 1.0, 0.0, 0),
     ParamSpec(native.LFO_TARGET_SLOT, "target", "TARGET", "", 0, 0, 0, 2, ("OFF",)),
     ParamSpec(native.LFO_RETRIG, "retrig", "RETRIG", "", 0, 1, 0, 4),
+    ParamSpec(native.LFO_SYNC, "sync", "SYNC", "", 0, len(native.DIVISIONS) - 1, 0, 2, native.DIVISIONS),
 )
 LFO_MODULE = ModuleSpec("lfo", "LFO", 2, _LFO_PARAMS, False)
 

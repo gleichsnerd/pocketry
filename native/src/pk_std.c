@@ -98,6 +98,7 @@ static void grain_destroy(void *self) {
 }
 static void grain_reset(void *self) {
     grain_mod *m = (grain_mod *)self;
+    m->rng = 0x9E3779B9u; /* the same grains every time from a reset: bounces line up */
     memset(m->g, 0, sizeof(m->g));
     m->until_next = 0;
     m->num_held = 0;
@@ -429,15 +430,19 @@ static void filter_process(void *self, float *io, int frames) {
 /* delay -- stereo / ping-pong delay with damped feedback (EFFECT)        */
 /* ====================================================================== */
 
-enum { DP_TIME, DP_FEEDBACK, DP_TONE, DP_PINGPONG, DP_MIX, DP_COUNT };
+enum { DP_TIME, DP_FEEDBACK, DP_TONE, DP_PINGPONG, DP_MIX, DP_SYNC, DP_COUNT };
 static const pk_param_info delay_params[DP_COUNT] = {
     {"time", "TIME", "ms", 10.f, 1500.f, 420.f, PK_PARAM_LOG},
     {"feedback", "FEEDBACK", "", 0.f, 0.95f, 0.45f, 0},
     {"tone", "TONE", "Hz", 400.f, 16000.f, 5000.f, PK_PARAM_LOG},
     {"pingpong", "PINGPONG", "", 0.f, 1.f, 1.f, PK_PARAM_TOGGLE},
     {"mix", "MIX", "", 0.f, 1.f, 0.3f, 0},
+    /* OFF uses TIME; a note value follows the tempo (up to 3 seconds) */
+    {"sync", "SYNC", PK_DIVISIONS, 0.f, 12.f, 0.f, PK_PARAM_STEPPED},
 };
+#define DELAY_MAX_S 3.f
 typedef struct {
+    const pk_ctx *ctx; /* for the tempo */
     float sr, p[DP_COUNT];
     float *buf[2];
     int size, w;
@@ -448,8 +453,9 @@ typedef struct {
 static void *delay_create(const pk_ctx *ctx) {
     delay_mod *m = (delay_mod *)calloc(1, sizeof(*m));
     if (!m) return NULL;
+    m->ctx = ctx;
     m->sr = ctx->sample_rate;
-    m->size = (int)(m->sr * 1.6f) + 8;
+    m->size = (int)(m->sr * DELAY_MAX_S) + 8;
     m->buf[0] = (float *)calloc((size_t)m->size, sizeof(float));
     m->buf[1] = (float *)calloc((size_t)m->size, sizeof(float));
     if (!m->buf[0] || !m->buf[1]) {
@@ -467,11 +473,20 @@ static void delay_destroy(void *self) {
     free(m->buf[1]);
     free(m);
 }
+static float delay_target(const delay_mod *m) { /* in samples */
+    int sync = (int)(m->p[DP_SYNC] + 0.5f);
+    float ms = sync > 0 && sync < PK_DIVISION_COUNT && m->ctx->bpm > 0.f
+                   ? pk_division_beats[sync] * 60000.f / m->ctx->bpm
+                   : m->p[DP_TIME];
+    return clampf(ms * 0.001f * m->sr, 1.f, (float)m->size - 4.f);
+}
 static void delay_reset(void *self) {
     delay_mod *m = (delay_mod *)self;
     memset(m->buf[0], 0, sizeof(float) * (size_t)m->size);
     memset(m->buf[1], 0, sizeof(float) * (size_t)m->size);
     m->lp[0] = m->lp[1] = 0.f;
+    m->w = 0;               /* the read position's rounding depends on it: same start, same echoes */
+    m->d = delay_target(m); /* already at its time, not sliding there */
 }
 static void delay_set_param(void *self, int i, float v) {
     if (i >= 0 && i < DP_COUNT) ((delay_mod *)self)->p[i] = v;
@@ -487,7 +502,7 @@ static inline float delay_tap(const float *b, int size, int w, float d) {
 }
 static void delay_process(void *self, float *io, int frames) {
     delay_mod *m = (delay_mod *)self;
-    float target = clampf(m->p[DP_TIME] * 0.001f * m->sr, 1.f, (float)m->size - 4.f);
+    float target = delay_target(m);
     float fb = m->p[DP_FEEDBACK], mix = m->p[DP_MIX];
     float tc = 1.f - expf(-2.f * (float)M_PI * m->p[DP_TONE] / m->sr);
     int pp = m->p[DP_PINGPONG] > 0.5f;

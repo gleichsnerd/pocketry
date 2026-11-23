@@ -32,9 +32,9 @@ def envelope_page(slot: str, title: str = "ENV"):
 
 
 def lfo_page(key: str, title: str = "LFO"):
-    """One LFO: its shape over its five knobs."""
-    ids = [f"{key}.{n}" for n in ("shape", "rate", "depth", "target", "retrig")]
-    body = Column(LfoView(key), Grid(*[ParamKnob(p, key=p) for p in ids], cols=5), gap="sm", flex=1)
+    """One LFO: its shape over its six knobs (SYNC locks RATE to the tempo)."""
+    ids = [f"{key}.{n}" for n in ("shape", "rate", "sync", "depth", "target", "retrig")]
+    body = Column(LfoView(key), Grid(*[ParamKnob(p, key=p) for p in ids], cols=6), gap="sm", flex=1)
     return (title, body, KNOB_HINTS)
 
 CHAIN = ("fm", "delay", "reverb")

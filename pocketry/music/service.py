@@ -15,6 +15,7 @@ that step's parameter locks.
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 
@@ -42,6 +43,7 @@ class Music:
         self._clock_out = None
         self._midi_was_running = False
         self._run = True
+        self._offline = False       # a bounce is driving the sequence: the thread keeps out
         self._thread = threading.Thread(target=self._loop, name="pk-sequencer", daemon=True)
 
         audio.note_listeners.append(self._heard_note)
@@ -101,6 +103,57 @@ class Music:
         if self._clock_out:
             self._clock_out.bpm = self.transport.bpm
 
+    # -- bouncing ----------------------------------------------------------------
+    def song_beats(self) -> float:
+        """The sequence's length in beats: whole bars covering the longest track."""
+        beats = max((t.length * t.rate for t in self.sequencer.tracks), default=4.0)
+        return 4.0 * math.ceil(beats / 4.0 - 1e-9)
+
+    def bounce(self, path=None, bars: float | None = None, tail: float = 2.0, stems: bool = False,
+               background: bool = False, done=None, seed: int = 1):
+        """Play the sequence from the top into a WAV (and stems), faster than
+        real time: `bars` (default: the longest track, in whole bars) plus
+        `tail` seconds for echoes to ring out. Live playback stops for it and
+        picks up again after if it was running."""
+        seq = self.sequencer
+        beats = 4.0 * bars if bars is not None else self.song_beats()
+        seconds = beats * 60.0 / self.transport.bpm + tail
+        was_playing = self.playing
+        if was_playing:
+            self.stop()
+        with seq._lock:  # nothing in flight on the scheduler thread once we hold it
+            self._offline = True  # from here only the bounce advances the sequence
+
+        def prepare():
+            seq.play(seed=seed)
+
+        def before_block(frames):
+            seq.advance(self.audio.engine.frames + frames)
+
+        def finish():
+            seq.stop()
+            self._offline = False
+            if was_playing:
+                self.play()
+
+        if not background:
+            try:
+                return self.audio.bounce(seconds, path, stems, prepare, before_block)
+            finally:
+                finish()
+
+        def finished(result):
+            finish()
+            if done:
+                done(result)
+
+        try:
+            self.audio.bounce(seconds, path, stems, prepare, before_block, background=True, done=finished)
+        except BaseException:
+            finish()
+            raise
+        return None
+
     # -- recording -------------------------------------------------------------
     def _heard_note(self, note: int, velocity: float) -> None:
         if self.recording and self.armed is not None:
@@ -117,7 +170,9 @@ class Music:
     def _loop(self) -> None:
         while self._run:
             try:
-                self.sequencer.advance()
+                with self.sequencer._lock:
+                    if not self._offline:
+                        self.sequencer.advance()
             except Exception:  # a bad lock or slot must not kill the clock
                 log.exception("sequencer")
             time.sleep(0.01)
@@ -156,7 +211,25 @@ class Music:
                 app.toast(f"Cleared {self.armed.name}")
             return True
 
+        def bounce(stems):
+            def go():
+                if self.audio.bouncing:
+                    app.toast("Already bouncing")
+                    return True
+
+                def done(result):
+                    if isinstance(result, Exception):
+                        app.toast(f"Bounce failed: {result}", 4.0)
+                    else:
+                        app.toast(f"Bounced {len(result)} file{'s' if len(result) != 1 else ''} to bounces/", 3.0)
+                app.toast("Bouncing...", 30.0)
+                self.bounce(stems=stems, background=True, done=done)
+                return True
+            return go
+
         items = [("Stop" if self.playing else "Play", lambda: self.toggle() or True)]
+        if self.sequencer.tracks:
+            items += [("Bounce song", bounce(False)), ("Bounce stems", bounce(True))]
         if self.armed is not None:
             items.append((f"Clear track: {self.armed.name}", clear))
         if self.audio.midi:

@@ -57,6 +57,7 @@ class Transport:
             self._anchor_frame = int(at_frame if at_frame is not None else self.engine.frames + 1024)
             self._anchor_beat = float(beat)
             self.playing = True
+            self._tell_engine()
             return self._anchor_frame
 
     def stop(self) -> None:
@@ -74,3 +75,10 @@ class Transport:
             self._anchor_beat = self.beat_at(frame)
             self._anchor_frame = int(frame)
             self.bpm = bpm
+            self._tell_engine()
+
+    def _tell_engine(self) -> None:
+        """Synced LFOs and delays in the engine follow the same beat."""
+        set_tempo = getattr(self.engine, "set_tempo", None)
+        if set_tempo is not None:
+            set_tempo(self.bpm, max(0, self._anchor_frame), self._anchor_beat)

@@ -1,4 +1,8 @@
-"""WAV loading without NumPy. Samples are mono float arrays owned by ctypes."""
+"""Sample loading without NumPy. Samples are mono float arrays owned by
+ctypes (modules take mono); `channels` remembers what the file had.
+
+`load_sample(path)` reads WAV, FLAC and MP3 through miniaudio's decoders
+when the native device library is there, and WAV in Python otherwise."""
 from __future__ import annotations
 
 import array
@@ -9,7 +13,8 @@ from dataclasses import dataclass
 
 from .native import engine_lib
 
-MAX_SECONDS = 120  # refuse absurdly long files on a 1 GB handheld
+MAX_SECONDS = 300  # five minutes is about 58 MB as mono floats: plenty, on a 1 GB handheld
+EXTENSIONS = {".wav", ".flac", ".mp3"}
 
 
 @dataclass
@@ -18,6 +23,8 @@ class Sample:
     frames: int
     sample_rate: int
     path: str = ""
+    channels: int = 1     # in the file; the data is always mono
+    truncated: bool = False  # the file was longer than MAX_SECONDS
 
     @property
     def seconds(self) -> float:
@@ -27,6 +34,56 @@ class Sample:
         out = (C.c_float * (bins * 2))()
         engine_lib().pk_peaks(self.data, self.frames, out, bins)
         return [(out[2 * i], out[2 * i + 1]) for i in range(bins)]
+
+
+_decoder = None
+
+
+def _decoder_lib():
+    """The device library's decoder, or None if it is not built here."""
+    global _decoder
+    if _decoder is None:
+        from .native import LIB_EXT, native_dir
+        path = native_dir() / f"libpk_audio{LIB_EXT}"
+        _decoder = False
+        if path.exists():
+            try:
+                lib = C.CDLL(str(path))
+                lib.pk_decode.restype = C.POINTER(C.c_float)
+                lib.pk_decode.argtypes = [C.c_char_p, C.c_int] + [C.POINTER(C.c_int)] * 4
+                lib.pk_decode_free.argtypes = [C.POINTER(C.c_float)]
+                lib.pk_decode_free.restype = None
+                _decoder = lib
+            except (OSError, AttributeError):
+                _decoder = False
+    return _decoder or None
+
+
+def load_sample(path, max_seconds: float = MAX_SECONDS) -> Sample:
+    """Any supported file as a mono Sample. Stereo is mixed down. Raises
+    ValueError for a file that cannot be read."""
+    lib = _decoder_lib()
+    if lib is None:
+        if str(path).lower().endswith(".wav"):
+            return load_wav(path)
+        raise ValueError("FLAC and MP3 need the native device library (libpk_audio)")
+    frames, channels, rate, cut = C.c_int(), C.c_int(), C.c_int(), C.c_int()
+    max_frames = int(max_seconds * 192000)  # the rate is not known until the file is open: cut below
+    ptr = lib.pk_decode(str(path).encode(), max_frames, C.byref(frames), C.byref(channels), C.byref(rate),
+                        C.byref(cut))
+    if not ptr:
+        raise ValueError(f"cannot read {path}: not a WAV, FLAC or MP3 file, or damaged")
+    try:
+        n = min(frames.value, int(max_seconds * rate.value))
+        ch = channels.value
+        out = (C.c_float * n)()
+        if ch == 1:
+            C.memmove(out, ptr, n * 4)
+        else:
+            engine_lib().pk_f32_to_mono_f32(ptr, n, ch, out)
+        return Sample(out, n, rate.value, str(path), ch, bool(cut.value) or n < frames.value)
+    finally:
+        lib.pk_decode_free(ptr)
 
 
 def load_wav(path) -> Sample:

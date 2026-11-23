@@ -15,7 +15,7 @@ core alone and runs on any processor, an instrument adds audio.
 
 An app is a folder plus a launcher script in the firmware's `ports` directory.
 
-Status: 0.10, written from scratch. Tested on desktop Linux (x86_64) with a
+Status: 0.11, written from scratch. Tested on desktop Linux (x86_64) with a
 headless display and a null audio device. **Not yet run on a handheld.** See
 "What has and hasn't been tested" below.
 
@@ -49,7 +49,9 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | String synth | `native/src/pk_string.c` | `string`: an 8-voice plucked-string model with TENSION, DECAY, DETUNE and IMPULSE. Its own library, as a third-party module would be |
 | FM synth | `native/src/pk_fm.c` | `fm`: an 8-voice, four-operator FM synth with AMOUNT, FREQUENCY, six TOPOLOGY wirings and DETUNE, plus FEEDBACK and FADE |
 | Modulation | `native/include/pk_voice.h`, `native/src/engine.c` | A shared ADSR envelope for every note engine, and four engine LFOs that can move any control of any module, or a note engine's pitch |
-| Audio output | `native/src/pk_audio.c`, `audio/device.py` | The sound card's callback runs the engine in C (ALSA, PulseAudio, CoreAudio, WASAPI). Python fallbacks, offline WAV rendering, output recording |
+| Audio in and out | `native/src/pk_audio.c`, `audio/device.py` | The sound card's callback runs the engine in C (ALSA, PulseAudio, CoreAudio, WASAPI), with the input in the same callback. Python fallbacks, recording the output or the input |
+| Samples | `audio/samples.py` | WAV, FLAC and MP3, mixed down to mono in C, loaded in the background without interrupting the rest |
+| Bouncing | `audio/bounce.py` | The mix, and one file per mixer strip (stems), faster than real time |
 | Parameters | `audio/params.py` | Dotted ids (`grain.density`), log and stepped ranges |
 | MIDI | `audio/midi.py`, `audio/blemidi.py` | Wired MIDI in/out (raw device nodes on the handheld with hot-plug, PortMidi on desktops), CC learn, clock in and out; Bluetooth MIDI codec and BlueZ connection (experimental) |
 | Notes | `audio/service.py` | `audio.note_on/off`, sustain, pitch bend; MIDI keyboards play straight away (handled on the MIDI thread) |
@@ -63,7 +65,7 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | Sequencer | `music/sequencer.py` | Tracks of up to 64 steps, each with notes (chords too), velocity, gate, chance and parameter locks; swing; scheduled to the exact frame |
 | Service | `music/service.py` | `Music(app)`: a scheduling thread, project files, menu, header, recording notes and knob moves, MIDI clock in and out |
 | Components | `music/ui.py` | StepCell, StepGrid, TransportBar, and the header's tempo readout |
-| Rendering | `music/render.py` | A sequence to a WAV file, faster than real time |
+| Rendering | `music/render.py`, `music/service.py` | A sequence to a WAV file, faster than real time; `music.bounce()` for the song and its stems |
 
 **Tools**
 
@@ -397,6 +399,14 @@ control's own terms, logarithmic for a log control, so a cutoff sweep
 sounds even. The value the user set is never changed, and comes back when
 the LFO lets go. RETRIG restarts the cycle on every note.
 
+**Tempo sync.** An LFO's SYNC picks a note value (1/32 to 4 bars, with
+triplets and dotted values); RATE is then ignored and the phase is taken
+from the beat itself, so it stays locked through tempo changes and starts
+in the same place every time the song does. The delay has the same SYNC
+control for its time. The engine learns the tempo from the music layer's
+transport (`engine.set_tempo(bpm, anchor_frame, anchor_beat)` without it);
+a change lands on the frame it names.
+
     lfo = audio.add_lfo(target="filter.cutoff", shape="TRI", rate=0.5, depth=0.3)
     audio.params.set_lfo_target(lfo, "fm.pitch")      # vibrato instead
 
@@ -453,6 +463,36 @@ quarters of the travel, +5 at the top (`fader_db`, `fader_position`).
 
 `ChannelStrip(key)` draws a strip from `Fader`, `MiniParam` and `Toggle`,
 all built on `use_param`; the mixer page is the app's (Pocketbox has one).
+
+## Audio in, samples and bouncing
+
+**Input.** `Audio(app, inputs=1)` (or 2) opens the interface's input in the
+same callback as the output, so there is no drift between them; a device
+with no input falls back to playback only. From the menu, "Sample input"
+records it and "Stop sampling" loads the take into the current sampler.
+`audio.add_input("mic", channel=2)` puts the input on a mixer channel, with
+GAIN (dB) and SOURCE (MONO, LEFT, RIGHT, STEREO), to monitor it, effect it
+and route it like anything else.
+
+**Samples.** WAV, FLAC and MP3, up to five minutes, stereo mixed down in C.
+`audio.load_sample("grain", path, background=True, done=...)` reads the file
+on a thread; only that module goes quiet while it takes the new sample, the
+rest keeps playing.
+
+**Bouncing.** `music.bounce()` plays the sequence from the top into a WAV in
+the bounces folder: whole bars covering the longest track, plus two seconds
+for echoes. `stems=True` also writes one file per mixer strip ("song -
+bass.wav" ...), each after its fader and pan, with bus returns as stems of
+their own; they line up sample for sample and add up to the mix. The menu
+has "Bounce song" and "Bounce stems". It runs faster than real time (a
+minute of Pocketbox in well under a second here) with the device paused.
+Every pass starts from the same state (`engine.reset()` settles controls,
+empties delay lines and reseeds the random generators) and chance steps
+use a fixed seed, so a bounce is the same every time. Without the music
+layer: `audio.bounce(seconds, path, stems, prepare=...)`.
+
+The output's soft clipper leaves everything below -6 dBFS untouched, so
+mixes that are not driven into it sum exactly.
 
 ## Settings and undo
 
@@ -582,8 +622,11 @@ From Python, notes go to every module that takes them, or to one:
 `when` is a position on the engine's frame clock, which is what the sequencer
 in `pocketry.music` schedules against.
 
-ABI version 2 added `event`. Modules built for version 1 are refused with a
-clear error; rebuild them against the new header.
+ABI version 2 added `event`; version 3 added the tempo to `pk_ctx` (`ctx->bpm`,
+for tempo-synced effects, with `pk_division_beats` for note values). Modules
+built for an older version are refused with a clear error; rebuild them
+against the new header. Give a module a `reset` that returns it to a known
+state (empty buffers, reseeded noise): bounces rely on it.
 
 A stepped control can name its steps in its unit, separated by `|`
 (`"STACK|TWIN|FAN"`): the UI shows the names instead of numbers.
@@ -617,7 +660,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 263 automated tests:
+Tested here (desktop Linux, x86_64, no sound card), 293 automated tests:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -659,7 +702,23 @@ Tested here (desktop Linux, x86_64, no sound card), 263 automated tests:
   moving playhead repainting only the cells it passes. Run in real time
   with the C audio thread: no late steps, nothing dropped.
 - The C audio thread on a null device: callbacks, load, the recording tap,
-  and control calls hammering the engine lock while audio runs.
+  and control calls hammering the engine lock while audio runs. Duplex
+  on the null device: input and output in one callback, sampling the
+  input into the sampler, nothing dropped.
+- Tempo sync, measured: the beat at a given frame, a tempo change landing
+  on its frame, a synced LFO's phase locked to the beat across a change,
+  and the delay's synced time at two tempos.
+- The input: each SOURCE mode, a mono interface, GAIN in dB, and on a
+  mixer channel through its strip.
+- Decoding: stereo mixdown, truncation, damaged files, FLAC bit-exact and
+  MP3 to the same tone (files made with ffmpeg), and background loading
+  reporting the sample or the error.
+- Bouncing: length, stems adding up to the mix within rounding, a muted
+  strip's stem silent, passes identical sample for sample (also with
+  sequencer chance steps), the device paused throughout, separate outputs
+  folded in and put back, and playback picking up afterwards. Mutation
+  checks: undoing the delay's reset or the clipper's clean region fails
+  them.
 - WAV loading, projects, file operations and their sandboxing.
 - MIDI parsing, CC learn, clock tempo, hot-unplug (pipes as stand-in
   ports), desktop ports (a stand-in for pygame.midi), the Bluetooth packet codec.
@@ -700,7 +759,11 @@ Known limits:
 - A component that reads changing data without `use_watch` shows stale values.
 - PortMidi (desktop MIDI) only sees devices present when it starts; use
   "Rescan MIDI devices" in the MIDI menu after plugging one in.
-- There is no audio input yet (it belongs in `pocketry.audio`).
+- Bouncing runs on a thread, but controls moved during it are heard in
+  the bounce. The input is not part of a bounce.
+- The delay's MIX adds echoes on top of what passes through, and the reverb
+  at full MIX still passes half of it, so on a send bus some of the dry
+  send comes back with the effect.
 - The step grid shows 32 steps; longer tracks play but need paging on
   screen. Locks can be recorded by moving knobs but not yet edited per step
   on screen. There is no song mode (patterns chained) and no MIDI output

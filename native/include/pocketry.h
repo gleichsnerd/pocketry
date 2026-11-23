@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-#define PK_ABI_VERSION 2
+#define PK_ABI_VERSION 3
 
 #if defined(_WIN32)
 #define PK_EXPORT __declspec(dllexport)
@@ -61,7 +61,18 @@ typedef struct pk_event {
 typedef struct pk_ctx {
     float sample_rate;
     int max_block; /* process() is never called with more frames than this */
+    float bpm;     /* the current tempo (pk_engine_set_tempo). Keep the ctx
+                    * pointer from create() and read this in process(). */
 } pk_ctx;
+
+/* Note values for anything that follows the tempo, as a stepped
+ * parameter's step names (put PK_DIVISIONS in its unit) and their length
+ * in beats. Step 0 is OFF: free, not synced. T = triplet, D = dotted. */
+#define PK_DIVISIONS "OFF|1/32|1/16T|1/16|1/8T|1/16D|1/8|1/4T|1/8D|1/4|1/2T|1/4D|1/2|1 BAR|2 BAR|4 BAR"
+#define PK_DIVISION_COUNT 16
+static const float pk_division_beats[PK_DIVISION_COUNT] = {
+    0.f, 0.125f, 1.f / 6.f, 0.25f, 1.f / 3.f, 0.375f, 0.5f, 2.f / 3.f,
+    0.75f, 1.f, 4.f / 3.f, 1.5f, 2.f, 4.f, 8.f, 16.f};
 
 typedef struct pk_module_desc {
     int abi;          /* must equal PK_ABI_VERSION */
@@ -146,6 +157,7 @@ enum {
     PK_LFO_TARGET_SLOT,  /* -1 (off) .. PK slot index */
     PK_LFO_TARGET_PARAM, /* PK_TARGET_PITCH or a parameter index */
     PK_LFO_RETRIG,       /* 1: restart the cycle on every note-on */
+    PK_LFO_SYNC,         /* 0: free at RATE; else a PK_DIVISIONS step, locked to the beat */
     PK_LFO_FIELDS
 };
 enum { PK_SHAPE_SINE, PK_SHAPE_TRIANGLE, PK_SHAPE_SAW, PK_SHAPE_SQUARE, PK_SHAPE_RANDOM, PK_SHAPE_DRIFT,
@@ -205,7 +217,28 @@ PK_EXPORT int pk_engine_slot_where(pk_engine *e, int slot);
  * the first two, output pairs after. A strip sent to a pair the render does
  * not have goes to main instead, so nothing is ever lost. */
 PK_EXPORT void pk_engine_render_multi(pk_engine *e, float *out, int frames, int channels);
+
+/* ---- audio input ------------------------------------------------------
+ * An input module (pk_engine_add_input) plays what comes in on the audio
+ * device: a microphone, a line in, a USB interface. Put it on a mixer
+ * channel, give the channel a strip, and it is monitored, sent to effects
+ * and routed like anything else. Parameters: gain (dB) and source (which
+ * input channels: both summed to mono, left, right, or stereo as it is).
+ * Readouts 0, 1: input level left/right before the gain. */
+enum { PK_INPUT_GAIN, PK_INPUT_SOURCE, PK_INPUT_PARAMS };
+PK_EXPORT int pk_engine_add_input(pk_engine *e, int where);
+PK_EXPORT const pk_module_desc *pk_input_desc(void);
+/* pk_engine_render_multi with the device's input for the same frames
+ * (interleaved, `in_channels` of them, 1 or 2; NULL for none). */
+PK_EXPORT void pk_engine_render_duplex(pk_engine *e, float *out, int frames, int channels, const float *in,
+                                       int in_channels);
 PK_EXPORT uint64_t pk_engine_frames(pk_engine *e);         /* frames rendered so far */
+/* Tempo, and where the beat is: `anchor_beat` falls on frame `anchor_frame`
+ * (any frame, past or future; a change waits for its frame, in order with
+ * events). Synced LFOs and modules follow it. Starts at 120, beat 0 at 0. */
+PK_EXPORT int pk_engine_set_tempo(pk_engine *e, float bpm, uint64_t anchor_frame, double anchor_beat);
+PK_EXPORT double pk_engine_beat(pk_engine *e);    /* the beat at the last frame rendered */
+PK_EXPORT float pk_engine_bpm(pk_engine *e);
 PK_EXPORT float pk_engine_lfo_value(pk_engine *e, int lfo);  /* latest output, -1..1 */
 PK_EXPORT float pk_engine_lfo_phase(pk_engine *e, int lfo);  /* where in its cycle, 0..1 */
 /* The value a parameter last had on the audio thread: smoothed and
@@ -217,6 +250,9 @@ PK_EXPORT float pk_engine_param_live(pk_engine *e, int slot, int param);
 /* Interleaved 16-bit PCM with `channels` channels -> mono float. */
 PK_EXPORT void pk_s16_to_mono_f32(const int16_t *in, int frames, int channels, float *out);
 /* Min/max pairs for drawing a waveform: out holds 2*bins floats. */
+PK_EXPORT void pk_f32_to_s16(const float *in, int count, int16_t *out);
+PK_EXPORT void pk_pair_to_s16(const float *in, int frames, int channels, int pair, int16_t *out);
+PK_EXPORT void pk_f32_to_mono_f32(const float *in, int frames, int channels, float *out);
 PK_EXPORT void pk_peaks(const float *mono, int frames, float *out, int bins);
 
 #ifdef __cplusplus

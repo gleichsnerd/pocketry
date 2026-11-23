@@ -28,7 +28,7 @@ from .midi import MidiHub
 from .native import Engine
 from .params import ParamStore
 from .mixer import Mixer
-from .samples import load_wav
+from .samples import EXTENSIONS, load_sample
 
 log = logging.getLogger("pocketry")
 
@@ -37,10 +37,11 @@ class Audio:
     """`status` is the component shown in the header: "default" for
     AudioStatus, None for nothing, or your own (it can use `use_audio()`).
     `outputs` above 2 opens a multichannel interface, so mixer channels can
-    go to their own outputs (an external mixer); see `mixer`."""
+    go to their own outputs (an external mixer); see `mixer`. `inputs` (1 or
+    2) opens the device's input as well: see `add_input` and `sample_input`."""
 
     def __init__(self, app, sample_rate: int = 48000, block: int = 256, backend: str = "auto",
-                 midi: bool = True, status="default", outputs: int = 2):
+                 midi: bool = True, status="default", outputs: int = 2, inputs: int = 0):
         from .ui import AudioStatus  # here, not at the top: audio.ui imports this module's package
 
         self.app = app
@@ -53,6 +54,8 @@ class Audio:
         self.samples: dict = {}  # slot key -> Sample
         self.samples_dir = app.files.add_root("samples", app.user_dir / "samples")
         self.recordings_dir = app.files.add_root("recordings", app.user_dir / "recordings")
+        self.bounces_dir = app.files.add_root("bounces", app.user_dir / "bounces")
+        self.bouncing = False
         if (app.app_dir / "samples").is_dir():
             app.files.add_root("factory", app.app_dir / "samples", create=False)
         self.midi = MidiHub(self.params, app.user_dir / "midi.json") if midi else None
@@ -64,7 +67,11 @@ class Audio:
         self._sustained = set()
         if self.midi:
             self.midi.rt_handlers.append(self._midi_note)
-        self.backend = open_backend(self.engine, backend, sample_rate, block, outputs)
+        self.backend = open_backend(self.engine, backend, sample_rate, block, outputs, inputs)
+        if inputs and not getattr(self.backend, "inputs", 0):
+            log.warning("no audio input could be opened; inputs will be silent")
+        self.sampling = None      # (slot key, path) while recording the input into a slot
+        self.loading: set = set()  # slot keys with a sample loading in the background
         if outputs > 2 and getattr(self.backend, "channels", 2) < outputs:
             log.warning("%d outputs asked for, %s backend plays 2: output pairs go to main",
                         outputs, self.backend.name)
@@ -157,12 +164,105 @@ class Audio:
             p.set_lfo_target(key, target)
         return key
 
-    def load_sample(self, slot_key: str, path) -> None:
-        sample = load_wav(path)
+    def load_sample(self, slot_key: str, path, background: bool = False, done=None) -> None:
+        """Load a WAV, FLAC or MP3 into a module that plays samples. Only that
+        module goes quiet while it takes the new sample; the rest plays on.
+        With `background`, the file is read on a thread and `done(sample or
+        error)` is called when it is in (or failed)."""
         slot = self.engine.slot(slot_key)
-        self.engine.load_sample(slot.index, sample.data, sample.frames, sample.sample_rate)
-        self.samples[slot_key] = sample
-        log.info("loaded %s into %s (%.1fs)", path, slot_key, sample.seconds)
+
+        def load():
+            sample = load_sample(path)
+            self.engine.load_sample(slot.index, sample.data, sample.frames, sample.sample_rate)
+            self.samples[slot_key] = sample
+            log.info("loaded %s into %s (%.1fs%s)", path, slot_key, sample.seconds,
+                     ", cut short" if sample.truncated else "")
+            return sample
+
+        if not background:
+            load()
+            return
+
+        def run():
+            try:
+                result = load()
+            except (OSError, ValueError, EOFError) as exc:
+                result = exc
+            finally:
+                self.loading.discard(slot_key)
+            if done:
+                done(result)
+
+        self.loading.add(slot_key)
+        threading.Thread(target=run, name="pk-load", daemon=True).start()
+
+    # -- bouncing -------------------------------------------------------------
+    def bounce(self, seconds: float, path=None, stems: bool = False, prepare=None, before_block=None,
+               background: bool = False, done=None):
+        """Render `seconds` to WAV faster than real time (see audio.bounce):
+        the mix, and with `stems` one file per mixer strip. The path defaults
+        to a new name in the bounces folder. Returns the paths written, or
+        with `background` runs on a thread and calls `done(paths or error)`."""
+        from .bounce import bounce
+
+        if self.bouncing:
+            raise RuntimeError("already bouncing")
+        if path is None:
+            path = self.app.files.unique(self.bounces_dir, time.strftime("BOUNCE %Y%m%d %H%M%S"), ".wav")
+
+        def work():
+            self.bouncing = True
+            try:
+                return bounce(self, path, seconds, stems, prepare, before_block)
+            finally:
+                self.bouncing = False
+
+        if not background:
+            return work()
+
+        def run():
+            try:
+                result = work()
+            except (OSError, ValueError, RuntimeError) as exc:
+                log.exception("bounce")
+                result = exc
+            if done:
+                done(result)
+
+        self.bouncing = True  # before the thread starts: a second press must not get in
+        threading.Thread(target=run, name="pk-bounce", daemon=True).start()
+        return None
+
+    # -- audio input -----------------------------------------------------------
+    def add_input(self, key: str = "input", channel=0):
+        """Put the device's input on a mixer channel (give the channel a strip
+        to monitor and route it). Needs Audio(app, inputs=1 or 2)."""
+        slot = self.engine.add_input(channel, key)
+        self.params.register_slot(slot)
+        return slot
+
+    @property
+    def has_input(self) -> bool:
+        return bool(getattr(self.backend, "inputs", 0))
+
+    def sample_input(self, slot_key: str) -> Path:
+        """Start recording the input; `stop_sampling` loads it into the slot."""
+        if not self.has_input:
+            raise OSError("no audio input is open")
+        self.stop_sampling(load=False)
+        path = self.app.files.unique(self.recordings_dir, time.strftime("IN %Y%m%d %H%M%S"), ".wav")
+        self.backend.start_recording(path, source="input")
+        self.sampling = (slot_key, path)
+        return path
+
+    def stop_sampling(self, load: bool = True, done=None) -> None:
+        if not self.sampling:
+            return
+        slot_key, path = self.sampling
+        self.sampling = None
+        self.backend.stop_recording("input")
+        if load:
+            self.load_sample(slot_key, path, background=True, done=done)
 
     # -- playing notes -------------------------------------------------------
     def _where(self) -> dict:
@@ -231,13 +331,22 @@ class Audio:
         app = self.app
         items = []
 
+        def loaded(result):
+            if isinstance(result, Exception):
+                app.toast(f"Cannot load: {result}")
+            else:
+                app.toast(f"Loaded {result.seconds:.1f}s" + (" (cut short)" if result.truncated else ""))
+
         def pick_sample(slot):
             def chosen(path):
-                try:
-                    self.load_sample(slot.key, path)
-                except (OSError, ValueError, EOFError) as exc:
-                    app.toast(f"Cannot load: {exc}")
-            app.push(ui.FileBrowser(f"Sample for {slot.key}", None, {".wav"}, chosen))
+                app.toast("Loading...")
+                self.load_sample(slot.key, path, background=True, done=loaded)
+            app.push(ui.FileBrowser(f"Sample for {slot.key}", None, EXTENSIONS, chosen))
+            return True
+
+        def start_sampling(slot):
+            self.sample_input(slot.key)
+            app.toast(f"Sampling into {slot.key}...")
             return True
 
         def toggle_record():
@@ -249,8 +358,13 @@ class Audio:
                 self.backend.start_recording(path)
                 app.toast("Recording...")
 
-        items += [(f"Load sample ({s.key})", lambda s=s: pick_sample(s))
-                  for s in self.engine.slots if s.module.accepts_sample]
+        takers = [s for s in self.engine.slots if s.module.accepts_sample]
+        items += [(f"Load sample ({s.key})", lambda s=s: pick_sample(s)) for s in takers]
+        if self.sampling:
+            items.append((f"Stop sampling ({self.sampling[0]})",
+                          lambda: self.stop_sampling(done=loaded) or True))
+        elif self.has_input:
+            items += [(f"Sample input ({s.key})", lambda s=s: start_sampling(s)) for s in takers]
         if self.held_notes or self._sustained:
             items.append(("All notes off", lambda: self.all_notes_off() or True))
         items.append(("Stop recording" if self.backend.recording else "Record output", toggle_record))

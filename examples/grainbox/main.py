@@ -5,6 +5,7 @@ from the KEYS page (hold A, on a desktop the X key) or a MIDI keyboard.
 Run it on a desktop with:  python3 examples/grainbox/main.py
 """
 import math
+import os
 import struct
 import sys
 import wave
@@ -29,9 +30,9 @@ def envelope_page(slot: str, title: str = "ENV"):
 
 
 def lfo_page(key: str, title: str = "LFO"):
-    """One LFO: its shape over its five knobs."""
-    ids = [f"{key}.{n}" for n in ("shape", "rate", "depth", "target", "retrig")]
-    body = Column(LfoView(key), Grid(*[ParamKnob(p, key=p) for p in ids], cols=5), gap="sm", flex=1)
+    """One LFO: its shape over its six knobs (SYNC locks RATE to the tempo)."""
+    ids = [f"{key}.{n}" for n in ("shape", "rate", "sync", "depth", "target", "retrig")]
+    body = Column(LfoView(key), Grid(*[ParamKnob(p, key=p) for p in ids], cols=6), gap="sm", flex=1)
     return (title, body, KNOB_HINTS)
 
 
@@ -59,7 +60,7 @@ def main() -> None:
         make_demo_sample(demo)
 
     app = App("GrainBox", HERE)
-    audio = Audio(app)
+    audio = Audio(app, inputs=int(os.environ.get("PK_INPUTS", "0")))  # 1 or 2: sample from the input
     audio.load_plugin("pk_std")
     for module in ("grain", "osc", "filter", "delay", "reverb"):  # processed in this order
         audio.add(module)

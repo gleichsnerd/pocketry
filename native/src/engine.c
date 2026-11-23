@@ -28,12 +28,14 @@ typedef struct {
     int slot;
     uint64_t when;
     pk_event ev;
+    double x; /* PK_EV_TEMPO: the beat at `when` */
 } pk_timed;
 
 #define PK_EV_RING 256 /* power of two */
 /* engine-only event types, never handed to a module */
 #define PK_EV_PARAM_AT 100 /* note = parameter, channel = glide */
 #define PK_EV_CLEAR 101
+#define PK_EV_TEMPO 102 /* value = bpm, x = beat, at `when` */
 #define PK_PENDING 256
 
 typedef struct {
@@ -43,6 +45,7 @@ typedef struct {
     float target[PK_MAX_PARAMS]; /* audio thread */
     float shadow[PK_MAX_PARAMS]; /* control thread */
     atomic_int bypass;
+    atomic_int loading; /* a sample is being handed to this module: the render leaves it alone */
     /* audio thread: modulation summed for this chunk, and what was modulated
      * last chunk (so a parameter is put back when its LFO lets go) */
     float mod[PK_MAX_PARAMS];
@@ -57,13 +60,15 @@ typedef struct {
     float f[PK_LFO_FIELDS]; /* audio thread copy of the fields */
     float depth;            /* smoothed */
     double phase;           /* 0..1 */
+    long long cycle;        /* synced: which cycle of the beat grid we are in */
     float a, b;             /* random shapes: last and next value */
     uint32_t rng;
 } pk_lfo;
 
-static const float lfo_min[PK_LFO_FIELDS] = {0.f, 0.01f, -1.f, -1.f, -1.f, 0.f};
-static const float lfo_max[PK_LFO_FIELDS] = {PK_SHAPE_COUNT - 1, 50.f, 1.f, PK_MAX_SLOTS - 1, 31.f, 1.f};
-static const float lfo_def[PK_LFO_FIELDS] = {0.f, 2.f, 0.f, -1.f, 0.f, 0.f};
+static const float lfo_min[PK_LFO_FIELDS] = {0.f, 0.01f, -1.f, -1.f, -1.f, 0.f, 0.f};
+static const float lfo_max[PK_LFO_FIELDS] = {PK_SHAPE_COUNT - 1, 50.f, 1.f, PK_MAX_SLOTS - 1, 31.f, 1.f,
+                                             PK_DIVISION_COUNT - 1};
+static const float lfo_def[PK_LFO_FIELDS] = {0.f, 2.f, 0.f, -1.f, 0.f, 0.f, 0.f};
 
 struct pk_engine {
     pk_ctx ctx;
@@ -93,7 +98,18 @@ struct pk_engine {
     _Atomic float lfo_out[PK_MAX_LFOS], lfo_phase[PK_MAX_LFOS];
 
     int strip_of[PK_CHANNELS + PK_BUSES]; /* slot of each channel's and bus's strip, or -1 */
+
+    /* tempo (audio thread): the beat at any frame is anchor_beat +
+     * (frame - anchor_frame) * bpm / (60 * rate) */
+    double anchor_beat;
+    uint64_t anchor_frame;
+    _Atomic double beat_now;
+    _Atomic float bpm_now;
 };
+
+static inline double beat_at(const pk_engine *e, uint64_t frame) {
+    return e->anchor_beat + ((double)frame - (double)e->anchor_frame) * e->ctx.bpm / (60.0 * e->ctx.sample_rate);
+}
 
 /* ======================================================================
  * The channel strip: a module built into the engine.
@@ -176,11 +192,87 @@ static float strip_readout(void *self, int what) {
     return what == 0 || what == 1 ? s->peak[what] : 0.f; /* reading changes nothing: any number of meters */
 }
 
+static void strip_reset(void *self) { /* gains settled at their values, meters empty */
+    pk_strip *s = (pk_strip *)self;
+    strip_process(s, NULL, 0);
+    s->peak[0] = s->peak[1] = 0.f;
+}
 static const pk_module_desc strip_desc = {PK_ABI_VERSION, "strip", "Strip", PK_EFFECT, PK_STRIP_PARAMS, strip_params,
-                                          strip_create, strip_destroy, NULL, strip_set_param, strip_process,
+                                          strip_create, strip_destroy, strip_reset, strip_set_param, strip_process,
                                           NULL, strip_readout, NULL};
 
 const pk_module_desc *pk_strip_desc(void) { return &strip_desc; }
+
+/* ======================================================================
+ * The input: a module built into the engine that plays the device input.
+ * ====================================================================== */
+static const pk_param_info input_params[PK_INPUT_PARAMS] = {
+    {"gain", "GAIN", "dB", -40.f, 24.f, 0.f, 0},
+    {"source", "SOURCE", "MONO|LEFT|RIGHT|STEREO", 0.f, 3.f, 0.f, PK_PARAM_STEPPED},
+};
+
+typedef struct {
+    float p[PK_INPUT_PARAMS];
+    const float *in; /* set by the engine for each chunk; NULL when there is no input */
+    int in_ch;
+    float g;         /* gain applied at the end of the last chunk */
+    float peak[2], fall;
+} pk_input;
+
+static void *input_create(const pk_ctx *ctx) {
+    pk_input *s = (pk_input *)calloc(1, sizeof(pk_input));
+    if (s) {
+        s->g = 1.f;
+        s->fall = powf(10.f, -1.f / ctx->sample_rate);
+    }
+    return s;
+}
+static void input_set_param(void *self, int i, float v) {
+    if (i >= 0 && i < PK_INPUT_PARAMS) ((pk_input *)self)->p[i] = v;
+}
+static void input_process(void *self, float *io, int frames) {
+    pk_input *s = (pk_input *)self;
+    const float g = powf(10.f, s->p[PK_INPUT_GAIN] / 20.f);
+    const int src = (int)(s->p[PK_INPUT_SOURCE] + 0.5f), nc = s->in_ch;
+    float pl = 0.f, pr = 0.f;
+    if (s->in && nc > 0) {
+        const float k = 1.f / (float)(frames > 0 ? frames : 1);
+        for (int i = 0; i < frames; i++) {
+            float l = s->in[(size_t)i * nc], r = nc > 1 ? s->in[(size_t)i * nc + 1] : l;
+            if (fabsf(l) > pl) pl = fabsf(l);
+            if (fabsf(r) > pr) pr = fabsf(r);
+            float a, b;
+            switch (src) {
+            case 1: a = b = l; break;
+            case 2: a = b = r; break;
+            case 3: a = l; b = r; break;
+            default: a = b = 0.5f * (l + r); break;
+            }
+            float gi = s->g + (g - s->g) * (float)(i + 1) * k;
+            io[2 * i] += a * gi;
+            io[2 * i + 1] += b * gi;
+        }
+    }
+    s->g = g;
+    const float fall = powf(s->fall, (float)frames);
+    s->peak[0] = pl > s->peak[0] * fall ? pl : s->peak[0] * fall;
+    s->peak[1] = pr > s->peak[1] * fall ? pr : s->peak[1] * fall;
+}
+static void input_reset(void *self) { /* at its gain, not ramping to it */
+    pk_input *s = (pk_input *)self;
+    s->g = powf(10.f, s->p[PK_INPUT_GAIN] / 20.f);
+    s->peak[0] = s->peak[1] = 0.f;
+}
+static float input_readout(void *self, int what) {
+    pk_input *s = (pk_input *)self;
+    return what == 0 || what == 1 ? s->peak[what] : 0.f;
+}
+
+static const pk_module_desc input_desc = {PK_ABI_VERSION, "input", "Input", PK_SOURCE, PK_INPUT_PARAMS, input_params,
+                                          input_create, strip_destroy, input_reset, input_set_param, input_process,
+                                          NULL, input_readout, NULL};
+
+const pk_module_desc *pk_input_desc(void) { return &input_desc; }
 
 static int where_index(int where) { /* channel or bus -> 0..PK_CHANNELS+PK_BUSES-1, else -1 */
     if (where >= 0 && where < PK_CHANNELS) return where;
@@ -218,6 +310,8 @@ pk_engine *pk_engine_create(float sample_rate, int max_block) {
     if (!e) return NULL;
     e->ctx.sample_rate = sample_rate;
     e->ctx.max_block = max_block;
+    e->ctx.bpm = 120.f;
+    atomic_store(&e->bpm_now, 120.f);
     e->scratch = (float *)calloc((size_t)max_block * 2, sizeof(float));
     if (!e->scratch) {
         free(e);
@@ -289,27 +383,60 @@ int pk_engine_add_strip(pk_engine *e, int where) {
     return idx;
 }
 
+int pk_engine_add_input(pk_engine *e, int where) { return pk_engine_add_to(e, &input_desc, where); }
+
 int pk_engine_slot_where(pk_engine *e, int slot) {
     if (!e || slot < 0 || slot >= e->num_slots) return -1;
     return e->slots[slot].where;
 }
 
+/* The module copies the sample in its own time, so the render is not held
+ * up: this one slot is skipped (silent) while it does, and everything else
+ * keeps playing. */
 int pk_engine_load_sample(pk_engine *e, int slot, const float *mono, int frames, float sr) {
     if (!e || slot < 0 || slot >= e->num_slots || !mono || frames < 1) return -1;
     pk_slot *s = &e->slots[slot];
     if (!s->desc->load_sample) return -2;
-    lock_wait(e);
+    atomic_store(&s->loading, 1);
+    lock_wait(e); /* a render that began before the flag was set has finished ... */
+    unlock(e);    /* ... and every later one sees it */
     int r = s->desc->load_sample(s->self, mono, frames, sr);
-    unlock(e);
+    atomic_store(&s->loading, 0);
     return r;
 }
 
+static void drain(pk_engine *e);
+
+/* Back to a known state: modules silent, parameters at their values with no
+ * glide under way, LFOs at the start. Two renders after a reset with the same
+ * events in between are identical, sample for sample (bounces rely on it). */
 void pk_engine_reset(pk_engine *e) {
     if (!e) return;
     lock_wait(e);
-    for (int s = 0; s < e->num_slots; s++)
-        if (e->slots[s].desc->reset) e->slots[s].desc->reset(e->slots[s].self);
-    for (int i = 0; i < PK_MAX_LFOS; i++) e->lfo[i].phase = 0.0;
+    drain(e); /* values sent before the reset count, and land without gliding */
+    for (int s = 0; s < e->num_slots; s++) {
+        pk_slot *sl = &e->slots[s];
+        for (int p = 0; p < sl->desc->num_params; p++) { /* values first: a reset may start from them */
+            sl->cur[p] = sl->target[p];
+            sl->mod[p] = 0.f;
+            sl->modded[p] = sl->was_modded[p] = 0;
+            atomic_store_explicit(&sl->live[p], sl->cur[p], memory_order_relaxed);
+            sl->desc->set_param(sl->self, p, sl->cur[p]);
+        }
+        if (sl->desc->reset) sl->desc->reset(sl->self);
+        sl->pitch_mod = 0.f;
+        sl->pitch_modded = sl->pitch_was = 0;
+    }
+    for (int i = 0; i < PK_MAX_LFOS; i++) {
+        pk_lfo *l = &e->lfo[i];
+        l->phase = 0.0;
+        l->cycle = 0;
+        l->rng = 0x9E3779B9u * (uint32_t)(i + 1);
+        l->a = 0.f;
+        l->b = lfo_rand(l);
+        l->depth = l->f[PK_LFO_DEPTH]; /* settled, as if it had always been there */
+    }
+    e->gain_cur = e->gain_target;
     unlock(e);
 }
 
@@ -349,7 +476,7 @@ int pk_engine_send_event(pk_engine *e, int slot, const pk_event *ev, uint64_t wh
     unsigned h = atomic_load_explicit(&e->ev_head, memory_order_relaxed);
     unsigned t = atomic_load_explicit(&e->ev_tail, memory_order_acquire);
     if (h - t >= PK_EV_RING) return -2;
-    e->ev_ring[h & (PK_EV_RING - 1)] = (pk_timed){slot, when, *ev};
+    e->ev_ring[h & (PK_EV_RING - 1)] = (pk_timed){slot, when, *ev, 0.0};
     atomic_store_explicit(&e->ev_head, h + 1, memory_order_release);
     return 0;
 }
@@ -358,7 +485,7 @@ static int push_timed(pk_engine *e, int slot, pk_event ev, uint64_t when) {
     unsigned h = atomic_load_explicit(&e->ev_head, memory_order_relaxed);
     unsigned t = atomic_load_explicit(&e->ev_tail, memory_order_acquire);
     if (h - t >= PK_EV_RING) return -2;
-    e->ev_ring[h & (PK_EV_RING - 1)] = (pk_timed){slot, when, ev};
+    e->ev_ring[h & (PK_EV_RING - 1)] = (pk_timed){slot, when, ev, 0.0};
     atomic_store_explicit(&e->ev_head, h + 1, memory_order_release);
     return 0;
 }
@@ -378,6 +505,20 @@ int pk_engine_set_param_at(pk_engine *e, int slot, int param, float value, uint6
     }
     return push_timed(e, slot, (pk_event){PK_EV_PARAM_AT, param, glide ? 1 : 0, value}, when);
 }
+
+int pk_engine_set_tempo(pk_engine *e, float bpm, uint64_t anchor_frame, double anchor_beat) {
+    if (!e || !(bpm >= 10.f && bpm <= 400.f)) return -1;
+    unsigned h = atomic_load_explicit(&e->ev_head, memory_order_relaxed);
+    unsigned t = atomic_load_explicit(&e->ev_tail, memory_order_acquire);
+    if (h - t >= PK_EV_RING) return -2;
+    e->ev_ring[h & (PK_EV_RING - 1)] =
+        (pk_timed){PK_SLOT_MASTER, anchor_frame, (pk_event){PK_EV_TEMPO, 0, 0, bpm}, anchor_beat};
+    atomic_store_explicit(&e->ev_head, h + 1, memory_order_release);
+    return 0;
+}
+
+double pk_engine_beat(pk_engine *e) { return e ? atomic_load_explicit(&e->beat_now, memory_order_relaxed) : 0.0; }
+float pk_engine_bpm(pk_engine *e) { return e ? atomic_load_explicit(&e->bpm_now, memory_order_relaxed) : 0.f; }
 
 int pk_engine_clear_events(pk_engine *e, int slot) {
     if (!e || (slot != PK_SLOT_ALL && (slot < 0 || slot >= e->num_slots))) return -1;
@@ -435,6 +576,13 @@ static void apply_param_at(pk_engine *e, const pk_timed *t) {
 }
 
 static void deliver(pk_engine *e, const pk_timed *t) {
+    if (t->ev.type == PK_EV_TEMPO) { /* the anchor is the frame asked for, even if it arrives late */
+        e->ctx.bpm = t->ev.value;
+        e->anchor_frame = t->when;
+        e->anchor_beat = t->x;
+        atomic_store_explicit(&e->bpm_now, t->ev.value, memory_order_relaxed);
+        return;
+    }
     if (t->ev.type == PK_EV_PARAM_AT) {
         apply_param_at(e, t);
         return;
@@ -445,6 +593,7 @@ static void deliver(pk_engine *e, const pk_timed *t) {
     for (int si = 0; si < e->num_slots; si++) {
         pk_slot *s = &e->slots[si];
         if (!((t->slot == PK_SLOT_ALL || t->slot == si) && s->desc->event)) continue;
+        if (atomic_load_explicit(&s->loading, memory_order_acquire)) continue;
         if (t->ev.type == PK_EV_BEND) { /* the wheel; LFO pitch rides on top of it */
             s->wheel = t->ev.value;
             pk_event ev = t->ev;
@@ -465,13 +614,27 @@ static inline float lfo_rand(pk_lfo *l) { /* -1..1 */
     return (float)(x >> 8) * (2.f / 16777216.f) - 1.f;
 }
 
-/* Advance an LFO by n frames and return its value, -1..1. */
-static float lfo_step(pk_lfo *l, int n, float sample_rate) {
-    double ph = l->phase + (double)l->f[PK_LFO_RATE] * n / sample_rate;
-    if (ph >= 1.0) { /* a new cycle: the random shapes pick their next value */
-        ph -= floor(ph);
-        l->a = l->b;
-        l->b = lfo_rand(l);
+/* Advance an LFO by n frames and return its value, -1..1. A synced LFO
+ * takes its phase from the beat instead, so it stays locked to the bar. */
+static float lfo_step(pk_lfo *l, int n, float sample_rate, double beat) {
+    int sync = (int)l->f[PK_LFO_SYNC];
+    double ph;
+    if (sync > 0 && sync < PK_DIVISION_COUNT) {
+        double cycles = beat / pk_division_beats[sync];
+        long long c = (long long)floor(cycles);
+        ph = cycles - (double)c;
+        if (c != l->cycle) { /* a new cycle of the grid */
+            l->cycle = c;
+            l->a = l->b;
+            l->b = lfo_rand(l);
+        }
+    } else {
+        ph = l->phase + (double)l->f[PK_LFO_RATE] * n / sample_rate;
+        if (ph >= 1.0) { /* a new cycle: the random shapes pick their next value */
+            ph -= floor(ph);
+            l->a = l->b;
+            l->b = lfo_rand(l);
+        }
     }
     l->phase = ph;
     float p = (float)ph;
@@ -512,7 +675,7 @@ static void run_lfos(pk_engine *e, int n) {
         pk_lfo *l = &e->lfo[i];
         l->depth += (l->f[PK_LFO_DEPTH] - l->depth) * e->coef;
         if (fabsf(l->depth - l->f[PK_LFO_DEPTH]) < 1e-5f) l->depth = l->f[PK_LFO_DEPTH];
-        float v = lfo_step(l, n, e->ctx.sample_rate);
+        float v = lfo_step(l, n, e->ctx.sample_rate, beat_at(e, e->pos));
         atomic_store_explicit(&e->lfo_out[i], v, memory_order_relaxed);
         atomic_store_explicit(&e->lfo_phase[i], (float)l->phase, memory_order_relaxed);
         int ts = (int)l->f[PK_LFO_TARGET_SLOT], tp = (int)l->f[PK_LFO_TARGET_PARAM];
@@ -565,15 +728,21 @@ static void run_events(pk_engine *e, uint64_t until) {
     e->num_pending = keep;
 }
 
-/* Gentle saturation that reaches exactly +-1 at +-1.5 and is flat beyond. */
+/* Untouched up to +-0.5 (-6 dBFS), then a quadratic knee that reaches
+ * exactly +-1 at +-1.5 and is flat beyond. Below the knee nothing is
+ * coloured, so stems add up to the mix exactly. */
 static inline float soft_clip(float x) {
-    x = clampf(x, -1.5f, 1.5f);
-    return x - (4.f / 27.f) * x * x * x;
+    float a = fabsf(x);
+    if (a <= 0.5f) return x;
+    float u = (a < 1.5f ? a : 1.5f) - 0.5f;
+    float y = 0.5f + u - 0.5f * u * u;
+    return x < 0.f ? -y : y;
 }
 
 /* Bring a slot's parameters up to date for this chunk: glide, LFOs, pitch. */
 static void update_params(pk_engine *e, pk_slot *s) {
     const pk_module_desc *d = s->desc;
+    if (atomic_load_explicit(&s->loading, memory_order_acquire)) return; /* catches up when loaded */
     for (int p = 0; p < d->num_params; p++) {
         float diff = s->target[p] - s->cur[p];
         int modded = s->modded[p], was = s->was_modded[p];
@@ -604,6 +773,7 @@ static void run_chain(pk_engine *e, int where, int strip, float *io, int n) {
     for (int si = 0; si < e->num_slots; si++) {
         pk_slot *s = &e->slots[si];
         if (s->where != where || si == strip) continue;
+        if (atomic_load_explicit(&s->loading, memory_order_acquire)) continue;
         if (!atomic_load_explicit(&s->bypass, memory_order_relaxed)) s->desc->process(s->self, io, n);
     }
 }
@@ -619,8 +789,9 @@ static inline int route(const pk_slot *s, int pairs) {
     return k > 0 && k < pairs ? k : 0;
 }
 
-/* Render `frames` (<= max_block) frames of `nch` interleaved channels. */
-static void render_block(pk_engine *e, float *out, int frames, int nch) {
+/* Render `frames` (<= max_block) frames of `nch` interleaved channels,
+ * with `in` (in_ch channels, or NULL) as the device input for those frames. */
+static void render_block(pk_engine *e, float *out, int frames, int nch, const float *in, int in_ch) {
     if (!lock_try(e)) {
         memset(out, 0, sizeof(float) * (size_t)nch * (size_t)frames);
         atomic_fetch_add(&e->dropped, 1);
@@ -638,9 +809,17 @@ static void render_block(pk_engine *e, float *out, int frames, int nch) {
         for (int k = 0; k < pairs; k++) memset(pair[k], 0, bytes);
         for (int b = 0; b < PK_BUSES; b++) memset(bus[b], 0, bytes);
         if (e->num_pending) run_events(e, e->pos + (uint64_t)(n + 1) / 2); /* nearest boundary */
-        e->pos += (uint64_t)n;
         run_lfos(e, n);
-        for (int si = 0; si < e->num_slots; si++) update_params(e, &e->slots[si]);
+        e->pos += (uint64_t)n;
+        for (int si = 0; si < e->num_slots; si++) {
+            pk_slot *s = &e->slots[si];
+            update_params(e, s);
+            if (s->desc == &input_desc) { /* the input module reads this chunk of the device input */
+                pk_input *ip = (pk_input *)s->self;
+                ip->in = in ? in + (size_t)off * (size_t)in_ch : NULL;
+                ip->in_ch = in ? in_ch : 0;
+            }
+        }
 
         /* solo: if any channel is soloed, the others fall silent (buses carry on) */
         int any_solo = 0;
@@ -690,17 +869,25 @@ static void render_block(pk_engine *e, float *out, int frames, int nch) {
     atomic_store(&e->peak[0], pk[0]);
     atomic_store(&e->peak[1], pk[1]);
     atomic_store_explicit(&e->frames, e->pos, memory_order_relaxed);
+    atomic_store_explicit(&e->beat_now, beat_at(e, e->pos), memory_order_relaxed);
     unlock(e);
 }
 
-void pk_engine_render_multi(pk_engine *e, float *out, int frames, int channels) {
+void pk_engine_render_duplex(pk_engine *e, float *out, int frames, int channels, const float *in,
+                             int in_channels) {
     if (!e || !out || channels < 2 || channels > PK_MAX_OUTPUTS || channels % 2) return;
+    if (in && (in_channels < 1 || in_channels > 2)) in = NULL;
     while (frames > 0) {
         int n = frames < e->ctx.max_block ? frames : e->ctx.max_block;
-        render_block(e, out, n, channels);
+        render_block(e, out, n, channels, in, in_channels);
         out += (size_t)channels * (size_t)n;
+        if (in) in += (size_t)in_channels * (size_t)n;
         frames -= n;
     }
+}
+
+void pk_engine_render_multi(pk_engine *e, float *out, int frames, int channels) {
+    pk_engine_render_duplex(e, out, frames, channels, NULL, 0);
 }
 
 void pk_engine_render_f32(pk_engine *e, float *out, int frames) { pk_engine_render_multi(e, out, frames, 2); }
@@ -709,7 +896,7 @@ void pk_engine_render_s16(pk_engine *e, int16_t *out, int frames) {
     if (!e || !out) return;
     while (frames > 0) {
         int n = frames < e->ctx.max_block ? frames : e->ctx.max_block;
-        render_block(e, e->scratch, n, 2);
+        render_block(e, e->scratch, n, 2, NULL, 0);
         for (int i = 0; i < 2 * n; i++) out[i] = (int16_t)lrintf(e->scratch[i] * 32767.f);
         out += 2 * n;
         frames -= n;
@@ -753,6 +940,34 @@ void pk_s16_to_mono_f32(const int16_t *in, int frames, int channels, float *out)
         int acc = 0;
         for (int c = 0; c < channels; c++) acc += in[i * channels + c];
         out[i] = (float)acc * k;
+    }
+}
+
+void pk_pair_to_s16(const float *in, int frames, int channels, int pair, int16_t *out) {
+    if (!in || !out || pair < 0 || 2 * pair + 1 >= channels) return;
+    for (int i = 0; i < frames; i++)
+        for (int c = 0; c < 2; c++) {
+            float x = in[(size_t)i * channels + 2 * pair + c];
+            x = x > 1.f ? 1.f : (x < -1.f ? -1.f : x);
+            out[2 * i + c] = (int16_t)lrintf(x * 32767.f);
+        }
+}
+
+void pk_f32_to_s16(const float *in, int count, int16_t *out) {
+    if (!in || !out) return;
+    for (int i = 0; i < count; i++) {
+        float x = in[i] > 1.f ? 1.f : (in[i] < -1.f ? -1.f : in[i]);
+        out[i] = (int16_t)lrintf(x * 32767.f);
+    }
+}
+
+void pk_f32_to_mono_f32(const float *in, int frames, int channels, float *out) {
+    if (!in || !out || channels < 1) return;
+    const float k = 1.f / (float)channels;
+    for (int i = 0; i < frames; i++) {
+        float acc = 0.f;
+        for (int c = 0; c < channels; c++) acc += in[(size_t)i * channels + c];
+        out[i] = acc * k;
     }
 }
 

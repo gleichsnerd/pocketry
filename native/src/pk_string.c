@@ -207,6 +207,7 @@ static void string_destroy(void *self) { free(self); }
 
 static void string_reset(void *self) {
     string_mod *m = (string_mod *)self;
+    m->rng = 0x2545F491u; /* the same plucks every time from a reset */
     memset(m->v, 0, sizeof(m->v));
     for (int i = 0; i < ST_VOICES; i++) {
         st_clear(&m->str[i][0]);

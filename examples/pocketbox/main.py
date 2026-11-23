@@ -36,9 +36,9 @@ def envelope_page(slot: str, title: str = "ENV"):
 
 
 def lfo_page(key: str, title: str = "LFO"):
-    """One LFO: its shape over its five knobs."""
-    ids = [f"{key}.{n}" for n in ("shape", "rate", "depth", "target", "retrig")]
-    body = Column(LfoView(key), Grid(*[ParamKnob(p, key=p) for p in ids], cols=5), gap="sm", flex=1)
+    """One LFO: its shape over its six knobs (SYNC locks RATE to the tempo)."""
+    ids = [f"{key}.{n}" for n in ("shape", "rate", "sync", "depth", "target", "retrig")]
+    body = Column(LfoView(key), Grid(*[ParamKnob(p, key=p) for p in ids], cols=6), gap="sm", flex=1)
     return (title, body, KNOB_HINTS)
 
 
@@ -131,7 +131,7 @@ SOUND = {
     "fm.env_release": 60.0,
     "string.tension": 0.6, "string.decay": 2.5, "string.impulse": 0.55, "string.detune": 8.0, "string.damp": 400.0,
     "string.level": 0.6,
-    "delay.time": 375.0, "delay.feedback": 0.35, "delay.mix": 1.0, "reverb.mix": 1.0, "reverb.size": 0.6,
+    "delay.time": 375.0, "delay.sync": 8, "delay.feedback": 0.35, "delay.mix": 1.0, "reverb.mix": 1.0, "reverb.size": 0.6,
     # effects on buses are fully wet; the strips' sends decide how much of each channel goes in
     "bass.send_a": 0.08, "bass.send_b": 0.12, "lead.send_a": 0.35, "lead.send_b": 0.3,
     "echo.level": -4.0, "room.level": -3.0, "lead.pan": 0.25, "bass.pan": -0.1,
@@ -220,7 +220,7 @@ def main() -> None:
         ("LEAD", ["string.tension", "string.decay", "string.impulse", "string.detune"], "knobs"),
         envelope_page("fm", "B.ENV"),
         ("MIX", MixView(), "A+d-pad adjust   A mute/solo   X reset"),
-        ("FX", ["delay.time", "delay.feedback", "reverb.size", "reverb.damp"], "knobs"),
+        ("FX", ["delay.time", "delay.sync", "delay.feedback", "reverb.size", "reverb.damp"], "knobs"),
         lfo_page("lfo1", "LFO"),
         ("KEYS", NotePads([36, 38, 41, 43, 46, 48, 55, 58, 60, 62, 65, 67]), "A play"),
     ]

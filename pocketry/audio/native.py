@@ -9,11 +9,15 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-ABI_VERSION = 2
+ABI_VERSION = 3
 SLOT_MASTER = -1
 MAX_LFOS = 4
 TARGET_PITCH = -1
-LFO_SHAPE, LFO_RATE, LFO_DEPTH, LFO_TARGET_SLOT, LFO_TARGET_PARAM, LFO_RETRIG = range(6)
+LFO_SHAPE, LFO_RATE, LFO_DEPTH, LFO_TARGET_SLOT, LFO_TARGET_PARAM, LFO_RETRIG, LFO_SYNC = range(7)
+# note values for anything that follows the tempo: names and lengths in beats (index 0 = off)
+DIVISIONS = ("OFF", "1/32", "1/16T", "1/16", "1/8T", "1/16D", "1/8", "1/4T", "1/8D", "1/4", "1/2T", "1/4D",
+             "1/2", "1 BAR", "2 BAR", "4 BAR")
+DIVISION_BEATS = (0.0, 0.125, 1 / 6, 0.25, 1 / 3, 0.375, 0.5, 2 / 3, 0.75, 1.0, 4 / 3, 1.5, 2.0, 4.0, 8.0, 16.0)
 SHAPES = ("SINE", "TRI", "SAW", "SQUARE", "RANDOM", "DRIFT")
 
 
@@ -146,6 +150,9 @@ def _load_core() -> C.CDLL:
         "pk_engine_add_to": (C.c_int, [vp, C.POINTER(_ModuleDesc), C.c_int]),
         "pk_engine_add_strip": (C.c_int, [vp, C.c_int]),
         "pk_strip_desc": (C.POINTER(_ModuleDesc), []),
+        "pk_engine_add_input": (C.c_int, [vp, C.c_int]),
+        "pk_input_desc": (C.POINTER(_ModuleDesc), []),
+        "pk_engine_render_duplex": (None, [vp, vp, C.c_int, C.c_int, vp, C.c_int]),
         "pk_engine_slot_where": (C.c_int, [vp, C.c_int]),
         "pk_engine_render_multi": (None, [vp, vp, C.c_int, C.c_int]),
         "pk_engine_load_sample": (C.c_int, [vp, C.c_int, f32p, C.c_int, C.c_float]),
@@ -160,10 +167,16 @@ def _load_core() -> C.CDLL:
         "pk_engine_readout": (C.c_float, [vp, C.c_int, C.c_int]),
         "pk_engine_send_event": (C.c_int, [vp, C.c_int, C.POINTER(_Event), C.c_uint64]),
         "pk_engine_frames": (C.c_uint64, [vp]),
+        "pk_f32_to_mono_f32": (None, [C.POINTER(C.c_float), C.c_int, C.c_int, C.POINTER(C.c_float)]),
+        "pk_f32_to_s16": (None, [vp, C.c_int, vp]),
+        "pk_pair_to_s16": (None, [vp, C.c_int, C.c_int, C.c_int, vp]),
         "pk_engine_set_param_at": (C.c_int, [vp, C.c_int, C.c_int, C.c_float, C.c_uint64, C.c_int]),
         "pk_engine_clear_events": (C.c_int, [vp, C.c_int]),
         "pk_engine_lfo_value": (C.c_float, [vp, C.c_int]),
         "pk_engine_lfo_phase": (C.c_float, [vp, C.c_int]),
+        "pk_engine_set_tempo": (C.c_int, [vp, C.c_float, C.c_uint64, C.c_double]),
+        "pk_engine_beat": (C.c_double, [vp]),
+        "pk_engine_bpm": (C.c_float, [vp]),
         "pk_engine_param_live": (C.c_float, [vp, C.c_int, C.c_int]),
         "pk_s16_to_mono_f32": (None, [i16p, C.c_int, C.c_int, f32p]),
         "pk_peaks": (None, [f32p, C.c_int, f32p, C.c_int]),
@@ -261,6 +274,23 @@ class Engine:
         self.slots.append(slot)
         return slot
 
+    def add_input(self, place=0, key: str = "input") -> Slot:
+        """An input module (the device's input: gain, source) on a channel."""
+        if any(s.key == key for s in self.slots):
+            raise NativeError(f"slot key '{key}' already in use")
+        w = where(place)
+        idx = self.lib.pk_engine_add_input(self._h, w)
+        if idx < 0:
+            raise NativeError(f"adding an input failed with {idx}")
+        slot = Slot(idx, key, self._builtin_spec("input", "Input", self.lib.pk_input_desc()), w)
+        self.slots.append(slot)
+        return slot
+
+    def _builtin_spec(self, mid: str, name: str, ptr) -> ModuleSpec:
+        d = ptr.contents
+        return ModuleSpec(mid, name, d.kind, tuple(_param_spec(k, d.params[k]) for k in range(d.num_params)),
+                          False, ptr, False)
+
     @property
     def strip_spec(self) -> ModuleSpec:
         ptr = self.lib.pk_strip_desc()
@@ -332,6 +362,21 @@ class Engine:
         """The LFO's latest output, -1..1."""
         return self.lib.pk_engine_lfo_value(self._h, lfo)
 
+    def set_tempo(self, bpm: float, anchor_frame: int = 0, anchor_beat: float = 0.0) -> bool:
+        """Tempo, and the frame a given beat falls on. Synced LFOs and delays
+        follow it; the music layer's transport keeps it current."""
+        with self._lock:
+            return self.lib.pk_engine_set_tempo(self._h, float(bpm), int(anchor_frame), float(anchor_beat)) == 0
+
+    @property
+    def beat(self) -> float:
+        """The beat at the last frame rendered."""
+        return self.lib.pk_engine_beat(self._h)
+
+    @property
+    def bpm(self) -> float:
+        return self.lib.pk_engine_bpm(self._h)
+
     def lfo_phase(self, lfo: int) -> float:
         """Where the LFO is in its cycle, 0..1."""
         return self.lib.pk_engine_lfo_phase(self._h, lfo)
@@ -359,6 +404,11 @@ class Engine:
 
     def render_f32(self, buf, frames: int) -> None:
         self.lib.pk_engine_render_f32(self._h, buf, frames)
+
+    def render_duplex(self, buf, frames: int, channels: int, inp=None, in_channels: int = 0) -> None:
+        """render_multi with `inp` (interleaved floats, 1 or 2 channels) as the
+        device input for the same frames."""
+        self.lib.pk_engine_render_duplex(self._h, buf, frames, channels, inp, in_channels if inp is not None else 0)
 
     def render_multi(self, buf, frames: int, channels: int) -> None:
         """`channels` interleaved outputs: main first, then output pairs."""

@@ -189,8 +189,12 @@ class Sequencer:
     def playing(self) -> bool:
         return self.transport.playing
 
-    def play(self) -> None:
+    def play(self, seed: int | None = None) -> None:
+        """Start from the first step. A `seed` makes step chance repeat
+        exactly (bounces use it so every pass plays the same notes)."""
         with self._lock:
+            if seed is not None:
+                self._rng.seed(seed)
             start = self.transport.start()
             self._horizon = start
             for t in self.tracks:
@@ -220,7 +224,7 @@ class Sequencer:
             if self.transport.playing:
                 self.transport.set_bpm(bpm, at_frame=max(self._horizon, self.engine.frames))
             else:
-                self.transport.bpm = min(300.0, max(20.0, float(bpm)))
+                self.transport.set_bpm(bpm)
 
     # -- scheduling --------------------------------------------------------------
     def advance(self, until: int | None = None) -> int:
