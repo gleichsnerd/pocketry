@@ -174,6 +174,12 @@ class CrittersAndMouth(unittest.TestCase):
             self.assertEqual(e.readout(slot.index, 0), float(species))
             self.assertGreaterEqual(e.readout(slot.index, 3), 1.0)               # it counted the call
         self.assertEqual(speech.call_name(0, 99), "")
+        e, p, slot = self.rig("critter")                                       # one slot, switched between calls
+        for species in range(4):
+            p.set("m.species", species)
+            e.note_on(60, 0.9)
+            self.assertGreater(rms(self.left(e, SR // 2)), 0.005, species)
+            e.note_off(60)
 
     def test_mouth_drums_and_hum(self):
         e, p, slot = self.rig("mouth")

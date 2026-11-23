@@ -483,10 +483,21 @@ unsafe extern "C" fn critter_set_param(s: *mut c_void, i: c_int, x: f32) {
     if (0..3).contains(&i) {
         c.p[i as usize] = x;
     }
+    if i == 0 {
+        critter_switch(c); // at once, so a key right after a change calls as the new creature
+    }
+}
+fn critter_switch(c: &mut Critter) {
+    let sp = (c.p[0].round().max(0.0) as usize).min(3);
+    if sp != c.species {
+        c.engines[c.species].stop_call();
+        c.species = sp;
+    }
 }
 unsafe extern "C" fn critter_event(s: *mut c_void, ev: *const PkEvent) {
     let c = unsafe { &mut *(s as *mut Critter) };
     let ev = unsafe { &*ev };
+    critter_switch(c);
     if ev.kind == PK_EV_NOTE_ON {
         let sp = c.species;
         let call = (c.p[1].round() as usize).min(c.calls[sp] - 1);
@@ -499,11 +510,7 @@ unsafe extern "C" fn critter_event(s: *mut c_void, ev: *const PkEvent) {
 unsafe extern "C" fn critter_process(s: *mut c_void, io: *mut f32, frames: c_int) {
     let c = unsafe { &mut *(s as *mut Critter) };
     let io = unsafe { std::slice::from_raw_parts_mut(io, 2 * frames.max(0) as usize) };
-    let sp = (c.p[0].round() as usize).min(3);
-    if sp != c.species {
-        c.engines[c.species].stop_call();
-        c.species = sp;
-    }
+    critter_switch(c);
     let n = io.len() / 2;
     let mut done = 0;
     while done < n {

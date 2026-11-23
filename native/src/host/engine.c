@@ -667,8 +667,19 @@ static void drain(pk_engine *e) {
             e->gain_target = m.value;
         else if (li >= 0)
             e->lfo[li].f[m.param] = m.value;
-        else if (m.slot >= 0 && m.slot < e->num_slots && m.param >= 0 && m.param < PK_MAX_PARAMS)
-            e->slots[m.slot].target[m.param] = m.value;
+        else if (m.slot >= 0 && m.slot < e->num_slots && m.param >= 0 && m.param < PK_MAX_PARAMS) {
+            pk_slot *s = &e->slots[m.slot];
+            s->target[m.param] = m.value;
+            /* a stepped or toggle value never glides: hand it over now, so a key
+             * pressed straight after the change (this block's events) hears it */
+            if (m.param < s->desc->num_params && !s->modded[m.param] &&
+                (s->desc->params[m.param].flags & (PK_PARAM_STEPPED | PK_PARAM_TOGGLE)) &&
+                !atomic_load_explicit(&s->loading, memory_order_acquire) && s->cur[m.param] != m.value) {
+                s->cur[m.param] = m.value;
+                atomic_store_explicit(&s->live[m.param], m.value, memory_order_relaxed);
+                s->desc->set_param(s->self, m.param, m.value);
+            }
+        }
         t++;
     }
     atomic_store_explicit(&e->tail, t, memory_order_release);
