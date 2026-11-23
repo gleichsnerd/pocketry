@@ -483,6 +483,19 @@ Speech and song render into samples, off the audio thread:
     audio.sing("lead", "hap-py birth-day", [(60, .75), (60, .25), (62, 1), (60, 1)], bpm=100)
     tape.put(audio.speak(None, "Take two.", background=False), track=1)  # or onto the tape
 
+`audio.tell("voice", "Hello.")` makes a live `voice` module talk instead,
+with its own mouth: `VoiceHead("voice")` draws it as a head in profile, cut
+open, with the simulation's real tongue, lips, teeth, jaw and soft palate
+moving as it speaks or sings, a brow that rises with the pitch, the note,
+and what it is saying in a balloon. (`speech.shapes(id)` gives the outlines
+in cm, `speech.info(id)` the pitch and level, for drawing your own.)
+
+**Faces.** `MooView("moo")` draws the moo engine as its herd: as many cows
+as HERD, the main one's mouth opening from "mmm" to "ooo", its head sagging
+with LOWING and its jaw chewing with CUD, the field widening with PASTURE,
+and a balloon that says MOOO as loud as it is. Both views repaint only
+while something moves.
+
 Each is saved in the recordings folder; MENU has "Speak into (slot)" for
 every sample slot. Words come from the CMU dictionary, with letter-to-sound
 rules for the rest. It is a Rust library: `tools/build_native.py` builds it
@@ -954,7 +967,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 543 automated tests:
+Tested here (desktop Linux, x86_64, no sound card), 545 automated tests:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -1031,6 +1044,9 @@ Tested here (desktop Linux, x86_64, no sound card), 543 automated tests:
   AH and EE brighter than OO, MORPH in between, NASAL changing it; speech
   and song into samples, a mismatched song refused, the service filling a
   sampler slot and the tape, and the menu item.
+- The face views: the herd still until it moos and moving while it does
+  (the mouth readout open), the head's tongue moving while the voice
+  talks live, both equal to a full redraw every frame.
 - The moo engine: the scoop and the sag, the mouth opening, the herd's
   spread and the pasture's reflections.
 - The tape, measured: a take back sample for sample, at half speed an
