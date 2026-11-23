@@ -666,7 +666,9 @@ static float master_out_readout(void *self, int what) {
 
 /* ====================================================================== */
 /* click -- the metronome's sound (SOURCE). A note at or above 72 is the  */
-/* accent (the bar), higher and brighter; velocity sets how loud. SOUND:  */
+/* accent (the bar), higher and brighter; velocity sets how loud. Only    */
+/* notes on channel 15 count, so keys played to every module pass it by.  */
+/* SOUND:                                                                 */
 /* BEEP (a short sine) or TICK (a filtered noise tick).                   */
 /* ====================================================================== */
 
@@ -699,7 +701,7 @@ static void click_set_param(void *self, int i, float v) {
 }
 static void click_event(void *self, const pk_event *ev) {
     click_mod *m = (click_mod *)self;
-    if (ev->type != PK_EV_NOTE_ON) return;
+    if (ev->type != PK_EV_NOTE_ON || ev->channel != 15) return;
     m->env = 1.f;
     m->ph = 0.f;
     m->hz = ev->note >= 72 ? 1600.f : 1000.f;

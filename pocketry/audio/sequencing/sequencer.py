@@ -428,9 +428,10 @@ class Sequencer:
                 while self.transport.frame_at(self._click_beat) < until:
                     at = self.transport.frame_at(self._click_beat)
                     accent = self._click_beat % 4 == 0
-                    self._send(self.engine.note_on(84 if accent else 72, self.click_level * (1.0 if accent else 0.7),
-                                                   slot=self.click_slot, when=at))
-                    self._send(self.engine.note_off(84 if accent else 72, slot=self.click_slot, when=at + 64))
+                    note = 84 if accent else 72
+                    self._send(self.engine.note_on(note, self.click_level * (1.0 if accent else 0.7),
+                                                   slot=self.click_slot, channel=15, when=at))
+                    self._send(self.engine.note_off(note, slot=self.click_slot, channel=15, when=at + 64))
                     self._click_beat += 1
             for track in self.tracks:
                 while True:

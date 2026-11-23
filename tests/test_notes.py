@@ -65,7 +65,7 @@ class EngineNoteTests(unittest.TestCase):
         e = Engine(SR)
         for _lib in ("pk_grain", "pk_osc", "pk_fx"):
             e.load_plugin(_lib)
-        self.assertEqual({k for k, m in e.modules.items() if m.accepts_notes}, {"grain", "osc"})
+        self.assertEqual({k for k, m in e.modules.items() if m.accepts_notes}, {"grain", "osc", "click"})
         e.close()
 
     def test_note_sounds_at_its_pitch_and_stops(self):

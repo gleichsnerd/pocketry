@@ -402,7 +402,7 @@ class TempoTests(MusicTests):
         m.metronome(True, level=0.8)
         m.sequencer.play()
         start = m.transport.frame_at(0.0)
-        m.sequencer.advance(start + 2 * SR + 100)
+        m.sequencer.advance(start + 2 * SR - 100)                          # beats 0-3, not the 4th
         n = start + 2 * SR
         buf = (C.c_float * (2 * n))()
         e.render_f32(buf, n)
@@ -413,6 +413,10 @@ class TempoTests(MusicTests):
         self.assertGreater(loud[0], 1.2 * loud[1])                          # the bar's first beat
         m.metronome(False)
         self.assertIsNone(m.sequencer.click_slot)
+        self.audio.engine.note_on(60, slot=e.slot("metronome").index)      # a key, not on its channel
+        buf = (C.c_float * 9600)()
+        e.render_f32(buf, 4800)
+        self.assertLess(max(abs(v) for v in array.array("f", bytes(buf))), 1e-6)   # not the click's
 
 
 if __name__ == "__main__":
