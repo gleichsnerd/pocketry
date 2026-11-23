@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from ...core.settings import use_setting
 from ...core.ui import (Column, FileBrowser, List, Menu, Row, Screen, Tabs, Text, TextEntry, Waveform, component,
-                       use_app, use_rect, use_state, use_theme, use_watch)
+                       use_app, use_effect, use_rect, use_state, use_theme, use_watch)
 from ..host.samples import EXTENSIONS
 from .views import use_audio
 
@@ -64,11 +64,12 @@ def SampleBrowser(title: str = "Samples", on_pick=None, exts=EXTENSIONS):
     app, audio = use_app(), use_audio()
     lib = audio.library
     use_watch(lambda: lib.version)
-    scanning = use_watch(lambda: lib.progress if lib.scanning else None)
+    scanning = use_watch(lambda: lib.progress if lib.scanning and lib.progress[1] else None)  # files to read
     view, set_view = use_state(0)
     text, set_text = use_state("")
     row, set_row = use_state(0)
     auto, set_auto = use_setting(AUTO_KEY, False)
+    use_effect(lambda: lib.scan(background=True), ())  # pick up what changed since the last look
 
     if VIEWS[view] == "FAVORITES":
         items = lib.query(text, favorites=True)

@@ -105,6 +105,8 @@ class SampleLibrary:
         self._measured: dict[str, dict] = {}   # key -> {"size", "mtime", ...measurements}
         self._user: dict[str, dict] = {}       # key -> {"favorite", "used"}
         self._auditioning = None               # (key, Sample) being heard
+        self._thread = None
+        self._again: list = []                 # scans asked for while one ran
         self._load_index()
 
     # -- the index file --------------------------------------------------------
@@ -158,18 +160,36 @@ class SampleLibrary:
         `done(count)` at the end; returns at once."""
         if not background:
             return self._scan()
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                self._again.append(done)  # one is under way: it goes round once more
+                return None
 
-        def run():
-            try:
-                count = self._scan()
-            except Exception:  # a scan must never take the app down
-                log.exception("library scan")
-                count = 0
-            if done:
-                done(count)
+            def run():
+                callbacks = [done]
+                while True:
+                    try:
+                        count = self._scan()
+                    except Exception:  # a scan must never take the app down
+                        log.exception("library scan")
+                        count = 0
+                    for fn in callbacks:
+                        if fn:
+                            fn(count)
+                    with self._lock:
+                        if not self._again:
+                            return
+                        callbacks, self._again = self._again, []
 
-        threading.Thread(target=run, name="pk-library", daemon=True).start()
+            self._thread = threading.Thread(target=run, name="pk-library", daemon=True)
+            self._thread.start()
         return None
+
+    def close(self, timeout: float = 5.0) -> None:
+        """Wait for a scan under way to finish (the app is shutting down)."""
+        t = self._thread
+        if t is not None and t.is_alive():
+            t.join(timeout)
 
     def _scan(self) -> int:
         with self._lock:
@@ -210,6 +230,7 @@ class SampleLibrary:
                 self.save()
             return len(self._items)
         finally:
+            self.progress = (0, 0)
             self.scanning = False
 
     def _publish(self, items: dict) -> None:
@@ -225,8 +246,9 @@ class SampleLibrary:
                     channels=m.get("channels", 0), peak_db=m.get("peak_db", -120.0),
                     peaks=bytes.fromhex(m.get("peaks", "")), error=m.get("error", ""),
                     favorite=bool(u.get("favorite")), used=float(u.get("used", 0.0)))
-            self._items = out
-            self.version += 1
+            if out != self._items:  # an unchanged listing repaints nothing
+                self._items = out
+                self.version += 1
 
     # -- finding -------------------------------------------------------------------
     def __len__(self) -> int:

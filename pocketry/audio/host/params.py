@@ -12,6 +12,8 @@ import dataclasses
 import math
 
 from . import native
+
+NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 from .native import Engine, ModuleSpec, ParamSpec, Slot
 
 _LFO_PARAMS = (
@@ -83,6 +85,9 @@ class Param:
             return s.choices[i] if 0 <= i < len(s.choices) else "?"
         if s.flags & 4:
             return "ON" if v >= 0.5 else "OFF"
+        if s.unit == "note":  # a MIDI note number, shown as its name (60 is C4)
+            n = int(round(v))
+            return f"{NOTE_NAMES[n % 12]}{n // 12 - 1}"
         if s.stepped:
             body = f"{int(round(v))}"
         elif abs(v) >= 1000:

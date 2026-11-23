@@ -53,6 +53,7 @@ class Audio:
         app.settings.define("volume", 1.0)
         self.engine.set_gain(float(app.settings["volume"]))
         self.samples: dict = {}  # slot key -> Sample
+        self.picked_pads: dict = {}  # sampler slot key -> the pad its views edit
         self.samples_dir = app.files.add_root("samples", app.user_dir / "samples")
         self.recordings_dir = app.files.add_root("recordings", app.user_dir / "recordings")
         self.bounces_dir = app.files.add_root("bounces", app.user_dir / "bounces")
@@ -168,6 +169,56 @@ class Audio:
             p.set_lfo_target(key, target)
         return key
 
+    # -- kits (the sampler) ---------------------------------------------------
+    def set_pads(self, slot_key: str, regions, reset: bool = True) -> None:
+        """Put the sampler in KIT mode with one pad per region ((start, end)
+        shares of its sample), one undo step. With `reset`, each pad's tune,
+        level, pan, reverse and choke go back to their defaults, and pads
+        beyond the regions are left silent at the end of the sample."""
+        from .kit import PADS, pad_id
+
+        regions = list(regions)[:PADS]
+        p = self.params
+        with self.app.history.group("set pads"):
+            p.set(f"{slot_key}.mode", 1)
+            for i in range(PADS):
+                start, end = regions[i] if i < len(regions) else (1.0, 1.0)
+                p.set(pad_id(slot_key, i, "start"), start)
+                p.set(pad_id(slot_key, i, "end"), end)
+                if reset:
+                    for field in ("tune", "level", "pan", "reverse", "choke"):
+                        p.set(pad_id(slot_key, i, field), p[pad_id(slot_key, i, field)].spec.default)
+
+    def load_kit(self, slot_key: str, paths, name: str | None = None) -> Path:
+        """Up to sixteen files as a kit: written end to end as one WAV in
+        samples/kits (so projects keep it), loaded, and one pad each.
+        Pads play one shot. Returns the kit's path."""
+        from .kit import build_kit
+
+        name = name or time.strftime("KIT %Y%m%d %H%M%S")
+        (self.samples_dir / "kits").mkdir(parents=True, exist_ok=True)
+        path = self.app.files.unique(self.samples_dir / "kits", name, ".wav")
+        regions = build_kit(paths, path)
+        self.load_sample(slot_key, path)
+        with self.app.history.group("load kit"):
+            self.set_pads(slot_key, regions)
+            self.params.set(f"{slot_key}.oneshot", 1)
+        if hasattr(self, "library"):
+            self.library.scan(background=True)
+        return path
+
+    def chop(self, slot_key: str, count: int = 16, how: str = "even", sensitivity: float = 0.5) -> int:
+        """Chop the sample a sampler holds onto its pads: `count` equal parts
+        ("even"), or one pad per hit ("transients"). Returns the pads used."""
+        from .kit import chop
+
+        sample = self.samples.get(slot_key)
+        if sample is None:
+            raise ValueError(f"no sample in {slot_key}")
+        regions = chop(sample, count, how, sensitivity)
+        self.set_pads(slot_key, regions)
+        return len(regions)
+
     def load_sample(self, slot_key: str, path, background: bool = False, done=None) -> None:
         """Load a WAV, FLAC or MP3 into a module that plays samples. Only that
         module goes quiet while it takes the new sample; the rest plays on.
@@ -270,24 +321,26 @@ class Audio:
             self.load_sample(slot_key, path, background=True, done=done)
 
     # -- playing notes -------------------------------------------------------
-    def _where(self) -> dict:
-        return {"slot": self.engine.slot(self.note_slot).index} if self.note_slot else {}
+    def _where(self, slot: str | None = None) -> dict:
+        key = slot or self.note_slot
+        return {"slot": self.engine.slot(key).index} if key else {}
 
-    def note_on(self, note: int, velocity: float = 1.0) -> None:
-        """Start a note (middle C = 60). Safe from any thread."""
+    def note_on(self, note: int, velocity: float = 1.0, slot: str | None = None) -> None:
+        """Start a note (middle C = 60), for `note_slot` or the given slot.
+        Safe from any thread."""
         self._sustained.discard(note)
         self.held_notes.add(note)
         velocity = max(0.0, min(1.0, velocity))
-        self.engine.note_on(note, velocity, **self._where())
+        self.engine.note_on(note, velocity, **self._where(slot))
         for fn in self.note_listeners:
             fn(note, velocity)
 
-    def note_off(self, note: int) -> None:
+    def note_off(self, note: int, slot: str | None = None) -> None:
         self.held_notes.discard(note)
         if self._sustain:
             self._sustained.add(note)  # the pedal keeps it sounding
         else:
-            self.engine.note_off(note, **self._where())
+            self.engine.note_off(note, **self._where(slot))
 
     def all_notes_off(self) -> None:
         self.held_notes.clear()
@@ -366,6 +419,38 @@ class Audio:
 
         takers = [s for s in self.engine.slots if s.module.accepts_sample]
         items += [(f"Load sample ({s.key})", lambda s=s: pick_sample(s)) for s in takers]
+        def kit_from_folder(slot):
+            def chosen(path):
+                files = sorted(f for f in Path(path).parent.iterdir()
+                               if f.suffix.lower() in EXTENSIONS and not f.name.startswith("."))[:16]
+                try:
+                    self.load_kit(slot.key, files, Path(path).parent.name.upper())
+                    app.toast(f"Kit of {len(files)} from {Path(path).parent.name}")
+                except (OSError, ValueError) as exc:
+                    app.toast(f"Cannot make a kit: {exc}")
+            from ..ui.browser import SampleBrowser
+            app.push(SampleBrowser("Kit: any file in the folder", chosen))
+            return True
+
+        def chop_items(slot):
+            def go(count, how):
+                def run():
+                    try:
+                        n = self.chop(slot.key, count, how)
+                        app.toast(f"{n} pads")
+                    except ValueError as exc:
+                        app.toast(str(exc))
+                    return True
+                return run
+            return [("Chop at hits", go(16, "transients")), ("Chop into 16", go(16, "even")),
+                    ("Chop into 8", go(8, "even")), ("Chop into 4", go(4, "even"))]
+
+        for s in self.engine.slots:  # the sampler's pads
+            if s.module.id == "sampler":
+                items.append((f"Kit from folder ({s.key})", lambda s=s: kit_from_folder(s)))
+                if s.key in self.samples:
+                    items.append((f"Chop to pads ({s.key})",
+                                  lambda s=s: app.push(ui.Menu(f"Chop {s.key}", chop_items(s))) or True))
         if self.sampling:
             items.append((f"Stop sampling ({self.sampling[0]})",
                           lambda: self.stop_sampling(done=loaded) or True))
@@ -451,4 +536,5 @@ class Audio:
         self.backend.stop()
         if self.midi:
             self.midi.close()
+        self.library.close()
         self.engine.close()

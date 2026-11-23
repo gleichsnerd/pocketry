@@ -1,0 +1,138 @@
+"""Views for the sampler: the sample with what plays of it, pads to play
+and pick, and the picked pad's controls.
+
+    SamplerView("drums")          the wave; KEYS: START/END and the loop;
+                                  KIT: every pad's part, the picked one lit;
+                                  a line for each sounding voice
+    KitPads("drums")              4x4 pads: A plays a pad and picks it
+    PadKnobs("drums")             the picked pad's seven controls
+
+Which pad is picked is shared by every view of a slot (`audio.picked_pad`),
+so a pads page and a pad-editing page stay in step. Built only from public
+pieces; an app can draw its own the same way.
+"""
+from __future__ import annotations
+
+import pygame
+
+from ...core import paint
+from ...core.ui import Box, Draw, Grid, Text, component, use_memo, use_rect, use_theme, use_watch
+from ..host.kit import FIELDS, PADS, pad_id
+from .views import ParamKnob, use_audio
+
+VOICES = 8
+
+
+def picked_pad(audio, slot_key: str) -> int:
+    return audio.picked_pads.get(slot_key, 0)
+
+
+def pick_pad(audio, slot_key: str, pad: int) -> None:
+    audio.picked_pads[slot_key] = max(0, min(PADS - 1, int(pad)))
+
+
+@component
+def SamplerView(slot_key: str, height: int = 92):
+    """The sampler's sample, what of it plays, and where each voice is."""
+    audio = use_audio()
+    t = use_theme()
+    rect = use_rect()
+    sample = use_watch(lambda: audio.samples.get(slot_key))
+    cols = max(1, rect.width - 2 * t.dim("sm")) if rect else 1
+    peaks = use_memo(lambda: sample.peaks(cols) if sample else [], (id(sample), cols))
+    if sample is None:
+        return Box(Text("no sample loaded", style="note"), bg="surface", radius="lg", justify="center",
+                   height=height)
+    p = audio.params
+    slot = audio.engine.slot(slot_key).index
+    ids = ["mode", "start", "end", "loop", "loop_start", "reverse"]
+    pad_ids = [pad_id(slot_key, i, f) for i in range(PADS) for f in ("start", "end")]
+
+    def state():
+        voices = tuple(round(audio.engine.readout(slot, i), 3) for i in range(VOICES))
+        return (tuple(round(p[f"{slot_key}.{n}"].value, 4) for n in ids),
+                tuple(round(p[i].value, 4) for i in pad_ids), picked_pad(audio, slot_key), voices)
+
+    def painter(surf, rect, states) -> None:
+        paint.waveform(surf, rect, peaks, None, "")
+        inner = pygame.Rect(rect).inflate(-2 * t.dim("sm"), -2 * t.dim("sm"))
+
+        def x(share):
+            return inner.left + int(min(1.0, max(0.0, share)) * (inner.width - 1))
+
+        dim = pygame.Surface(inner.size, pygame.SRCALPHA)
+        shade = (*t.color("bg")[:3], 150)
+        mode, start, end, loop, loop_start, _rev = (p[f"{slot_key}.{n}"].value for n in ids)
+        if mode < 0.5:  # KEYS: shade what does not play, mark the loop
+            a, b = sorted((start, end))
+            pygame.draw.rect(dim, shade, (0, 0, x(a) - inner.left, inner.height))
+            pygame.draw.rect(dim, shade, (x(b) - inner.left, 0, inner.right - x(b), inner.height))
+            surf.blit(dim, inner.topleft)
+            if loop >= 0.5:
+                lx = x(a + (b - a) * loop_start)
+                pygame.draw.line(surf, t.color("accent_alt"), (lx, inner.top), (lx, inner.bottom - 1), 1)
+                pygame.draw.line(surf, t.color("accent_alt"), (lx, inner.top), (x(b), inner.top), 2)
+        else:  # KIT: each pad's part as a band along the bottom, the picked one lit
+            picked = picked_pad(audio, slot_key)
+            band = max(3, inner.height // 10)
+            for i in range(PADS):
+                a, b = sorted((p[pad_id(slot_key, i, "start")].value, p[pad_id(slot_key, i, "end")].value))
+                if b - a <= 0:
+                    continue
+                color = t.color("accent") if i == picked else t.color("track" if i % 2 else "muted")
+                top = inner.bottom - band - (0 if i % 2 == 0 else band // 2)
+                pygame.draw.rect(surf, color, (x(a), top, max(1, x(b) - x(a)), band // 2 + 1))
+            a, b = sorted((p[pad_id(slot_key, picked, "start")].value, p[pad_id(slot_key, picked, "end")].value))
+            pygame.draw.rect(dim, shade, (0, 0, x(a) - inner.left, inner.height - band))
+            pygame.draw.rect(dim, shade, (x(b) - inner.left, 0, inner.right - x(b), inner.height - band))
+            surf.blit(dim, inner.topleft)
+            paint.label(surf, f"PAD {picked + 1}", (inner.left + 4, inner.top, 80, t.font("xs").get_height()),
+                        "xs", "muted")
+        for i in range(VOICES):  # where each sounding voice is
+            v = audio.engine.readout(slot, i)
+            if v >= 0:
+                vx = x(v)
+                pygame.draw.line(surf, t.color("accent"), (vx, inner.top), (vx, inner.bottom - 1), 2)
+
+    return Draw(painter, watch=state, height=height)
+
+
+@component
+def KitPads(slot_key: str, velocity: float = 0.9, cols: int = 4):
+    """Sixteen pads from the sampler's FIRST PAD note. A plays a pad (held
+    for as long as A is) and picks it for PadKnobs and SamplerView. Pads
+    light while they sound, from here or from MIDI."""
+    audio = use_audio()
+    base = int(audio.params[f"{slot_key}.base"].value)
+    lit = use_watch(lambda: frozenset(audio.held_notes))
+    picked = use_watch(lambda: picked_pad(audio, slot_key))
+
+    def pad(i: int):
+        note = base + i
+        choke = audio.params[pad_id(slot_key, i, "choke")]
+
+        def on_button(ev) -> bool:
+            if ev.button != "A":
+                return False
+            if ev.kind == "press":
+                pick_pad(audio, slot_key, i)
+                audio.note_on(note, velocity, slot=slot_key)
+            elif ev.kind == "release":
+                audio.note_off(note, slot=slot_key)
+            return True
+
+        group = choke.spec.choices[int(choke.value)] if choke.value >= 0.5 else ""
+        return Box(Text(f"{i + 1}{' ' + group if group else ''}", style="pad.label"), style="pad", key=i,
+                   focusable=True, focus_id=f"kitpad:{i}", active=note in lit or i == picked,
+                   on_button=on_button)
+
+    return Grid(*[pad(i) for i in range(PADS)], cols=cols)
+
+
+@component
+def PadKnobs(slot_key: str, cols: int = 4):
+    """The picked pad's controls: START, END, TUNE, LEVEL, PAN, REVERSE, CHOKE."""
+    audio = use_audio()
+    picked = use_watch(lambda: picked_pad(audio, slot_key))
+    ids = [pad_id(slot_key, picked, f) for f in FIELDS]
+    return Grid(*[ParamKnob(i, key=f) for i, f in zip(ids, FIELDS)], cols=cols)

@@ -16,7 +16,7 @@ core alone and runs on any processor, an instrument adds audio.
 
 An app is a folder plus a launcher script in the firmware's `ports` directory.
 
-Status: 0.13, written from scratch. Tested on desktop Linux (x86_64) with a
+Status: 0.14, written from scratch. Tested on desktop Linux (x86_64) with a
 headless display and a null audio device. **Not yet run on a handheld.** See
 "What has and hasn't been tested" below.
 
@@ -46,7 +46,7 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | Mixer | `native/src/host/engine.c`, `audio/host/mixer.py` | 8 channels and 2 send buses with strips (level, pan, mute, solo, sends, output), a master chain, and separate outputs for an external mixer |
 | Control surfaces | `audio/host/surface.py` | MIDI controllers drive the strips, with feedback to motor faders and lights: a generic 8-fader layout and Mackie Control |
 | Module ABI | `native/include/pocketry.h`, `pk_voice.h` | One C struct per module; any library exporting `pk_module_entry` plugs in. Notes arrive as timed events; `pk_voice.h` helps with voices and envelopes |
-| Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `string` (`pk_string`, 8-voice plucked-string model: TENSION, DECAY, DETUNE, IMPULSE), `fm` (`pk_fm`, 8-voice four-operator FM: AMOUNT, FREQUENCY, six TOPOLOGY wirings, DETUNE, FEEDBACK, FADE) |
+| Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `string` (`pk_string`, 8-voice plucked-string model: TENSION, DECAY, DETUNE, IMPULSE), `fm` (`pk_fm`, 8-voice four-operator FM: AMOUNT, FREQUENCY, six TOPOLOGY wirings, DETUNE, FEEDBACK, FADE), `sampler` (`pk_sampler`, 8 voices: a sample across the keys with loops, or a kit of 16 pads) |
 | Effects | `native/src/effects/` | `pk_fx`: `filter`, `delay`, `reverb` |
 | Modulation | `native/include/pk_voice.h`, `native/src/host/engine.c` | A shared ADSR envelope for every note engine, and four engine LFOs that can move any control of any module, or a note engine's pitch |
 | Audio in and out | `native/src/host/audio.c`, `audio/host/device.py` | The sound card's callback runs the engine in C (ALSA, PulseAudio, CoreAudio, WASAPI), with the input in the same callback. Python fallbacks, recording the output or the input |
@@ -334,6 +334,7 @@ Three themes ship as examples: `default`, `amber` (monospaced, square) and
 
 | App | Shows |
 |---|---|
+| `examples/scrapbook` | A sampling sketchpad: a caught sound cut at its hits onto sixteen pads (KitPads, PadKnobs), and the same sound played across the keys from a looping START. Two `sampler` slots on one sound. `--render demo.wav` too |
 | `examples/drift` | A slow texture machine: the `grain` module reading a recording or a library sample while LFOs wander its position and filter. Input sampling, the sample library, a sample view |
 | `examples/strings` | The `string` module laid out as engine, envelope, effects and LFO pages, an animated picture of the string drawn with `Draw`, pads. `--render demo.wav` plays a demo without a screen |
 | `examples/fm` | The `fm` module in the same four-part layout, with a diagram of the operator wiring. `--render demo.wav` too |
@@ -419,6 +420,40 @@ stores the target by name, so it survives changes to the module list.
 `LfoView("lfo1")` shows one with its shape and a dot riding it; knobs it
 moves show a second dot for where the control is right now. Only those
 dots repaint.
+
+## The sampler
+
+    audio.load_plugin("pk_sampler")
+    audio.add("sampler", "pads")
+    audio.load_sample("pads", "found.wav")
+    audio.chop("pads", 16, "transients")          # a pad per hit (or 16, 8, 4 equal parts)
+    audio.load_kit("pads", ["kick.wav", "snare.wav", "hat.wav"])   # or a kit of files
+
+One engine, two MODEs. **KEYS** plays the sample across the keyboard: ROOT
+is its own pitch, TUNE and FINE shift it, START and END pick the part that
+plays. LOOP repeats from LOOP START (a share of that part) to the end,
+jumping back with a CROSSFADE over the seam (FORWARD) or turning round
+(BOUNCE). **KIT** gives sixteen pads from FIRST PAD upwards, each with its own
+part of the sample and its own TUNE, LEVEL, PAN, REVERSE and CHOKE group (a
+pad cuts off the others in its group, as a closed hat cuts an open one).
+Both have eight voices, the shared envelope on every note, ONE SHOT (play
+to the end whatever the key does), REVERSE and VELOCITY. Reading is 4-point
+Hermite; a voice taken for a new note fades over 2 ms first.
+
+Pad controls are ordinary parameters (`pad_id("pads", 0, "tune")` is
+`pads.p1_tune`), so they are saved, undoable, MIDI-learnable, and can be
+moved by LFOs and locked per step by the sequencer. A kit of files is
+written end to end as one WAV in `samples/kits` (resampled to one rate, with
+a little silence between), so a project keeps it like any sample.
+`chop(..., "transients")` finds hits in a 5 ms loudness envelope.
+
+Views: `SamplerView` (the sample with what plays of it: the part and loop
+in KEYS, every pad's part in KIT, a line for each sounding voice),
+`KitPads` (A plays a pad and picks it) and `PadKnobs` (the picked pad's
+seven controls). The menu gains "Kit from folder" and "Chop to pads".
+
+A control whose unit is `"note"` shows as a note name (ROOT: C4); modules
+may now have up to 192 controls (`PK_MAX_PARAMS`).
 
 ## Mixing
 
@@ -699,7 +734,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 326 automated tests:
+Tested here (desktop Linux, x86_64, no sound card), 350 automated tests:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -752,6 +787,18 @@ Tested here (desktop Linux, x86_64, no sound card), 326 automated tests:
 - Decoding: stereo mixdown, truncation, damaged files, FLAC bit-exact and
   MP3 to the same tone (files made with ffmpeg), and background loading
   reporting the sample or the error.
+- The sampler, measured: tuning within a cent at the root, transposed,
+  with TUNE, FINE, ROOT and bend, from a sample at another rate; START and
+  END playing only their part and stopping without a click; reverse; the
+  forward loop's seam (a bare jump clicks, the crossfaded one stays within
+  the tone's own slope); bounce turning without a jump; gated against one
+  shot; velocity; eight voices and stealing without a click; playheads.
+  KIT: each pad its part, notes off the pads, FIRST PAD, an empty pad
+  silent, pad tune, level and pan, choke groups. Kits from files at three
+  rates, even chops, transients found within 8 ms, the service's load_kit
+  and chop as one undo step, a project keeping a kit, and the views.
+  Mutation checks: removing the crossfade, the steal fade or the choke
+  fails them.
 - The sample library: only sample folders indexed, measurements, a rescan
   reading only changed files, the index kept between launches, a damaged
   or outdated index keeping favourites, deleted and unreadable files,

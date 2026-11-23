@@ -15,7 +15,6 @@
 #endif
 
 #define PK_MAX_SLOTS 32
-#define PK_MAX_PARAMS 32
 #define PK_RING 1024 /* power of two */
 #define PK_CHUNK 64  /* control-rate granularity in frames */
 
@@ -66,7 +65,7 @@ typedef struct {
 } pk_lfo;
 
 static const float lfo_min[PK_LFO_FIELDS] = {0.f, 0.01f, -1.f, -1.f, -1.f, 0.f, 0.f};
-static const float lfo_max[PK_LFO_FIELDS] = {PK_SHAPE_COUNT - 1, 50.f, 1.f, PK_MAX_SLOTS - 1, 31.f, 1.f,
+static const float lfo_max[PK_LFO_FIELDS] = {PK_SHAPE_COUNT - 1, 50.f, 1.f, PK_MAX_SLOTS - 1, PK_MAX_PARAMS - 1, 1.f,
                                              PK_DIVISION_COUNT - 1};
 static const float lfo_def[PK_LFO_FIELDS] = {0.f, 2.f, 0.f, -1.f, 0.f, 0.f, 0.f};
 
@@ -1062,6 +1061,21 @@ void pk_f32_to_mono_f32(const float *in, int frames, int channels, float *out) {
         float acc = 0.f;
         for (int c = 0; c < channels; c++) acc += in[(size_t)i * channels + c];
         out[i] = acc * k;
+    }
+}
+
+/* Resample mono audio by `ratio` (output rate / input rate) into `out`
+ * (`out_frames` long), with 4-point Hermite interpolation. */
+void pk_resample(const float *in, int frames, double ratio, float *out, int out_frames) {
+    if (!in || !out || frames < 1 || ratio <= 0.0) return;
+    for (int o = 0; o < out_frames; o++) {
+        double f = o / ratio;
+        int i = (int)f;
+        float t = (float)(f - i);
+        float xm = i > 0 ? in[i - 1] : in[0], x0 = i < frames ? in[i] : 0.f;
+        float x1 = i + 1 < frames ? in[i + 1] : 0.f, x2 = i + 2 < frames ? in[i + 2] : 0.f;
+        float c1 = 0.5f * (x1 - xm), c2 = xm - 2.5f * x0 + 2.f * x1 - 0.5f * x2, c3 = 0.5f * (x2 - xm) + 1.5f * (x0 - x1);
+        out[o] = ((c3 * t + c2) * t + c1) * t + x0;
     }
 }
 

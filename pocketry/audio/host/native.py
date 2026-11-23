@@ -184,6 +184,7 @@ def _load_core() -> C.CDLL:
         "pk_engine_param_live": (C.c_float, [vp, C.c_int, C.c_int]),
         "pk_s16_to_mono_f32": (None, [i16p, C.c_int, C.c_int, f32p]),
         "pk_peaks": (None, [f32p, C.c_int, f32p, C.c_int]),
+        "pk_resample": (None, [f32p, C.c_int, C.c_double, f32p, C.c_int]),
     }
     for name, (res, args) in sigs.items():
         fn = getattr(lib, name)
