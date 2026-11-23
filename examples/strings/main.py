@@ -1,8 +1,8 @@
 """Strings -- a plucked-string instrument, and a test of the note path.
 
-The engine is the `string` module (native/src/pk_string.c): TENSION, DECAY,
-DETUNE and IMPULSE on the first page, played from the KEYS page or a MIDI
-keyboard, into a delay and a reverb.
+Laid out like a four-part synth: the `string` engine (TENSION, DECAY,
+DETUNE, IMPULSE), its envelope, effects, and an LFO that can move any
+control or the pitch. Play it from the KEYS page or a MIDI keyboard.
 
     python3 examples/strings/main.py                  # play it
     python3 examples/strings/main.py --render out.wav # hear a demo without a screen
@@ -17,19 +17,23 @@ if not (HERE / "pocketry").is_dir():  # running from the repo, not a packaged po
 
 import pygame  # noqa: E402
 
-from pocketry.audio import Audio, NotePads, ParamPages, use_audio  # noqa: E402
+from pocketry.audio import Audio, NotePads, ParamPages, envelope_page, lfo_page, use_audio  # noqa: E402
 from pocketry.core import App  # noqa: E402
 from pocketry.core.ui import Draw, component, use_app, use_ref, use_theme  # noqa: E402
 
 CHAIN = ("string", "delay", "reverb")
-PAGES = [
-    ("STRING", ["string.tension", "string.decay", "string.detune", "string.impulse"], "knobs"),
-    ("KEYS", NotePads([48, 50, 52, 55, 57, 60, 62, 64, 67, 69, 72, 74]), "A play"),
-    ("FEEL", ["string.damp", "string.level", "delay.mix", "reverb.mix"], "knobs"),
-    ("SPACE", ["delay.time", "delay.feedback", "delay.tone", "delay.pingpong",
-               "reverb.size", "reverb.damp"], "knobs"),
-]
 DEFAULTS = {"delay.mix": 0.18, "delay.time": 380.0, "delay.feedback": 0.35, "reverb.mix": 0.3}
+
+
+def pages():
+    return [
+        ("STRING", ["string.tension", "string.decay", "string.detune", "string.impulse"], "knobs"),
+        envelope_page("string"),
+        ("FX", ["delay.time", "delay.feedback", "delay.mix", "delay.pingpong",
+                "reverb.size", "reverb.mix", "string.damp", "string.level"], "knobs"),
+        lfo_page("lfo1", "LFO"),
+        ("KEYS", NotePads([48, 50, 52, 55, 57, 60, 62, 64, 67, 69, 72, 74]), "A play"),
+    ]
 
 
 @component
@@ -105,6 +109,9 @@ def render_demo(path: Path, sample_rate: int = 48000) -> None:
     engine = Engine(sample_rate, 1024)
     params = ParamStore(engine)
     build(engine, params)
+    lfo = params.register_lfo()
+    params.set(f"{lfo}.rate", 5.0)
+    params.set_lfo_target(lfo, "string.pitch")
     for pid, value in DEFAULTS.items():
         params.set(pid, value)
     beat = sample_rate // 4  # an eighth note at 120 BPM
@@ -119,6 +126,9 @@ def render_demo(path: Path, sample_rate: int = 48000) -> None:
          [(i * 1.5, n, 0.85, 5) for i, n in enumerate([72, 79, 76, 84, 83, 79, 74])], 5.5),
         ({"tension": 0.4, "impulse": 0.35, "decay": 12.0, "detune": 35, "damp": 900},  # wide and held
          [(i * 0.12, n, 0.7, 10) for i, n in enumerate([41, 48, 57, 60, 64])], 5.5),
+        ({"tension": 0.3, "impulse": 0.1, "decay": 20.0, "detune": 10, "damp": 600,     # bowed: a slow
+          "env_attack": 450.0, "env_release": 700.0, "lfo1.depth": 0.012},              # swell, vibrato
+         [(0, 55, 0.8, 7), (8, 62, 0.8, 7), (16, 59, 0.8, 7), (24, 67, 0.8, 9)], 8.5),
     ]
     with_parts = []
     import tempfile
@@ -126,7 +136,7 @@ def render_demo(path: Path, sample_rate: int = 48000) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         for k, (controls, notes, seconds) in enumerate(phrases):
             for name, value in controls.items():
-                params.set(f"string.{name}", value)
+                params.set(name if "." in name else f"string.{name}", value)
             start = engine.frames + 2048
             for at, note, vel, length in notes:
                 engine.note_on(note, vel, when=start + int(at * beat))
@@ -153,7 +163,8 @@ def main() -> None:
     build(audio.engine, audio.params)
     for pid, value in DEFAULTS.items():
         audio.params.set(pid, value)
-    app.run(ParamPages(PAGES, view=StringView()))
+    audio.add_lfo(target="string.tension", shape="DRIFT", rate=0.4)  # raise DEPTH on the LFO page
+    app.run(ParamPages(pages(), view=StringView()))
 
 
 if __name__ == "__main__":

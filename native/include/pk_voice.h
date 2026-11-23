@@ -1,9 +1,13 @@
-/* pk_voice.h -- optional helpers for modules that play notes.
+/* pk_voice.h -- helpers for modules that play notes.
  *
  * A module keeps an array of pk_voice next to whatever else it stores per
  * voice (phases, filters ...), using the same index for both. The helpers
- * decide which voice a new note gets and run a simple attack/release
- * envelope. Header-only; include it after pocketry.h.
+ * decide which voice a new note gets and run the shared ADSR envelope.
+ * Header-only; include it after pocketry.h.
+ *
+ * The envelope is shared in two senses: every engine runs the same code,
+ * and every engine names its controls the same way (PK_ENV_PARAMS), so the
+ * app shows one envelope page for any of them.
  */
 #ifndef PK_VOICE_H
 #define PK_VOICE_H
@@ -11,15 +15,78 @@
 #include <math.h>
 #include <stdint.h>
 
+/* The four envelope controls, in this order, with these ids. Put them in a
+ * module's parameter list and pass their values to pk_adsr_set. Arguments
+ * are the defaults: attack, decay and release in ms, sustain 0..1. */
+#define PK_ENV_PARAMS(a, d, s, r)                                              \
+    {"env_attack", "ATTACK", "ms", 0.5f, 5000.f, (a), PK_PARAM_LOG},           \
+    {"env_decay", "DECAY", "ms", 5.f, 10000.f, (d), PK_PARAM_LOG},             \
+    {"env_sustain", "SUSTAIN", "", 0.f, 1.f, (s), 0},                          \
+    {"env_release", "RELEASE", "ms", 5.f, 10000.f, (r), PK_PARAM_LOG}
+
+enum { PK_ENV_IDLE = 0, PK_ENV_ATTACK, PK_ENV_DECAY, PK_ENV_RELEASE };
+
 typedef struct pk_voice {
-    int note;     /* the note this voice is playing or last played */
-    int gate;     /* 1 while the note is held */
-    float vel;    /* 0..1 */
-    float env;    /* 0..1; a voice is idle when gate == 0 and env == 0 */
+    int note;      /* the note this voice is playing or last played */
+    int gate;      /* 1 while the note is held */
+    int stage;     /* PK_ENV_* */
+    float vel;     /* 0..1 */
+    float env;     /* envelope level 0..1 */
     uint32_t born; /* allocation order, for stealing the oldest */
 } pk_voice;
 
-static inline int pk_voice_idle(const pk_voice *v) { return !v->gate && v->env <= 0.f; }
+/* Per-sample envelope constants, from the four controls. */
+typedef struct pk_adsr {
+    float attack_step; /* added per sample: a straight rise */
+    float decay_mul;   /* distance to sustain shrinks by this per sample */
+    float sustain;
+    float release_mul; /* level shrinks by this per sample */
+} pk_adsr;
+
+static inline int pk_voice_idle(const pk_voice *v) { return v->stage == PK_ENV_IDLE; }
+
+/* Frames for a time in ms, never less than one. */
+static inline float pk_frames(float ms, float sample_rate) {
+    float f = ms * 0.001f * sample_rate;
+    return f < 1.f ? 1.f : f;
+}
+
+/* Decay and release are exponential and reach -60 dB of their distance in
+ * the time given, which is how long they sound to the ear. */
+static inline void pk_adsr_set(pk_adsr *a, float attack_ms, float decay_ms, float sustain, float release_ms,
+                               float sample_rate) {
+    a->attack_step = 1.f / pk_frames(attack_ms, sample_rate);
+    a->decay_mul = expf(-6.9078f / pk_frames(decay_ms, sample_rate));
+    a->sustain = sustain < 0.f ? 0.f : (sustain > 1.f ? 1.f : sustain);
+    a->release_mul = expf(-6.9078f / pk_frames(release_ms, sample_rate));
+}
+
+/* Advance one sample and return the level. A retriggered voice attacks
+ * from wherever it is, so it never clicks. The attack always runs to the
+ * top, even if the note has already been let go: a quick tap still sounds. */
+static inline float pk_voice_adsr(pk_voice *v, const pk_adsr *a) {
+    switch (v->stage) {
+    case PK_ENV_ATTACK:
+        v->env += a->attack_step;
+        if (v->env >= 1.f) {
+            v->env = 1.f;
+            v->stage = v->gate ? PK_ENV_DECAY : PK_ENV_RELEASE;
+        }
+        break;
+    case PK_ENV_DECAY:
+        v->env = a->sustain + (v->env - a->sustain) * a->decay_mul;
+        break;
+    case PK_ENV_RELEASE:
+        v->env *= a->release_mul;
+        if (v->env < 1e-4f) {
+            v->env = 0.f;
+            v->stage = PK_ENV_IDLE;
+        }
+        break;
+    default: v->env = 0.f; break;
+    }
+    return v->env;
+}
 
 /* Start `note` and return the index of the voice it was given. Preference:
  * a voice already on that note, an idle voice, the quietest released voice,
@@ -43,40 +110,26 @@ static inline int pk_voice_on(pk_voice *v, int n, uint32_t *clock, int note, flo
     if (pick < 0) pick = idle >= 0 ? idle : (released >= 0 ? released : oldest);
     v[pick].note = note;
     v[pick].gate = 1;
+    v[pick].stage = PK_ENV_ATTACK;
     v[pick].vel = vel;
     v[pick].born = ++*clock;
     return pick;
 }
 
+static inline void pk_voice_release(pk_voice *v) {
+    if (v->gate) {
+        v->gate = 0;
+        if (v->stage == PK_ENV_DECAY) v->stage = PK_ENV_RELEASE; /* an attack finishes first */
+    }
+}
+
 static inline void pk_voice_off(pk_voice *v, int n, int note) {
     for (int i = 0; i < n; i++)
-        if (v[i].note == note) v[i].gate = 0;
+        if (v[i].note == note) pk_voice_release(&v[i]);
 }
 
 static inline void pk_voice_all_off(pk_voice *v, int n) {
-    for (int i = 0; i < n; i++) v[i].gate = 0;
-}
-
-/* Per-sample envelope constants from times in milliseconds. */
-static inline float pk_attack_step(float ms, float sample_rate) {
-    float frames = ms * 0.001f * sample_rate;
-    return frames < 1.f ? 1.f : 1.f / frames;
-}
-static inline float pk_release_mul(float ms, float sample_rate) { /* -60 dB after `ms` */
-    float frames = ms * 0.001f * sample_rate;
-    return frames < 1.f ? 0.f : expf(-6.9078f / frames);
-}
-
-/* Advance the envelope one sample: straight-line attack, exponential release. */
-static inline float pk_voice_env(pk_voice *v, float attack_step, float release_mul) {
-    if (v->gate) {
-        v->env += attack_step;
-        if (v->env > 1.f) v->env = 1.f;
-    } else if (v->env > 0.f) {
-        v->env *= release_mul;
-        if (v->env < 1e-4f) v->env = 0.f;
-    }
-    return v->env;
+    for (int i = 0; i < n; i++) pk_voice_release(&v[i]);
 }
 
 static inline float pk_note_hz(float note) { return 440.f * powf(2.f, (note - 69.f) / 12.f); }

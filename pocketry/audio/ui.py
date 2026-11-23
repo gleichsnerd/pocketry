@@ -6,10 +6,14 @@ service with `use_audio()`.
 """
 from __future__ import annotations
 
+import math
+import random
 import time
 from pathlib import Path
 
-from ..core.ui import (Box, Column, Dot, Grid, KnobCard, Meter, Row, Screen, Tabs, Text, ValueRow, Waveform,
+import pygame
+
+from ..core.ui import (Box, Column, Dot, Draw, Grid, KnobCard, Meter, Row, Screen, Tabs, Text, ValueRow, Waveform,
                        component, use_app, use_memo, use_rect, use_ref, use_state, use_theme, use_watch)
 
 
@@ -66,11 +70,14 @@ def ParamRow(pid: str):
 
 @component
 def ParamKnob(pid: str):
-    """A parameter as a knob. Hold A and use the d-pad to turn it."""
+    """A parameter as a knob. Hold A and use the d-pad to turn it. While an
+    LFO moves it, a dot on the ring shows where it is right now."""
     app, audio = use_app(), use_audio()
     p = audio.params[pid]
-    _value, (tag, _danger) = use_watch(lambda: (p.value, _midi_tag(audio, pid)))
-    return KnobCard(p.spec.label, p.norm(), tag or p.text(), p.spec.min < 0 < p.spec.max,
+    _value, (tag, _danger), modulated = use_watch(
+        lambda: (p.value, _midi_tag(audio, pid), audio.params.modulation(pid) > 0))
+    live = (lambda: p.norm_of(p.live())) if modulated else None
+    return KnobCard(p.spec.label, p.norm(), tag or p.text(), p.spec.min < 0 < p.spec.max, live,
                     focusable=True, focus_id=f"param:{pid}", adjust="hold",
                     on_adjust=lambda steps, fine: p.nudge(steps, fine),
                     on_button=_param_actions(app, audio, pid))
@@ -112,6 +119,121 @@ def ParamPages(pages, view=None):
         hints = "L1/R1 page   Y fine   X reset   SELECT learn   START menu"
     return Screen(len(pages) > 1 and Tabs([p[0] for p in pages], page), view, body,
                   title=project, hints=hints, on_button=on_button)
+
+
+ENV_IDS = ("env_attack", "env_decay", "env_sustain", "env_release")
+KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
+
+
+def _panel(surf, rect, t):
+    pygame.draw.rect(surf, t.color("surface"), rect, border_radius=t.radius("lg"))
+    pad = t.dim("md")
+    return pygame.Rect(rect).inflate(-2 * pad, -2 * pad)
+
+
+@component
+def EnvelopeView(slot_key: str, height: int = 64):
+    """The shape of a module's envelope (the shared ADSR controls). Times are
+    drawn on a log scale so short and long settings both read well."""
+    audio, t = use_audio(), use_theme()
+    params = [audio.params[f"{slot_key}.{n}"] for n in ENV_IDS]
+
+    def watch():
+        return tuple(round(p.value, 3) for p in params)
+
+    def painter(surf, rect, states) -> None:
+        box = _panel(surf, rect, t)
+        a, d, s, r = (p.value for p in params)
+        span = [math.log10(1 + a / 4), math.log10(1 + d / 4), 0.8, math.log10(1 + r / 4)]
+        scale = box.width / sum(span)
+        x, pts = float(box.left), [(box.left, box.bottom)]
+
+        def y(level):
+            return box.bottom - level * box.height
+
+        x += span[0] * scale
+        pts.append((x, y(1.0)))
+        for i in range(1, 21):  # decay: falls to sustain
+            pts.append((x + span[1] * scale * i / 20, y(s + (1 - s) * math.exp(-6.9 * i / 20))))
+        x += span[1] * scale + span[2] * scale
+        pts.append((x, y(s)))
+        for i in range(1, 21):  # release: falls to nothing
+            pts.append((x + span[3] * scale * i / 20, y(s * math.exp(-6.9 * i / 20))))
+        pygame.draw.polygon(surf, t.color("track"), pts + [(box.right, box.bottom)])
+        pygame.draw.lines(surf, t.color("accent"), False, pts, 2)
+
+    return Draw(painter, watch=watch, height=height)
+
+
+def _shape_at(shape: int, p: float, seed: int = 0) -> float:
+    if shape == 1:
+        return 4 * p - 1 if p < 0.5 else 3 - 4 * p
+    if shape == 2:
+        return 1 - 2 * p
+    if shape == 3:
+        return 1.0 if p < 0.5 else -1.0
+    if shape in (4, 5):  # a fixed sample of what the random shapes do
+        steps = [random.Random(seed + k).uniform(-1, 1) for k in range(5)]
+        i = min(int(p * 4), 3)
+        f = p * 4 - i
+        if shape == 4:
+            return steps[i]
+        k = f * f * (3 - 2 * f)
+        return steps[i] + (steps[i + 1] - steps[i]) * k
+    return math.sin(2 * math.pi * p)
+
+
+@component
+def LfoView(lfo_key: str, height: int = 64):
+    """An LFO's shape, scaled by its depth, with a dot riding it while it
+    moves something. Idle LFOs show their shape dimmed and cost nothing."""
+    app, audio, t = use_app(), use_audio(), use_theme()
+    params = audio.params
+    index = int(lfo_key[3:]) - 1
+    shape_p, depth_p, target_p = (params[f"{lfo_key}.{n}"] for n in ("shape", "depth", "target"))
+
+    def active() -> bool:
+        return target_p.target_id != "off" and depth_p.value != 0
+
+    def watch():
+        base = (int(shape_p.value), round(depth_p.value, 3), target_p.target_id)
+        return base + ((app.frame_no,) if active() else ())
+
+    def painter(surf, rect, states) -> None:
+        box = _panel(surf, rect, t)
+        mid = box.centery
+        pygame.draw.line(surf, t.color("track"), (box.left, mid), (box.right, mid), 1)
+        on = active()
+        amp = box.height / 2 * (abs(depth_p.value) if on else 1.0)
+        sign = -1 if depth_p.value < 0 else 1
+        shape = int(shape_p.value)
+        pts = [(box.left + box.width * i / 96, mid - sign * amp * _shape_at(shape, i / 96, index))
+               for i in range(97)]
+        pygame.draw.lines(surf, t.color("accent" if on else "muted"), False, pts, 2)
+        if on:
+            ph, v = audio.engine.lfo_phase(index), audio.engine.lfo_value(index)
+            if shape >= 4:  # random: the drawn curve is only a sample, so show the real value
+                pygame.draw.circle(surf, t.color("text"), (round(box.left + box.width * ph), round(mid - sign * amp * v)), 4)
+            else:
+                pygame.draw.circle(surf, t.color("text"), (round(box.left + box.width * ph),
+                                                           round(mid - sign * amp * _shape_at(shape, ph))), 4)
+
+    return Draw(painter, watch=watch, height=height)
+
+
+def envelope_page(slot_key: str, title: str = "ENV"):
+    """A ParamPages page for any module with the shared envelope."""
+    ids = [f"{slot_key}.{n}" for n in ENV_IDS]
+    body = Column(EnvelopeView(slot_key), Grid(*[ParamKnob(pid, key=pid) for pid in ids], cols=4),
+                  gap="sm", flex=1)
+    return (title, body, KNOB_HINTS)
+
+
+def lfo_page(lfo_key: str, title: str | None = None):
+    """A ParamPages page for one LFO: its shape and its five controls."""
+    ids = [f"{lfo_key}.{n}" for n in ("shape", "rate", "depth", "target", "retrig")]
+    body = Column(LfoView(lfo_key), Grid(*[ParamKnob(pid, key=pid) for pid in ids], cols=5), gap="sm", flex=1)
+    return (title or lfo_key.upper(), body, KNOB_HINTS)
 
 
 NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")

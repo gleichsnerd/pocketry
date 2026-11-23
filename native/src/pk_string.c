@@ -1,6 +1,9 @@
 /* pk_string.c -- "string": a polyphonic plucked-string model (SOURCE).
  *
- * Controls: TENSION, DECAY, DETUNE, IMPULSE, plus DAMP and LEVEL.
+ * Controls: TENSION, DECAY, DETUNE, IMPULSE, plus DAMP and LEVEL, and the
+ * shared envelope (pk_voice.h), which shapes each voice's output on top of
+ * the string's own ringing: slow ATTACK for a bowed swell, low SUSTAIN for
+ * a choked pluck. Its defaults leave the string alone.
  *
  * Each voice is two strings tuned DETUNE cents apart, one leaning left and
  * one right. A string is a loop: a delay line, a loss filter, two
@@ -37,7 +40,8 @@
 #define ST_DISP 4   /* dispersion stages */
 #define ST_SILENT 1e-5f
 
-enum { SP_TENSION, SP_DECAY, SP_DETUNE, SP_IMPULSE, SP_DAMP, SP_LEVEL, SP_COUNT };
+enum { SP_TENSION, SP_DECAY, SP_DETUNE, SP_IMPULSE, SP_DAMP, SP_LEVEL,
+       SP_ATTACK, SP_EDECAY, SP_SUSTAIN, SP_RELEASE, SP_COUNT };
 static const pk_param_info string_params[SP_COUNT] = {
     {"tension", "TENSION", "", 0.f, 1.f, 0.55f, 0},
     {"decay", "DECAY", "s", 0.05f, 20.f, 3.f, PK_PARAM_LOG},
@@ -45,6 +49,7 @@ static const pk_param_info string_params[SP_COUNT] = {
     {"impulse", "IMPULSE", "", 0.f, 1.f, 0.5f, 0},
     {"damp", "DAMP", "ms", 10.f, 5000.f, 180.f, PK_PARAM_LOG},
     {"level", "LEVEL", "", 0.f, 1.f, 0.7f, 0},
+    PK_ENV_PARAMS(0.5f, 1000.f, 1.f, 10000.f),
 };
 
 typedef struct {
@@ -229,7 +234,6 @@ static void string_event(void *self, const pk_event *ev) {
             st_clear(&m->str[vi][0]);
             st_clear(&m->str[vi][1]);
         } /* the same note again: pluck the string that is already ringing */
-        m->v[vi].env = 1.f;
         voice_tune(m, vi);
         int len = make_burst(m, m->str[vi][0].n, ev->value);
         st_pluck(&m->str[vi][0], m->burst, len);
@@ -239,14 +243,14 @@ static void string_event(void *self, const pk_event *ev) {
     case PK_EV_NOTE_OFF:
         for (int i = 0; i < ST_VOICES; i++)
             if (m->v[i].gate && m->v[i].note == ev->note) {
-                m->v[i].gate = 0;
+                pk_voice_release(&m->v[i]);
                 voice_tune(m, i);
             }
         break;
     case PK_EV_ALL_OFF:
         for (int i = 0; i < ST_VOICES; i++)
             if (m->v[i].gate) {
-                m->v[i].gate = 0;
+                pk_voice_release(&m->v[i]);
                 voice_tune(m, i);
             }
         break;
@@ -302,20 +306,27 @@ static void string_process(void *self, float *io, int frames) {
     const float level = m->p[SP_LEVEL];
     /* each voice's two strings: one leaning left, one right */
     const float near = 0.85f * level, far = 0.35f * level;
-    float tmp[2 * 64];
+    float tmp[2 * 64], one[2 * 64];
+    pk_adsr env;
+    pk_adsr_set(&env, m->p[SP_ATTACK], m->p[SP_EDECAY], m->p[SP_SUSTAIN], m->p[SP_RELEASE], m->sr);
     for (int off = 0; off < frames; off += 64) {
         int n = frames - off < 64 ? frames - off : 64;
         memset(tmp, 0, sizeof(float) * 2 * (size_t)n);
         for (int vi = 0; vi < ST_VOICES; vi++) {
             pk_voice *v = &m->v[vi];
             if (pk_voice_idle(v)) continue;
-            float p0 = st_run(&m->str[vi][0], tmp, n, near, far);
-            float p1 = st_run(&m->str[vi][1], tmp, n, far, near);
-            float pk = p0 > p1 ? p0 : p1;
-            v->env = pk > 1.f ? 1.f : pk; /* lets the allocator steal the quietest */
-            if (pk < ST_SILENT) { /* rung out: free the voice */
+            memset(one, 0, sizeof(float) * 2 * (size_t)n);
+            float p0 = st_run(&m->str[vi][0], one, n, near, far);
+            float p1 = st_run(&m->str[vi][1], one, n, far, near);
+            for (int i = 0; i < n; i++) {
+                float g = pk_voice_adsr(v, &env);
+                tmp[2 * i] += one[2 * i] * g;
+                tmp[2 * i + 1] += one[2 * i + 1] * g;
+            }
+            if ((p0 > p1 ? p0 : p1) < ST_SILENT) { /* rung out: free the voice */
                 v->gate = 0;
                 v->env = 0.f;
+                v->stage = PK_ENV_IDLE;
             }
         }
         /* remove any DC the loops build up, then add to the output */

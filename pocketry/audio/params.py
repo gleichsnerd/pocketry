@@ -1,11 +1,27 @@
 """Parameters with dotted ids ("grain.density"), bound to the engine. The
-audio service saves them into the app's project files."""
+audio service saves them into the app's project files.
+
+LFOs are parameters too ("lfo1.rate", "lfo1.target" ...), so they are saved,
+shown and MIDI-learned like any other. An LFO's target is one of
+`ParamStore.targets()`: "off", any module parameter id, or "<slot>.pitch"
+for a module that plays notes. Projects store the target by that name.
+"""
 from __future__ import annotations
 
+import dataclasses
 import math
 
-from .native import Engine, ParamSpec, Slot
+from . import native
+from .native import Engine, ModuleSpec, ParamSpec, Slot
 
+_LFO_PARAMS = (
+    ParamSpec(native.LFO_SHAPE, "shape", "SHAPE", "", 0, len(native.SHAPES) - 1, 0, 2, native.SHAPES),
+    ParamSpec(native.LFO_RATE, "rate", "RATE", "Hz", 0.02, 40.0, 2.0, 1),
+    ParamSpec(native.LFO_DEPTH, "depth", "DEPTH", "", -1.0, 1.0, 0.0, 0),
+    ParamSpec(native.LFO_TARGET_SLOT, "target", "TARGET", "", 0, 0, 0, 2, ("OFF",)),
+    ParamSpec(native.LFO_RETRIG, "retrig", "RETRIG", "", 0, 1, 0, 4),
+)
+LFO_MODULE = ModuleSpec("lfo", "LFO", 2, _LFO_PARAMS, False)
 
 
 class Param:
@@ -18,12 +34,19 @@ class Param:
 
     # normalised 0..1 position, logarithmic where the module asked for it
     def norm(self) -> float:
+        return self.norm_of(self.value)
+
+    def norm_of(self, value: float) -> float:
         s = self.spec
         if s.max <= s.min:
             return 0.0
         if s.log and s.min > 0:
-            return math.log(self.value / s.min) / math.log(s.max / s.min)
-        return (self.value - s.min) / (s.max - s.min)
+            return math.log(max(value, s.min) / s.min) / math.log(s.max / s.min)
+        return min(1.0, max(0.0, (value - s.min) / (s.max - s.min)))
+
+    def live(self) -> float:
+        """The value the module is hearing right now, LFOs included."""
+        return self.store.engine.param_live(self.slot.index, self.spec.index)
 
     def from_norm(self, n: float) -> float:
         s = self.spec
@@ -34,6 +57,13 @@ class Param:
 
     def set(self, value: float) -> None:
         self.store.set(self.id, value)
+
+    def _send(self, value: float) -> None:
+        self.store.engine.set_param(self.slot.index, self.spec.index, value)
+
+    def saved(self):
+        """What goes into a project file."""
+        return self.value
 
     def nudge(self, steps: int, fine: bool = False) -> None:
         s = self.spec
@@ -47,6 +77,9 @@ class Param:
 
     def text(self) -> str:
         s, v = self.spec, self.value
+        if s.choices:
+            i = int(round(v))
+            return s.choices[i] if 0 <= i < len(s.choices) else "?"
         if s.flags & 4:
             return "ON" if v >= 0.5 else "OFF"
         if s.stepped:
@@ -62,11 +95,34 @@ class Param:
         return f"{body} {s.unit}".strip()
 
 
+class LfoTarget(Param):
+    """An LFO's target: a step per entry in ParamStore.targets()."""
+
+    def __init__(self, store, slot, spec):
+        super().__init__(store, slot, spec)
+        self.target_id = "off"
+
+    def _send(self, value: float) -> None:
+        ids = self.store.target_ids()
+        self.target_id = ids[int(round(value))] if 0 <= int(round(value)) < len(ids) else "off"
+        slot, param = self.store.resolve_target(self.target_id)
+        lfo = self.slot.index
+        engine = self.store.engine
+        engine.set_param(lfo, native.LFO_TARGET_SLOT, -1)  # let go first: never half-retargeted
+        if slot >= 0:
+            engine.set_param(lfo, native.LFO_TARGET_PARAM, param)
+            engine.set_param(lfo, native.LFO_TARGET_SLOT, slot)
+
+    def saved(self):
+        return self.target_id
+
+
 class ParamStore:
     def __init__(self, engine: Engine):
         self.engine = engine
         self._params: dict[str, Param] = {}
         self._listeners = []
+        self.lfos: list[str] = []  # keys: "lfo1", ...
 
     def register_slot(self, slot: Slot) -> list[Param]:
         made = []
@@ -74,7 +130,86 @@ class ParamStore:
             p = Param(self, slot, spec)
             self._params[p.id] = p
             made.append(p)
+        self.refresh_targets()
         return made
+
+    # -- LFOs ------------------------------------------------------------------
+    def register_lfo(self) -> str:
+        """Bring the engine's next LFO into the store; returns its key."""
+        i = len(self.lfos)
+        if i >= native.MAX_LFOS:
+            raise ValueError(f"the engine has {native.MAX_LFOS} LFOs")
+        slot = Slot(native.lfo_slot(i), f"lfo{i + 1}", LFO_MODULE)
+        for spec in LFO_MODULE.params:
+            p = (LfoTarget if spec.id == "target" else Param)(self, slot, spec)
+            self._params[p.id] = p
+            p._send(p.value)
+        self.lfos.append(slot.key)
+        self.refresh_targets()
+        return slot.key
+
+    def _module_slots(self) -> list:
+        seen, out = set(), []
+        for p in self._params.values():
+            if p.slot.module is not LFO_MODULE and p.slot.key not in seen:
+                seen.add(p.slot.key)
+                out.append(p.slot)
+        return out
+
+    def targets(self) -> list[tuple[str, str]]:
+        """What an LFO can move, as (id, label): "off", every module
+        parameter, and "<slot>.pitch" for modules that play notes."""
+        slots = self._module_slots()
+        raw = [("off", "OFF")]
+        for slot in slots:
+            if slot.module.accepts_notes:
+                raw.append((f"{slot.key}.pitch", "PITCH"))
+            raw += [(f"{slot.key}.{spec.id}", spec.label) for spec in slot.module.params]
+        counts = {}
+        for _id, label in raw:
+            counts[label] = counts.get(label, 0) + 1
+        # a label two modules share gets its slot's name in front
+        return [(tid, label if counts[label] == 1 or tid == "off" else f"{tid.split('.')[0]} {label}")
+                for tid, label in raw]
+
+    def target_ids(self) -> list[str]:
+        return [tid for tid, _label in self.targets()]
+
+    def resolve_target(self, target_id: str) -> tuple[int, int]:
+        """(slot index, parameter index or TARGET_PITCH), or (-1, 0) for off."""
+        if target_id == "off" or "." not in target_id:
+            return -1, 0
+        key, name = target_id.split(".", 1)
+        for slot in self._module_slots():
+            if slot.key == key:
+                if name == "pitch" and slot.module.accepts_notes:
+                    return slot.index, native.TARGET_PITCH
+                for spec in slot.module.params:
+                    if spec.id == name:
+                        return slot.index, spec.index
+        return -1, 0
+
+    def refresh_targets(self) -> None:
+        """Keep every LFO's list of targets current as modules are added,
+        without changing what each one is aimed at."""
+        targets = self.targets()
+        labels = tuple(label for _id, label in targets)
+        ids = [tid for tid, _label in targets]
+        for key in self.lfos:
+            p = self._params[f"{key}.target"]
+            p.spec = dataclasses.replace(p.spec, max=len(labels) - 1, choices=labels)
+            p.value = float(ids.index(p.target_id)) if p.target_id in ids else 0.0
+
+    def set_lfo_target(self, lfo_key: str, target_id: str) -> None:
+        ids = self.target_ids()
+        if target_id not in ids:
+            raise KeyError(f"no such target: {target_id} (have {', '.join(ids)})")
+        self.set(f"{lfo_key}.target", ids.index(target_id))
+
+    def modulation(self, pid: str) -> float:
+        """How far LFOs can move a parameter: the sum of their depths."""
+        return sum(abs(self._params[f"{k}.depth"].value) for k in self.lfos
+                   if self._params[f"{k}.target"].target_id == pid)
 
     def __getitem__(self, pid: str) -> Param:
         return self._params[pid]
@@ -92,7 +227,7 @@ class ParamStore:
         if s.stepped:
             value = float(round(value))
         p.value = value
-        self.engine.set_param(p.slot.index, s.index, value)
+        p._send(value)
         for fn in self._listeners:
             fn(p)
 
@@ -103,14 +238,17 @@ class ParamStore:
         self._listeners.append(fn)
 
     def to_dict(self) -> dict:
-        return {pid: p.value for pid, p in sorted(self._params.items())}
+        return {pid: p.saved() for pid, p in sorted(self._params.items())}
 
     def load_dict(self, values: dict) -> list[str]:
         """Apply saved values. Unknown ids are returned, not treated as errors,
         so old projects keep loading as an app's module list changes."""
         unknown = []
         for pid, v in values.items():
-            if pid in self._params and isinstance(v, (int, float)):
+            p = self._params.get(pid)
+            if isinstance(p, LfoTarget) and isinstance(v, str) and v in self.target_ids():
+                self.set_lfo_target(p.slot.key, v)
+            elif p is not None and not isinstance(p, LfoTarget) and isinstance(v, (int, float)):
                 self.set(pid, v)
             else:
                 unknown.append(pid)

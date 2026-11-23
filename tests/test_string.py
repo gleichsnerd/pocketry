@@ -89,7 +89,8 @@ class StringTests(unittest.TestCase):
         self.assertEqual(e.load_plugin("pk_string"), ["string"])
         spec = e.modules["string"]
         self.assertTrue(spec.accepts_notes)
-        self.assertEqual([p.id for p in spec.params], ["tension", "decay", "detune", "impulse", "damp", "level"])
+        self.assertEqual([p.id for p in spec.params], ["tension", "decay", "detune", "impulse", "damp", "level",
+                          "env_attack", "env_decay", "env_sustain", "env_release"])
         e.close()
 
     def test_in_tune_at_any_tension(self):

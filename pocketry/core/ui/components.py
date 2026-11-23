@@ -23,10 +23,19 @@ def Bar(value: float, bipolar: bool = False, style="bar", **props):
                 watch=lambda: (value, bipolar), style=style, **props)
 
 
-def Knob(value: float, bipolar: bool = False, style="knob", **props):
-    """A rotary dial, 0..1. Class: knob (sets its size)."""
-    return Draw(lambda surf, rect, states: paint.dial(surf, rect, value, "focus" in states, bipolar),
-                watch=lambda: (value, bipolar), style=style, **props)
+def Knob(value: float, bipolar: bool = False, live=None, style="knob", **props):
+    """A rotary dial, 0..1. Class: knob (sets its size). `live` is an
+    optional function returning 0..1, or None, read every frame: where
+    something else (an LFO) has moved the value to, shown as a dot. Only
+    the dial repaints as it moves."""
+    seen = {"live": None}
+
+    def watch():
+        seen["live"] = live() if live else None
+        return (value, bipolar, None if seen["live"] is None else round(seen["live"] * 270))
+
+    return Draw(lambda surf, rect, states: paint.dial(surf, rect, value, "focus" in states, bipolar, seen["live"]),
+                watch=watch, style=style, **props)
 
 
 def Meter(level, **props):
@@ -161,10 +170,10 @@ def ValueRow(label, value: float, text: str, tag: str = "", tag_danger: bool = F
                Text(text, style="param.value"), style="param", **props)
 
 
-def KnobCard(label, value: float, text: str, bipolar: bool = False, **props):
+def KnobCard(label, value: float, text: str, bipolar: bool = False, live=None, **props):
     """A knob with its name above and readout below. Classes: card, knob,
-    knob.label, knob.value."""
-    return Column(Text(label, style="knob.label"), Knob(value, bipolar), Text(text, style="knob.value"),
+    knob.label, knob.value. `live` as for Knob."""
+    return Column(Text(label, style="knob.label"), Knob(value, bipolar, live), Text(text, style="knob.value"),
                   style="card", **props)
 
 

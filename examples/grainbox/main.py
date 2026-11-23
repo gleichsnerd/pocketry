@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 if not (HERE / "pocketry").is_dir():  # running from the repo, not a packaged port
     sys.path.insert(0, str(HERE.parent.parent))
 
-from pocketry.audio import Audio, NotePads, ParamPages, SampleView  # noqa: E402
+from pocketry.audio import Audio, NotePads, ParamPages, SampleView, envelope_page, lfo_page  # noqa: E402
 from pocketry.core import App  # noqa: E402
 
 
@@ -47,12 +47,14 @@ def main() -> None:
     for module in ("grain", "osc", "filter", "delay", "reverb"):  # processed in this order
         audio.add(module)
     audio.load_sample("grain", demo)
+    audio.add_lfo(target="filter.cutoff", shape="SINE", rate=0.25)  # raise DEPTH on the LFO page
 
     pages = [
         ("GRAIN", ["grain.position", "grain.scan", "grain.size", "grain.density",
                    "grain.pitch", "grain.spray", "grain.spread", "grain.level"]),
-        ("SYNTH", ["osc.level", "osc.shape", "osc.detune", "osc.attack", "osc.release",
-                   "filter.cutoff", "filter.reso", "filter.mode"]),
+        ("SYNTH", ["osc.level", "osc.shape", "osc.detune", "filter.cutoff", "filter.reso", "filter.mode"]),
+        envelope_page("osc"),
+        lfo_page("lfo1", "LFO"),
         ("KEYS", NotePads([48, 50, 52, 55, 57, 60, 62, 64, 67, 69, 72, 74]), "A play"),
         ("MORE", ["grain.gate", "grain.reverse", "osc.drone", "osc.freq"]),
         ("SPACE", ["delay.time", "delay.feedback", "delay.tone", "delay.mix",

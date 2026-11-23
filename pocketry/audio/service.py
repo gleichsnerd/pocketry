@@ -81,6 +81,26 @@ class Audio:
         self.params.register_slot(slot)
         return slot
 
+    def add_lfo(self, target: str | None = None, shape="SINE", rate: float | None = None,
+                depth: float | None = None, retrig: bool | None = None) -> str:
+        """Bring in one of the engine's LFOs and return its key ("lfo1").
+        `target` is a parameter id such as "string.tension", "<slot>.pitch",
+        or None to leave it off; `shape` is a name from native.SHAPES."""
+        from .native import SHAPES
+        key = self.params.register_lfo()
+        p = self.params
+        if shape is not None:
+            p.set(f"{key}.shape", SHAPES.index(shape.upper()) if isinstance(shape, str) else shape)
+        if rate is not None:
+            p.set(f"{key}.rate", rate)
+        if depth is not None:
+            p.set(f"{key}.depth", depth)
+        if retrig is not None:
+            p.set(f"{key}.retrig", 1 if retrig else 0)
+        if target:
+            p.set_lfo_target(key, target)
+        return key
+
     def load_sample(self, slot_key: str, path) -> None:
         sample = load_wav(path)
         slot = self.engine.slot(slot_key)

@@ -139,8 +139,10 @@ def _knob_face(t, d: int, step: int, steps: int, selected: bool, bipolar: bool) 
     return face
 
 
-def dial(surf, rect, value: float, selected: bool = False, bipolar: bool = False) -> None:
-    """A 270-degree knob face, centred in `rect` at the largest size that fits."""
+def dial(surf, rect, value: float, selected: bool = False, bipolar: bool = False, live=None) -> None:
+    """A 270-degree knob face, centred in `rect` at the largest size that fits.
+    `live` (0..1, optional) marks where something else has moved the value
+    to, such as an LFO: a dot on the ring."""
     t = _t()
     rect = pygame.Rect(rect)
     d = max(12, min(rect.width, rect.height))
@@ -148,6 +150,12 @@ def dial(surf, rect, value: float, selected: bool = False, bipolar: bool = False
     steps = 135  # two degrees per step is finer than the eye resolves at this size
     face = _knob_face(t, d, int(round(value * steps)), steps, selected, bipolar)
     surf.blit(face, (rect.centerx - d // 2, rect.centery - d // 2))
+    if live is not None:
+        width = max(2.0, d / 9)
+        r = d / 2 - width / 2 - 1
+        a = math.radians(135) + math.radians(270) * min(1.0, max(0.0, live))
+        pygame.draw.circle(surf, t.color("text"), (round(rect.centerx + r * math.cos(a)),
+                                                    round(rect.centery + r * math.sin(a))), max(2, round(width * 0.7)))
 
 
 def meter(surf, rect, level: float, floor_db: float = -48.0) -> None:

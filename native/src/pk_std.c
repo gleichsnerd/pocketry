@@ -21,14 +21,15 @@ static inline float clampf(float v, float lo, float hi) {
 /* ====================================================================== */
 /* grain -- granular sample player (SOURCE)                               */
 /* Held notes transpose the grains (middle C = original pitch), shared     */
-/* out between the notes in turn. With GATE on it only sounds while a note */
-/* is held; with GATE off it also plays on its own at PITCH.               */
+/* out between the notes in turn. With GATE on, the envelope opens with    */
+/* the first held note and closes after the last; with GATE off it plays   */
+/* on its own at PITCH and the envelope is not used.                       */
 /* ====================================================================== */
 
 #define GR_MAX 48
 #define GR_WIN 1024
 
-enum { GP_POSITION, GP_SCAN, GP_SIZE, GP_DENSITY, GP_PITCH, GP_SPRAY, GP_SPREAD, GP_REVERSE, GP_LEVEL, GP_GATE, GP_COUNT };
+enum { GP_POSITION, GP_SCAN, GP_SIZE, GP_DENSITY, GP_PITCH, GP_SPRAY, GP_SPREAD, GP_REVERSE, GP_LEVEL, GP_GATE, GP_ATTACK, GP_DECAY, GP_SUSTAIN, GP_RELEASE, GP_COUNT };
 
 static const pk_param_info grain_params[GP_COUNT] = {
     {"position", "POSITION", "", 0.f, 1.f, 0.25f, 0},
@@ -41,6 +42,7 @@ static const pk_param_info grain_params[GP_COUNT] = {
     {"reverse", "REVERSE", "", 0.f, 1.f, 0.f, 0},
     {"level", "LEVEL", "", 0.f, 1.f, 0.8f, 0},
     {"gate", "GATE", "", 0.f, 1.f, 0.f, PK_PARAM_TOGGLE},
+    PK_ENV_PARAMS(20.f, 500.f, 1.f, 600.f),
 };
 
 #define GR_NOTES 8
@@ -68,6 +70,7 @@ typedef struct {
     } held[GR_NOTES]; /* in the order they were pressed */
     int num_held, turn;
     float bend;
+    pk_voice env; /* one envelope for the whole cloud, used in GATE mode */
 } grain_mod;
 
 static inline float gr_rand(grain_mod *m) { /* 0..1 */
@@ -99,6 +102,7 @@ static void grain_reset(void *self) {
     m->until_next = 0;
     m->num_held = 0;
     m->bend = 0.f;
+    memset(&m->env, 0, sizeof(m->env));
 }
 static void grain_release(grain_mod *m, int note) {
     int k = 0;
@@ -112,13 +116,23 @@ static void grain_event(void *self, const pk_event *ev) {
     case PK_EV_NOTE_ON:
         grain_release(m, ev->note);
         if (m->num_held == GR_NOTES) grain_release(m, m->held[0].note); /* the oldest gives way */
-        if (m->num_held == 0) m->until_next = 0; /* first note: start a grain right away */
+        if (m->num_held == 0) {
+            m->until_next = 0; /* first note: start a grain right away */
+            m->env.gate = 1;
+            m->env.stage = PK_ENV_ATTACK;
+        }
         m->held[m->num_held].note = ev->note;
         m->held[m->num_held].vel = ev->value;
         m->num_held++;
         break;
-    case PK_EV_NOTE_OFF: grain_release(m, ev->note); break;
-    case PK_EV_ALL_OFF: m->num_held = 0; break;
+    case PK_EV_NOTE_OFF:
+        grain_release(m, ev->note);
+        if (m->num_held == 0) pk_voice_release(&m->env);
+        break;
+    case PK_EV_ALL_OFF:
+        m->num_held = 0;
+        pk_voice_release(&m->env);
+        break;
     case PK_EV_BEND: m->bend = ev->value; break;
     default: break;
     }
@@ -189,9 +203,23 @@ static void grain_spawn(grain_mod *m, int delay) {
 static void grain_process(void *self, float *io, int frames) {
     grain_mod *m = (grain_mod *)self;
     if (!m->buf || m->len < 16) return;
+    if (frames > 64) { /* the envelope works in pieces of up to 64 frames */
+        for (int off = 0; off < frames; off += 64)
+            grain_process(self, io + 2 * off, frames - off < 64 ? frames - off : 64);
+        return;
+    }
+    const int gated = m->p[GP_GATE] >= 0.5f;
+    float env[64];
+    if (gated) {
+        pk_adsr a;
+        pk_adsr_set(&a, m->p[GP_ATTACK], m->p[GP_DECAY], m->p[GP_SUSTAIN], m->p[GP_RELEASE], m->sr);
+        for (int i = 0; i < frames; i++) env[i] = pk_voice_adsr(&m->env, &a);
+    } else {
+        for (int i = 0; i < frames; i++) env[i] = 1.f;
+    }
     /* schedule the grains that start inside this block */
     double interval = m->sr / (double)clampf(m->p[GP_DENSITY], 0.1f, 1000.f);
-    if (m->num_held || m->p[GP_GATE] < 0.5f) {
+    if (!gated || m->num_held || m->env.stage != PK_ENV_IDLE) { /* keep spawning through the release */
         double t = m->until_next;
         while (t < frames) {
             grain_spawn(m, (int)t);
@@ -219,7 +247,7 @@ static void grain_process(void *self, float *io, int frames) {
             float fr = (float)(pos - i0);
             int i1 = i0 + 1;
             if (i1 >= blen) i1 = 0;
-            float s = (buf[i0] + (buf[i1] - buf[i0]) * fr) * m->win[(int)(age * g->winc)];
+            float s = (buf[i0] + (buf[i1] - buf[i0]) * fr) * m->win[(int)(age * g->winc)] * env[i];
             io[2 * i] += s * gl;
             io[2 * i + 1] += s * gr;
             pos += g->inc;
@@ -240,14 +268,13 @@ static void grain_process(void *self, float *io, int frames) {
 #define OSC_VOICES 8
 #define OSC_DRONE OSC_VOICES /* one extra voice, never given to a note */
 
-enum { OP_FREQ, OP_DETUNE, OP_SHAPE, OP_LEVEL, OP_ATTACK, OP_RELEASE, OP_DRONE, OP_COUNT };
+enum { OP_FREQ, OP_DETUNE, OP_SHAPE, OP_LEVEL, OP_ATTACK, OP_DECAY, OP_SUSTAIN, OP_RELEASE, OP_DRONE, OP_COUNT };
 static const pk_param_info osc_params[OP_COUNT] = {
     {"freq", "FREQ", "Hz", 20.f, 2000.f, 110.f, PK_PARAM_LOG},
     {"detune", "DETUNE", "ct", 0.f, 50.f, 7.f, 0},
     {"shape", "SHAPE", "", 0.f, 1.f, 0.2f, 0},
     {"level", "LEVEL", "", 0.f, 1.f, 0.6f, 0},
-    {"attack", "ATTACK", "ms", 1.f, 2000.f, 5.f, PK_PARAM_LOG},
-    {"release", "RELEASE", "ms", 5.f, 5000.f, 250.f, PK_PARAM_LOG},
+    PK_ENV_PARAMS(5.f, 600.f, 1.f, 250.f),
     {"drone", "DRONE", "", 0.f, 1.f, 0.f, PK_PARAM_TOGGLE},
 };
 typedef struct {
@@ -302,10 +329,17 @@ static void osc_process(void *self, float *io, int frames) {
     osc_mod *m = (osc_mod *)self;
     const float level = m->p[OP_LEVEL] * 0.4f, shape = m->p[OP_SHAPE];
     const float ratio = powf(2.f, m->p[OP_DETUNE] / 2400.f);
-    const float att = pk_attack_step(m->p[OP_ATTACK], m->sr), rel = pk_release_mul(m->p[OP_RELEASE], m->sr);
-    pk_voice *drone = &m->v[OSC_DRONE];
-    drone->gate = m->p[OP_DRONE] > 0.5f;
-    drone->vel = 1.f;
+    pk_adsr env;
+    pk_adsr_set(&env, m->p[OP_ATTACK], m->p[OP_DECAY], m->p[OP_SUSTAIN], m->p[OP_RELEASE], m->sr);
+    pk_voice *drone = &m->v[OSC_DRONE]; /* the drone goes through the envelope too */
+    int want = m->p[OP_DRONE] > 0.5f;
+    if (want && !drone->gate) {
+        drone->gate = 1;
+        drone->stage = PK_ENV_ATTACK;
+        drone->vel = 1.f;
+    } else if (!want) {
+        pk_voice_release(drone);
+    }
     for (int vi = 0; vi <= OSC_VOICES; vi++) {
         pk_voice *v = &m->v[vi];
         if (pk_voice_idle(v)) continue;
@@ -314,7 +348,7 @@ static void osc_process(void *self, float *io, int frames) {
         float p0 = m->ph[vi][0], p1 = m->ph[vi][1];
         const float amp = v->vel * level;
         for (int i = 0; i < frames; i++) {
-            float g = pk_voice_env(v, att, rel) * amp;
+            float g = pk_voice_adsr(v, &env) * amp;
             float s0 = sinf(2.f * (float)M_PI * p0), s1 = sinf(2.f * (float)M_PI * p1);
             float w0 = 2.f * p0 - 1.f - polyblep(p0, d0), w1 = 2.f * p1 - 1.f - polyblep(p1, d1);
             io[2 * i] += (s0 + (w0 - s0) * shape) * g;

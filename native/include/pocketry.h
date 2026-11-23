@@ -99,6 +99,30 @@ typedef struct pk_engine pk_engine;
 #define PK_SLOT_MASTER (-1) /* param 0 = output gain, 0..4 (1 = unity) */
 #define PK_SLOT_ALL (-2)    /* events only: every module that takes events */
 
+/* ---- LFOs -------------------------------------------------------------
+ * The engine has PK_MAX_LFOS low-frequency oscillators. Each can move one
+ * parameter of one slot, or the pitch of a slot that plays notes. They are
+ * set like parameters, on slot PK_SLOT_LFO(i), and are applied every 64
+ * frames on top of the parameter's own (smoothed) value, which stays what
+ * the user set. Depth is in the parameter's own terms: a share of its range,
+ * measured logarithmically for PK_PARAM_LOG parameters, so a filter sweep
+ * sounds even. For pitch, depth 1 is an octave either way. */
+#define PK_MAX_LFOS 4
+#define PK_SLOT_LFO(i) (-10 - (i))
+#define PK_TARGET_PITCH (-1) /* as the target parameter: the slot's pitch */
+
+enum {
+    PK_LFO_SHAPE,        /* PK_SHAPE_*, stepped */
+    PK_LFO_RATE,         /* Hz, 0.01 .. 50 */
+    PK_LFO_DEPTH,        /* -1 .. 1 */
+    PK_LFO_TARGET_SLOT,  /* -1 (off) .. PK slot index */
+    PK_LFO_TARGET_PARAM, /* PK_TARGET_PITCH or a parameter index */
+    PK_LFO_RETRIG,       /* 1: restart the cycle on every note-on */
+    PK_LFO_FIELDS
+};
+enum { PK_SHAPE_SINE, PK_SHAPE_TRIANGLE, PK_SHAPE_SAW, PK_SHAPE_SQUARE, PK_SHAPE_RANDOM, PK_SHAPE_DRIFT,
+       PK_SHAPE_COUNT };
+
 PK_EXPORT int pk_abi_version(void);
 PK_EXPORT pk_engine *pk_engine_create(float sample_rate, int max_block);
 PK_EXPORT void pk_engine_destroy(pk_engine *e);
@@ -129,6 +153,11 @@ PK_EXPORT float pk_engine_peak(pk_engine *e, int channel); /* last block, 0..1 *
 PK_EXPORT unsigned pk_engine_dropped(pk_engine *e);        /* silent blocks so far */
 PK_EXPORT float pk_engine_readout(pk_engine *e, int slot, int what);
 PK_EXPORT uint64_t pk_engine_frames(pk_engine *e);         /* frames rendered so far */
+PK_EXPORT float pk_engine_lfo_value(pk_engine *e, int lfo);  /* latest output, -1..1 */
+PK_EXPORT float pk_engine_lfo_phase(pk_engine *e, int lfo);  /* where in its cycle, 0..1 */
+/* The value a parameter last had on the audio thread: smoothed and
+ * modulated. What the module is hearing, as opposed to what was set. */
+PK_EXPORT float pk_engine_param_live(pk_engine *e, int slot, int param);
 
 /* ---- helpers --------------------------------------------------------- */
 

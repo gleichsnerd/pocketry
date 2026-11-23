@@ -11,6 +11,17 @@ from pathlib import Path
 
 ABI_VERSION = 2
 SLOT_MASTER = -1
+MAX_LFOS = 4
+TARGET_PITCH = -1
+LFO_SHAPE, LFO_RATE, LFO_DEPTH, LFO_TARGET_SLOT, LFO_TARGET_PARAM, LFO_RETRIG = range(6)
+SHAPES = ("SINE", "TRI", "SAW", "SQUARE", "RANDOM", "DRIFT")
+
+
+def lfo_slot(i: int) -> int:
+    """The engine slot number LFO i is set through."""
+    return -10 - i
+
+
 SLOT_ALL = -2  # events: every module that takes them
 EV_NOTE_ON, EV_NOTE_OFF, EV_ALL_OFF, EV_BEND, EV_PRESSURE = 1, 2, 3, 4, 5
 PARAM_LOG, PARAM_STEPPED, PARAM_TOGGLE = 1, 2, 4
@@ -63,6 +74,7 @@ class ParamSpec:
     max: float
     default: float
     flags: int
+    choices: tuple = ()  # names for the steps of a stepped parameter
 
     @property
     def log(self) -> bool:
@@ -118,6 +130,9 @@ def _load_core() -> C.CDLL:
         "pk_engine_readout": (C.c_float, [vp, C.c_int, C.c_int]),
         "pk_engine_send_event": (C.c_int, [vp, C.c_int, C.POINTER(_Event), C.c_uint64]),
         "pk_engine_frames": (C.c_uint64, [vp]),
+        "pk_engine_lfo_value": (C.c_float, [vp, C.c_int]),
+        "pk_engine_lfo_phase": (C.c_float, [vp, C.c_int]),
+        "pk_engine_param_live": (C.c_float, [vp, C.c_int, C.c_int]),
         "pk_s16_to_mono_f32": (None, [i16p, C.c_int, C.c_int, f32p]),
         "pk_peaks": (None, [f32p, C.c_int, f32p, C.c_int]),
     }
@@ -242,6 +257,23 @@ class Engine:
 
     def bend(self, semitones: float, **where) -> bool:
         return self.send_event(EV_BEND, 0, semitones, **where)
+
+    # -- modulation ------------------------------------------------------
+    def set_lfo(self, lfo: int, field: int, value: float) -> bool:
+        """Set one field of an LFO (LFO_SHAPE ... LFO_RETRIG)."""
+        return self.set_param(lfo_slot(lfo), field, value)
+
+    def lfo_value(self, lfo: int) -> float:
+        """The LFO's latest output, -1..1."""
+        return self.lib.pk_engine_lfo_value(self._h, lfo)
+
+    def lfo_phase(self, lfo: int) -> float:
+        """Where the LFO is in its cycle, 0..1."""
+        return self.lib.pk_engine_lfo_phase(self._h, lfo)
+
+    def param_live(self, slot_index: int, param_index: int) -> float:
+        """A parameter as the module last heard it: smoothed and modulated."""
+        return self.lib.pk_engine_param_live(self._h, slot_index, param_index)
 
     @property
     def frames(self) -> int:
