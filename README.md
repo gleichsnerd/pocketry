@@ -16,7 +16,7 @@ core alone and runs on any processor, an instrument adds audio.
 
 An app is a folder plus a launcher script in the firmware's `ports` directory.
 
-Status: 0.15, written from scratch. Tested on desktop Linux (x86_64) with a
+Status: 0.16, written from scratch. Tested on desktop Linux (x86_64) with a
 headless display and a null audio device. **Not yet run on a handheld.** See
 "What has and hasn't been tested" below.
 
@@ -47,7 +47,7 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | Control surfaces | `audio/host/surface.py` | MIDI controllers drive the strips, with feedback to motor faders and lights: a generic 8-fader layout and Mackie Control |
 | Module ABI | `native/include/pocketry.h`, `pk_voice.h` | One C struct per module; any library exporting `pk_module_entry` plugs in. Notes arrive as timed events; `pk_voice.h` helps with voices and envelopes |
 | Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `string` (`pk_string`, 8-voice plucked-string model: TENSION, DECAY, DETUNE, IMPULSE), `fm` (`pk_fm`, 8-voice four-operator FM: AMOUNT, FREQUENCY, six TOPOLOGY wirings, DETUNE, FEEDBACK, FADE), `sampler` (`pk_sampler`, 8 voices: a sample across the keys with loops, or a kit of 16 pads) |
-| Effects | `native/src/effects/` | `pk_fx`: `filter`, `delay`, `reverb` |
+| Effects | `native/src/effects/` | `pk_fx`: `filter`, `delay`, `reverb`, `comp` (compressor), `drive` (SOFT, HARD, FOLD), `limiter` (lookahead, for the master chain) |
 | Modulation | `native/include/pk_voice.h`, `native/src/host/engine.c` | A shared ADSR envelope for every note engine, and four engine LFOs that can move any control of any module, or a note engine's pitch |
 | Audio in and out | `native/src/host/audio.c`, `audio/host/device.py` | The sound card's callback runs the engine in C (ALSA, PulseAudio, CoreAudio, WASAPI), with the input in the same callback. Python fallbacks, recording the output or the input |
 | Samples | `audio/host/samples.py` | WAV, FLAC and MP3, mixed down to mono in C, loaded in the background without interrupting the rest |
@@ -474,6 +474,26 @@ a loop of 1, 2, 4 or 8 bars is at. The sampler's LOOP BEATS holds a loop to
 a whole number of beats at the tempo, from LOOP START, and follows tempo
 changes.
 
+**Playing.** PLAY: RESAMPLE ties pitch and speed together, as tape does;
+STRETCH keeps them apart, so the part moves at SPEED (0.25 to 4) whatever
+the key, and the key only sets the pitch. Stretching overlaps two 50 ms
+grains, each started where it best lines up with the one already playing
+(within 6 ms), which keeps the pitch steady: within 2 cents here, at
+speeds from half to double and transposed. GLIDE slides each KEYS note
+from the one before (osc and fm have GLIDE too; `PK_GLIDE_PARAM` and
+`pk_glide` in `pk_voice.h` for your own instruments).
+
+**Editing samples.** MENU > "Edit sample": trim to START and END,
+normalize, fade in and out, reverse, and +-6 dB (`audio.edit_sample`).
+Every edit writes a new file in `samples/edits`, so the original is never
+changed, and one undo puts the previous sample (and START/END) back.
+
+**Resampling.** `music.resample("pads")` plays the song into a sampler slot
+(no tail, so a loop stays a loop), or `strip="bass"` for one mixer strip;
+`audio.resample("pads", seconds, ...)` without the sequencer. The take is
+kept in `recordings/`. MENU > "Resample into ..." chops it onto the pads in
+KIT mode.
+
 ## Mixing
 
     mixer = audio.mixer
@@ -486,7 +506,10 @@ changes.
 
 **Strips** have LEVEL (dB; -70 is silence), PAN (balance: the far side
 follows an equal-power curve, centre is unity), MUTE, SOLO, SEND A, SEND B
-(after the fader) and OUTPUT. They are ordinary parameters, so they are
+(after the fader), OUTPUT, and an EQ before the fader: LOW (a shelf at
+120 Hz), MID with MID FREQ (a bell) and HIGH (a shelf at 8 kHz), each
++-15 dB; at 0 dB the EQ is skipped and the sound is untouched bit for bit.
+They are ordinary parameters, so they are
 saved in projects, undoable, MIDI-learnable, and can be moved by LFOs and
 locked by sequencer steps. Every gain glides across 64 frames, so nothing
 clicks. Meters read peaks after the fader that fall back about 20 dB a
@@ -543,6 +566,10 @@ each. It scans on a thread at start and reads only new or changed files
 keeping the index in `user/library.json`. Favourites and recently used are
 kept apart from the measurements, so a damaged index costs a rescan, never
 your favourites.
+
+Samples can be tagged (`library.set_tags`, or "Tag..." in the browser's X menu): a search
+matches tags too, `query(tag=...)` filters by one, and the menu offers the
+most used tags as shortcuts.
 
 `SampleBrowser` is what "Load sample" opens: ALL, FAVORITES and RECENT
 views (L1/R1), search by words in the name and folder (SELECT), the
@@ -642,6 +669,30 @@ part of how early or late it was played as its `offset` (up to just under
 half a step either way), and plays back there; its locks stay on the grid.
 `track.quantize(strength)` pulls a track's steps in afterwards (menu:
 "Quantize track"), as one undo step. Swing is part of the grid.
+
+**Patterns and the song.** Each track has eight patterns, A to H. A on a
+pattern in `PatternRow` shows it; while playing, the switch waits for the
+playing pattern to come round, so it lands on the bar (`track.cue`); Y
+copies the shown pattern there first. A song is a list of parts, each
+naming a pattern per track and how many times it repeats; a part lasts as
+long as its longest pattern, and the song loops. With song mode on
+(MENU), playing follows the song, recording goes into whichever pattern is
+playing, and a bounce is the whole song. `SongList` edits it: A adds a
+repeat, X removes a part, the last row adds the patterns shown. Pocketbox
+has a SONG page. Song edits are undoable; projects keep patterns, the song
+and song mode (older projects load into pattern A).
+
+**Editing a step's locks.** Y on a step opens `StepLocks`: each lock as a
+bar, left/right to change it, X to remove it, and a row to lock another
+control of the track's module at its current value. The step grid shows
+32 steps at a time and follows the playhead through longer tracks
+(`StepGrid(track, page=1)` to pick a page).
+
+**MIDI out.** A track can send its notes to MIDI out on a channel (MENU >
+"MIDI out", 1 to 16), and with "Play inside" off it plays only there. Each
+note goes out when the engine reaches its frame, checked every millisecond,
+so it is as early or late as one audio block at most; stopping lets go of
+every note and sends All Notes Off.
 
 **MIDI clock.** From the menu: follow incoming clock (tempo and start/stop)
 or send clock while playing. Sending runs on its own thread and is not
@@ -760,7 +811,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 372 automated tests:
+Tested here (desktop Linux, x86_64, no sound card), 418 automated tests:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -813,6 +864,27 @@ Tested here (desktop Linux, x86_64, no sound card), 372 automated tests:
 - Decoding: stereo mixdown, truncation, damaged files, FLAC bit-exact and
   MP3 to the same tone (files made with ffmpeg), and background loading
   reporting the sample or the error.
+- Effects, measured through the input: the strip EQ bit-exact when flat
+  and each band within a dB of its setting where it acts and flat where it
+  does not; the compressor's static curve (12 dB over at 4:1 comes out 3
+  over), knee, makeup, mix and attack time; drive's three shapes and a dry
+  mix; the limiter holding its ceiling on loud noise, passing quiet sound
+  untouched and delayed by exactly its lookahead, and ramping its gain
+  around a single spike.
+- Patterns and the song against the exact schedule: patterns apart and
+  undone in their own pattern, a cue landing on the bar, a song's parts
+  with repeats and looping, a part as long as its longest pattern,
+  recording into the playing pattern, saving and older projects; song
+  edits undone; the pattern row, song list and paged grid by buttons.
+- Editing: trim, normalize, fades, reverse and gain to exact values, the
+  original left alone, edit_sample's new file with undo and redo; a step's
+  locks adjusted, removed and added by buttons, and Y opening them.
+- Resampling the mix, one strip (with a chop) and the song into a sampler.
+- Glide on osc, fm and the sampler (between the notes early, on the new one
+  later, none at 0); STRETCH keeping length when transposed and pitch when
+  slowed, against RESAMPLE; tags set, searched, listed and kept; MIDI out
+  sent at the engine's frame, offs before ons, stop letting go, and a
+  MIDI-only track. Mutation check: removing the grain alignment fails it.
 - Root detection, measured: pitches from 41 Hz to 1.7 kHz within a cent
   (two at the top), at another rate, harmonic tones, a strong octave
   partial, a missing fundamental; nothing for noise or silence; a chord
@@ -901,16 +973,19 @@ Known limits:
 - The input is not part of a bounce.
 - Root detection reads a stack of fifths and octaves (C3 G3 C4) an octave
   low, as their common period; check ROOT on pads and chords.
-- The library has no tags yet, does not index USB sticks (browse them with
+- The library does not index USB sticks (browse them with
   "Browse files"), and loses a favourite mark when its file is renamed.
   Indexing MP3s on a handheld will be slower than the WAV figures above.
-- The step grid shows 32 steps; longer tracks play but need paging on
-  screen. Locks can be recorded by moving knobs but not yet edited per step
-  on screen. There is no song mode (patterns chained) and no MIDI output
-  of sequenced notes yet.
+- Song mode has no "jump to part" while playing yet, and pattern changes
+  outside song mode are per track (no scene switch for all at once).
+- The limiter delays only what it processes: on the master chain, the main
+  mix is a millisecond or two behind separate outputs and stems.
+- Drive is not oversampled: driven hard, high notes alias.
+- MIDI out timing follows the audio block (5 ms at 256 frames), not the
+  sample.
 - LFOs run at control rate (every 64 frames, 750 times a second at 48 kHz):
   fine for sweeps and vibrato, too slow for audio-rate effects.
-- Notes are not per-channel (MPE) and there is no portamento.
+- Notes are not per-channel (MPE). The string engine has no GLIDE.
 - The `port.json` the packager writes is a starting point, not a verified
   PortMaster submission.
 
