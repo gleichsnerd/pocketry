@@ -51,6 +51,8 @@ def lib():
             l.pk_chimera_shape.argtypes = [C.c_int, C.c_int, C.POINTER(C.c_float), C.c_int]
             l.pk_chimera_info.argtypes = [C.c_int, C.POINTER(C.c_float)]
             l.pk_chimera_tell.argtypes = [C.c_int, C.c_char_p, C.c_float, C.c_float]
+            l.pk_chimera_call_name.argtypes = [C.c_int, C.c_int]
+            l.pk_chimera_call_name.restype = C.c_char_p
             if DICT.exists():
                 l.pk_chimera_load_dict(gzip.decompress(DICT.read_bytes()))
             _lib = l
@@ -134,6 +136,17 @@ def tell(voice: int, text: str, rate: float = 1.0, pitch: float = 1.0) -> None:
     the next audio block): its mouth moves on screen as it talks."""
     if lib().pk_chimera_tell(voice, text.encode("utf-8"), float(rate), float(pitch)) != 0:
         raise ValueError("no such voice")
+
+
+CRITTERS = ("seal", "elephant", "alligator", "songbird")
+MOUTH_SOUNDS = ("kick", "hi-hat", "open hat", "snare", "rimshot", "inward snare", "tongue click", "lip pop",
+                "crash")   # from C2 (36) up; keys from HUM FROM up hum their note
+
+
+def call_name(species: int, call: int) -> str:
+    """The name of a creature's call ("" if there is no such call)."""
+    got = lib().pk_chimera_call_name(int(species), int(call))
+    return got.decode("utf-8") if got else ""
 
 
 def save_wav(sample: Sample, path) -> Path:

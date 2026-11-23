@@ -21,6 +21,7 @@ use chimera::engine::default_f0;
 
 use chimera::anatomy::human::{ArticKey, ArticPatch, BodyMix, BODY_CHILD, BODY_FEMALE, BODY_MALE, HumanBody};
 use chimera::engine::Engine;
+use chimera::phonetics::beatbox::BeatStep;
 use chimera::math::midi_to_hz;
 use chimera::phonetics::english::EnglishG2P;
 use chimera::phonetics::mandarin::MandarinLexicon;
@@ -161,6 +162,34 @@ fn shared_of(id: i32) -> Option<Arc<Mutex<Shared>>> {
     registry().lock().unwrap().iter().find(|(i, _)| *i == id).map(|(_, s)| s.clone())
 }
 
+/// Copy the tract's outlines into the views' snapshot (no allocation: the vectors have room).
+fn publish_shapes(engine: &Engine, sh: &mut Shared) {
+    if let Some(f) = engine.voice().airway.frame.as_ref() {
+        let parts: [&Vec<chimera::anatomy::geom::Vec2>; SHAPES] = [&f.outer, &f.inner, &f.tongue, &f.velum,
+            &f.upper_lip, &f.lower_lip, &f.upper_teeth, &f.lower_teeth, &f.jaw_bone, &f.epiglottis, &f.nasal_cavity];
+        for (dst, src) in sh.xy.iter_mut().zip(parts) {
+            dst.clear();
+            for p in src.iter().take(SHAPE_POINTS) {
+                dst.push(p.x as f32);
+                dst.push(p.y as f32);
+            }
+        }
+    }
+}
+
+fn new_shared() -> (i32, Arc<Mutex<Shared>>) {
+    static NEXT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1);
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let shared = Arc::new(Mutex::new(Shared {
+        xy: std::array::from_fn(|_| Vec::with_capacity(2 * SHAPE_POINTS)),
+        info: [0.0; 5],
+        say: None,
+        spent: Vec::with_capacity(16),
+    }));
+    registry().lock().unwrap().push((id, shared.clone()));
+    (id, shared)
+}
+
 struct Voice {
     engine: Engine,
     id: i32,
@@ -188,15 +217,7 @@ impl Voice {
         let engine = Engine::new(sr);
         let spares = [None, Some(Engine::prepare_voice(sr, BodyMix::FEMALE)), Some(Engine::prepare_voice(sr, BodyMix::CHILD))];
         let vowels = BODIES.map(|b| VOWELS.map(|v| vowel_patch(v, b)));
-        static NEXT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1);
-        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let shared = Arc::new(Mutex::new(Shared {
-            xy: std::array::from_fn(|_| Vec::with_capacity(2 * SHAPE_POINTS)),
-            info: [0.0; 5],
-            say: None,
-            spent: Vec::with_capacity(16),
-        }));
-        registry().lock().unwrap().push((id, shared.clone()));
+        let (id, shared) = new_shared();
         let mut v = Voice {
             engine,
             id,
@@ -314,19 +335,8 @@ impl Voice {
                 std::mem::forget(g); // never free on the audio thread (and this cannot really happen)
             }
         }
+        publish_shapes(&self.engine, &mut sh);
         let voice = self.engine.voice();
-        if let Some(f) = voice.airway.frame.as_ref() {
-            let parts: [&Vec<chimera::anatomy::geom::Vec2>; SHAPES] = [&f.outer, &f.inner, &f.tongue, &f.velum,
-                &f.upper_lip, &f.lower_lip, &f.upper_teeth, &f.lower_teeth, &f.jaw_bone, &f.epiglottis,
-                &f.nasal_cavity];
-            for (dst, src) in sh.xy.iter_mut().zip(parts) {
-                dst.clear();
-                for p in src.iter().take(SHAPE_POINTS) {
-                    dst.push(p.x as f32);
-                    dst.push(p.y as f32);
-                }
-            }
-        }
         let clock = voice.clock;
         sh.info = [voice.source.f0 as f32, self.loud.min(1.0), self.body as f32,
                    if clock < self.speaking_until { 1.0 } else { 0.0 }, self.keys.len() as f32];
@@ -415,9 +425,264 @@ static DESC: PkModuleDesc = PkModuleDesc {
     event: Some(event),
 };
 
+// ---- "critter": CHIMERA's creatures --------------------------------------------------------
+/// The creatures in CHIMERA's order of ours: seal, elephant, alligator, songbird.
+const CRITTERS: [&str; 4] = ["seal", "elephant", "alligator", "songbird"];
+static CRITTER_PARAMS: [PkParamInfo; 3] = [
+    param!("species", "SPECIES", "SEAL|ELEPHANT|GATOR|BIRD", 0.0, 3.0, 0.0, PK_PARAM_STEPPED),
+    param!("call", "CALL", "1|2|3|4", 0.0, 3.0, 0.0, PK_PARAM_STEPPED),
+    param!("level", "LEVEL", "", 0.0, 1.0, 0.8, 0),
+];
+
+/// Each creature's loudness brought near the others' (the seal and the bird are quiet).
+const CRITTER_GAIN: [f32; 4] = [4.0, 1.0, 1.0, 3.0];
+
+/// Each creature has its own engine, all built at create (switching allocates nothing).
+struct Critter {
+    engines: Vec<Engine>,
+    calls: [usize; 4],
+    p: [f32; 3],
+    species: usize,
+    scratch: Vec<f32>,
+    loud: f32,
+    level_now: f32,
+    last_call: f32,
+}
+
+unsafe extern "C" fn critter_create(ctx: *const PkCtx) -> *mut c_void {
+    let ctx = unsafe { &*ctx };
+    let sr = ctx.sample_rate as f64;
+    let mut engines = Vec::with_capacity(4);
+    let mut calls = [1usize; 4];
+    for (i, id) in CRITTERS.iter().enumerate() {
+        let mut e = Engine::new(sr);
+        let def = chimera::creatures::creature_by_id(id);
+        if let Some(d) = def {
+            calls[i] = d.calls.len().max(1);
+        }
+        e.set_creature(def, &[]);
+        engines.push(e);
+    }
+    let c = Critter { engines, calls, p: [0.0, 0.0, 0.8], species: 0, scratch: vec![0.0; ctx.max_block.max(128) as usize],
+                      loud: 0.0, level_now: 0.8, last_call: 0.0 };
+    Box::into_raw(Box::new(c)) as *mut c_void
+}
+unsafe extern "C" fn critter_destroy(s: *mut c_void) {
+    drop(unsafe { Box::from_raw(s as *mut Critter) });
+}
+unsafe extern "C" fn critter_reset(s: *mut c_void) {
+    let c = unsafe { &mut *(s as *mut Critter) };
+    for e in c.engines.iter_mut() {
+        e.stop_call();
+        e.set_gate(0.0);
+    }
+    c.loud = 0.0;
+}
+unsafe extern "C" fn critter_set_param(s: *mut c_void, i: c_int, x: f32) {
+    let c = unsafe { &mut *(s as *mut Critter) };
+    if (0..3).contains(&i) {
+        c.p[i as usize] = x;
+    }
+}
+unsafe extern "C" fn critter_event(s: *mut c_void, ev: *const PkEvent) {
+    let c = unsafe { &mut *(s as *mut Critter) };
+    let ev = unsafe { &*ev };
+    if ev.kind == PK_EV_NOTE_ON {
+        let sp = c.species;
+        let call = (c.p[1].round() as usize).min(c.calls[sp] - 1);
+        c.engines[sp].play_call(call, Some(midi_to_hz(ev.note as f64)), Some(ev.value.max(0.05) as f64));
+        c.last_call = call as f32;
+    } else if ev.kind == PK_EV_ALL_OFF {
+        c.engines[c.species].stop_call();
+    }
+}
+unsafe extern "C" fn critter_process(s: *mut c_void, io: *mut f32, frames: c_int) {
+    let c = unsafe { &mut *(s as *mut Critter) };
+    let io = unsafe { std::slice::from_raw_parts_mut(io, 2 * frames.max(0) as usize) };
+    let sp = (c.p[0].round() as usize).min(3);
+    if sp != c.species {
+        c.engines[c.species].stop_call();
+        c.species = sp;
+    }
+    let n = io.len() / 2;
+    let mut done = 0;
+    while done < n {
+        let k = (n - done).min(c.scratch.len());
+        let buf = &mut c.scratch[..k];
+        c.engines[c.species].render(buf);
+        for (i, x) in buf.iter().enumerate() {
+            let a = x.abs() * 3.0;
+            c.loud += (a - c.loud) * if a > c.loud { 0.01 } else { 0.0004 };
+            c.level_now += (c.p[2] - c.level_now) * 0.002;
+            let y = x * c.level_now * CRITTER_GAIN[c.species];
+            io[2 * (done + i)] += y;
+            io[2 * (done + i) + 1] += y;
+        }
+        done += k;
+    }
+}
+unsafe extern "C" fn critter_readout(s: *mut c_void, what: c_int) -> f32 {
+    let c = unsafe { &*(s as *mut Critter) };
+    match what {
+        0 => c.species as f32,
+        1 => c.loud.min(1.0),
+        2 => c.last_call,
+        3 => c.calls[c.species] as f32,
+        _ => 0.0,
+    }
+}
+static CRITTER_DESC: PkModuleDesc = PkModuleDesc {
+    abi: PK_ABI_VERSION,
+    id: cs!("critter"),
+    name: cs!("Critters (CHIMERA)"),
+    kind: PK_SOURCE,
+    num_params: 3,
+    params: &CRITTER_PARAMS as *const PkParamInfo,
+    create: critter_create,
+    destroy: critter_destroy,
+    reset: critter_reset,
+    set_param: critter_set_param,
+    process: critter_process,
+    load_sample: None,
+    readout: Some(critter_readout),
+    event: Some(critter_event),
+};
+
+/// The name of a creature's call, for the screen (NUL-terminated, lives as long as the library).
+#[unsafe(no_mangle)]
+pub extern "C" fn pk_chimera_call_name(species: c_int, call: c_int) -> *const c_char {
+    static NAMES: OnceLock<Vec<Vec<std::ffi::CString>>> = OnceLock::new();
+    let names = NAMES.get_or_init(|| {
+        CRITTERS.iter().map(|id| match chimera::creatures::creature_by_id(id) {
+            Some(d) => d.calls.iter().map(|c| std::ffi::CString::new(c.name).unwrap_or_default()).collect(),
+            None => Vec::new(),
+        }).collect()
+    });
+    names.get(species.max(0) as usize).and_then(|v| v.get(call.max(0) as usize)).map_or(std::ptr::null(), |c| c.as_ptr())
+}
+
+// ---- "mouth": CHIMERA's mouth drums ----------------------------------------------------------
+/// The sounds, from the key C2 (36) up: kick, hi-hat, open hat, snare, rimshot, inward snare,
+/// tongue click, lip pop, crash, and the hum, which follows the key (any key above B2 hums).
+const MOUTH_IDS: [&str; 10] = ["B", "t", "tss", "Pf", "K", "^K", "!", "P!", "kch", "m"];
+static MOUTH_PARAMS: [PkParamInfo; 2] = [
+    param!("level", "LEVEL", "", 0.0, 1.0, 0.8, 0),
+    param!("hum_from", "HUM FROM", "note", 36.0, 84.0, 47.0, PK_PARAM_STEPPED),
+];
+struct Mouth {
+    engine: Engine,
+    id: i32,
+    shared: Arc<Mutex<Shared>>,
+    p: [f32; 2],
+    scratch: Vec<f32>,
+    since_show: usize,
+    loud: f32,
+    level_now: f32,
+}
+unsafe extern "C" fn mouth_create(ctx: *const PkCtx) -> *mut c_void {
+    let ctx = unsafe { &*ctx };
+    let (id, shared) = new_shared();
+    let mut engine = Engine::new(ctx.sample_rate as f64);
+    let mut quiet = vec![0f32; (ctx.sample_rate * 0.25) as usize];
+    engine.render(&mut quiet);
+    let m = Mouth { engine, id, shared, p: [0.8, 47.0], scratch: vec![0.0; ctx.max_block.max(128) as usize],
+                    since_show: 0, loud: 0.0, level_now: 0.8 };
+    Box::into_raw(Box::new(m)) as *mut c_void
+}
+unsafe extern "C" fn mouth_destroy(s: *mut c_void) {
+    let m = unsafe { Box::from_raw(s as *mut Mouth) };
+    registry().lock().unwrap().retain(|(i, _)| *i != m.id);
+    drop(m);
+}
+unsafe extern "C" fn mouth_reset(s: *mut c_void) {
+    let m = unsafe { &mut *(s as *mut Mouth) };
+    m.engine.stop_speech();
+    m.loud = 0.0;
+}
+unsafe extern "C" fn mouth_set_param(s: *mut c_void, i: c_int, x: f32) {
+    let m = unsafe { &mut *(s as *mut Mouth) };
+    if (0..2).contains(&i) {
+        m.p[i as usize] = x;
+    }
+}
+unsafe extern "C" fn mouth_event(s: *mut c_void, ev: *const PkEvent) {
+    let m = unsafe { &mut *(s as *mut Mouth) };
+    let ev = unsafe { &*ev };
+    if ev.kind != PK_EV_NOTE_ON {
+        return;
+    }
+    let hum_from = m.p[1].round() as i32;
+    let mut step = if ev.note >= hum_from {
+        let mut st = BeatStep::new("m");
+        st.note = Some(ev.note as f64);
+        st
+    } else {
+        BeatStep::new(MOUTH_IDS[((ev.note - 36).rem_euclid(9)) as usize])
+    };
+    step.accent = Some(ev.value as f64);
+    m.engine.beat_hit(&step);
+}
+unsafe extern "C" fn mouth_process(s: *mut c_void, io: *mut f32, frames: c_int) {
+    let m = unsafe { &mut *(s as *mut Mouth) };
+    let io = unsafe { std::slice::from_raw_parts_mut(io, 2 * frames.max(0) as usize) };
+    let n = io.len() / 2;
+    m.since_show += n;
+    if m.since_show >= (m.engine.sample_rate / 40.0) as usize {
+        if let Ok(mut sh) = m.shared.try_lock() {
+            m.since_show = 0;
+            publish_shapes(&m.engine, &mut sh);
+            sh.info = [m.engine.voice().source.f0 as f32, m.loud.min(1.0), 0.0, 0.0, 0.0];
+        }
+    }
+    let mut done = 0;
+    while done < n {
+        let k = (n - done).min(m.scratch.len());
+        let buf = &mut m.scratch[..k];
+        m.engine.render(buf);
+        for (i, x) in buf.iter().enumerate() {
+            let a = x.abs() * 4.0;
+            m.loud += (a - m.loud) * if a > m.loud { 0.02 } else { 0.0008 };
+            m.level_now += (m.p[0] - m.level_now) * 0.002;
+            let y = x * m.level_now * 3.0; // mouth drums are quiet next to a sung voice
+            io[2 * (done + i)] += y;
+            io[2 * (done + i) + 1] += y;
+        }
+        done += k;
+    }
+}
+unsafe extern "C" fn mouth_readout(s: *mut c_void, what: c_int) -> f32 {
+    let m = unsafe { &*(s as *mut Mouth) };
+    match what {
+        1 => m.loud.min(1.0),
+        2 => m.id as f32,
+        _ => 0.0,
+    }
+}
+static MOUTH_DESC: PkModuleDesc = PkModuleDesc {
+    abi: PK_ABI_VERSION,
+    id: cs!("mouth"),
+    name: cs!("Mouth drums (CHIMERA)"),
+    kind: PK_SOURCE,
+    num_params: 2,
+    params: &MOUTH_PARAMS as *const PkParamInfo,
+    create: mouth_create,
+    destroy: mouth_destroy,
+    reset: mouth_reset,
+    set_param: mouth_set_param,
+    process: mouth_process,
+    load_sample: None,
+    readout: Some(mouth_readout),
+    event: Some(mouth_event),
+};
+
 #[unsafe(no_mangle)]
 pub extern "C" fn pk_module_entry(index: c_int) -> *const PkModuleDesc {
-    if index == 0 { &DESC } else { std::ptr::null() }
+    match index {
+        0 => &DESC,
+        1 => &CRITTER_DESC,
+        2 => &MOUTH_DESC,
+        _ => std::ptr::null(),
+    }
 }
 
 // ---- text: speak and sing into a buffer ------------------------------------------------------
