@@ -140,5 +140,58 @@ class Speaking(unittest.TestCase):
             app.close()
 
 
+@unittest.skipUnless(speech.available(), "libpk_chimera is not built")
+class CrittersAndMouth(unittest.TestCase):
+    def rig(self, module, **kw):
+        e = Engine(SR, 1024)
+        e.load_plugin("pk_chimera")
+        p = ParamStore(e)
+        slot = e.add(module, "m")
+        p.register_slot(slot)
+        for k, v in kw.items():
+            p.set(f"m.{k}", v)
+        self.addCleanup(e.close)
+        return e, p, slot
+
+    def left(self, e, n):
+        out = array.array("f")
+        for at in range(0, n, 1024):
+            k = min(1024, n - at)
+            buf = (C.c_float * (2 * k))()
+            e.render_multi(buf, k, 2)
+            out.extend(array.array("f", bytes(buf))[0::2])
+        return out
+
+    def test_every_creature_calls(self):
+        for species, name in enumerate(speech.CRITTERS):
+            e, p, slot = self.rig("critter", species=species)
+            self.assertLess(rms(self.left(e, 4800)), 1e-4, name)                # quiet until a key
+            self.assertTrue(speech.call_name(species, 0), name)
+            e.note_on(60, 0.9)
+            x = self.left(e, SR)
+            self.assertGreater(rms(x), 0.005, name)
+            self.assertLessEqual(max(abs(v) for v in x), 1.0, name)
+            self.assertEqual(e.readout(slot.index, 0), float(species))
+            self.assertGreaterEqual(e.readout(slot.index, 3), 1.0)               # it counted the call
+        self.assertEqual(speech.call_name(0, 99), "")
+
+    def test_mouth_drums_and_hum(self):
+        e, p, slot = self.rig("mouth")
+        takes = []
+        for key in (36, 37, 39):                                               # kick, hi-hat, snare
+            e.note_on(key, 1.0)
+            x = self.left(e, SR // 3)
+            e.note_off(key)
+            self.left(e, SR // 4)
+            self.assertGreater(rms(x), 0.003, key)
+            takes.append(x)
+        kick, hat = takes[0], takes[1]
+        self.assertGreater(bright(hat, 4000.0), 2 * bright(kick, 4000.0))      # the hat hisses, the kick thumps
+        e.note_on(57, 0.9)                                    # above HUM FROM: a short hummed A, like the hits
+        y = self.left(e, SR // 4)[SR // 8:]
+        self.assertLess(abs(cents(peak_hz(y, 190, 250), 220.0)), 50)
+        self.assertGreaterEqual(e.readout(slot.index, 2), 0.0)                 # a voice id: VoiceHead can draw it
+
+
 if __name__ == "__main__":
     unittest.main()
