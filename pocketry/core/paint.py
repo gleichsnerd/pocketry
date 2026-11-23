@@ -252,3 +252,19 @@ def waveform(surf, rect, peaks, playhead: float | None = None, title: str = "") 
         inner = rect.inflate(-2 * pad, -2 * pad)
         px = inner.left + int(min(1.0, max(0.0, playhead)) * (inner.width - 1))
         pygame.draw.line(surf, t.color("accent"), (px, inner.top), (px, inner.bottom - 1), 2)
+
+
+def balloon(surf, x: int, y: int, text: str, size="lg") -> pygame.Rect:
+    """A speech balloon whose tail points down at (x, y), kept inside the
+    surface's clip. Returns the balloon's box."""
+    t = _t()
+    font = t.font(size)
+    w, h = font.size(text)
+    box = pygame.Rect(0, 0, w + 14, h + 8)
+    box.midbottom = (x, y)
+    box.clamp_ip(surf.get_clip())
+    pygame.draw.rect(surf, t.color("text"), box, border_radius=8)
+    pygame.draw.polygon(surf, t.color("text"), [(x - 6, box.bottom - 1), (x + 6, box.bottom - 1), (x - 10, box.bottom + 9)])
+    surf.blit(font.render(text, True, t.color("bg")), (box.x + 7, box.y + 4))
+    return box
+

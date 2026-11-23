@@ -238,5 +238,112 @@ class FaceViews(AppCase):
         self.assertEqual(self.audio.told["voice"], "Hello there.")
 
 
+class CreatureViews(AppCase):
+    """Each newer engine's face: drawn the same as from scratch, still while
+    silent, moving while it plays."""
+    def render(self, frames):
+        buf = (C.c_float * (2 * frames))()
+        self.audio.engine.render_f32(buf, frames)
+
+    def moves_only_while_playing(self, lib, module, view, note=57, **params):
+        self.audio.load_plugin(lib)
+        self.audio.add(module, "m", 1)
+        for k, v in params.items():
+            self.audio.params.set(f"m.{k}", v)
+        self.app.push(Screen(view("m")))
+        self.render(4800)
+        for _ in range(3):
+            self.draw()
+        before = self.app.top.stats.get("painted", 0)
+        for _ in range(3):
+            self.render(1024)
+            self.draw()
+        self.assertEqual(self.app.top.stats.get("painted", 0), before, module)      # still: no repaints
+        self.audio.engine.note_on(note, 1.0, slot=self.audio.engine.slot("m").index)
+        for _ in range(6):
+            self.render(SR // 20)
+            self.draw()
+        self.assertGreater(self.app.top.stats.get("painted", 0), before + 1, module)  # playing: it moves
+
+    def test_each_face(self):
+        from pocketry.audio import ChipFace, FrogsView, GooseView, OrganView, StruckView
+        cases = (("pk_goose", "goose", GooseView, {}), ("pk_frogs", "frogs", FrogsView, {"swamp": 0.6}),
+                 ("pk_chip", "chip", ChipFace, {"arp": 2}), ("pk_organ", "organ", OrganView, {"rotary": 0}),
+                 ("pk_struck", "struck", StruckView, {}))
+        for lib, module, view, params in cases:
+            with self.subTest(module):
+                self.tearDown()
+                self.setUp()
+                self.moves_only_while_playing(lib, module, view, **params)
+
+    @unittest.skipUnless(__import__("pocketry.audio.host.speech", fromlist=["x"]).available(), "no CHIMERA")
+    def test_critters(self):
+        from pocketry.audio import CritterView
+        for species in range(4):
+            with self.subTest(species):
+                self.tearDown()
+                self.setUp()
+                self.moves_only_while_playing("pk_chimera", "critter", CritterView, note=60, species=species)
+
+    def test_organ_drawbars_follow_their_knobs(self):
+        from pocketry.audio import OrganView
+        self.audio.load_plugin("pk_organ")
+        self.audio.add("organ", "m", 1)
+        self.app.push(Screen(OrganView("m")))
+        self.draw()
+        before = self.app.top.stats.get("painted", 0)
+        self.audio.params.set("m.bar9", 8)
+        self.draw()
+        self.assertGreater(self.app.top.stats.get("painted", 0), before)
+
+
+class WaveDrawing(AppCase):
+    def setUp(self):
+        super().setUp()
+        from pocketry.audio import WaveDrawEditor
+        self.audio.load_plugin("pk_wavedraw")
+        self.audio.add("wavedraw", "wd", 1)
+        self.app.push(Screen(WaveDrawEditor("wd")))
+        self.draw()
+        self.app.top.focus("wavedraw:wd")
+        self.d = self.audio.drawings("wd")
+
+    def left(self, frames):
+        buf = (C.c_float * (2 * frames))()
+        self.audio.engine.render_f32(buf, frames)
+        return array.array("f", bytes(buf))[0::2]
+
+    def test_draw_with_the_dpad(self):
+        d = self.d
+        self.assertAlmostEqual(d.waves[0][64], 1.0, places=3)        # wave 1 starts as a sine
+        self.press("RIGHT", "RIGHT", "UP")                            # column 2 (points 16..23) up an eighth
+        col = sum(d.waves[0][16:24]) / 8
+        self.assertAlmostEqual(col, round((sum(__import__("math").sin(2 * __import__("math").pi * i / 256)
+                                                for i in range(16, 24)) / 8 + 0.125) * 8) / 8, places=4)
+        self.assertTrue(all(v == d.waves[0][16] for v in d.waves[0][16:24]))
+        top = self.app.top
+        top.dispatch(InputEvent("A", "press"), lambda b: False)        # hold A and draw along
+        top.dispatch(InputEvent("RIGHT", "press"), lambda b: b == "A")
+        top.dispatch(InputEvent("RIGHT", "press"), lambda b: b == "A")
+        top.dispatch(InputEvent("A", "release"), lambda b: False)
+        self.draw()
+        self.assertEqual(d.waves[0][24:40], [d.waves[0][16]] * 16)     # carried across two more columns
+        self.press("Y", "X")                                          # wave 2 becomes the next shape
+        self.assertEqual(d.waves[1], __import__("pocketry.audio.host.drawings", fromlist=["x"]).make("triangle", 2))
+
+    def test_the_drawing_is_what_sounds_and_is_kept(self):
+        d = self.d
+        d.shape(0, "square")
+        idx = self.audio.engine.slot("wd").index
+        self.audio.params.set("wd.morph", 0.0)
+        self.audio.params.set("wd.detune", 0.0)
+        self.audio.engine.note_on(57, 1.0, slot=idx)
+        x = self.left(SR // 2)[SR // 4:]
+        from test_string import magnitude
+        self.assertGreater(magnitude(x, 660), 0.2 * magnitude(x, 220))   # a square: odd harmonics
+        again = __import__("pocketry.audio.host.drawings", fromlist=["x"]).Drawings(self.audio, "wd")
+        self.assertEqual(again.waves[0], d.waves[0])                     # saved, and read back
+
+
 if __name__ == "__main__":
     unittest.main()

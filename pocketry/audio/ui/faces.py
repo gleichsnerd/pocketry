@@ -75,17 +75,6 @@ def _cow(surf, t, cx, cy, s, mouth=0.0, sag=0.0, chew=0.0, blink=False, main=Tru
         pygame.draw.ellipse(surf, dark, (mx - w, cy + 0.78 * s - h / 2, 2 * w, max(2, h)))
 
 
-def _balloon(surf, t, x, y, text, size="lg") -> None:
-    font = t.font(size)
-    w, h = font.size(text)
-    box = pygame.Rect(0, 0, w + 14, h + 8)
-    box.midbottom = (x, y)
-    box.clamp_ip(surf.get_clip())
-    pygame.draw.rect(surf, t.color("text"), box, border_radius=8)
-    pygame.draw.polygon(surf, t.color("text"), [(x - 6, box.bottom - 1), (x + 6, box.bottom - 1), (x - 10, box.bottom + 9)])
-    surf.blit(font.render(text, True, t.color("bg")), (box.x + 7, box.y + 4))
-
-
 @component
 def MooView(slot_key: str, height: int = 170):
     """The moo engine's herd (see the module's doc)."""
@@ -124,7 +113,7 @@ def MooView(slot_key: str, height: int = 170):
         _cow(surf, t, cx, cy, s, mouth, sag / max(0.01, lowing) if lowing > 0 else 0.0, chew, blink)
         if loud > 0.08 and mouth > 0.2:
             word = "M" + "O" * (2 + int(4 * min(1.0, loud * 2)))
-            _balloon(surf, t, int(cx + s * 0.9), int(cy - s * 0.9), word + ("!" if keys > 1 else ""))
+            paint.balloon(surf, int(cx + s * 0.9), int(cy - s * 0.9), word + ("!" if keys > 1 else ""))
         paint.label(surf, f"HERD {herd}", (inner.left + 4, inner.bottom - 14, 80, 12), "xs", "muted")
 
     return Draw(painter, watch=state, height=height)
