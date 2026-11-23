@@ -70,6 +70,13 @@ static const float lfo_max[PK_LFO_FIELDS] = {PK_SHAPE_COUNT - 1, 50.f, 1.f, PK_M
                                              PK_DIVISION_COUNT - 1};
 static const float lfo_def[PK_LFO_FIELDS] = {0.f, 2.f, 0.f, -1.f, 0.f, 0.f, 0.f};
 
+typedef struct {
+    const float *data; /* mono, or NULL for nothing */
+    int frames;
+    double pos, step; /* in source frames */
+    float gain;
+} pk_audition;
+
 struct pk_engine {
     pk_ctx ctx;
     pk_slot slots[PK_MAX_SLOTS];
@@ -98,6 +105,18 @@ struct pk_engine {
     _Atomic float lfo_out[PK_MAX_LFOS], lfo_phase[PK_MAX_LFOS];
 
     int strip_of[PK_CHANNELS + PK_BUSES]; /* slot of each channel's and bus's strip, or -1 */
+
+    /* Audition: a sample played straight to main, outside the mixer, for
+     * browsing. The control thread posts a request under aud_lock; the
+     * audio thread takes it when it can (try-lock: it never waits), fades
+     * the old sound out over one chunk, and acknowledges once it no longer
+     * reads the old buffer, so the caller knows when that may be freed. */
+    atomic_flag aud_lock;
+    pk_audition aud_req;          /* control thread, under aud_lock */
+    atomic_uint aud_seq, aud_ack; /* requests posted; last one whose predecessor is let go */
+    unsigned aud_seen;            /* audio thread */
+    pk_audition aud_cur, aud_tail;
+    _Atomic float aud_where;      /* 0..1 through the current sound, -1 when silent */
 
     /* tempo (audio thread): the beat at any frame is anchor_beat +
      * (frame - anchor_frame) * bpm / (60 * rate) */
@@ -327,6 +346,8 @@ pk_engine *pk_engine_create(float sample_rate, int max_block) {
         e->lfo[i].b = lfo_rand(&e->lfo[i]); /* the random shapes start somewhere */
     }
     atomic_flag_clear(&e->busy);
+    atomic_flag_clear(&e->aud_lock);
+    atomic_store(&e->aud_where, -1.f);
     return e;
 }
 
@@ -414,6 +435,13 @@ void pk_engine_reset(pk_engine *e) {
     if (!e) return;
     lock_wait(e);
     drain(e); /* values sent before the reset count, and land without gliding */
+    while (atomic_flag_test_and_set_explicit(&e->aud_lock, memory_order_acquire)) {
+    }
+    e->aud_cur.data = e->aud_tail.data = NULL; /* no audition carries across a reset */
+    e->aud_seen = atomic_load_explicit(&e->aud_seq, memory_order_relaxed);
+    atomic_store_explicit(&e->aud_ack, e->aud_seen, memory_order_release);
+    atomic_store_explicit(&e->aud_where, -1.f, memory_order_relaxed);
+    atomic_flag_clear_explicit(&e->aud_lock, memory_order_release);
     for (int s = 0; s < e->num_slots; s++) {
         pk_slot *sl = &e->slots[s];
         for (int p = 0; p < sl->desc->num_params; p++) { /* values first: a reset may start from them */
@@ -782,6 +810,71 @@ static inline void add_into(float *dst, const float *src, int n) {
     for (int i = 0; i < 2 * n; i++) dst[i] += src[i];
 }
 
+/* Add `n` frames of an audition voice into `io`, with a gain ramp from
+ * g0 to g1 across them. Returns 0 once the sound has ended. */
+static int aud_mix(pk_audition *a, float *io, int n, float g0, float g1) {
+    if (!a->data) return 0;
+    const float k = (g1 - g0) / (float)n;
+    for (int i = 0; i < n; i++) {
+        int i0 = (int)a->pos;
+        if (i0 >= a->frames) {
+            a->data = NULL;
+            return 0;
+        }
+        float fr = (float)(a->pos - i0);
+        float x0 = a->data[i0], x1 = i0 + 1 < a->frames ? a->data[i0 + 1] : 0.f;
+        float x = (x0 + (x1 - x0) * fr) * (g0 + k * (float)i);
+        io[2 * i] += x;
+        io[2 * i + 1] += x;
+        a->pos += a->step;
+    }
+    return 1;
+}
+
+static void audition_chunk(pk_engine *e, float *io, int n) {
+    unsigned seq = atomic_load_explicit(&e->aud_seq, memory_order_acquire);
+    if (seq != e->aud_seen && !atomic_flag_test_and_set_explicit(&e->aud_lock, memory_order_acquire)) {
+        e->aud_tail = e->aud_cur; /* fades out over this chunk */
+        e->aud_cur = e->aud_req;
+        e->aud_seen = atomic_load_explicit(&e->aud_seq, memory_order_relaxed);
+        atomic_flag_clear_explicit(&e->aud_lock, memory_order_release);
+    }
+    if (e->aud_tail.data) {
+        aud_mix(&e->aud_tail, io, n, e->aud_tail.gain, 0.f);
+        e->aud_tail.data = NULL;
+    }
+    aud_mix(&e->aud_cur, io, n, e->aud_cur.gain, e->aud_cur.gain);
+    /* the old buffer is no longer read: everything before aud_seen may go */
+    atomic_store_explicit(&e->aud_ack, e->aud_seen, memory_order_release);
+    atomic_store_explicit(&e->aud_where, e->aud_cur.data ? (float)(e->aud_cur.pos / e->aud_cur.frames) : -1.f,
+                          memory_order_relaxed);
+}
+
+unsigned pk_engine_audition(pk_engine *e, const float *mono, int frames, float sample_rate, float gain) {
+    if (!e) return 0;
+    while (atomic_flag_test_and_set_explicit(&e->aud_lock, memory_order_acquire)) {
+    }
+    pk_audition r = {NULL, 0, 0.0, 1.0, 0.f};
+    if (mono && frames > 0 && sample_rate > 0.f) {
+        r.data = mono;
+        r.frames = frames;
+        r.step = (double)sample_rate / e->ctx.sample_rate;
+        r.gain = gain;
+    }
+    e->aud_req = r;
+    unsigned seq = atomic_fetch_add_explicit(&e->aud_seq, 1, memory_order_release) + 1;
+    atomic_flag_clear_explicit(&e->aud_lock, memory_order_release);
+    return seq;
+}
+
+unsigned pk_engine_audition_done(pk_engine *e) {
+    return e ? atomic_load_explicit(&e->aud_ack, memory_order_acquire) : 0;
+}
+
+float pk_engine_audition_where(pk_engine *e) {
+    return e ? atomic_load_explicit(&e->aud_where, memory_order_relaxed) : -1.f;
+}
+
 /* Where a strip's output goes: 0 = main, k = output pair k, folded into
  * main when this render has no pair k. */
 static inline int route(const pk_slot *s, int pairs) {
@@ -851,6 +944,7 @@ static void render_block(pk_engine *e, float *out, int frames, int nch, const fl
 
         /* the master chain, then the master gain, on main only */
         run_chain(e, PK_WHERE_MASTER, -1, pair[0], n);
+        audition_chunk(e, pair[0], n); /* browsing: heard at the master volume, never in a bounce */
         e->gain_cur += (e->gain_target - e->gain_cur) * e->coef;
         const float g = e->gain_cur;
         for (int k = 0; k < pairs; k++) {

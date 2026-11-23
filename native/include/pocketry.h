@@ -173,6 +173,13 @@ PK_EXPORT int pk_engine_add(pk_engine *e, const pk_module_desc *desc); /* slot o
 PK_EXPORT int pk_engine_load_sample(pk_engine *e, int slot, const float *mono,
                                     int frames, float sample_rate);
 PK_EXPORT void pk_engine_reset(pk_engine *e);
+/* Audition: play a mono buffer once, straight to main (after the master
+ * chain, at the master volume), replacing whatever was auditioning with a
+ * short fade; NULL stops. Returns a request number. The buffer must stay
+ * valid until pk_engine_audition_done() reaches a later request number. */
+PK_EXPORT unsigned pk_engine_audition(pk_engine *e, const float *mono, int frames, float sample_rate, float gain);
+PK_EXPORT unsigned pk_engine_audition_done(pk_engine *e);
+PK_EXPORT float pk_engine_audition_where(pk_engine *e); /* 0..1, or -1 when silent */
 
 /* Lock-free, single producer: call from one control thread at a time. */
 PK_EXPORT int pk_engine_set_param(pk_engine *e, int slot, int param, float value);

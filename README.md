@@ -15,7 +15,7 @@ core alone and runs on any processor, an instrument adds audio.
 
 An app is a folder plus a launcher script in the firmware's `ports` directory.
 
-Status: 0.11, written from scratch. Tested on desktop Linux (x86_64) with a
+Status: 0.12, written from scratch. Tested on desktop Linux (x86_64) with a
 headless display and a null audio device. **Not yet run on a handheld.** See
 "What has and hasn't been tested" below.
 
@@ -51,6 +51,7 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | Modulation | `native/include/pk_voice.h`, `native/src/engine.c` | A shared ADSR envelope for every note engine, and four engine LFOs that can move any control of any module, or a note engine's pitch |
 | Audio in and out | `native/src/pk_audio.c`, `audio/device.py` | The sound card's callback runs the engine in C (ALSA, PulseAudio, CoreAudio, WASAPI), with the input in the same callback. Python fallbacks, recording the output or the input |
 | Samples | `audio/samples.py` | WAV, FLAC and MP3, mixed down to mono in C, loaded in the background without interrupting the rest |
+| Sample library | `audio/library.py`, `audio/browser.py` | Every sample in the app's folders indexed with a waveform, length and level; favourites, recently used, search, auditioning; SampleBrowser on screen |
 | Bouncing | `audio/bounce.py` | The mix, and one file per mixer strip (stems), faster than real time |
 | Parameters | `audio/params.py` | Dotted ids (`grain.density`), log and stepped ranges |
 | MIDI | `audio/midi.py`, `audio/blemidi.py` | Wired MIDI in/out (raw device nodes on the handheld with hot-plug, PortMidi on desktops), CC learn, clock in and out; Bluetooth MIDI codec and BlueZ connection (experimental) |
@@ -479,6 +480,31 @@ and route it like anything else.
 on a thread; only that module goes quiet while it takes the new sample, the
 rest keeps playing.
 
+**The sample library** (`audio.library`) indexes every WAV, FLAC and MP3
+in the factory, samples, recordings and bounces folders, subfolders
+included: length, rate, channels, peak level and an overview waveform for
+each. It scans on a thread at start and reads only new or changed files
+(200 two-second files take about 0.1 s here the first time, 0.01 s after),
+keeping the index in `user/library.json`. Favourites and recently used are
+kept apart from the measurements, so a damaged index costs a rescan, never
+your favourites.
+
+`SampleBrowser` is what "Load sample" opens: ALL, FAVORITES and RECENT
+views (L1/R1), search by words in the name and folder (SELECT), the
+highlighted sample's waveform from the index (nothing read from disk),
+Y to audition, auto-audition while scrolling (X menu, remembered), and a
+plain file browser for anything outside the library, such as a USB stick.
+
+Auditioning plays a sample once, straight to the main output after the
+master chain, outside the mixer and never in a bounce. A new sample
+replaces the old with a one-chunk fade. The handoff to the audio thread is
+lock-free: the audio thread never waits for it.
+
+    for info in audio.library.query("kick", favorites=True):
+        print(info.name, info.seconds, info.peak_db)
+    audio.library.audition(info)
+    engine.audition(data, frames, rate)   # any buffer, without the library
+
 **Bouncing.** `music.bounce()` plays the sequence from the top into a WAV in
 the bounces folder: whole bars covering the longest track, plus two seconds
 for echoes. `stems=True` also writes one file per mixer strip ("song -
@@ -670,7 +696,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 293 automated tests:
+Tested here (desktop Linux, x86_64, no sound card), 325 automated tests:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -723,10 +749,21 @@ Tested here (desktop Linux, x86_64, no sound card), 293 automated tests:
 - Decoding: stereo mixdown, truncation, damaged files, FLAC bit-exact and
   MP3 to the same tone (files made with ffmpeg), and background loading
   reporting the sample or the error.
+- The sample library: only sample folders indexed, measurements, a rescan
+  reading only changed files, the index kept between launches, a damaged
+  or outdated index keeping favourites, deleted and unreadable files,
+  search, favourites, recent order. Auditioning measured in the engine:
+  exact output, resampling, position, stop, the swap fade, buffers freed
+  only once the audio thread lets go, none after a reset. The browser
+  driven by buttons: picking, auditioning, the three views, search.
+- Effect MIX: dry whole up to halfway, fully wet at 1, for delay and reverb.
 - Bouncing: length, stems adding up to the mix within rounding, a muted
   strip's stem silent, passes identical sample for sample (also with
   sequencer chance steps), the device paused throughout, separate outputs
-  folded in and put back, and playback picking up afterwards. Mutation
+  folded in and put back, and playback picking up afterwards. Knobs
+  turned and notes played on another thread mid-bounce stay out of the
+  file and the knob lands afterwards; step and tempo edits mid-bounce
+  likewise. Mutation
   checks: undoing the delay's reset or the clipper's clean region fails
   them.
 - WAV loading, projects, file operations and their sandboxing.
@@ -770,6 +807,9 @@ Known limits:
 - PortMidi (desktop MIDI) only sees devices present when it starts; use
   "Rescan MIDI devices" in the MIDI menu after plugging one in.
 - The input is not part of a bounce.
+- The library has no tags yet, does not index USB sticks (browse them with
+  "Browse files"), and loses a favourite mark when its file is renamed.
+  Indexing MP3s on a handheld will be slower than the WAV figures above.
 - The step grid shows 32 steps; longer tracks play but need paging on
   screen. Locks can be recorded by moving knobs but not yet edited per step
   on screen. There is no song mode (patterns chained) and no MIDI output

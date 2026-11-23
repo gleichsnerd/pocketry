@@ -28,6 +28,7 @@ from .midi import MidiHub
 from .native import Engine
 from .params import ParamStore
 from .mixer import Mixer
+from .library import SampleLibrary
 from .samples import EXTENSIONS, load_sample
 
 log = logging.getLogger("pocketry")
@@ -58,6 +59,9 @@ class Audio:
         self.bouncing = False
         if (app.app_dir / "samples").is_dir():
             app.files.add_root("factory", app.app_dir / "samples", create=False)
+        app.settings.define("library.auto_audition", False)
+        self.library = SampleLibrary(app.files, app.user_dir / "library.json", engine=self.engine)
+        app.on_start(lambda: self.library.scan(background=True))
         self.midi = MidiHub(self.params, app.user_dir / "midi.json") if midi else None
         self.note_slot = None    # slot key that receives notes; None = every module that plays them
         self.bend_range = 2.0    # semitones at full pitch-wheel travel
@@ -175,6 +179,7 @@ class Audio:
             sample = load_sample(path)
             self.engine.load_sample(slot.index, sample.data, sample.frames, sample.sample_rate)
             self.samples[slot_key] = sample
+            self.library.mark_used(path)
             log.info("loaded %s into %s (%.1fs%s)", path, slot_key, sample.seconds,
                      ", cut short" if sample.truncated else "")
             return sample
@@ -341,7 +346,8 @@ class Audio:
             def chosen(path):
                 app.toast("Loading...")
                 self.load_sample(slot.key, path, background=True, done=loaded)
-            app.push(ui.FileBrowser(f"Sample for {slot.key}", None, EXTENSIONS, chosen))
+            from .browser import SampleBrowser
+            app.push(SampleBrowser(f"Sample for {slot.key}", chosen))
             return True
 
         def start_sampling(slot):

@@ -158,6 +158,9 @@ def _load_core() -> C.CDLL:
         "pk_engine_render_multi": (None, [vp, vp, C.c_int, C.c_int]),
         "pk_engine_load_sample": (C.c_int, [vp, C.c_int, f32p, C.c_int, C.c_float]),
         "pk_engine_reset": (None, [vp]),
+        "pk_engine_audition": (C.c_uint, [vp, vp, C.c_int, C.c_float, C.c_float]),
+        "pk_engine_audition_done": (C.c_uint, [vp]),
+        "pk_engine_audition_where": (C.c_float, [vp]),
         "pk_engine_set_param": (C.c_int, [vp, C.c_int, C.c_int, C.c_float]),
         "pk_engine_get_param": (C.c_float, [vp, C.c_int, C.c_int]),
         "pk_engine_set_bypass": (None, [vp, C.c_int, C.c_int]),
@@ -219,6 +222,7 @@ class Engine:
         self._held: dict = {}         # other threads' changes, kept for when it ends
         self._free = threading.Event()
         self._free.set()
+        self._auditions: list = []    # (request number, buffer): kept alive until the engine lets go
 
     # -- holding: an offline render keeps the live world out ------------------
     @contextmanager
@@ -447,6 +451,32 @@ class Engine:
 
     def reset(self) -> None:
         self.lib.pk_engine_reset(self._h)
+
+    # -- audition ----------------------------------------------------------
+    def audition(self, data, frames: int, sample_rate: float, gain: float = 0.7) -> bool:
+        """Play a mono float buffer once, straight to the main output (after
+        the master chain, at the master volume, outside the mixer and never
+        in a bounce), replacing what was auditioning. Returns False during
+        another thread's hold."""
+        with self._lock:
+            if self._outsider():
+                return False
+            seq = self.lib.pk_engine_audition(self._h, data, int(frames), float(sample_rate), float(gain))
+            self._auditions.append((seq, data))
+            done = self.lib.pk_engine_audition_done(self._h)
+            # a buffer may go once a later request has been taken; numbers wrap at 2**32
+            self._auditions = [(s, d) for s, d in self._auditions if ((done - s) & 0xFFFFFFFF) == 0 or
+                               ((done - s) & 0xFFFFFFFF) > 0x7FFFFFFF]
+            return True
+
+    def stop_audition(self) -> bool:
+        return self.audition(None, 0, 0.0)
+
+    @property
+    def audition_position(self) -> float | None:
+        """0..1 through what is auditioning, or None when nothing is."""
+        v = self.lib.pk_engine_audition_where(self._h)
+        return None if v < 0 else v
 
     # -- audio -----------------------------------------------------------
     def render_s16(self, buf, frames: int) -> None:
