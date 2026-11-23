@@ -32,15 +32,17 @@ def _stem_path(path: Path, name: str) -> Path:
     return path.with_name(f"{path.stem} - {name}{path.suffix}")
 
 
-def bounce(audio, path, seconds: float, stems: bool = False, prepare=None, before_block=None) -> list:
-    """Render and write; returns the paths written (the mix first)."""
+def bounce(audio, path, seconds: float, stems=False, prepare=None, before_block=None, mix: bool = True) -> list:
+    """Render and write; returns the paths written (the mix first). `stems`
+    is True for every strip, or a list of strip keys for just those; `mix`
+    False leaves the mix out (to bounce only stems)."""
     path = Path(path)
     engine = audio.engine
     lib = engine.lib
     total = int(seconds * engine.sample_rate)
     every = list(audio.mixer.strips)
-    strips = every if stems else []
-    groups = [[]] + [strips[i:i + PAIRS] for i in range(0, len(strips), PAIRS)]
+    strips = every if stems is True else [s for s in every if s.key in stems] if stems else []
+    groups = ([[]] if mix else []) + [strips[i:i + PAIRS] for i in range(0, len(strips), PAIRS)]
     out_slot = {s.key: (engine.slot(s.key).index, s["output"].spec.index) for s in every}
 
     def route(strip, pair):

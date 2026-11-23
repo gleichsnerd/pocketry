@@ -178,6 +178,29 @@ class AudioBounceTests(BounceCase):
         self.assertNotEqual(p1, p2)
 
 
+class ResampleTests(BounceCase):
+    def setUp(self):
+        super().setUp()
+        self.audio.load_plugin("pk_sampler")
+        self.audio.add("sampler", "re", 2)
+
+    def test_the_mix_into_a_sampler(self):
+        path = self.audio.resample("re", 0.5, prepare=self.notes)
+        self.assertEqual(path.parent, self.audio.recordings_dir)
+        s = self.audio.samples["re"]
+        self.assertEqual(s.frames, SR // 2)
+        mix = read(self.audio.bounce(0.5, self.dir / "ref.wav", prepare=self.notes)[0])
+        left = [s.data[i] for i in range(0, 2000)]
+        self.assertAlmostEqual(max(abs(v) for v in left), max(abs(mix[2 * i]) for i in range(2000)) / 32767, delta=0.02)
+
+    def test_one_strip_and_a_chop(self):
+        path = self.audio.resample("re", 0.5, strip="hi", prepare=self.notes, chop="even")
+        self.assertTrue(path.name.startswith("RESAMPLE"))
+        self.assertEqual(len(list(path.parent.glob("*.wav"))), 1)  # no mix, no stray stem name
+        self.assertEqual(self.audio.params["re.mode"].value, 1.0)
+        self.assertGreater(self.audio.samples["re"].peaks(1)[0][1], 0.05)
+
+
 class MusicBounceTests(BounceCase):
     def setUp(self):
         super().setUp()
@@ -242,6 +265,14 @@ class MusicBounceTests(BounceCase):
         import ctypes as C
         self.audio.engine.render_multi((C.c_float * 128)(), 64, 2)
         self.assertEqual(self.audio.engine.bpm, 90.0)  # the new tempo arrives afterwards
+
+    def test_resample_the_song_into_a_sampler(self):
+        self.audio.load_plugin("pk_sampler")
+        self.audio.add("sampler", "re", 2)
+        take = self.music.resample("re")
+        self.assertEqual(self.audio.samples["re"].frames, 2 * SR)   # one bar at 120, no tail
+        self.assertEqual(Path(self.audio.samples["re"].path), take)
+        self.assertIn("Resample into re", [label for label, _ in self.music._menu_items()])
 
     def test_menu_offers_both_bounces(self):
         labels = [label for label, _ in self.music._menu_items()]

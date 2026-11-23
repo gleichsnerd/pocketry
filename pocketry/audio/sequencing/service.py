@@ -18,6 +18,7 @@ import logging
 import math
 import threading
 import time
+from pathlib import Path
 
 from .clock import Transport
 from .sequencer import Sequencer
@@ -111,8 +112,8 @@ class Music:
         beats = max((t.length * t.rate for t in self.sequencer.tracks), default=4.0)
         return 4.0 * math.ceil(beats / 4.0 - 1e-9)
 
-    def bounce(self, path=None, bars: float | None = None, tail: float = 2.0, stems: bool = False,
-               background: bool = False, done=None, seed: int = 1):
+    def bounce(self, path=None, bars: float | None = None, tail: float = 2.0, stems=False,
+               background: bool = False, done=None, seed: int = 1, mix: bool = True):
         """Play the sequence from the top into a WAV (and stems), faster than
         real time: `bars` (default: the longest track, in whole bars) plus
         `tail` seconds for echoes to ring out. It plays a copy of the
@@ -142,7 +143,7 @@ class Music:
 
         if not background:
             try:
-                return self.audio.bounce(seconds, path, stems, prepare, before_block)
+                return self.audio.bounce(seconds, path, stems, prepare, before_block, mix=mix)
             finally:
                 finish()
 
@@ -152,11 +153,29 @@ class Music:
                 done(result)
 
         try:
-            self.audio.bounce(seconds, path, stems, prepare, before_block, background=True, done=finished)
+            self.audio.bounce(seconds, path, stems, prepare, before_block, background=True, done=finished,
+                              mix=mix)
         except BaseException:
             finish()
             raise
         return None
+
+    def resample(self, slot_key: str, bars: float | None = None, strip: str | None = None,
+                 chop: str | None = None, seed: int = 1):
+        """Play the sequence (or `bars` of it) into a sampler slot: the mix,
+        or one mixer strip. No tail, so a loop stays a loop. See
+        Audio.resample."""
+        path = self.audio.app.files.unique(self.audio.recordings_dir,
+                                           time.strftime("RESAMPLE %Y%m%d %H%M%S"), ".wav")
+        paths = self.bounce(path, bars, 0.0, [strip] if strip else False, seed=seed, mix=strip is None)
+        take = Path(paths[0])
+        if strip:
+            take.replace(path)
+            take = path
+        self.audio.load_sample(slot_key, take)
+        if chop:
+            self.audio.chop(slot_key, 16, chop)
+        return take
 
     # -- recording -------------------------------------------------------------
     def _heard_note(self, note: int, velocity: float) -> None:
@@ -245,9 +264,24 @@ class Music:
                 app.toast(f"{self.armed.name} on the grid")
             return True
 
+        def resample_into(key):
+            def go():
+                if self.audio.bouncing:
+                    app.toast("Already bouncing")
+                    return True
+                try:
+                    self.resample(key, chop="beats" if self.audio.params[f"{key}.mode"].value >= 0.5 else None)
+                    app.toast(f"Resampled into {key}")
+                except (OSError, ValueError, RuntimeError) as exc:
+                    app.toast(f"Cannot resample: {exc}")
+                return True
+            return go
+
         items = [("Stop" if self.playing else "Play", lambda: self.toggle() or True)]
         if self.sequencer.tracks:
             items += [("Bounce song", bounce(False)), ("Bounce stems", bounce(True))]
+            items += [(f"Resample into {s.key}", resample_into(s.key)) for s in self.audio.engine.slots
+                      if s.module.id == "sampler"]
         if self.armed is not None:
             items.append((f"Clear track: {self.armed.name}", clear))
             items.append((f"Quantize track: {self.armed.name}", quantize_track))

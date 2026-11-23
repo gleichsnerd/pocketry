@@ -314,8 +314,8 @@ class Audio:
         threading.Thread(target=run, name="pk-load", daemon=True).start()
 
     # -- bouncing -------------------------------------------------------------
-    def bounce(self, seconds: float, path=None, stems: bool = False, prepare=None, before_block=None,
-               background: bool = False, done=None):
+    def bounce(self, seconds: float, path=None, stems=False, prepare=None, before_block=None,
+               background: bool = False, done=None, mix: bool = True):
         """Render `seconds` to WAV faster than real time (see audio.bounce):
         the mix, and with `stems` one file per mixer strip. The path defaults
         to a new name in the bounces folder. Returns the paths written, or
@@ -330,7 +330,7 @@ class Audio:
         def work():
             self.bouncing = True
             try:
-                return bounce(self, path, seconds, stems, prepare, before_block)
+                return bounce(self, path, seconds, stems, prepare, before_block, mix)
             finally:
                 self.bouncing = False
 
@@ -349,6 +349,23 @@ class Audio:
         self.bouncing = True  # before the thread starts: a second press must not get in
         threading.Thread(target=run, name="pk-bounce", daemon=True).start()
         return None
+
+    def resample(self, slot_key: str, seconds: float, strip: str | None = None, prepare=None,
+                 before_block=None, chop: str | None = None):
+        """Bounce the mix (or one mixer strip) for `seconds` and load it into
+        the sampler-like module `slot_key`: make a sound, then play it. The
+        take is kept in recordings/. `chop` ("transients", "beats" ...) cuts
+        it onto pads straight away. Returns the path."""
+        path = self.app.files.unique(self.recordings_dir, time.strftime("RESAMPLE %Y%m%d %H%M%S"), ".wav")
+        paths = self.bounce(seconds, path, [strip] if strip else False, prepare, before_block, mix=strip is None)
+        take = paths[0]
+        if strip:  # the stem's own name: keep just that file, under the take's name
+            Path(take).replace(path)
+            take = path
+        self.load_sample(slot_key, take)
+        if chop:
+            self.chop(slot_key, 16, chop)
+        return Path(take)
 
     # -- audio input -----------------------------------------------------------
     def add_input(self, key: str = "input", channel=0):
