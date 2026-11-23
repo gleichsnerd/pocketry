@@ -47,9 +47,10 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | Control surfaces | `audio/host/surface.py` | MIDI controllers drive the strips, with feedback to motor faders and lights: a generic 8-fader layout and Mackie Control |
 | Module ABI | `native/include/pocketry.h`, `pk_voice.h` | One C struct per module; any library exporting `pk_module_entry` plugs in. Notes arrive as timed events; `pk_voice.h` helps with voices and envelopes |
 | Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `string` (`pk_string`, 8-voice plucked-string model: TENSION, DECAY, DETUNE, IMPULSE), `fm` (`pk_fm`, 8-voice four-operator FM: AMOUNT, FREQUENCY, six TOPOLOGY wirings, DETUNE, FEEDBACK, FADE), `sampler` (`pk_sampler`, 8 voices: a sample across the keys with loops, or a kit of 16 pads), and eleven more, listed under [More engines](#more-engines) |
-| Effects | `native/src/effects/` | `pk_fx`: `filter`, `delay`, `reverb`, `comp` (compressor), `drive` (SOFT, HARD, FOLD), `transient` (drum envelope: attack, gain, release, timing), `limiter` (lookahead, for the master chain). `pk_fxbox`: nine character effects, listed under [More engines](#more-engines) |
+| Effects | `native/src/effects/` | `pk_fx`: `filter`, `delay`, `reverb`, `comp` (compressor), `drive` (SOFT, HARD, FOLD), `transient` (drum envelope: attack, gain, release, timing), `amp` (for an input), `master_out` (drive with release), `click` (the metronome), `limiter` (lookahead, for the master chain). `pk_fxbox`: nine character effects, listed under [More engines](#more-engines). `pk_tape`: the four-track tape |
 | Modulation | `native/include/pk_voice.h`, `native/src/host/engine.c` | A shared ADSR envelope for every note engine, and four engine LFOs that can move any control of any module, or a note engine's pitch |
 | Audio in and out | `native/src/host/audio.c`, `audio/host/device.py` | The sound card's callback runs the engine in C (ALSA, PulseAudio, CoreAudio, WASAPI), with the input in the same callback. Python fallbacks, recording the output or the input |
+| Tape and tuner | `audio/host/tape.py`, `audio/host/pitch.py` | The four-track tape's memory, editing and export; the tuner on the input |
 | Samples | `audio/host/samples.py` | WAV, FLAC and MP3, mixed down to mono in C, loaded in the background without interrupting the rest |
 | Sample library | `audio/host/library.py`, `audio/ui/browser.py` | Every sample in the app's folders indexed with a waveform, length and level; favourites, recently used, search, auditioning; SampleBrowser on screen |
 | Bouncing | `audio/host/bounce.py` | The mix, and one file per mixer strip (stems), faster than real time |
@@ -66,6 +67,7 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | Sequencer | `audio/sequencing/sequencer.py` | Tracks of up to 64 steps, each with notes (chords too), velocity, gate, chance and parameter locks; swing; scheduled to the exact frame |
 | Service | `audio/sequencing/service.py` | `Music(app)`, attached only by apps that want it: a scheduling thread, project files, menu, header, recording notes and knob moves, MIDI clock in and out |
 | Components | `audio/ui/sequencing.py` | StepCell, StepGrid, TransportBar, and the header's tempo readout |
+| Players | `audio/sequencing/players.py` | Arpeggio, Endless, Finger, Hold, Sketch, Tombola: held keys into music; tap tempo and metronome in the service |
 | Rendering | `audio/sequencing/render.py`, `audio/sequencing/service.py` | A sequence to a WAV file, faster than real time; `music.bounce()` for the song and its stems |
 
 **Tools**
@@ -380,10 +382,12 @@ modulators feed back on themselves).
 
 ### More engines
 
-Every engine, drum engine and effect named in the OP-1 field guide now has
-a module here, with the guide's control names and original insides (the
-guide describes controls, not workings). Each is its own library except
-the effects pack.
+Every engine, drum engine, effect, LFO kind and sequencer named in the
+OP-1 field guide now has a counterpart here, with the guide's control
+names and original insides (the guide describes controls, not workings).
+Each engine is its own library except the effects pack. The tape, the
+players (its sequencers), the input amp, master out and the tuner are
+described below the table.
 
 | Module | Library | Controls |
 |---|---|---|
@@ -407,8 +411,57 @@ the effects pack.
 | `punch` | `pk_fxbox` | FREQUENCY, PUNCH, ROUNDS, POWER |
 | `spring` | `pk_fxbox` | TONE, TURNS, DAMPING, MIX |
 | `terminal` | `pk_fxbox` | RATE, BITS, MODEL (LINEAR, MU-LAW, 1-BIT), MIX |
+| `delay` | `pk_fx` | the guide's RANGE is TIME, LEVEL is MIX; SPEED wobbles the time like worn tape |
+| `amp` | `pk_fx` | VOLUME, COMPRESSOR, TONE, OVERDRIVE: for straight after an input |
+| `master_out` | `pk_fx` | LEFT, RIGHT, STEREO LINK, DRIVE, RELEASE (long releases pump): last on the master chain |
+| `tape` | `pk_tape` | four tracks: see below |
 
-The note engines also take the shared envelope, LEVEL and GLIDE.
+The note engines also take the shared envelope, LEVEL, GLIDE and PLAY MODE
+(POLY; MONO, the last key held wins and letting go returns to the one
+still held; LEGATO, as MONO but a key pressed while another is held only
+moves the pitch, and the envelope carries on). The mixer's 3-band EQ is
+every strip's EQ (see Mixing).
+
+**The tape.** `tape = audio.add_tape(channel=0, minutes=6)` puts a
+four-track machine after whatever plays on that channel. `tape.record(1)`
+records that sound onto track 2 from the playhead (punching in over what
+was there; the track being recorded is not played back meanwhile),
+`tape.stop()`, `tape.locate(seconds)`, `tape.play()`. Each track has
+LEVEL, PAN and MUTE (the guide's mixer page); MONITOR passes the live
+sound. TAPE SPEED (25-200 %) changes pitch and time together and a take
+recorded at a speed plays in tune at that speed; REVERSE, LOOP IN/OUT and
+LOOP; CHOP repeats a note value under the playhead, locked to the tempo,
+and the tape picks up where it would have been; STYLE: STUDIO (clean),
+VINTAGE, PORTA (more wow, less top, some hiss), DISC (no wow, a band limit,
+coarser steps). Editing works on the tape while it is stopped: `lift`,
+`copy`, `drop`, `erase`, `read`, `write`, `export` to WAV, and `memo(n)` /
+`recall(n)` for every other control's value. The memory is an anonymous
+map, so it costs nothing until recorded on; all four tracks full for six
+minutes is about 550 MB, so give a handheld fewer minutes.
+
+**Players** are the guide's sequencers other than the step sequencer:
+they turn the keys you hold into music. One is active at a time,
+`music.use_player(Arpeggio(type="UPDOWN", rate="1/16"))`, and while it is
+the keys go to it. They play on the transport's beat, or on their own
+clock from the first key while it is stopped, scheduled ahead at exact
+frames, and a project keeps the active one.
+
+| Player | What it does |
+|---|---|
+| `Arpeggio` | the held chord a note at a time: UP, DOWN, UPDOWN, RANDOM, ORDER, CHORD; OCTAVES; a TRIGGER PATTERN that rests (PAUSE) or rests and keeps its place (SKIP); TRIGGER FREE or KEY; HOLD; SWING |
+| `Endless` | a run you record (`start_recording()`, play notes, `rest()`) looped while a key is held, moved to that key; DIRECTION, ROTATE, TRIGGER PATTERN, MANUAL (a step per key) |
+| `Finger` | every key its own short pattern (`set_pattern(key, steps)`), played while held; PATTERN LENGTH, PLAY MODE MONO or POLY, drums |
+| `Hold` | keys below BREAK POINT stay on until `clear()`; MONO or POLY; TRANSPOSE; keys above play as usual |
+| `Sketch` | notes drawn on a loop of bars, free or snapped to the note value (DIVIDER) and a scale (GRID); move and erase; a held key moves it |
+| `Tombola` | each key drops a ball into a turning polygon, and a ball plays its note when it hits a wall: SHAPE, ROTATION SPEED, HEAVINESS, BOUNCINESS, MANUAL |
+
+**Tempo.** `music.tap()` on each tap sets the tempo from the recent gaps.
+`music.metronome(True)` clicks every beat while playing, the bar's first
+louder (a `click` module on the master chain, never in a bounce).
+
+**Input.** `amp` shapes what comes in, and `audio.start_tuner()` listens
+to the input and returns a Tuner: read `tuner.pitch` (a name and cents)
+as often as the screen wants. It shares the input with a recording.
 
 ### Both engines
 
@@ -440,7 +493,20 @@ device input), MIX (the main out), NOTES (open while any key is held) or
 VELOCITY (the last note's). RATE then sets how quickly it follows. FADE IN
 brings the LFO in over that many milliseconds after each note. Tremolo is
 an LFO on a strip's level; an LFO on the pitch with a NOTES source and a
-long FADE IN gives delayed vibrato.
+long FADE IN gives delayed vibrato. ENVELOPE follows how loud the LFO's
+own target sounds.
+
+**Two destinations.** TARGET 2 and DEPTH 2 move a second control by the
+same value at its own depth (saved by name like the first). The guide's
+LFO kinds are ready-made from these:
+
+    audio.add_tremolo("pulse", rate=5, pitch=0.2, volume=0.3, shape="SINE")  # pitch and volume
+    audio.add_value_lfo("dna.filter", "RAMP", 2.0, 0.4, on_notes=True)
+    audio.add_random_lfo("cluster.spread", rate=4, smooth=True)
+    audio.add_velocity_lfo("pulse.filter", 0.5, volume=0.4, slot="pulse")
+    audio.add_element_lfo("phase.amount", "INPUT")       # or "MIX", "ENVELOPE"
+
+The MIDI LFO is MIDI learn (any CC to any control).
 
 **Tempo sync.** An LFO's SYNC picks a note value (1/32 to 4 bars, with
 triplets and dotted values); RATE is then ignored and the phase is taken
@@ -858,7 +924,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 458 automated tests:
+Tested here (desktop Linux, x86_64, no sound card), 526 automated tests:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -898,6 +964,40 @@ Tested here (desktop Linux, x86_64, no sound card), 458 automated tests:
   neutral setting, attack, release and gain; cwo shifting by hertz,
   fazer's notches, the rooms ringing on, mother's gate, nitro opening
   with level, phone's narrow band, punch's thump, terminal's steps.
+- PLAY MODE: poly plays both keys, mono and legato only the last, letting
+  go returns to the key still held, and legato keeps the envelope where
+  mono attacks again. The vocoder: a chord as loud as one note and never
+  pinned, and FORMANT moving a sung vowel's character up and down.
+- The amp: untouched at its defaults, VOLUME in dB, COMPRESSOR narrowing a
+  29.5 dB gap by more than 15, TONE tilting, OVERDRIVE's second harmonic.
+  Master out: untouched at its defaults, levels and link, DRIVE lifting
+  quiet sound 15 dB and holding loud sound under full scale, RELEASE
+  holding the gain down longer. The delay's SPEED wobbling its echo's
+  pitch. The tuner: A4, E2, +23 and -30 cents within a cent and a half,
+  a string with harmonics, nothing for silence or noise, device bytes;
+  listening to the input while recording it, on the null device.
+- LFOs: a second destination moving with the first at its own depth and
+  sign, ENVELOPE following its target's sound, TARGET 2 saved by name, and
+  each ready-made kind; tremolo measured a semitone either way and louder
+  on the high half.
+- The players, against the exact schedule: every arpeggio type, octaves,
+  chord, its length, PAUSE and SKIP, letting go, HOLD, KEY trigger, running
+  free while stopped; endless recording, transposing, directions, rotate,
+  trigger pattern, manual; finger patterns, POLY, MONO, the default and
+  drums; hold's chord, break point, MONO, transpose, clear; sketch's
+  snapping, looping, moving, erasing and transposing; tombola's balls
+  staying inside, hitting walls, settling without bounce, the motor and
+  repeatability; every player saved and loaded; keys going to the player
+  through the service and back, hold letting high keys through, a project
+  keeping its player. Tap tempo, and the metronome measured on the beats
+  with the bar louder and deaf to keys.
+- The tape, measured: a take back sample for sample, at half speed an
+  octave down, reversed, recorded at 50 % and 200 % and in tune at that
+  speed with no holes, the recording track silent while it records,
+  monitoring, levels, pans and mutes, LOOP and GOTO, CHOP repeating every
+  quarter second at 120 and picking up where the tape would be, STUDIO
+  bit-exact and the others losing top end, lift, drop, copy, erase,
+  export, memos.
 - LFO sources, measured: velocity, notes held and let go, the main mix,
   the input through the duplex render, RATE setting how fast a source is
   followed, and FADE IN at a quarter, half and full after a note.
@@ -1047,6 +1147,14 @@ Known limits:
   hard or played high, they alias.
 - How close any of the new engines sound to anything is untested by ear;
   the tests check behaviour, not taste.
+- The players and the tape have no on-screen views yet: they are driven
+  from code (an app builds its pages, as with everything else). The
+  tape has no split, join or merge drop, and stores 32-bit floats.
+- PLAY MODE is on the engines built on `pk_poly.h`; fm, osc, string and the
+  sampler stay polyphonic. Drum sampler pads have no per-pad attack and
+  release or stacked channels.
+- The OP-1's g-force, radio and FM transmitter need hardware the handheld
+  does not have and are left out.
 - MIDI out timing follows the audio block (5 ms at 256 frames), not the
   sample.
 - LFOs run at control rate (every 64 frames, 750 times a second at 48 kHz):
