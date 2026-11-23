@@ -148,6 +148,11 @@ class ParamStore:
         self.refresh_targets()
         return slot.key
 
+    def lfo_index(self, lfo_key: str) -> int:
+        """Which of the engine's LFOs a key names ("lfo1" -> 0), for
+        Engine.lfo_value and Engine.lfo_phase."""
+        return self.lfos.index(lfo_key)
+
     def _module_slots(self) -> list:
         seen, out = set(), []
         for p in self._params.values():

@@ -443,6 +443,38 @@ change its note (hold Y too for octaves), left or right to change its
 length; X clears it. Pocketbox's SEQ page adds START to play, SELECT to
 record and L2/R2 to change track.
 
+### Writing your own views
+
+The library's views use only what an app can use, and a test holds them to
+it: nothing private on another object, and no private helpers beyond pure
+drawing. So a view of your own can do everything theirs do.
+
+**A control.** `use_param(pid)` binds a component to a parameter and gives
+it what ParamKnob and ParamRow are made of: the label, position, text,
+MIDI tag, whether an LFO moves it, `live()` for where it is right now, and
+`props()` to spread onto your element for focus, adjusting, X to reset and
+SELECT to MIDI-learn. It re-renders only when its own parameter changes.
+
+    @component
+    def Slider(pid):
+        h = use_param(pid)
+        return Row(Text(h.label), Bar(h.norm), Text(h.tag or h.text), **h.props("x"))
+
+    ParamPages(pages, knob=Slider)              # every knob page
+    ("DRIVE", ["fx.drive", "fx.tone"], Slider)  # or one page
+
+**A picture.** Read the service in a `Draw`'s `watch` and paint from what
+the watch saw, so only your picture repaints. Painters are clipped to
+their rectangle. Public pieces for the usual pictures:
+`Engine.lfo_value` and `lfo_phase` with `ParamStore.lfo_index` and
+`lfo_shape()` (an LFO), `Audio.playhead()` (a sample), `ENV_IDS` (an
+envelope), `Engine.peaks()` and `param_live()` (levels and modulated
+values), `Sequencer.current_step()` and `bar_beat_step()` (the transport).
+
+**The header.** `Audio(app, status=Mine)` and `Music(app, status=Mine)`
+put your component in the header instead of the default one; `status=None`
+leaves it out.
+
 ### Pages belong to apps
 
 The library gives components (views, knobs, grids, the transport bar) and

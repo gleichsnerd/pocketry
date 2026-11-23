@@ -15,7 +15,7 @@ from .clock import Transport  # noqa: F401
 from .render import render_wav  # noqa: F401
 from .sequencer import RATES, Sequencer, Step, Track  # noqa: F401
 from .service import Music  # noqa: F401
-from .ui import MusicStatus, StepCell, StepGrid, TransportBar, use_music  # noqa: F401
+from .ui import MusicStatus, StepCell, StepGrid, TransportBar, bar_beat_step, use_music  # noqa: F401
 
 __all__ = ["Transport", "Sequencer", "Step", "Track", "RATES", "Music", "render_wav", "MusicStatus", "StepCell",
-           "StepGrid", "TransportBar", "use_music"]
+           "StepGrid", "TransportBar", "bar_beat_step", "use_music"]

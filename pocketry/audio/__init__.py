@@ -12,8 +12,9 @@ builds on pocketry.core and knows nothing about pocketry.music.
 from .native import Engine, NativeError  # noqa: F401
 from .params import ParamStore  # noqa: F401
 from .service import Audio  # noqa: F401
-from .ui import (AudioStatus, EnvelopeView, LfoView, NotePads, ParamKnob, ParamPages, ParamRow,  # noqa: F401
-                 SampleView, note_name, use_audio)
+from .ui import (ENV_IDS, AudioStatus, EnvelopeView, LfoView, NotePads, ParamHandle, ParamKnob,  # noqa: F401
+                 ParamPages, ParamRow, SampleView, lfo_shape, midi_tag, note_name, use_audio, use_param)
 
-__all__ = ["Audio", "Engine", "NativeError", "ParamStore", "AudioStatus", "EnvelopeView", "LfoView", "NotePads", "ParamKnob", "ParamPages",
-           "ParamRow", "SampleView", "note_name", "use_audio"]
+__all__ = ["Audio", "Engine", "NativeError", "ParamStore", "AudioStatus", "EnvelopeView", "LfoView", "NotePads",
+           "ParamHandle", "ParamKnob", "ParamPages", "ParamRow", "SampleView", "ENV_IDS", "lfo_shape", "midi_tag",
+           "note_name", "use_audio", "use_param"]

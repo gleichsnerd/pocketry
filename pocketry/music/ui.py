@@ -74,7 +74,8 @@ def StepGrid(track, cols: int = 8):
     return Grid(*[StepCell(track, i, key=f"{track.name}:{i}") for i in range(count)], cols=cols)
 
 
-def _position(beat: float) -> str:
+def bar_beat_step(beat: float) -> str:
+    """A beat count as "bar.beat.sixteenth", counting from 1: 5.25 -> "2.2.2"."""
     bar, rest = divmod(beat, 4.0)
     return f"{int(bar) + 1}.{int(rest) + 1}.{int((rest % 1) * 4) + 1}"
 
@@ -86,7 +87,7 @@ def TransportBar():
     t = music.transport
     playing, name, bpm, rec, pos = use_watch(
         lambda: (music.playing, music.armed.name if music.armed else "-", round(t.bpm, 1), music.recording,
-                 _position(t.position()) if music.playing else ""))
+                 bar_beat_step(t.position()) if music.playing else ""))
     return Row(Text("PLAY" if playing else "STOP", style="seq.state"),
                Text(name.upper(), style="seq.track"),
                Text(f"{bpm:g} BPM", style="seq.info"),

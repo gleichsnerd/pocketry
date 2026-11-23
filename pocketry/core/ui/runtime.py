@@ -100,7 +100,7 @@ def Text(value="", **props) -> Element:
 
 def Draw(painter, watch=None, damage=None, **props) -> Element:
     """A leaf painted by `painter(surf, rect, states)`. Give it a size with
-    width/height/flex.
+    width/height/flex. The painter is clipped to `rect`.
 
     `watch` is a function returning whatever the picture depends on. It is
     called every frame and the leaf is repainted when the result changes,
@@ -785,8 +785,13 @@ class Tree:
                         s.get("font", "md"), s.get("color", "text"), s.get("text_align", "left"),
                         upper=bool(s.get("upper")))
             return
-        if n.type == "draw":
-            n.element.args[0](surf, r, n.states)
+        if n.type == "draw":  # clipped to its own rect: a stray pixel cannot outlive a repaint
+            old = surf.get_clip()
+            surf.set_clip(r.clip(old) if old else r)
+            try:
+                n.element.args[0](surf, r, n.states)
+            finally:
+                surf.set_clip(old)
             return
         rad = s.get("radius")
         radius = t.radii.get(rad) if isinstance(rad, str) else None

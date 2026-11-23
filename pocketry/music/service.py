@@ -25,7 +25,9 @@ log = logging.getLogger("pocketry")
 
 
 class Music:
-    def __init__(self, app, bpm: float = 120.0, lookahead: float = 0.12):
+    def __init__(self, app, bpm: float = 120.0, lookahead: float = 0.12, status="default"):
+        """`status` is the header component: "default" for MusicStatus, None
+        for nothing, or your own (it can use `use_music()`)."""
         from .ui import MusicStatus  # here, not at the top: music.ui imports this package
 
         audio = app.service("audio")
@@ -47,7 +49,8 @@ class Music:
         app.provide("music", self)
         app.project_part("sequence", self.sequencer.to_dict, self._load)
         app.add_menu(self._menu_items)
-        app.add_status(MusicStatus)
+        if status is not None:
+            app.add_status(MusicStatus if status == "default" else status)
         app.on_start(self._thread.start)
         app.on_frame(self._frame)
         app.on_shutdown(self.close)

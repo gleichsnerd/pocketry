@@ -1,8 +1,11 @@
 """Components that show and control the audio service: parameter rows and
 knobs bound to the engine, the sample view, and the header's audio status.
 
-They are ordinary components built from pocketry.core.ui, and they find the
-service with `use_audio()`.
+They are ordinary components built from pocketry.core.ui, and they use only
+what any app can use: `use_audio()`, `use_param()`, and the public methods
+of the service, its ParamStore and Engine. A view written outside the
+library can do everything these do; see "Writing your own views" in the
+README.
 """
 from __future__ import annotations
 
@@ -22,80 +25,130 @@ def use_audio():
     return use_app().service("audio")
 
 
-def _midi_tag(audio, pid: str) -> tuple:
-    midi = audio.midi
-    if midi is None:
-        return "", False
-    if midi.learn_target == pid:
-        return "LEARN", True
-    bound = midi.binding_for(pid)
-    return ("CC" + bound.split(":")[1], False) if bound else ("", False)
+class ParamHandle:
+    """Everything a view needs to show and control one parameter, as
+    returned by `use_param`. The library's ParamRow and ParamKnob are built
+    from this and nothing else.
 
+    Values (fixed for this render; the component re-renders when they change):
+        param      the Param (spec, value, norm(), text(), live() ...)
+        label      the parameter's name, e.g. "CUTOFF"
+        norm       its position, 0..1 (logarithmic where the module asks)
+        text       its value as text, e.g. "1.20k Hz"
+        bipolar    True when its range spans zero (draw from the middle)
+        tag        "CC74" when MIDI-bound, "LEARN" while learning, else ""
+        learning   True while waiting for a MIDI control
+        modulated  True while an LFO moves it
+    Actions:
+        live()            where an LFO has it right now, 0..1 (read it in a
+                          Draw's watch, so only that repaints)
+        adjust(steps, fine), reset(), learn()
+        on_button(ev)     the standard buttons: X resets, SELECT learns
+        props(adjust)     focus and button props to spread onto your element:
+                          adjust="x" for left/right, "hold" for hold-A
+    """
 
-def _param_actions(app, audio, pid: str):
-    """X resets the parameter; SELECT starts, cancels or clears MIDI learn."""
-    def on_button(ev) -> bool:
+    def __init__(self, app, audio, pid: str, tag: str, modulated: bool):
+        p = audio.params[pid]
+        self._app, self._audio = app, audio
+        self.pid, self.param = pid, p
+        self.label, self.norm, self.text = p.spec.label, p.norm(), p.text()
+        self.bipolar = p.spec.min < 0 < p.spec.max
+        self.tag, self.learning, self.modulated = tag, tag == "LEARN", modulated
+
+    def live(self) -> float:
+        return self.param.norm_of(self.param.live())
+
+    def adjust(self, steps: int, fine: bool = False) -> None:
+        self.param.nudge(steps, fine)
+
+    def reset(self) -> None:
+        self.param.reset()
+
+    def learn(self) -> None:
+        """SELECT's action: start learning, or cancel it, or clear a binding."""
+        midi = self._audio.midi
+        if midi is None:
+            return
+        if midi.learn_target == self.pid:
+            midi.learn(None)
+        elif midi.binding_for(self.pid):
+            midi.unbind(self.pid)
+            self._app.toast("MIDI binding cleared")
+        else:
+            midi.learn(self.pid)
+            self._app.toast("Move a MIDI control...")
+
+    def on_button(self, ev) -> bool:
         if ev.kind != "press":
             return False
         if ev.button == "X":
-            audio.params[pid].reset()
+            self.reset()
             return True
-        if ev.button == "SELECT" and audio.midi is not None:
-            midi = audio.midi
-            if midi.learn_target == pid:
-                midi.learn(None)
-            elif midi.binding_for(pid):
-                midi.unbind(pid)
-                app.toast("MIDI binding cleared")
-            else:
-                midi.learn(pid)
-                app.toast("Move a MIDI control...")
+        if ev.button == "SELECT" and self._audio.midi is not None:
+            self.learn()
             return True
         return False
-    return on_button
+
+    def props(self, adjust: str = "hold") -> dict:
+        return {"focusable": True, "focus_id": f"param:{self.pid}", "adjust": adjust,
+                "on_adjust": self.adjust, "on_button": self.on_button}
+
+
+def midi_tag(audio, pid: str) -> str:
+    """How a parameter is reached over MIDI: "CC74", "LEARN" or ""."""
+    midi = audio.midi
+    if midi is None:
+        return ""
+    if midi.learn_target == pid:
+        return "LEARN"
+    bound = midi.binding_for(pid)
+    return "CC" + bound.split(":")[1] if bound else ""
+
+
+def use_param(pid: str) -> ParamHandle:
+    """Bind a component to a parameter. It re-renders when the value, its
+    MIDI tag or whether an LFO moves it changes, and never otherwise."""
+    app, audio = use_app(), use_audio()
+    p = audio.params[pid]
+    _value, tag, modulated = use_watch(lambda: (p.value, midi_tag(audio, pid), audio.params.modulation(pid) > 0))
+    return ParamHandle(app, audio, pid, tag, modulated)
 
 
 @component
 def ParamRow(pid: str):
-    """A parameter as a bar. Left/right adjust (hold Y for fine steps).
-    Re-renders only when its own value or MIDI tag changes."""
-    app, audio = use_app(), use_audio()
-    p = audio.params[pid]
-    _value, (tag, danger) = use_watch(lambda: (p.value, _midi_tag(audio, pid)))
-    return ValueRow(p.spec.label, p.norm(), p.text(), tag, danger, p.spec.min < 0 < p.spec.max,
-                    focusable=True, focus_id=f"param:{pid}", adjust="x",
-                    on_adjust=lambda steps, fine: p.nudge(steps, fine),
-                    on_button=_param_actions(app, audio, pid))
+    """A parameter as a bar. Left/right adjust (hold Y for fine steps)."""
+    h = use_param(pid)
+    return ValueRow(h.label, h.norm, h.text, h.tag, h.learning, h.bipolar, **h.props("x"))
 
 
 @component
 def ParamKnob(pid: str):
     """A parameter as a knob. Hold A and use the d-pad to turn it. While an
     LFO moves it, a dot on the ring shows where it is right now."""
-    app, audio = use_app(), use_audio()
-    p = audio.params[pid]
-    _value, (tag, _danger), modulated = use_watch(
-        lambda: (p.value, _midi_tag(audio, pid), audio.params.modulation(pid) > 0))
-    live = (lambda: p.norm_of(p.live())) if modulated else None
-    return KnobCard(p.spec.label, p.norm(), tag or p.text(), p.spec.min < 0 < p.spec.max, live,
-                    focusable=True, focus_id=f"param:{pid}", adjust="hold",
-                    on_adjust=lambda steps, fine: p.nudge(steps, fine),
-                    on_button=_param_actions(app, audio, pid))
+    h = use_param(pid)
+    return KnobCard(h.label, h.norm, h.tag or h.text, h.bipolar, h.live if h.modulated else None, **h.props("hold"))
 
 
 @component
-def ParamPages(pages, view=None):
+def ParamPages(pages, view=None, knob=ParamKnob, row=ParamRow, cols: int = 4):
     """Pages of parameters: `(title, [param ids])` for bars, or
     `(title, [param ids], "knobs")` for a knob grid. A page can also be
     `(title, element, hints)` to show anything else, such as `NotePads`.
     `view` is an optional element shown above every page, such as
-    `SampleView("grain")`."""
+    `SampleView("grain")`.
+
+    `knob` and `row` are the components drawn for each id, so an app can
+    use its own (`use_param` gives them the same behaviour); a page can
+    also name one for itself: `(title, [ids], MyKnob)`."""
     app = use_app()
     project = use_watch(lambda: app.project_name)
     page, set_page = use_state(0)
     page = min(page, len(pages) - 1)
     ids = pages[page][1]
-    knobs = len(pages[page]) > 2 and pages[page][2] == "knobs"
+    kind = pages[page][2] if len(pages[page]) > 2 else None
+    knobs = kind == "knobs" or (callable(kind) and kind is not None)
+    each = kind if callable(kind) else (knob if knobs else row)
 
     def on_button(ev) -> bool:
         if ev.kind != "press":
@@ -113,10 +166,10 @@ def ParamPages(pages, view=None):
         given = pages[page][2] if len(pages[page]) > 2 else ""
         hints = given + ("   L1/R1 page" if "START" in given else "   L1/R1 page   START menu")
     elif knobs:
-        body = Grid(*[ParamKnob(pid, key=pid) for pid in ids], cols=4)
+        body = Grid(*[each(pid, key=pid) for pid in ids], cols=cols)
         hints = "A+d-pad adjust   L1/R1 page   X reset   SELECT learn   START menu"
     else:
-        body = Column([ParamRow(pid, key=pid) for pid in ids], style="params")
+        body = Column([each(pid, key=pid) for pid in ids], style="params")
         hints = "L1/R1 page   Y fine   X reset   SELECT learn   START menu"
     return Screen(len(pages) > 1 and Tabs([p[0] for p in pages], page), view, body,
                   title=project, hints=hints, on_button=on_button)
@@ -165,7 +218,9 @@ def EnvelopeView(slot_key: str, height: int = 64):
     return Draw(painter, watch=watch, height=height)
 
 
-def _shape_at(shape: int, p: float, seed: int = 0) -> float:
+def lfo_shape(shape: int, p: float, seed: int = 0) -> float:
+    """An LFO shape at phase p (0..1), -1..1, as the engine draws it. For
+    the random shapes it is a fixed sample of what they do, for previews."""
     if shape == 1:
         return 4 * p - 1 if p < 0.5 else 3 - 4 * p
     if shape == 2:
@@ -189,7 +244,7 @@ def LfoView(lfo_key: str, height: int = 64):
     moves something. Idle LFOs show their shape dimmed and cost nothing."""
     app, audio, t = use_app(), use_audio(), use_theme()
     params = audio.params
-    index = int(lfo_key[3:]) - 1
+    index = params.lfo_index(lfo_key)
     shape_p, depth_p, target_p = (params[f"{lfo_key}.{n}"] for n in ("shape", "depth", "target"))
 
     def active() -> bool:
@@ -207,7 +262,7 @@ def LfoView(lfo_key: str, height: int = 64):
         amp = box.height / 2 * (abs(depth_p.value) if on else 1.0)
         sign = -1 if depth_p.value < 0 else 1
         shape = int(shape_p.value)
-        pts = [(box.left + box.width * i / 96, mid - sign * amp * _shape_at(shape, i / 96, index))
+        pts = [(box.left + box.width * i / 96, mid - sign * amp * lfo_shape(shape, i / 96, index))
                for i in range(97)]
         pygame.draw.lines(surf, t.color("accent" if on else "muted"), False, pts, 2)
         if on:
@@ -216,7 +271,7 @@ def LfoView(lfo_key: str, height: int = 64):
                 pygame.draw.circle(surf, t.color("text"), (round(box.left + box.width * ph), round(mid - sign * amp * v)), 4)
             else:
                 pygame.draw.circle(surf, t.color("text"), (round(box.left + box.width * ph),
-                                                           round(mid - sign * amp * _shape_at(shape, ph))), 4)
+                                                           round(mid - sign * amp * lfo_shape(shape, ph))), 4)
 
     return Draw(painter, watch=watch, height=height)
 
@@ -270,8 +325,7 @@ def SampleView(slot_key: str, height: int = 92):
     if sample is None:
         return Column(Text("no sample loaded", style="note"), bg="surface", radius="lg",
                       justify="center", height=height)
-    slot = audio.engine.slot(slot_key)
-    return Waveform(peaks, lambda: audio.engine.readout(slot.index, 0),
+    return Waveform(peaks, lambda: audio.playhead(slot_key),
                     f"{Path(sample.path).name}  {sample.seconds:.1f}s", height=height)
 
 

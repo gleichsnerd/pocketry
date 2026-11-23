@@ -33,8 +33,11 @@ log = logging.getLogger("pocketry")
 
 
 class Audio:
+    """`status` is the component shown in the header: "default" for
+    AudioStatus, None for nothing, or your own (it can use `use_audio()`)."""
+
     def __init__(self, app, sample_rate: int = 48000, block: int = 256, backend: str = "auto",
-                 midi: bool = True):
+                 midi: bool = True, status="default"):
         from .ui import AudioStatus  # here, not at the top: audio.ui imports this module's package
 
         self.app = app
@@ -66,7 +69,8 @@ class Audio:
         app.project_part("parameters", self.params.to_dict, self._load_params)
         app.project_part("samples", self._dump_samples, self._load_samples)
         app.add_menu(self._menu_items)
-        app.add_status(AudioStatus)
+        if status is not None:
+            app.add_status(AudioStatus if status == "default" else status)
         app.on_start(self.backend.start)
         if self.midi:
             app.on_frame(self._frame)
@@ -81,6 +85,10 @@ class Audio:
         slot = self.engine.add(module_id, key)
         self.params.register_slot(slot)
         return slot
+
+    def playhead(self, slot_key: str) -> float:
+        """Where a sample-playing module is in its sample, 0..1."""
+        return self.engine.readout(self.engine.slot(slot_key).index, 0)
 
     def add_lfo(self, target: str | None = None, shape="SINE", rate: float | None = None,
                 depth: float | None = None, retrig: bool | None = None) -> str:
