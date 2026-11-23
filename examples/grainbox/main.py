@@ -14,8 +14,25 @@ HERE = Path(__file__).resolve().parent
 if not (HERE / "pocketry").is_dir():  # running from the repo, not a packaged port
     sys.path.insert(0, str(HERE.parent.parent))
 
-from pocketry.audio import Audio, NotePads, ParamPages, SampleView, envelope_page, lfo_page  # noqa: E402
+from pocketry.audio import Audio, EnvelopeView, LfoView, NotePads, ParamKnob, ParamPages, SampleView  # noqa: E402
 from pocketry.core import App  # noqa: E402
+from pocketry.core.ui import Column, Grid  # noqa: E402
+
+KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
+
+
+def envelope_page(slot: str, title: str = "ENV"):
+    """The engine's envelope: its curve over its four knobs."""
+    ids = [f"{slot}.env_{n}" for n in ("attack", "decay", "sustain", "release")]
+    body = Column(EnvelopeView(slot), Grid(*[ParamKnob(p, key=p) for p in ids], cols=4), gap="sm", flex=1)
+    return (title, body, KNOB_HINTS)
+
+
+def lfo_page(key: str, title: str = "LFO"):
+    """One LFO: its shape over its five knobs."""
+    ids = [f"{key}.{n}" for n in ("shape", "rate", "depth", "target", "retrig")]
+    body = Column(LfoView(key), Grid(*[ParamKnob(p, key=p) for p in ids], cols=5), gap="sm", flex=1)
+    return (title, body, KNOB_HINTS)
 
 
 def make_demo_sample(path: Path, sr: int = 32000, seconds: float = 6.0) -> None:

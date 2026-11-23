@@ -49,7 +49,7 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | Parameters | `audio/params.py` | Dotted ids (`grain.density`), log and stepped ranges |
 | MIDI | `audio/midi.py`, `audio/blemidi.py` | Wired MIDI in/out (raw device nodes on the handheld with hot-plug, PortMidi on desktops), CC learn, clock in and out; Bluetooth MIDI codec and BlueZ connection (experimental) |
 | Notes | `audio/service.py` | `audio.note_on/off`, sustain, pitch bend; MIDI keyboards play straight away (handled on the MIDI thread) |
-| Components | `audio/ui.py` | ParamRow, ParamKnob (with a live dot while an LFO moves it), ParamPages, NotePads, SampleView, EnvelopeView, LfoView, `envelope_page` and `lfo_page`, and the header's lights and meters |
+| Components | `audio/ui.py` | ParamRow, ParamKnob (with a live dot while an LFO moves it), ParamPages, NotePads, SampleView, EnvelopeView, LfoView, and the header's lights and meters |
 
 **pocketry.music**
 
@@ -58,7 +58,7 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | Transport | `music/clock.py` | Tempo, play/stop, and the mapping between beats and the engine's frames |
 | Sequencer | `music/sequencer.py` | Tracks of up to 64 steps, each with notes (chords too), velocity, gate, chance and parameter locks; swing; scheduled to the exact frame |
 | Service | `music/service.py` | `Music(app)`: a scheduling thread, project files, menu, header, recording notes and knob moves, MIDI clock in and out |
-| Components | `music/ui.py` | StepGrid, TransportBar, TempoView, `sequencer_page` and `tempo_page` |
+| Components | `music/ui.py` | StepCell, StepGrid, TransportBar, and the header's tempo readout |
 | Rendering | `music/render.py` | A sequence to a WAV file, faster than real time |
 
 **Tools**
@@ -380,7 +380,8 @@ nothing about how those engines work was available or used.
 **The envelope** lives in `pk_voice.h`, shared by every note engine.
 Modules list `PK_ENV_PARAMS(...)` among their controls, which gives them
 `env_attack`, `env_decay`, `env_sustain` and `env_release`, so
-`envelope_page("<slot>")` works for any of them. Decay and release are
+one envelope page (an EnvelopeView over four ParamKnobs) works for any of
+them. Decay and release are
 exponential and reach -60 dB in the time shown. An attack always runs to
 the top, so even a note let go at once is heard.
 
@@ -399,7 +400,7 @@ LFOs are ordinary parameters (`lfo1.rate` ...), so they are saved in
 projects, shown with the usual components and MIDI-learnable. A project
 stores the target by name, so it survives changes to the module list.
 
-`lfo_page("lfo1")` shows one with its shape and a dot riding it; knobs it
+`LfoView("lfo1")` shows one with its shape and a dot riding it; knobs it
 moves show a second dot for where the control is right now. Only those
 dots repaint.
 
@@ -437,10 +438,18 @@ locks its value into the step being heard.
 or send clock while playing. Sending runs on its own thread and is not
 sample-accurate.
 
-On the SEQ page: A switches a step on or off; hold A and press up or down to
+On a step cell: A switches it on or off; hold A and press up or down to
 change its note (hold Y too for octaves), left or right to change its
-length; X clears it; START plays; SELECT records; L2/R2 change track; MENU
-opens the menu.
+length; X clears it. Pocketbox's SEQ page adds START to play, SELECT to
+record and L2/R2 to change track.
+
+### Pages belong to apps
+
+The library gives components (views, knobs, grids, the transport bar) and
+`ParamPages` to hold tabs; it does not decide what an app's pages are. The
+examples each lay out their own, which makes them the place to copy from:
+envelope and LFO pages in all four, the sequencer and tempo pages in
+Pocketbox.
 
 ## Writing a module
 

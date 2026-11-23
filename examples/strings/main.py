@@ -17,9 +17,25 @@ if not (HERE / "pocketry").is_dir():  # running from the repo, not a packaged po
 
 import pygame  # noqa: E402
 
-from pocketry.audio import Audio, NotePads, ParamPages, envelope_page, lfo_page, use_audio  # noqa: E402
+from pocketry.audio import Audio, EnvelopeView, LfoView, NotePads, ParamKnob, ParamPages, use_audio  # noqa: E402
 from pocketry.core import App  # noqa: E402
-from pocketry.core.ui import Draw, component, use_app, use_ref, use_theme  # noqa: E402
+from pocketry.core.ui import Column, Draw, Grid, component, use_app, use_ref, use_theme  # noqa: E402
+
+KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
+
+
+def envelope_page(slot: str, title: str = "ENV"):
+    """The engine's envelope: its curve over its four knobs."""
+    ids = [f"{slot}.env_{n}" for n in ("attack", "decay", "sustain", "release")]
+    body = Column(EnvelopeView(slot), Grid(*[ParamKnob(p, key=p) for p in ids], cols=4), gap="sm", flex=1)
+    return (title, body, KNOB_HINTS)
+
+
+def lfo_page(key: str, title: str = "LFO"):
+    """One LFO: its shape over its five knobs."""
+    ids = [f"{key}.{n}" for n in ("shape", "rate", "depth", "target", "retrig")]
+    body = Column(LfoView(key), Grid(*[ParamKnob(p, key=p) for p in ids], cols=5), gap="sm", flex=1)
+    return (title, body, KNOB_HINTS)
 
 CHAIN = ("string", "delay", "reverb")
 DEFAULTS = {"delay.mix": 0.18, "delay.time": 380.0, "delay.feedback": 0.35, "reverb.mix": 0.3}

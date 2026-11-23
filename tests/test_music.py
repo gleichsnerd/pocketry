@@ -19,11 +19,22 @@ sys.path.insert(0, str(HERE))
 from pocketry.audio.native import SLOT_ALL, Engine  # noqa: E402
 from pocketry.audio.params import ParamStore  # noqa: E402
 from pocketry.core.input import InputEvent  # noqa: E402
-from pocketry.music import Music, Sequencer, Transport, render_wav, sequencer_page, tempo_page  # noqa: E402
+from pocketry.core.ui import Column  # noqa: E402
+from pocketry.music import Music, Sequencer, StepGrid, Transport, TransportBar, render_wav  # noqa: E402
 from pocketry.audio import ParamPages  # noqa: E402
 from test_screens import AppCase  # noqa: E402
 
 SR = 48000
+
+
+def import_example(name):
+    sys.path.insert(0, str(HERE.parent / "examples" / name))
+    try:
+        import main as module
+    finally:
+        sys.path.pop(0)
+        sys.modules.pop("main", None)
+    return module
 
 
 def render(engine, frames):
@@ -421,8 +432,11 @@ class MusicScreenTests(AppCase):
         self.assertIs(self.music.armed, other)
         self.assertEqual(self.audio.note_slot, "grain")
 
+    def steps_page(self):
+        return ("STEPS", Column(TransportBar(), StepGrid(self.track), flex=1), "")
+
     def test_editing_steps_with_buttons(self):
-        self.app.push(ParamPages([sequencer_page(), tempo_page()]))
+        self.app.push(ParamPages([self.steps_page()]))
         self.draw()
         self.assertEqual(self.app.top.focused().element.props["focus_id"], "step:synth:0")
         self.send("A")
@@ -443,17 +457,11 @@ class MusicScreenTests(AppCase):
         self.assertEqual(self.track.steps[1].notes, [73])
         self.send("X")
         self.assertFalse(self.track.steps[1].on)
-        self.send("SELECT")
-        self.assertTrue(self.music.recording)
-        self.send("START")
-        self.assertTrue(self.music.playing)
-        self.send("START")
-        self.assertFalse(self.music.playing)
 
     def test_playhead_repaints_only_the_steps_it_moves_between(self):
         for i in range(16):
             self.track.set(i, 60 + i % 5, gate=0.3)
-        self.app.push(ParamPages([sequencer_page()]))
+        self.app.push(ParamPages([self.steps_page()]))
         self.draw()
         self.music.play()
         full = self.app.canvas.get_width() * self.app.canvas.get_height()
@@ -465,8 +473,25 @@ class MusicScreenTests(AppCase):
         self.assertTrue(all(areas))
         self.assertLess(max(areas), full * 0.25)                   # two cells and the position, not the page
 
-    def test_tempo_page_knobs(self):
-        self.app.push(ParamPages([tempo_page()]))
+    def test_pocketbox_seq_page_buttons(self):
+        pb = import_example("pocketbox")
+        other = self.music.add_track("other", slot="grain")
+        self.app.push(ParamPages([pb.sequencer_page()]))
+        self.draw()
+        self.send("SELECT")
+        self.assertTrue(self.music.recording)
+        self.send("START")
+        self.assertTrue(self.music.playing)
+        self.send("START")
+        self.assertFalse(self.music.playing)
+        self.send("R2")
+        self.assertIs(self.music.armed, other)
+        self.send("L2")
+        self.assertIs(self.music.armed, self.track)
+
+    def test_pocketbox_tempo_page_knobs(self):
+        pb = import_example("pocketbox")
+        self.app.push(ParamPages([pb.tempo_page()]))
         self.draw()
         self.send("A")
         self.send("RIGHT", held=("A",))
@@ -519,12 +544,7 @@ class DemoTests(unittest.TestCase):
     def test_pocketbox_renders_its_pattern(self):
         import tempfile
         import wave
-        sys.path.insert(0, str(HERE.parent / "examples" / "pocketbox"))
-        try:
-            import main as pocketbox
-        finally:
-            sys.path.pop(0)
-            sys.modules.pop("main", None)
+        pocketbox = import_example("pocketbox")
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "demo.wav"
             pocketbox.render_demo(path, seconds=4.0)

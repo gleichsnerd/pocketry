@@ -15,7 +15,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import ParamPages, envelope_page, lfo_page  # noqa: E402
+from pocketry.audio import EnvelopeView, LfoView, ParamKnob, ParamPages  # noqa: E402
+from pocketry.core.ui import Column, Grid  # noqa: E402
 from pocketry.audio import native  # noqa: E402
 from pocketry.audio.native import Engine  # noqa: E402
 from pocketry.audio.params import ParamStore  # noqa: E402
@@ -24,6 +25,16 @@ from test_string import peak_hz  # noqa: E402
 
 SR = 48000
 CHUNK = 64
+
+
+def lfo_page(key):  # pages are the app's; these tests lay out the same ones the examples do
+    ids = [f"{key}.{n}" for n in ("shape", "rate", "depth", "target", "retrig")]
+    return ("LFO", Column(LfoView(key), Grid(*[ParamKnob(p, key=p) for p in ids], cols=5), flex=1), "")
+
+
+def envelope_page(slot):
+    ids = [f"{slot}.env_{n}" for n in ("attack", "decay", "sustain", "release")]
+    return ("ENV", Column(EnvelopeView(slot), Grid(*[ParamKnob(p, key=p) for p in ids], cols=4), flex=1), "")
 
 
 def rig(*modules, **params):

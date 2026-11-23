@@ -123,7 +123,6 @@ def ParamPages(pages, view=None):
 
 
 ENV_IDS = ("env_attack", "env_decay", "env_sustain", "env_release")
-KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
 
 
 def _panel(surf, rect, t):
@@ -220,21 +219,6 @@ def LfoView(lfo_key: str, height: int = 64):
                                                            round(mid - sign * amp * _shape_at(shape, ph))), 4)
 
     return Draw(painter, watch=watch, height=height)
-
-
-def envelope_page(slot_key: str, title: str = "ENV"):
-    """A ParamPages page for any module with the shared envelope."""
-    ids = [f"{slot_key}.{n}" for n in ENV_IDS]
-    body = Column(EnvelopeView(slot_key), Grid(*[ParamKnob(pid, key=pid) for pid in ids], cols=4),
-                  gap="sm", flex=1)
-    return (title, body, KNOB_HINTS)
-
-
-def lfo_page(lfo_key: str, title: str | None = None):
-    """A ParamPages page for one LFO: its shape and its five controls."""
-    ids = [f"{lfo_key}.{n}" for n in ("shape", "rate", "depth", "target", "retrig")]
-    body = Column(LfoView(lfo_key), Grid(*[ParamKnob(pid, key=pid) for pid in ids], cols=5), gap="sm", flex=1)
-    return (title or lfo_key.upper(), body, KNOB_HINTS)
 
 
 NOTE_NAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
