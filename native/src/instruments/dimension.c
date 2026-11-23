@@ -10,7 +10,7 @@
 #include "pk_poly.h"
 
 enum { dimension_WAVE, dimension_MOD, dimension_CUTOFF, dimension_RESO, dimension_LEVEL, dimension_A, dimension_D,
-       dimension_S, dimension_R, dimension_GLIDE, dimension_COUNT };
+       dimension_S, dimension_R, dimension_GLIDE, dimension_MODE, dimension_COUNT };
 static const pk_param_info dimension_params[dimension_COUNT] = {
     {"waveform", "WAVEFORM", "", 0.f, 1.f, 0.f, 0},
     {"modulation", "MODULATION", "", 0.f, 1.f, 0.3f, 0},

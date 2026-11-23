@@ -384,5 +384,36 @@ class MusicTests(unittest.TestCase):
         self.assertEqual((self.music.player.type, self.music.player.rate), ("UPDOWN", "1/8"))
 
 
+class TempoTests(MusicTests):
+    def test_tap_tempo(self):
+        m = self.music
+        self.assertIsNone(m.tap(10.0))
+        self.assertAlmostEqual(m.tap(10.5), 120.0)
+        self.assertAlmostEqual(m.tap(11.0), 120.0)
+        self.assertAlmostEqual(m.tap(11.4), 3 * 60 / 1.4, places=3)        # the average of the gaps
+        self.assertAlmostEqual(m.transport.bpm, 3 * 60 / 1.4, places=3)
+        self.assertIsNone(m.tap(20.0))                                      # a long pause starts again
+        self.assertAlmostEqual(m.tap(20.75), 80.0)
+
+    def test_metronome_clicks_on_the_beats(self):
+        import array
+        import ctypes as C
+        m, e = self.music, self.audio.engine
+        m.metronome(True, level=0.8)
+        m.sequencer.play()
+        start = m.transport.frame_at(0.0)
+        m.sequencer.advance(start + 2 * SR + 100)
+        n = start + 2 * SR
+        buf = (C.c_float * (2 * n))()
+        e.render_f32(buf, n)
+        x = array.array("f", bytes(buf))[0::2]
+        onsets = [i for i in range(1, n) if abs(x[i]) > 0.02 and max(abs(v) for v in x[max(0, i - 2000):i]) < 0.02]
+        self.assertEqual([round((i - start) / 24000, 2) for i in onsets], [0.0, 1.0, 2.0, 3.0])
+        loud = [max(abs(v) for v in x[i:i + 2000]) for i in onsets]
+        self.assertGreater(loud[0], 1.2 * loud[1])                          # the bar's first beat
+        m.metronome(False)
+        self.assertIsNone(m.sequencer.click_slot)
+
+
 if __name__ == "__main__":
     unittest.main()

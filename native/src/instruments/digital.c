@@ -13,7 +13,7 @@
 #include "pk_poly.h"
 
 enum { digital_SHAPER, digital_OCTAVE, digital_RING, digital_DIGITAL, digital_LEVEL, digital_A, digital_D, digital_S,
-       digital_R, digital_GLIDE, digital_COUNT };
+       digital_R, digital_GLIDE, digital_MODE, digital_COUNT };
 static const pk_param_info digital_params[digital_COUNT] = {
     {"shaper", "WAVE SHAPER", "", 0.f, 1.f, 0.3f, 0},
     {"octave", "OCTAVE", "", -2.f, 2.f, 0.f, PK_PARAM_STEPPED},

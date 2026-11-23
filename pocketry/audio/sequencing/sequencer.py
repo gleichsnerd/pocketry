@@ -266,6 +266,9 @@ class Sequencer:
         self.song_mode = False        # play the song (entries in turn) rather than each track's pattern
         self.midi_out = None          # fn(kind, channel 1-16, note, velocity 0-1, frame): see Music
         self.player = None            # a players.Player turning held keys into notes, or None
+        self.click_slot = None        # the metronome's slot index while it is on (a "click" module)
+        self.click_level = 0.6
+        self._click_beat = 0
         self.dropped = 0              # events the engine's queue refused
         self.late = 0                 # steps scheduled after their frame was rendered (a stalled scheduler)
         self._horizon = 0
@@ -375,6 +378,7 @@ class Sequencer:
             if self.player is not None:
                 self.player.stop(self)
                 self.player.start(self, start, 0.0)
+            self._click_beat = 0
 
     def stop(self) -> None:
         """Stop, forget what was scheduled, silence the sequenced notes and
@@ -420,6 +424,14 @@ class Sequencer:
             return 0
         with self._lock:
             count = 0
+            if self.click_slot is not None:   # the metronome: every beat, the bar's first louder and higher
+                while self.transport.frame_at(self._click_beat) < until:
+                    at = self.transport.frame_at(self._click_beat)
+                    accent = self._click_beat % 4 == 0
+                    self._send(self.engine.note_on(84 if accent else 72, self.click_level * (1.0 if accent else 0.7),
+                                                   slot=self.click_slot, when=at))
+                    self._send(self.engine.note_off(84 if accent else 72, slot=self.click_slot, when=at + 64))
+                    self._click_beat += 1
             for track in self.tracks:
                 while True:
                     n = track._next

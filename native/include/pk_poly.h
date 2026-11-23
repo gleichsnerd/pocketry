@@ -6,7 +6,12 @@
  * pk_voice_adsr (the level).
  *
  * The engines that use it list PK_POLY_PARAMS last: LEVEL, the four
- * envelope controls and GLIDE, in that order.
+ * envelope controls, GLIDE and PLAY MODE, in that order.
+ *
+ * PLAY MODE: POLY (eight voices); MONO (one voice, the last key held wins,
+ * and letting go goes back to the key still held, each note a new attack);
+ * LEGATO (as MONO, but a key pressed while another is held only moves the
+ * pitch, gliding if GLIDE is set, and the envelope carries on).
  */
 #ifndef PK_POLY_H
 #define PK_POLY_H
@@ -21,14 +26,20 @@
 #define PK_POLY_PARAMS(a, d, s, r)                                             \
     {"level", "LEVEL", "", 0.f, 1.f, 0.7f, 0},                                 \
     PK_ENV_PARAMS(a, d, s, r),                                                 \
-    PK_GLIDE_PARAM
-#define PK_POLY_COUNT 6 /* how many controls PK_POLY_PARAMS adds */
+    PK_GLIDE_PARAM,                                                            \
+    {"play_mode", "PLAY MODE", "POLY|MONO|LEGATO", 0.f, 2.f, 0.f, PK_PARAM_STEPPED}
+#define PK_POLY_COUNT 7 /* how many controls PK_POLY_PARAMS adds */
+#define PK_POLY_HELD 16 /* keys MONO and LEGATO remember, to go back to */
+enum { PK_PLAY_POLY, PK_PLAY_MONO, PK_PLAY_LEGATO };
 
 typedef struct pk_poly {
     pk_voice v[PK_POLY_VOICES];
     pk_glide glide[PK_POLY_VOICES];
     uint32_t clock;
     float bend, last_note, sr;
+    int held[PK_POLY_HELD]; /* MONO and LEGATO: keys down, oldest first */
+    float held_vel[PK_POLY_HELD];
+    int nheld;
 } pk_poly;
 
 static inline void pk_poly_init(pk_poly *p, float sr) {
@@ -39,9 +50,59 @@ static inline void pk_poly_init(pk_poly *p, float sr) {
 
 static inline void pk_poly_reset(pk_poly *p) { pk_poly_init(p, p->sr); }
 
+static inline void pk_poly_unhold(pk_poly *p, int note) {
+    int k = 0;
+    for (int j = 0; j < p->nheld; j++)
+        if (p->held[j] != note) {
+            p->held[k] = p->held[j];
+            p->held_vel[k++] = p->held_vel[j];
+        }
+    p->nheld = k;
+}
+
+/* MONO and LEGATO: voice 0 plays `note`; `attack` restarts its envelope. */
+static inline int pk_poly_mono(pk_poly *p, int note, float vel, float glide_ms, int attack, int *fresh) {
+    pk_voice *v = &p->v[0];
+    if (fresh) *fresh = pk_voice_idle(v);
+    pk_glide_start(&p->glide[0], pk_voice_idle(v) ? p->last_note : (float)v->note, note, glide_ms);
+    v->note = note;
+    v->gate = 1;
+    if (attack || pk_voice_idle(v)) {
+        v->stage = PK_ENV_ATTACK;
+        v->vel = vel;
+    }
+    v->born = ++p->clock;
+    p->last_note = (float)note;
+    return 0;
+}
+
 /* Returns the voice a note-on was given (`fresh` set when it had been
- * silent), or -1 for other events. `glide_ms` is the GLIDE control. */
-static inline int pk_poly_event(pk_poly *p, const pk_event *ev, float glide_ms, int *fresh) {
+ * silent), or -1 for other events. `glide_ms` is the GLIDE control and
+ * `mode` PLAY MODE. In MONO and LEGATO a note-off that hands back to a key
+ * still held also returns voice 0. */
+static inline int pk_poly_event_mode(pk_poly *p, const pk_event *ev, float glide_ms, int mode, int *fresh) {
+    if (mode != PK_PLAY_POLY) {
+        switch (ev->type) {
+        case PK_EV_NOTE_ON: {
+            int was = p->nheld > 0 && p->v[0].gate;
+            pk_poly_unhold(p, ev->note);
+            if (p->nheld == PK_POLY_HELD) pk_poly_unhold(p, p->held[0]);
+            p->held[p->nheld] = ev->note;
+            p->held_vel[p->nheld++] = ev->value;
+            return pk_poly_mono(p, ev->note, ev->value, glide_ms, !(mode == PK_PLAY_LEGATO && was), fresh);
+        }
+        case PK_EV_NOTE_OFF:
+            pk_poly_unhold(p, ev->note);
+            if (ev->note != p->v[0].note || !p->v[0].gate) return -1;
+            if (p->nheld > 0) /* back to the key still held */
+                return pk_poly_mono(p, p->held[p->nheld - 1], p->held_vel[p->nheld - 1], glide_ms,
+                                    mode == PK_PLAY_MONO, fresh);
+            pk_voice_release(&p->v[0]);
+            return -1;
+        case PK_EV_ALL_OFF: p->nheld = 0; break;
+        default: break;
+        }
+    }
     int i;
     switch (ev->type) {
     case PK_EV_NOTE_ON:
@@ -55,6 +116,10 @@ static inline int pk_poly_event(pk_poly *p, const pk_event *ev, float glide_ms, 
     default: break;
     }
     return -1;
+}
+
+static inline int pk_poly_event(pk_poly *p, const pk_event *ev, float glide_ms, int *fresh) {
+    return pk_poly_event_mode(p, ev, glide_ms, PK_PLAY_POLY, fresh);
 }
 
 /* The note a voice plays this call, glide and bend included. */
@@ -90,7 +155,8 @@ static inline float pk_poly_note(pk_poly *p, int i, float glide_ms, int frames) 
     static void T##_event(void *self, const pk_event *ev) {                                              \
         T *m = (T *)self;                                                                                \
         int fresh = 0;                                                                                   \
-        int i = pk_poly_event(&m->poly, ev, m->p[T##_COUNT - 1], &fresh);                                \
+        int i = pk_poly_event_mode(&m->poly, ev, m->p[T##_COUNT - 2], (int)(m->p[T##_COUNT - 1] + 0.5f), \
+                                   &fresh);                                                              \
         if (i >= 0) T##_start(m, i, fresh);                                                              \
     }                                                                                                    \
     static const pk_module_desc T##_desc = {PK_ABI_VERSION, ID, LABEL, PK_SOURCE, T##_COUNT, T##_params, \
@@ -101,9 +167,9 @@ static inline float pk_poly_note(pk_poly *p, int i, float glide_ms, int frames) 
 /* In process: the envelope constants, LEVEL and GLIDE of a PK_POLY engine. */
 #define PK_POLY_ENV(T, m, env)                                                                           \
     pk_adsr env;                                                                                         \
-    pk_adsr_set(&env, (m)->p[T##_COUNT - 5], (m)->p[T##_COUNT - 4], (m)->p[T##_COUNT - 3],               \
-                (m)->p[T##_COUNT - 2], (m)->sr)
-#define PK_POLY_LEVEL(T, m) ((m)->p[T##_COUNT - 6])
-#define PK_POLY_GLIDE(T, m) ((m)->p[T##_COUNT - 1])
+    pk_adsr_set(&env, (m)->p[T##_COUNT - 6], (m)->p[T##_COUNT - 5], (m)->p[T##_COUNT - 4],               \
+                (m)->p[T##_COUNT - 3], (m)->sr)
+#define PK_POLY_LEVEL(T, m) ((m)->p[T##_COUNT - 7])
+#define PK_POLY_GLIDE(T, m) ((m)->p[T##_COUNT - 2])
 
 #endif

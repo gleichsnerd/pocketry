@@ -14,7 +14,7 @@
 
 #define CL_MAX 12
 enum { cluster_NUMBER, cluster_WENV, cluster_SPREAD, cluster_UNITOR, cluster_LEVEL, cluster_A, cluster_D, cluster_S,
-       cluster_R, cluster_GLIDE, cluster_COUNT };
+       cluster_R, cluster_GLIDE, cluster_MODE, cluster_COUNT };
 static const pk_param_info cluster_params[cluster_COUNT] = {
     {"number", "WAVE NUMBER", "", 1.f, 12.f, 6.f, PK_PARAM_STEPPED},
     {"wave_env", "WAVE ENVELOPE", "", -1.f, 1.f, 0.f, 0},

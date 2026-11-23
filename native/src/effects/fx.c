@@ -665,6 +665,70 @@ static float master_out_readout(void *self, int what) {
 }
 
 /* ====================================================================== */
+/* click -- the metronome's sound (SOURCE). A note at or above 72 is the  */
+/* accent (the bar), higher and brighter; velocity sets how loud. SOUND:  */
+/* BEEP (a short sine) or TICK (a filtered noise tick).                   */
+/* ====================================================================== */
+
+enum { CK_LEVEL, CK_SOUND, CK_COUNT };
+static const pk_param_info click_params[CK_COUNT] = {
+    {"level", "LEVEL", "", 0.f, 1.f, 0.5f, 0},
+    {"sound", "SOUND", "BEEP|TICK", 0.f, 1.f, 0.f, PK_PARAM_STEPPED},
+};
+typedef struct {
+    float sr, p[CK_COUNT];
+    float env, ph, hz, vel, bp, lp;
+    uint32_t rng;
+} click_mod;
+static void *click_create(const pk_ctx *ctx) {
+    click_mod *m = (click_mod *)calloc(1, sizeof(*m));
+    if (!m) return NULL;
+    m->sr = ctx->sample_rate;
+    for (int i = 0; i < CK_COUNT; i++) m->p[i] = click_params[i].def;
+    m->rng = 0xC11Cu;
+    return m;
+}
+static void click_destroy(void *self) { free(self); }
+static void click_reset(void *self) {
+    click_mod *m = (click_mod *)self;
+    m->env = m->ph = m->bp = m->lp = 0.f;
+    m->rng = 0xC11Cu;
+}
+static void click_set_param(void *self, int i, float v) {
+    if (i >= 0 && i < CK_COUNT) ((click_mod *)self)->p[i] = v;
+}
+static void click_event(void *self, const pk_event *ev) {
+    click_mod *m = (click_mod *)self;
+    if (ev->type != PK_EV_NOTE_ON) return;
+    m->env = 1.f;
+    m->ph = 0.f;
+    m->hz = ev->note >= 72 ? 1600.f : 1000.f;
+    m->vel = ev->value;
+}
+static void click_process(void *self, float *io, int frames) {
+    click_mod *m = (click_mod *)self;
+    if (m->env < 1e-4f) return;
+    const float fall = expf(-1.f / (0.012f * m->sr)), g = m->p[CK_LEVEL] * m->vel;
+    const int tick = m->p[CK_SOUND] > 0.5f;
+    for (int i = 0; i < frames; i++) {
+        float x;
+        if (tick) {
+            float n = pk_noise(&m->rng);
+            m->lp += (n - m->lp) * 0.35f;
+            x = (n - m->lp) * 0.8f;
+        } else {
+            x = sinf(2.f * (float)M_PI * m->ph);
+            m->ph += m->hz / m->sr;
+            if (m->ph >= 1.f) m->ph -= 1.f;
+        }
+        x *= m->env * g;
+        m->env *= fall;
+        io[2 * i] += x;
+        io[2 * i + 1] += x;
+    }
+}
+
+/* ====================================================================== */
 /* registry                                                               */
 /* ====================================================================== */
 
@@ -685,6 +749,8 @@ static const pk_module_desc modules[] = {
      amp_set_param, amp_process, NULL, amp_readout, NULL},
     {PK_ABI_VERSION, "master_out", "Master out", PK_EFFECT, MO_COUNT, master_out_params, master_out_create,
      master_out_destroy, master_out_reset, master_out_set_param, master_out_process, NULL, master_out_readout, NULL},
+    {PK_ABI_VERSION, "click", "Metronome", PK_SOURCE, CK_COUNT, click_params, click_create, click_destroy,
+     click_reset, click_set_param, click_process, NULL, NULL, click_event},
     {PK_ABI_VERSION, "limiter", "Limiter", PK_EFFECT, LM_COUNT, limiter_params, limiter_create, limiter_destroy,
      limiter_reset, limiter_set_param, limiter_process, NULL, limiter_readout, NULL},
 };

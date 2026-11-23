@@ -308,6 +308,45 @@ class Music:
             elif not midi.running and self.playing:
                 self.stop()
 
+    # -- tempo ------------------------------------------------------------------
+    def tap(self, now: float | None = None) -> float | None:
+        """Tap tempo: call on each tap. From the second tap on, the tempo
+        becomes the average of the recent gaps (taps more than two seconds
+        apart start again). Returns the tempo set, or None."""
+        now = time.monotonic() if now is None else now
+        taps = [t for t in getattr(self, "_taps", []) if now - t < 2.0 * 4]
+        if taps and now - taps[-1] > 2.0:
+            taps = []
+        taps = (taps + [now])[-5:]
+        self._taps = taps
+        if len(taps) < 2:
+            return None
+        gap = (taps[-1] - taps[0]) / (len(taps) - 1)
+        bpm = max(20.0, min(300.0, 60.0 / gap))
+        self.sequencer.set_bpm(bpm)
+        return bpm
+
+    def metronome(self, on: bool = True, level: float = 0.6, sound: str = "BEEP") -> None:
+        """A click on every beat while playing, louder on the bar. It goes
+        on the master chain and is never part of a bounce."""
+        audio = self.audio
+        if on:
+            if "click" not in audio.engine.modules:
+                audio.load_plugin("pk_fx")
+            try:
+                slot = audio.engine.slot("metronome")
+            except KeyError:
+                slot = audio.add("click", "metronome", "master")
+            audio.params.set("metronome.sound", ("BEEP", "TICK").index(sound.upper()))
+            with self.sequencer._lock:
+                self.sequencer.click_level = level
+                if self.sequencer.click_slot is None and self.playing:
+                    self.sequencer._click_beat = math.ceil(self.transport.beat_at(audio.engine.frames
+                                                                                  + self.sequencer.lookahead))
+                self.sequencer.click_slot = slot.index
+        else:
+            self.sequencer.click_slot = None
+
     # -- players ----------------------------------------------------------------
     def use_player(self, player) -> None:
         """Make a player (players.Arpeggio, Tombola ...) the active one: the

@@ -12,7 +12,7 @@
 
 #define DNA_TAB 512
 #define DNA_HARM 16
-enum { dna_FILTER, dna_NUMBER, dna_MODIFIER, dna_NOISE, dna_LEVEL, dna_A, dna_D, dna_S, dna_R, dna_GLIDE, dna_COUNT };
+enum { dna_FILTER, dna_NUMBER, dna_MODIFIER, dna_NOISE, dna_LEVEL, dna_A, dna_D, dna_S, dna_R, dna_GLIDE, dna_MODE, dna_COUNT };
 static const pk_param_info dna_params[dna_COUNT] = {
     {"filter", "FILTER", "Hz", 60.f, 16000.f, 8000.f, PK_PARAM_LOG},
     {"number", "WAVE NUMBER", "", 0.f, 99.f, 7.f, PK_PARAM_STEPPED},

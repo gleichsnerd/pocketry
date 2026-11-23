@@ -92,7 +92,8 @@ class EveryEngine(unittest.TestCase):
             s = self.synth(module)
             ids = [p.id for p in s.e.modules[module].params]
             self.assertEqual(ids[:len(controls)], controls, module)
-            self.assertEqual(ids[-6:], ["level", "env_attack", "env_decay", "env_sustain", "env_release", "glide"])
+            self.assertEqual(ids[-7:], ["level", "env_attack", "env_decay", "env_sustain", "env_release", "glide",
+                                        "play_mode"])
 
     def test_in_tune(self):
         for module, (_, plain) in ENGINES.items():
@@ -199,6 +200,57 @@ class WhatEachIsFor(unittest.TestCase):
         quiet = self.tone(self.synth("voltage", ground=0.0), note=69)
         hum = self.tone(self.synth("voltage", ground=1.0), note=69)
         self.assertGreater(magnitude(hum, 50), 10 * magnitude(quiet, 50))
+
+
+class PlayModeTests(unittest.TestCase):
+    """PLAY MODE on every pk_poly engine, measured on pulse."""
+
+    def synth(self, mode):
+        s = Synth("pulse", second=0.0, modulation=0.0, filter=16000.0, play_mode=mode,
+                  env_attack=2.0, env_decay=40.0, env_sustain=0.3, env_release=20.0)
+        self.addCleanup(s.close)
+        return s
+
+    def pitches(self, x):
+        return [round(peak_hz(x, lo, hi)) for lo, hi in ((250, 280), (320, 340))]
+
+    def test_poly_plays_both_mono_the_last(self):
+        for mode, both in ((0, True), (1, False), (2, False)):
+            s = self.synth(mode)
+            s.e.note_on(60)
+            s.e.note_on(64)
+            x = s.left(SR // 2)[4800:]
+            c, e = magnitude(x, 261.6), magnitude(x, 329.6)
+            self.assertGreater(e, 10 * magnitude(x, 300), mode)
+            if both:
+                self.assertGreater(c, 0.3 * e)
+            else:
+                self.assertLess(c, 0.05 * e, mode)
+
+    def test_letting_go_goes_back_to_the_key_still_held(self):
+        for mode in (1, 2):
+            s = self.synth(mode)
+            s.e.note_on(60)
+            s.e.note_on(64)
+            s.left(SR // 4)
+            s.e.note_off(64)
+            x = s.left(SR // 4)[2400:]
+            self.assertGreater(magnitude(x, 261.6), 20 * magnitude(x, 329.6), mode)
+            s.e.note_off(60)
+            s.left(SR // 4)
+            self.assertLess(rms(s.left(4800)), 1e-4)
+
+    def test_legato_does_not_attack_again(self):
+        rise = {}
+        for mode in (1, 2):
+            s = self.synth(mode)
+            s.e.note_on(60)
+            before = rms(s.left(SR // 2)[-2400:])               # settled at SUSTAIN
+            s.e.note_on(64)
+            after = rms(s.left(2400)[96:384])                   # 2..8 ms after the new key
+            rise[mode] = after / before
+        self.assertGreater(rise[1], 1.8)                         # MONO: a fresh attack
+        self.assertAlmostEqual(rise[2], 1.0, delta=0.15)         # LEGATO: the envelope carries on
 
 
 class VocoderTests(unittest.TestCase):

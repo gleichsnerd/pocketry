@@ -12,7 +12,7 @@
 #include "pk_poly.h"
 
 enum { voltage_MOD, voltage_GROUND, voltage_FILTER, voltage_DETUNE, voltage_LEVEL, voltage_A, voltage_D, voltage_S,
-       voltage_R, voltage_GLIDE, voltage_COUNT };
+       voltage_R, voltage_GLIDE, voltage_MODE, voltage_COUNT };
 static const pk_param_info voltage_params[voltage_COUNT] = {
     {"modulation", "MODULATION", "", 0.f, 1.f, 0.2f, 0},
     {"ground", "GROUND NOISE", "", 0.f, 1.f, 0.f, 0},

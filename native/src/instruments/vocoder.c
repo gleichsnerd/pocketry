@@ -15,7 +15,7 @@
 
 #define VC_BANDS 24
 enum { vocoder_WAVE, vocoder_FORMANT, vocoder_BANDS, vocoder_MIX, vocoder_LEVEL, vocoder_A, vocoder_D, vocoder_S,
-       vocoder_R, vocoder_GLIDE, vocoder_COUNT };
+       vocoder_R, vocoder_GLIDE, vocoder_MODE, vocoder_COUNT };
 static const pk_param_info vocoder_params[vocoder_COUNT] = {
     {"waveform", "WAVEFORM", "", 0.f, 1.f, 0.f, 0},
     {"formant", "FORMANT", "st", -12.f, 12.f, 0.f, 0},

@@ -10,7 +10,7 @@
 #include "pk_dsp.h"
 #include "pk_poly.h"
 
-enum { pulse_FILTER, pulse_AMP, pulse_SECOND, pulse_MOD, pulse_LEVEL, pulse_A, pulse_D, pulse_S, pulse_R, pulse_GLIDE,
+enum { pulse_FILTER, pulse_AMP, pulse_SECOND, pulse_MOD, pulse_LEVEL, pulse_A, pulse_D, pulse_S, pulse_R, pulse_GLIDE, pulse_MODE,
        pulse_COUNT };
 static const pk_param_info pulse_params[pulse_COUNT] = {
     {"filter", "FILTER", "Hz", 60.f, 16000.f, 4000.f, PK_PARAM_LOG},

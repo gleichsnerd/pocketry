@@ -13,7 +13,7 @@
 #include "pk_poly.h"
 
 enum { dsynth_XFADE, dsynth_FREQ, dsynth_WAVE1, dsynth_WAVE2, dsynth_ENV1, dsynth_ENV2, dsynth_CROSS, dsynth_CUTOFF,
-       dsynth_LEVEL, dsynth_A, dsynth_D, dsynth_S, dsynth_R, dsynth_GLIDE, dsynth_COUNT };
+       dsynth_LEVEL, dsynth_A, dsynth_D, dsynth_S, dsynth_R, dsynth_GLIDE, dsynth_MODE, dsynth_COUNT };
 static const pk_param_info dsynth_params[dsynth_COUNT] = {
     {"crossfader", "ENV CROSSFADER", "", 0.f, 1.f, 0.4f, 0},
     {"frequency", "FREQUENCY", "x", 0.5f, 4.f, 2.f, PK_PARAM_LOG},

@@ -12,7 +12,7 @@
 #include "pk_poly.h"
 
 enum { drwave_TYPE, drwave_FILTER, drwave_PHASE, drwave_CHORUS, drwave_LEVEL, drwave_A, drwave_D, drwave_S, drwave_R,
-       drwave_GLIDE, drwave_COUNT };
+       drwave_GLIDE, drwave_MODE, drwave_COUNT };
 static const pk_param_info drwave_params[drwave_COUNT] = {
     {"type", "WAVE TYPE/LENGTH", "", 0.f, 1.f, 0.2f, 0},
     {"filter", "FILTER", "Hz", 60.f, 16000.f, 5000.f, PK_PARAM_LOG},

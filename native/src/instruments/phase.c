@@ -12,7 +12,7 @@
 #include "pk_poly.h"
 
 enum { phase_SHIFT, phase_AMOUNT, phase_FILTER, phase_TILT, phase_LEVEL, phase_A, phase_D, phase_S, phase_R,
-       phase_GLIDE, phase_COUNT };
+       phase_GLIDE, phase_MODE, phase_COUNT };
 static const pk_param_info phase_params[phase_COUNT] = {
     {"shift", "PHASE SHIFT", "", 0.f, 1.f, 0.5f, 0},
     {"amount", "DISTORTION", "", 0.f, 1.f, 0.6f, 0},
