@@ -158,6 +158,30 @@ class DelaySyncTests(InputCase):
         self.assertEqual(self.p["d.sync"].spec.choices[QUARTER], "1/4")
 
 
+class WetDryTests(InputCase):
+    """MIX: the dry signal whole up to halfway, gone at 1 (fully wet, for a send bus)."""
+
+    def through(self, module, mix):
+        self.p.register_slot(self.e.add(module, "fx", 0))
+        self.p.set("fx.mix", mix)
+        self.e.reset()
+        inp = (C.c_float * 400)()
+        inp[100] = 0.4  # below the output clipper's knee
+        return render(self.e, 400, 2, inp, 1)[200] / 0.4  # the impulse's own frame, before any echo
+
+    def test_delay_low_mix_keeps_the_dry_signal(self):
+        self.assertAlmostEqual(self.through("delay", 0.3), 1.0, places=5)
+
+    def test_delay_at_one_is_fully_wet(self):
+        self.assertEqual(self.through("delay", 1.0), 0.0)
+
+    def test_reverb_at_one_is_fully_wet(self):
+        self.assertEqual(self.through("reverb", 1.0), 0.0)
+
+    def test_reverb_three_quarters_is_half_dry(self):
+        self.assertAlmostEqual(self.through("reverb", 0.75), 0.5, places=5)
+
+
 def write_wav(path, frames, channels=2, rate=SR, left=0.5, right=0.0):
     data = array.array("h")
     for _ in range(frames):

@@ -82,6 +82,8 @@ class Music:
         return self.sequencer.playing
 
     def play(self) -> None:
+        if self._offline:
+            return  # bouncing: playback comes back by itself afterwards
         self.sequencer.play()
         self.sequencer.advance()
         if self.send_midi and self.audio.midi:
@@ -113,16 +115,17 @@ class Music:
                background: bool = False, done=None, seed: int = 1):
         """Play the sequence from the top into a WAV (and stems), faster than
         real time: `bars` (default: the longest track, in whole bars) plus
-        `tail` seconds for echoes to ring out. Live playback stops for it and
-        picks up again after if it was running."""
-        seq = self.sequencer
+        `tail` seconds for echoes to ring out. It plays a copy of the
+        sequence as it was when the bounce began. Live playback stops for it
+        and picks up again after if it was running."""
         beats = 4.0 * bars if bars is not None else self.song_beats()
         seconds = beats * 60.0 / self.transport.bpm + tail
         was_playing = self.playing
         if was_playing:
             self.stop()
-        with seq._lock:  # nothing in flight on the scheduler thread once we hold it
-            self._offline = True  # from here only the bounce advances the sequence
+        with self.sequencer._lock:
+            self._offline = True  # the live sequence stays stopped until the bounce is done
+        seq = self.sequencer.snapshot(seed)  # edits made while it renders are not in the file
 
         def prepare():
             seq.play(seed=seed)
@@ -133,6 +136,7 @@ class Music:
         def finish():
             seq.stop()
             self._offline = False
+            self.transport._tell_engine()  # a tempo set during the bounce reaches the engine now
             if was_playing:
                 self.play()
 

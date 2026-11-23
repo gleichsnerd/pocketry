@@ -506,6 +506,7 @@ static void delay_process(void *self, float *io, int frames) {
     float fb = m->p[DP_FEEDBACK], mix = m->p[DP_MIX];
     float tc = 1.f - expf(-2.f * (float)M_PI * m->p[DP_TONE] / m->sr);
     int pp = m->p[DP_PINGPONG] > 0.5f;
+    const float dry = pk_dry_gain(mix);
     for (int i = 0; i < frames; i++) {
         m->d += (target - m->d) * 0.0004f;
         float yl = delay_tap(m->buf[0], m->size, m->w, m->d);
@@ -521,8 +522,8 @@ static void delay_process(void *self, float *io, int frames) {
             m->buf[1][m->w] = inr + fb * m->lp[1];
         }
         if (++m->w >= m->size) m->w = 0;
-        io[2 * i] = inl + yl * mix;
-        io[2 * i + 1] = inr + yr * mix;
+        io[2 * i] = inl * dry + yl * mix;
+        io[2 * i + 1] = inr * dry + yr * mix;
     }
 }
 
@@ -596,7 +597,7 @@ static void reverb_process(void *self, float *io, int frames) {
     float fb = 0.70f + 0.28f * m->p[RP_SIZE];
     float damp = m->p[RP_DAMP] * 0.6f;
     float mix = m->p[RP_MIX];
-    float dry = 1.f - 0.5f * mix;
+    float dry = pk_dry_gain(mix);
     for (int i = 0; i < frames; i++) {
         float in = (io[2 * i] + io[2 * i + 1]) * 0.03f;
         for (int c = 0; c < 2; c++) {

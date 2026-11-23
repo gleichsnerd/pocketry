@@ -127,6 +127,39 @@ class AudioBounceTests(BounceCase):
         self.assertFalse(backend._paused)
         self.assertFalse(self.audio.bouncing)
 
+    def test_changes_from_other_threads_wait_for_the_end(self):
+        """A knob turned and a note played mid-bounce: not in the file, and
+        the knob's value arrives once it is done."""
+        import threading
+        e = self.audio.engine
+        ref = read(self.audio.bounce(0.4, self.dir / "ref.wav", prepare=self.notes)[0])
+        blocks = []
+        played = []
+
+        def meddle(frames):
+            blocks.append(frames)
+            if len(blocks) == 10:
+                def ui():
+                    self.audio.params.set("lo.level", -70.0)
+                    played.append(e.note_on(60, 1.0))
+                t = threading.Thread(target=ui)
+                t.start()
+                t.join()
+
+        got = read(self.audio.bounce(0.4, self.dir / "got.wav", prepare=self.notes, before_block=meddle)[0])
+        self.assertEqual(played, [False])  # the note was refused, not queued for later
+        self.assertEqual(got, ref)
+        strip = self.audio.params["lo.level"]
+        self.assertEqual(e.get_param(strip.slot.index, strip.spec.index), -70.0)
+        self.assertFalse(e.held)
+
+    def test_one_bounce_at_a_time(self):
+        with self.audio.engine.hold():
+            with self.assertRaises(RuntimeError):
+                from pocketry.audio.bounce import bounce
+                bounce(self.audio, self.dir / "x.wav", 0.1)
+            self.assertFalse(self.audio.backend._paused)
+
     def test_a_background_bounce_reports_back(self):
         import threading
         got = threading.Event()
@@ -185,6 +218,29 @@ class MusicBounceTests(BounceCase):
         self.music.stop()
         self.music.bounce(self.dir / "s2.wav", tail=0.1)
         self.assertFalse(self.music.playing)
+
+    def test_edits_during_a_bounce_are_not_in_it(self):
+        ref = read(self.music.bounce(self.dir / "ref.wav", tail=0.2)[0])
+        lo = self.music.sequencer.track("lo")
+        calls = []
+        real_bounce = self.audio.bounce
+
+        def spy(*a, **kw):  # edit the live sequence once the bounce has its copy
+            lo.clear()
+            self.music.set_bpm(90.0)
+            calls.append(1)
+            return real_bounce(*a, **kw)
+
+        self.audio.bounce = spy
+        try:
+            got = read(self.music.bounce(self.dir / "got.wav", tail=0.2)[0])
+        finally:
+            del self.audio.bounce
+        self.assertEqual(calls, [1])
+        self.assertEqual(got, ref)
+        import ctypes as C
+        self.audio.engine.render_multi((C.c_float * 128)(), 64, 2)
+        self.assertEqual(self.audio.engine.bpm, 90.0)  # the new tempo arrives afterwards
 
     def test_menu_offers_both_bounces(self):
         labels = [label for label, _ in self.music._menu_items()]

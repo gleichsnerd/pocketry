@@ -491,8 +491,18 @@ empties delay lines and reseeds the random generators) and chance steps
 use a fixed seed, so a bounce is the same every time. Without the music
 layer: `audio.bounce(seconds, path, stems, prepare=...)`.
 
+The bounce plays a copy of the sequence as it was when it began, and the
+engine is held for it (`engine.hold()`): knobs turned meanwhile reach the
+engine once it is done, notes played meanwhile are dropped, so editing
+while it renders never changes the file.
+
 The output's soft clipper leaves everything below -6 dBFS untouched, so
 mixes that are not driven into it sum exactly.
+
+**Effect MIX.** Delay and reverb share one law (`pk_dry_gain` in
+`pocketry.h`, for your own effects too): the effect rises with MIX while
+the dry signal stays whole up to halfway, then fades out. A little MIX on
+a channel adds a touch; MIX at 1 on a send bus is fully wet.
 
 ## Settings and undo
 
@@ -759,11 +769,7 @@ Known limits:
 - A component that reads changing data without `use_watch` shows stale values.
 - PortMidi (desktop MIDI) only sees devices present when it starts; use
   "Rescan MIDI devices" in the MIDI menu after plugging one in.
-- Bouncing runs on a thread, but controls moved during it are heard in
-  the bounce. The input is not part of a bounce.
-- The delay's MIX adds echoes on top of what passes through, and the reverb
-  at full MIX still passes half of it, so on a send bus some of the dry
-  send comes back with the effect.
+- The input is not part of a bounce.
 - The step grid shows 32 steps; longer tracks play but need paging on
   screen. Locks can be recorded by moving knobs but not yet edited per step
   on screen. There is no song mode (patterns chained) and no MIDI output

@@ -6,6 +6,7 @@ import os
 import platform
 import sys
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -214,6 +215,42 @@ class Engine:
         self.slots: list[Slot] = []
         self._plugins = []  # keep CDLLs alive
         self._lock = threading.Lock()
+        self._holder = None           # the thread an offline render (a bounce) belongs to
+        self._held: dict = {}         # other threads' changes, kept for when it ends
+        self._free = threading.Event()
+        self._free.set()
+
+    # -- holding: an offline render keeps the live world out ------------------
+    @contextmanager
+    def hold(self):
+        """For the duration, only the calling thread reaches the engine.
+        Other threads' control changes are kept and applied when the hold
+        ends (last value wins), their notes and timed changes are dropped,
+        and their sample loads wait. A bounce runs inside one, so turning a
+        knob while it renders changes the sound afterwards, not the file."""
+        with self._lock:
+            if self._holder is not None:
+                raise RuntimeError("the engine is already held")
+            self._holder = threading.get_ident()
+            self._held = {}
+            self._free.clear()
+        try:
+            yield
+        finally:
+            with self._lock:
+                held, self._held = self._held, {}
+                self._holder = None
+                for (slot, param), value in held.items():
+                    self.lib.pk_engine_set_param(self._h, slot, param, float(value))
+                self._free.set()
+
+    @property
+    def held(self) -> bool:
+        return self._holder is not None
+
+    def _outsider(self) -> bool:
+        """Called with the lock held: is this another thread during a hold?"""
+        return self._holder is not None and self._holder != threading.get_ident()
 
     # -- modules ---------------------------------------------------------
     def load_plugin(self, name_or_path) -> list[str]:
@@ -307,6 +344,9 @@ class Engine:
     # -- control ---------------------------------------------------------
     def set_param(self, slot_index: int, param_index: int, value: float) -> bool:
         with self._lock:
+            if self._outsider():
+                self._held[(slot_index, param_index)] = float(value)
+                return True
             return self.lib.pk_engine_set_param(self._h, slot_index, param_index, float(value)) == 0
 
     def get_param(self, slot_index: int, param_index: int) -> float:
@@ -326,6 +366,8 @@ class Engine:
         `frames`); 0 means as soon as possible. Safe from any thread."""
         ev = _Event(kind, int(note), int(channel), float(value))
         with self._lock:
+            if self._outsider():
+                return False  # a note played during a bounce is not part of it, nor held over
             return self.lib.pk_engine_send_event(self._h, slot, C.byref(ev), int(when)) == 0
 
     def set_param_at(self, slot_index: int, param_index: int, value: float, when: int, glide: bool = False) -> bool:
@@ -333,12 +375,16 @@ class Engine:
         A performance change: `get_param` and the ParamStore keep the value
         that was set, and the next ordinary change replaces it."""
         with self._lock:
+            if self._outsider():
+                return False
             return self.lib.pk_engine_set_param_at(self._h, slot_index, param_index, float(value), int(when),
                                                    1 if glide else 0) == 0
 
     def clear_events(self, slot: int = SLOT_ALL) -> bool:
         """Forget queued events and timed changes that have not happened yet."""
         with self._lock:
+            if self._outsider():
+                return False
             return self.lib.pk_engine_clear_events(self._h, slot) == 0
 
     def note_on(self, note: int, velocity: float = 1.0, **where) -> bool:
@@ -366,6 +412,8 @@ class Engine:
         """Tempo, and the frame a given beat falls on. Synced LFOs and delays
         follow it; the music layer's transport keeps it current."""
         with self._lock:
+            if self._outsider():
+                return False
             return self.lib.pk_engine_set_tempo(self._h, float(bpm), int(anchor_frame), float(anchor_beat)) == 0
 
     @property
@@ -391,6 +439,8 @@ class Engine:
         return self.lib.pk_engine_frames(self._h)
 
     def load_sample(self, slot_index: int, data, frames: int, sample_rate: float) -> None:
+        if self._holder is not None and self._holder != threading.get_ident():
+            self._free.wait()  # after the bounce: taking the engine's lock mid-render would drop a block
         r = self.lib.pk_engine_load_sample(self._h, slot_index, data, int(frames), float(sample_rate))
         if r != 0:
             raise NativeError(f"load_sample failed with {r}")

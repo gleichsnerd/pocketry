@@ -4,7 +4,8 @@ files, faster than real time.
     audio.bounce("song.wav", seconds=20)
     audio.bounce("song.wav", seconds=20, stems=True)   # also "song - bass.wav" ...
 
-The device is paused while it runs, the engine starts from silence
+The device is paused while it runs, other threads' changes are held back
+until it ends (see Engine.hold), the engine starts from silence
 (modules reset, queued events dropped), and every pass is rendered the same
 way, so stems line up sample for sample and sum to what the mix plays
 before the master chain. A sequencer takes part through two callbacks
@@ -46,8 +47,10 @@ def bounce(audio, path, seconds: float, stems: bool = False, prepare=None, befor
         slot, param = out_slot[strip.key]
         engine.set_param(slot, param, pair)
     written = []
-    audio.backend.pause()
+    hold = engine.hold()  # knobs turned and notes played meanwhile stay out of the files
+    hold.__enter__()      # (raises if a bounce is already running: nothing paused yet)
     try:
+        audio.backend.pause()
         for group in groups:  # the mix first, then the strips, up to seven a pass
             engine.clear_events(SLOT_ALL)
             engine.all_notes_off()
@@ -89,5 +92,8 @@ def bounce(audio, path, seconds: float, stems: bool = False, prepare=None, befor
             route(strip, strip["output"].value)
         engine.clear_events(SLOT_ALL)
         engine.all_notes_off()
-        audio.backend.resume()
+        try:
+            hold.__exit__(None, None, None)
+        finally:
+            audio.backend.resume()
     return written

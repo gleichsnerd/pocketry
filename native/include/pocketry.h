@@ -251,6 +251,11 @@ PK_EXPORT float pk_engine_param_live(pk_engine *e, int slot, int param);
 PK_EXPORT void pk_s16_to_mono_f32(const int16_t *in, int frames, int channels, float *out);
 /* Min/max pairs for drawing a waveform: out holds 2*bins floats. */
 PK_EXPORT void pk_f32_to_s16(const float *in, int count, int16_t *out);
+
+/* The MIX law for effects: the effect rises with MIX while the dry signal
+ * stays whole up to halfway, then falls to nothing at 1. Low settings are
+ * an insert's "add a little", 1 is fully wet for a send bus. */
+static inline float pk_dry_gain(float mix) { return mix <= 0.5f ? 1.f : 2.f * (1.f - mix); }
 PK_EXPORT void pk_pair_to_s16(const float *in, int frames, int channels, int pair, int16_t *out);
 PK_EXPORT void pk_f32_to_mono_f32(const float *in, int frames, int channels, float *out);
 PK_EXPORT void pk_peaks(const float *mono, int frames, float *out, int bins);

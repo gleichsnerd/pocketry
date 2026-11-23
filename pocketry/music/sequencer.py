@@ -308,6 +308,18 @@ class Sequencer:
             return index
 
     # -- projects -------------------------------------------------------------------
+    def snapshot(self, seed: int | None = None) -> "Sequencer":
+        """A stopped copy with its own transport, on the same engine: what a
+        bounce plays, so editing steps meanwhile changes nothing in the file."""
+        from .clock import Transport
+        copy = Sequencer(self.engine, self.params, Transport(self.engine, self.transport.bpm),
+                         self.lookahead / self.engine.sample_rate, seed)
+        with self._lock:
+            copy.swing = self.swing
+            for t in self.tracks:
+                copy.add_track(t.name, t.slot).load_dict(t.to_dict())
+        return copy
+
     def to_dict(self) -> dict:
         return {"bpm": self.transport.bpm, "swing": self.swing, "tracks": [t.to_dict() for t in self.tracks]}
 
