@@ -7,7 +7,7 @@
  * (4..24, spaced evenly in pitch from 100 Hz to 8 kHz). FORMANT moves the
  * carrier's bands up or down against the voice's (+-12 semitones: higher
  * or deeper characters). MIX blends the dry voice back in, from none to
- * all of it.
+ * all of it. A chord comes out about as loud as one note.
  */
 #include "pocketry.h"
 #include "pk_dsp.h"
@@ -34,6 +34,7 @@ typedef struct {
     float ga[VC_BANDS], gs[VC_BANDS], kb;
     uint32_t rng;
     float carrier[64]; /* this chunk's carrier, mono */
+    float norm;        /* carrier gain: a chord as loud as one note */
 } vocoder;
 static void vocoder_init(vocoder *m) {
     memset(m->ph, 0, sizeof(m->ph));
@@ -42,6 +43,7 @@ static void vocoder_init(vocoder *m) {
     memset(m->follow, 0, sizeof(m->follow));
     m->made_for[0] = -1.f;
     m->rng = 0xB0CA1u;
+    m->norm = 1.f;
 }
 static void vocoder_start(vocoder *m, int i, int fresh) {
     if (fresh) m->ph[i] = 0.f;
@@ -66,6 +68,7 @@ static void vocoder_process(void *self, float *io, int frames) {
     for (int start = 0; start < frames; start += 64) {
         int len = frames - start < 64 ? frames - start : 64;
         memset(m->carrier, 0, sizeof(m->carrier));
+        float power = 0.f; /* the notes' combined strength, as if they were unrelated */
         for (int vi = 0; vi < PK_POLY_VOICES; vi++) { /* the carrier: the notes held */
             pk_voice *v = &m->poly.v[vi];
             if (pk_voice_idle(v)) continue;
@@ -78,7 +81,15 @@ static void vocoder_process(void *self, float *io, int frames) {
                 m->carrier[i] += x * pk_voice_adsr(v, &env) * v->vel;
                 m->ph[vi] = ph + d - floorf(ph + d);
             }
+            float a = v->env * v->vel;
+            power += a * a;
         }
+        /* held notes add up: scale the carrier by 1/sqrt(their power), gliding
+         * there over a few ms so notes coming and going don't step the level */
+        const float target = 1.f / sqrtf(fmaxf(1.f, power)), from = m->norm;
+        const float to = from + (target - from) * (1.f - expf(-(float)len / (0.005f * m->sr)));
+        for (int i = 0; i < len; i++) m->carrier[i] *= from + (to - from) * (float)(i + 1) / (float)len;
+        m->norm = to;
         for (int i = 0; i < len; i++) {
             float *s = io + 2 * (start + i);
             float voice = 0.5f * (s[0] + s[1]), out = 0.f;
@@ -91,7 +102,7 @@ static void vocoder_process(void *self, float *io, int frames) {
                 pk_svf_run(&m->syn[b][0], m->carrier[i], m->gs[b], m->kb, &cb, NULL);
                 out += cb * m->follow[b];
             }
-            out *= amp * 0.9f;
+            out *= amp * 0.35f; /* a voice at -22 dBFS comes out near -20 */
             s[0] = s[0] * mix + out;
             s[1] = s[1] * mix + out;
         }

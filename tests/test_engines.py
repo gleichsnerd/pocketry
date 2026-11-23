@@ -251,17 +251,47 @@ class VocoderTests(unittest.TestCase):
         y = self.vocode(v)
         self.assertLess(max(abs(a - b) for a, b in zip(v, y)), 1e-5)
 
-    def test_formant_and_bands_change_it(self):
+    def buzz(self, n=SR):
+        """A sung vowel: a 130 Hz pulse train through two formants, at an
+        ordinary microphone level (about -22 dBFS RMS)."""
+        out, st, ph = [], [[0.0, 0.0], [0.0, 0.0]], 0.0
+        for i in range(n):
+            ph += 130 / SR
+            x = 1.0 if ph >= 1 else 0.0
+            ph -= int(ph)
+            y = 0.0
+            for s, fc in zip(st, (700, 1200)):
+                r = math.exp(-math.pi * 90 / SR)
+                yy = x + 2 * r * math.cos(2 * math.pi * fc / SR) * s[0] - r * r * s[1]
+                s[1], s[0] = s[0], yy
+                y += yy
+            out.append(0.02 * y)
+        return out
+
+    def test_a_chord_is_as_loud_as_a_note_and_does_not_clip(self):
+        v = self.buzz()
+        self.assertAlmostEqual(rms(v), 0.08, delta=0.02)
         self.e.note_on(48, 1.0, slot=self.slot.index)
-        base = self.vocode(self.voice())
-        self.p.set("voc.formant", 12.0)
+        one = self.vocode(v)[SR // 4:]
         self.e.reset()
-        self.e.note_on(48, 1.0, slot=self.slot.index)
-        up = self.vocode(self.voice())
+        for n in (48, 55, 60, 63):
+            self.e.note_on(n, 1.0, slot=self.slot.index)
+        four = self.vocode(v)[SR // 4:]
+        self.assertLess(max(abs(x) for x in four), 0.9)
+        self.assertAlmostEqual(20 * math.log10(rms(four) / rms(one)), 0.0, delta=3.0)
+
+    def test_formant_moves_the_character(self):
         def centroid(x):
             m = spectrum(x[:4800], PROBE)
             return sum(f * v for f, v in zip(PROBE, m)) / sum(m)
-        self.assertGreater(centroid(up), 1.3 * centroid(base))   # a higher, smaller character
+        found = {}
+        for shift in (0.0, 12.0, -12.0):
+            self.p.set("voc.formant", shift)
+            self.e.reset()
+            self.e.note_on(48, 1.0, slot=self.slot.index)
+            found[shift] = centroid(self.vocode(self.buzz())[4800:])
+        self.assertGreater(found[12.0], 1.3 * found[0.0])   # higher, smaller
+        self.assertLess(found[-12.0], 0.8 * found[0.0])     # deeper, bigger
 
 
 if __name__ == "__main__":
