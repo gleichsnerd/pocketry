@@ -459,6 +459,15 @@ frames, and a project keeps the active one.
 `music.metronome(True)` clicks every beat while playing, the bar's first
 louder (a `click` module on the master chain, never in a bounce).
 
+**Screens.** `TapeDeck(tape)` (four lanes around the playhead; START
+rolls, SELECT records the selected track, UP/DOWN pick it, LEFT/RIGHT
+wind, L2/R2 set the loop, X loops, Y+A lifts the loop's stretch, B+A
+drops it) and `TapeKnobs(tape)`; `PlayerView()` (keys held and played,
+the pattern and its step, Sketch's notes, Tombola's balls) and
+`PlayerKnobs()` (a PLAYER knob that switches between them, one of each
+kept, and the active one's controls); `SketchPad()` to draw; `TunerView()`.
+Pocketbox has PLAY, SKETCH and TAPE pages built from them.
+
 **Input.** `amp` shapes what comes in, and `audio.start_tuner()` listens
 to the input and returns a Tuner: read `tuner.pitch` (a name and cents)
 as often as the screen wants. It shares the input with a recording.
@@ -924,7 +933,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 526 automated tests:
+Tested here (desktop Linux, x86_64, no sound card), 534 automated tests:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -991,6 +1000,11 @@ Tested here (desktop Linux, x86_64, no sound card), 526 automated tests:
   through the service and back, hold letting high keys through, a project
   keeping its player. Tap tempo, and the metronome measured on the beats
   with the bar louder and deaf to keys.
+- The new screens by buttons, each frame equal to a full redraw: the
+  deck's transport, track choice, winding, loop points, lift and drop; the
+  knobs following the selected track; the PLAYER knob switching and
+  keeping players; every player's picture; a still picture not
+  repainting; the sketch pad drawing, stretching and erasing.
 - The tape, measured: a take back sample for sample, at half speed an
   octave down, reversed, recorded at 50 % and 200 % and in tune at that
   speed with no holes, the recording track silent while it records,
@@ -1147,9 +1161,8 @@ Known limits:
   hard or played high, they alias.
 - How close any of the new engines sound to anything is untested by ear;
   the tests check behaviour, not taste.
-- The players and the tape have no on-screen views yet: they are driven
-  from code (an app builds its pages, as with everything else). The
-  tape has no split, join or merge drop, and stores 32-bit floats.
+- The tape has no split, join or merge drop, and stores 32-bit floats.
+  Finger patterns are set from code (no step editor on screen yet).
 - PLAY MODE is on the engines built on `pk_poly.h`; fm, osc, string and the
   sampler stay polyphonic. Drum sampler pads have no per-pad attack and
   release or stacked channels.
