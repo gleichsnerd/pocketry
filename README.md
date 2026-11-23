@@ -46,8 +46,8 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | Mixer | `native/src/host/engine.c`, `audio/host/mixer.py` | 8 channels and 2 send buses with strips (level, pan, mute, solo, sends, output), a master chain, and separate outputs for an external mixer |
 | Control surfaces | `audio/host/surface.py` | MIDI controllers drive the strips, with feedback to motor faders and lights: a generic 8-fader layout and Mackie Control |
 | Module ABI | `native/include/pocketry.h`, `pk_voice.h` | One C struct per module; any library exporting `pk_module_entry` plugs in. Notes arrive as timed events; `pk_voice.h` helps with voices and envelopes |
-| Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `string` (`pk_string`, 8-voice plucked-string model: TENSION, DECAY, DETUNE, IMPULSE), `fm` (`pk_fm`, 8-voice four-operator FM: AMOUNT, FREQUENCY, six TOPOLOGY wirings, DETUNE, FEEDBACK, FADE), `sampler` (`pk_sampler`, 8 voices: a sample across the keys with loops, or a kit of 16 pads), and eleven more, listed under [More engines](#more-engines) |
-| Effects | `native/src/effects/` | `pk_fx`: `filter`, `delay`, `reverb`, `comp` (compressor), `drive` (SOFT, HARD, FOLD), `transient` (drum envelope: attack, gain, release, timing), `amp` (for an input), `master_out` (drive with release), `click` (the metronome), `limiter` (lookahead, for the master chain). `pk_fxbox`: nine character effects, listed under [More engines](#more-engines). `pk_tape`: the four-track tape |
+| Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `string` (`pk_string`, 8-voice plucked-string model: TENSION, DECAY, DETUNE, IMPULSE), `fm` (`pk_fm`, 8-voice four-operator FM: AMOUNT, FREQUENCY, six TOPOLOGY wirings, DETUNE, FEEDBACK, FADE), `sampler` (`pk_sampler`, 8 voices: a sample across the keys with loops, or a kit of 16 pads), and nineteen more, listed under [More engines](#more-engines) |
+| Effects | `native/src/effects/` | `pk_fx`: `filter`, `delay`, `reverb`, `comp` (compressor), `drive` (SOFT, HARD, FOLD), `transient` (drum envelope: attack, gain, release, timing), `amp` (for an input), `master_out` (drive with release), `click` (the metronome), `limiter` (lookahead, for the master chain). `pk_fxbox`: nine character effects, listed under [More engines](#more-engines). `pk_tape`: the four-track tape. `pk_fxtime`: looper, harmonizer, shimmer, grain delay |
 | Modulation | `native/include/pk_voice.h`, `native/src/host/engine.c` | A shared ADSR envelope for every note engine, and four engine LFOs that can move any control of any module, or a note engine's pitch |
 | Audio in and out | `native/src/host/audio.c`, `audio/host/device.py` | The sound card's callback runs the engine in C (ALSA, PulseAudio, CoreAudio, WASAPI), with the input in the same callback. Python fallbacks, recording the output or the input |
 | Tape and tuner | `audio/host/tape.py`, `audio/host/pitch.py` | The four-track tape's memory, editing and export; the tuner on the input |
@@ -417,6 +417,29 @@ described below the table.
 | `master_out` | `pk_fx` | LEFT, RIGHT, STEREO LINK, DRIVE, RELEASE (long releases pump): last on the master chain |
 | `tape` | `pk_tape` | four tracks: see below |
 
+Beyond the guide, more engines of our own design, one library each:
+
+| Module | Library | Controls |
+|---|---|---|
+| `chip` | `pk_chip` | WAVE (THIN, PULSE, SQUARE, TRI, NOISE, SHORT noise), ARP (OFF, OCT, MAJ, MIN, PWR, 7TH) and ARP SPEED, SWEEP and SWEEP TIME (a pitch slide into each note), CRUNCH (fewer levels, lower rate) |
+| `struck` | `pk_struck` | MATERIAL (wood, metal, glass: eight modes each), HARDNESS of the mallet, SIZE (how long it rings), POSITION (centre to edge changes which modes sound) |
+| `tube` | `pk_tube` | MOUTHPIECE (REED, a clarinet-like bore; JET, a flute-like one), BREATH, STIFFNESS, NOISE |
+| `bowed` | `pk_bowed` | BOW PRESSURE, BOW SPEED, POSITION, BODY: a stick-slip string that sustains while held |
+| `wavedraw` | `pk_wavedraw` | four drawn single-cycle waves: MORPH between them, SMOOTH (lines between the 256 points, or down to 8 hard steps), DETUNE, FILTER. Draw them with `WaveDrawEditor` |
+| `organ` | `pk_organ` | nine drawbars (`bar1`-`bar9`, 16' to 1', 0-8), PERCUSSION (2ND, 3RD), CLICK, ROTARY (OFF, SLOW, FAST, speeding up and down like a real one), DRIVE |
+| `goose` | `pk_goose` | HONK, ANGER, HONKS (it honks that many times and stops, key held or not), FLAP |
+| `frogs` | `pk_frogs` | SIZE, CROAK RATE, CHORUS (one to three frogs a key), SWAMP (a night hush and a cricket, fading with the frogs) |
+| `critter` | `pk_chimera` | SPECIES (seal, elephant, alligator, songbird: CHIMERA's animal bodies), CALL (four each), LEVEL |
+| `mouth` | `pk_chimera` | a beatbox kit from CHIMERA's mouth: kick, hi-hat, open hat, snare, rimshot, inward snare, tongue click, lip pop, crash from C2 up; keys from HUM FROM up hum their note |
+| `looper` | `pk_fxtime` | RECORD (the first take sets the length, then it overdubs), PLAY, OVERDUB (how much stays each pass), SPEED (HALF, NORMAL, DOUBLE), REVERSE, BARS (FREE, or 1, 2, 4 at the tempo), CLEAR, LOOP LEVEL |
+| `harmonizer` | `pk_fxtime` | INTERVAL 1 and 2 (semitones), SPREAD, MIX |
+| `shimmer` | `pk_fxtime` | SIZE, SHIMMER (the tail goes up an octave each time round), DAMP, MIX |
+| `graindelay` | `pk_fxtime` | TIME, SPREAD, PITCH, DENSITY, FEEDBACK, MIX |
+
+The harmonizer and shimmer shift pitch with two crossfading read heads,
+the cheap classic way: a little rough on low notes and a few hertz off the
+exact interval, which is heard as a slight chorus.
+
 The note engines also take the shared envelope, LEVEL, GLIDE and PLAY MODE
 (POLY; MONO, the last key held wins and letting go returns to the one
 still held; LEGATO, as MONO but a key pressed while another is held only
@@ -493,8 +516,20 @@ in cm, `speech.info(id)` the pitch and level, for drawing your own.)
 **Faces.** `MooView("moo")` draws the moo engine as its herd: as many cows
 as HERD, the main one's mouth opening from "mmm" to "ooo", its head sagging
 with LOWING and its jaw chewing with CUD, the field widening with PASTURE,
-and a balloon that says MOOO as loud as it is. Both views repaint only
-while something moves.
+and a balloon that says MOOO as loud as it is. The newer engines have one
+each: `GooseView` (the beak opening as it honks, the neck stretching with
+ANGER, the wings lifting with FLAP), `FrogsView` (a frog on each lily pad,
+its throat swelling as it croaks, the moon and fireflies out with SWAMP),
+`ChipFace` (a pixel face whose eyes follow the arpeggio, the WAVE drawn
+under it), `CritterView` (the creature on SPECIES calling, with the call's
+name), `OrganView` (the drawbars as set, the rotary horn spinning) and
+`StruckView` (the bars in their material's colour, the one struck ringing).
+`WaveDrawEditor("wd")` draws the wavedraw engine's waves with the d-pad:
+LEFT/RIGHT along the wave, UP/DOWN the column's height, A held to draw
+along, X to start over from a shape, Y for the next of the four;
+`audio.drawings("wd")` does the same from code, and they are saved. Every
+one repaints only while something moves; `paint.balloon` is their speech
+balloon, for your own.
 
 Each is saved in the recordings folder; MENU has "Speak into (slot)" for
 every sample slot. Words come from the CMU dictionary, with letter-to-sound
@@ -967,7 +1002,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 545 automated tests:
+Tested here (desktop Linux, x86_64, no sound card), 569 automated tests:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -1047,6 +1082,23 @@ Tested here (desktop Linux, x86_64, no sound card), 545 automated tests:
 - The face views: the herd still until it moos and moving while it does
   (the mouth readout open), the head's tongue moving while the voice
   talks live, both equal to a full redraw every frame.
+- The second batch of engines: listed, silent after release, every
+  control changing the sound, bounded at the limits with a chord, and in
+  tune within 25 cents (chip, struck, both tubes, bowed, wavedraw, organ).
+  Chip's major arpeggio stepping through its four notes and NOISE spread
+  wide; metal ringing over three times longer than wood and POSITION
+  changing the modes; both tubes speaking with breath; the bow sustaining;
+  wavedraw's sine, saw and a drawing sent in; the organ's 8' alone a sine,
+  the 4' an octave up, the rotary making left and right differ; the goose
+  honking exactly HONKS times and stopping with the key held; the frogs
+  croaking about twice a second. The looper's take length, half speed an
+  octave down, overdubbing, BARS at the tempo and CLEAR; the harmonizer's
+  fifth and octave within 8 Hz; the shimmer's tail rising toward the
+  octave and dying away; the grain delay an octave up. CHIMERA's four
+  creatures calling and counting their calls, the mouth's kick, hat and
+  hummed note. Every new face still while silent, moving while it plays and
+  equal to a full redraw; the wave editor drawing, carrying, reshaping and
+  saving, and the drawing being what sounds.
 - The moo engine: the scoop and the sag, the mouth opening, the herd's
   spread and the pasture's reflections.
 - The tape, measured: a take back sample for sample, at half speed an
