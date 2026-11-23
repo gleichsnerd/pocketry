@@ -141,7 +141,50 @@ static const pk_param_info strip_params[PK_STRIP_PARAMS] = {
     {"send_b", "SEND B", "", 0.f, 1.f, 0.f, 0},
     {"output", "OUTPUT", "MAIN|OUT 3-4|OUT 5-6|OUT 7-8|OUT 9-10|OUT 11-12|OUT 13-14|OUT 15-16", 0.f, 7.f, 0.f,
      PK_PARAM_STEPPED},
+    {"eq_low", "LOW", "dB", -15.f, 15.f, 0.f, 0},
+    {"eq_mid", "MID", "dB", -15.f, 15.f, 0.f, 0},
+    {"eq_freq", "MID FREQ", "Hz", 200.f, 8000.f, 1000.f, PK_PARAM_LOG},
+    {"eq_high", "HIGH", "dB", -15.f, 15.f, 0.f, 0},
 };
+
+/* RBJ cookbook biquads, transposed direct form II */
+typedef struct {
+    float b0, b1, b2, a1, a2;
+} pk_bq;
+static void bq_shelf(pk_bq *q, int high, float hz, float db, float sr) {
+    float A = powf(10.f, db / 40.f), w = 2.f * 3.14159265f * hz / sr, c = cosf(w), s = sinf(w);
+    float al = s / 2.f * sqrtf(2.f), sq = 2.f * sqrtf(A) * al, a0;
+    if (!high) {
+        a0 = (A + 1) + (A - 1) * c + sq;
+        q->b0 = A * ((A + 1) - (A - 1) * c + sq) / a0;
+        q->b1 = 2 * A * ((A - 1) - (A + 1) * c) / a0;
+        q->b2 = A * ((A + 1) - (A - 1) * c - sq) / a0;
+        q->a1 = -2 * ((A - 1) + (A + 1) * c) / a0;
+        q->a2 = ((A + 1) + (A - 1) * c - sq) / a0;
+    } else {
+        a0 = (A + 1) - (A - 1) * c + sq;
+        q->b0 = A * ((A + 1) + (A - 1) * c + sq) / a0;
+        q->b1 = -2 * A * ((A - 1) + (A + 1) * c) / a0;
+        q->b2 = A * ((A + 1) + (A - 1) * c - sq) / a0;
+        q->a1 = 2 * ((A - 1) - (A + 1) * c) / a0;
+        q->a2 = ((A + 1) - (A - 1) * c - sq) / a0;
+    }
+}
+static void bq_bell(pk_bq *q, float hz, float db, float qf, float sr) {
+    float A = powf(10.f, db / 40.f), w = 2.f * 3.14159265f * hz / sr, c = cosf(w), al = sinf(w) / (2.f * qf);
+    float a0 = 1 + al / A;
+    q->b0 = (1 + al * A) / a0;
+    q->b1 = -2 * c / a0;
+    q->b2 = (1 - al * A) / a0;
+    q->a1 = -2 * c / a0;
+    q->a2 = (1 - al / A) / a0;
+}
+static inline float bq_run(const pk_bq *q, float *z, float x) {
+    float y = q->b0 * x + z[0];
+    z[0] = q->b1 * x - q->a1 * y + z[1];
+    z[1] = q->b2 * x - q->a2 * y;
+    return y;
+}
 
 typedef struct {
     float p[PK_STRIP_PARAMS];
@@ -150,6 +193,11 @@ typedef struct {
     float *send_a, *send_b; /* set by the engine before process (NULL on a bus) */
     float peak[2];
     float fall; /* meter fall per frame: 20 dB a second at this sample rate */
+    float sr;
+    pk_bq eq[3];
+    float eq_z[3][2][2];  /* band, channel, state */
+    float eq_was[4];      /* the settings the coefficients are for */
+    int eq_on;
 } pk_strip;
 
 static void *strip_create(const pk_ctx *ctx) {
@@ -157,6 +205,9 @@ static void *strip_create(const pk_ctx *ctx) {
     if (s) {
         s->gl = s->gr = 1.f;
         s->fall = powf(10.f, -1.f / ctx->sample_rate); /* -20 dB = x0.1 over one second of frames */
+        s->sr = ctx->sample_rate;
+        s->p[PK_STRIP_EQ_FREQ] = 1000.f;
+        s->eq_was[2] = -1.f; /* coefficients made on first use */
     }
     return s;
 }
@@ -164,8 +215,32 @@ static void strip_destroy(void *self) { free(self); }
 static void strip_set_param(void *self, int i, float v) {
     if (i >= 0 && i < PK_STRIP_PARAMS) ((pk_strip *)self)->p[i] = v;
 }
+static void strip_eq(pk_strip *s, float *io, int frames) {
+    float lo = s->p[PK_STRIP_EQ_LOW], mid = s->p[PK_STRIP_EQ_MID], hi = s->p[PK_STRIP_EQ_HIGH];
+    float fq = s->p[PK_STRIP_EQ_FREQ];
+    int on = fabsf(lo) > 0.01f || fabsf(mid) > 0.01f || fabsf(hi) > 0.01f;
+    if (!on) {
+        if (s->eq_on) memset(s->eq_z, 0, sizeof(s->eq_z));
+        s->eq_on = 0;
+        return; /* flat: the signal passes untouched, bit for bit */
+    }
+    s->eq_on = 1;
+    if (lo != s->eq_was[0] || mid != s->eq_was[1] || fq != s->eq_was[2] || hi != s->eq_was[3]) {
+        bq_shelf(&s->eq[0], 0, 120.f, lo, s->sr);
+        bq_bell(&s->eq[1], fq, mid, 0.9f, s->sr);
+        bq_shelf(&s->eq[2], 1, 8000.f, hi, s->sr);
+        s->eq_was[0] = lo, s->eq_was[1] = mid, s->eq_was[2] = fq, s->eq_was[3] = hi;
+    }
+    for (int i = 0; i < frames; i++)
+        for (int c = 0; c < 2; c++) {
+            float x = io[2 * i + c];
+            for (int b = 0; b < 3; b++) x = bq_run(&s->eq[b], s->eq_z[b][c], x);
+            io[2 * i + c] = x;
+        }
+}
 static void strip_process(void *self, float *io, int frames) {
     pk_strip *s = (pk_strip *)self;
+    if (io) strip_eq(s, io, frames);
     float g = s->p[PK_STRIP_LEVEL] <= -69.9f ? 0.f : powf(10.f, s->p[PK_STRIP_LEVEL] / 20.f);
     if (s->p[PK_STRIP_MUTE] > 0.5f || s->silenced) g = 0.f;
     /* balance: the side panned away from follows an equal-power curve,
@@ -214,6 +289,7 @@ static void strip_reset(void *self) { /* gains settled at their values, meters e
     pk_strip *s = (pk_strip *)self;
     strip_process(s, NULL, 0);
     s->peak[0] = s->peak[1] = 0.f;
+    memset(s->eq_z, 0, sizeof(s->eq_z));
 }
 static const pk_module_desc strip_desc = {PK_ABI_VERSION, "strip", "Strip", PK_EFFECT, PK_STRIP_PARAMS, strip_params,
                                           strip_create, strip_destroy, strip_reset, strip_set_param, strip_process,

@@ -1,4 +1,4 @@
-/* fx.c -- the bundled effects: filter, delay, reverb (library pk_fx)
+/* fx.c -- the bundled effects: filter, delay, reverb, comp, drive, limiter (library pk_fx)
  * Self-contained: copy it as a starting point for your own module. */
 #include "pocketry.h"
 #include "pk_dsp.h"
@@ -266,6 +266,202 @@ static void reverb_process(void *self, float *io, int frames) {
 
 
 /* ====================================================================== */
+/* comp -- compressor (EFFECT)                                            */
+/* Feed-forward, stereo-linked peak detector in dB with a 6 dB soft knee.  */
+/* Readout 0: gain reduction now, in dB (0 or less).                      */
+/* ====================================================================== */
+
+enum { CP_THRESHOLD, CP_RATIO, CP_ATTACK, CP_RELEASE, CP_MAKEUP, CP_MIX, CP_COUNT };
+static const pk_param_info comp_params[CP_COUNT] = {
+    {"threshold", "THRESHOLD", "dB", -60.f, 0.f, -18.f, 0},
+    {"ratio", "RATIO", ":1", 1.f, 20.f, 4.f, PK_PARAM_LOG},
+    {"attack", "ATTACK", "ms", 0.1f, 100.f, 10.f, PK_PARAM_LOG},
+    {"release", "RELEASE", "ms", 10.f, 1000.f, 120.f, PK_PARAM_LOG},
+    {"makeup", "MAKEUP", "dB", 0.f, 24.f, 0.f, 0},
+    {"mix", "MIX", "", 0.f, 1.f, 1.f, 0},
+};
+typedef struct {
+    float sr, p[CP_COUNT];
+    float env; /* gain reduction being applied, dB, <= 0 */
+} comp_mod;
+static void *comp_create(const pk_ctx *ctx) {
+    comp_mod *m = (comp_mod *)calloc(1, sizeof(*m));
+    if (!m) return NULL;
+    m->sr = ctx->sample_rate;
+    for (int i = 0; i < CP_COUNT; i++) m->p[i] = comp_params[i].def;
+    return m;
+}
+static void comp_destroy(void *self) { free(self); }
+static void comp_reset(void *self) { ((comp_mod *)self)->env = 0.f; }
+static void comp_set_param(void *self, int i, float v) {
+    if (i >= 0 && i < CP_COUNT) ((comp_mod *)self)->p[i] = v;
+}
+/* the static curve: how many dB to take off a level `x` dB */
+static inline float comp_curve(float x, float t, float r) {
+    const float knee = 6.f;
+    float over = x - t;
+    if (over <= -knee / 2) return 0.f;
+    if (over >= knee / 2) return over * (1.f / r - 1.f);
+    float k = over + knee / 2;
+    return (1.f / r - 1.f) * k * k / (2.f * knee);
+}
+static void comp_process(void *self, float *io, int frames) {
+    comp_mod *m = (comp_mod *)self;
+    const float t = m->p[CP_THRESHOLD], r = m->p[CP_RATIO];
+    const float att = expf(-1.f / (m->p[CP_ATTACK] * 0.001f * m->sr));
+    const float rel = expf(-1.f / (m->p[CP_RELEASE] * 0.001f * m->sr));
+    const float makeup = powf(10.f, m->p[CP_MAKEUP] / 20.f), mix = m->p[CP_MIX];
+    for (int i = 0; i < frames; i++) {
+        float l = io[2 * i], rr = io[2 * i + 1];
+        float lvl = fmaxf(fabsf(l), fabsf(rr));
+        float db = lvl > 1e-6f ? 20.f * log10f(lvl) : -120.f;
+        float want = comp_curve(db, t, r);       /* <= 0 */
+        float c = want < m->env ? att : rel;    /* more reduction: attack; less: release */
+        m->env = want + (m->env - want) * c;
+        float g = powf(10.f, m->env / 20.f) * makeup;
+        io[2 * i] = l + (l * g - l) * mix;
+        io[2 * i + 1] = rr + (rr * g - rr) * mix;
+    }
+}
+static float comp_readout(void *self, int what) { return what == 0 ? ((comp_mod *)self)->env : 0.f; }
+
+/* ====================================================================== */
+/* drive -- saturation (EFFECT)                                           */
+/* DRIVE pushes the signal into a curve (SOFT: tanh, HARD: clipped,       */
+/* FOLD: folded back), TONE smooths what comes out, LEVEL sets it back.   */
+/* ====================================================================== */
+
+enum { DV_DRIVE, DV_SHAPE, DV_TONE, DV_LEVEL, DV_MIX, DV_COUNT };
+static const pk_param_info drive_params[DV_COUNT] = {
+    {"drive", "DRIVE", "dB", 0.f, 36.f, 12.f, 0},
+    {"shape", "SHAPE", "SOFT|HARD|FOLD", 0.f, 2.f, 0.f, PK_PARAM_STEPPED},
+    {"tone", "TONE", "Hz", 500.f, 16000.f, 8000.f, PK_PARAM_LOG},
+    {"level", "LEVEL", "dB", -24.f, 6.f, -6.f, 0},
+    {"mix", "MIX", "", 0.f, 1.f, 1.f, 0},
+};
+typedef struct {
+    float sr, p[DV_COUNT];
+    float lp[2];
+} drive_mod;
+static void *drive_create(const pk_ctx *ctx) {
+    drive_mod *m = (drive_mod *)calloc(1, sizeof(*m));
+    if (!m) return NULL;
+    m->sr = ctx->sample_rate;
+    for (int i = 0; i < DV_COUNT; i++) m->p[i] = drive_params[i].def;
+    return m;
+}
+static void drive_destroy(void *self) { free(self); }
+static void drive_reset(void *self) {
+    drive_mod *m = (drive_mod *)self;
+    m->lp[0] = m->lp[1] = 0.f;
+}
+static void drive_set_param(void *self, int i, float v) {
+    if (i >= 0 && i < DV_COUNT) ((drive_mod *)self)->p[i] = v;
+}
+static inline float drive_shape(float x, int shape) {
+    switch (shape) {
+    case 1: return clampf(x, -1.f, 1.f);
+    case 2: { /* fold back from +-1, as often as it takes */
+        float y = fmodf(x + 1.f, 4.f);
+        if (y < 0.f) y += 4.f;
+        return y < 2.f ? y - 1.f : 3.f - y;
+    }
+    default: return tanhf(x);
+    }
+}
+static void drive_process(void *self, float *io, int frames) {
+    drive_mod *m = (drive_mod *)self;
+    const float in = powf(10.f, m->p[DV_DRIVE] / 20.f), out = powf(10.f, m->p[DV_LEVEL] / 20.f);
+    const int shape = (int)(m->p[DV_SHAPE] + 0.5f);
+    const float tc = 1.f - expf(-2.f * (float)M_PI * m->p[DV_TONE] / m->sr), mix = m->p[DV_MIX];
+    for (int i = 0; i < frames; i++)
+        for (int c = 0; c < 2; c++) {
+            float x = io[2 * i + c];
+            float y = drive_shape(x * in, shape);
+            m->lp[c] += (y - m->lp[c]) * tc + TINY;
+            io[2 * i + c] = x + (m->lp[c] * out - x) * mix;
+        }
+}
+
+/* ====================================================================== */
+/* limiter -- lookahead peak limiter (EFFECT), for the master chain        */
+/* Delays the sound by LOOKAHEAD so the gain is already down when a peak  */
+/* arrives: nothing passes CEILING. Readout 0: gain reduction, dB.        */
+/* Its delay applies to what it processes only (on the master chain, the  */
+/* main mix: separate outputs and stems are not delayed with it).         */
+/* ====================================================================== */
+
+#define LIM_MAX 512 /* frames of lookahead at most */
+enum { LM_CEILING, LM_RELEASE, LM_LOOKAHEAD, LM_COUNT };
+static const pk_param_info limiter_params[LM_COUNT] = {
+    {"ceiling", "CEILING", "dB", -12.f, 0.f, -0.3f, 0},
+    {"release", "RELEASE", "ms", 10.f, 1000.f, 100.f, PK_PARAM_LOG},
+    {"lookahead", "LOOKAHEAD", "ms", 0.5f, 5.f, 1.5f, 0},
+};
+typedef struct {
+    float sr, p[LM_COUNT];
+    float buf[LIM_MAX][2];
+    float need[LIM_MAX]; /* the gain each frame in the window needs */
+    float sm[LIM_MAX];   /* the held gain, for the average */
+    int w;
+    float g;   /* gain now, <= 1 */
+    float red; /* for the readout, dB */
+} limiter_mod;
+static void *limiter_create(const pk_ctx *ctx) {
+    limiter_mod *m = (limiter_mod *)calloc(1, sizeof(*m));
+    if (!m) return NULL;
+    m->sr = ctx->sample_rate;
+    for (int i = 0; i < LM_COUNT; i++) m->p[i] = limiter_params[i].def;
+    for (int i = 0; i < LIM_MAX; i++) m->need[i] = m->sm[i] = 1.f;
+    m->g = 1.f;
+    return m;
+}
+static void limiter_destroy(void *self) { free(self); }
+static void limiter_reset(void *self) {
+    limiter_mod *m = (limiter_mod *)self;
+    memset(m->buf, 0, sizeof(m->buf));
+    for (int i = 0; i < LIM_MAX; i++) m->need[i] = m->sm[i] = 1.f;
+    m->w = 0;
+    m->g = 1.f;
+    m->red = 0.f;
+}
+static void limiter_set_param(void *self, int i, float v) {
+    if (i >= 0 && i < LM_COUNT) ((limiter_mod *)self)->p[i] = v;
+}
+static void limiter_process(void *self, float *io, int frames) {
+    limiter_mod *m = (limiter_mod *)self;
+    const float ceil = powf(10.f, m->p[LM_CEILING] / 20.f);
+    int la = (int)(m->p[LM_LOOKAHEAD] * 0.001f * m->sr);
+    if (la < 1) la = 1;
+    if (la > LIM_MAX) la = LIM_MAX;
+    const float rel = expf(-1.f / (m->p[LM_RELEASE] * 0.001f * m->sr));
+    for (int i = 0; i < frames; i++) {
+        float l = io[2 * i], r = io[2 * i + 1];
+        float lvl = fmaxf(fabsf(l), fabsf(r));
+        int w = m->w;
+        m->buf[w][0] = l;
+        m->buf[w][1] = r;
+        m->need[w] = lvl > ceil ? ceil / lvl : 1.f;
+        /* the lowest gain the window needs, held, and let back up slowly */
+        float hold = 1.f;
+        for (int k = 0; k < la; k++) hold = fminf(hold, m->need[(w - k + LIM_MAX) % LIM_MAX]);
+        m->g = hold < m->g ? hold : hold + (m->g - hold) * rel;
+        /* averaged over the window: a ramp that is all the way down when
+         * the peak that asked for it comes out */
+        m->sm[w] = m->g;
+        float sum = 0.f;
+        for (int k = 0; k < la; k++) sum += m->sm[(w - k + LIM_MAX) % LIM_MAX];
+        float g = sum / (float)la;
+        int rd = (w - la + 1 + LIM_MAX) % LIM_MAX;
+        io[2 * i] = m->buf[rd][0] * g;
+        io[2 * i + 1] = m->buf[rd][1] * g;
+        m->red = 20.f * log10f(fmaxf(g, 1e-6f));
+        m->w = (w + 1) % LIM_MAX;
+    }
+}
+static float limiter_readout(void *self, int what) { return what == 0 ? ((limiter_mod *)self)->red : 0.f; }
+
+/* ====================================================================== */
 /* registry                                                               */
 /* ====================================================================== */
 
@@ -276,6 +472,12 @@ static const pk_module_desc modules[] = {
      delay_reset, delay_set_param, delay_process, NULL, NULL, NULL},
     {PK_ABI_VERSION, "reverb", "Reverb", PK_EFFECT, RP_COUNT, reverb_params, reverb_create, reverb_destroy,
      reverb_reset, reverb_set_param, reverb_process, NULL, NULL, NULL},
+    {PK_ABI_VERSION, "comp", "Compressor", PK_EFFECT, CP_COUNT, comp_params, comp_create, comp_destroy, comp_reset,
+     comp_set_param, comp_process, NULL, comp_readout, NULL},
+    {PK_ABI_VERSION, "drive", "Drive", PK_EFFECT, DV_COUNT, drive_params, drive_create, drive_destroy, drive_reset,
+     drive_set_param, drive_process, NULL, NULL, NULL},
+    {PK_ABI_VERSION, "limiter", "Limiter", PK_EFFECT, LM_COUNT, limiter_params, limiter_create, limiter_destroy,
+     limiter_reset, limiter_set_param, limiter_process, NULL, limiter_readout, NULL},
 };
 
 const pk_module_desc *pk_module_entry(int index) {
