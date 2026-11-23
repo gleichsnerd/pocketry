@@ -103,6 +103,14 @@ class Slot:
     module: ModuleSpec
 
 
+def _param_spec(k: int, info) -> ParamSpec:
+    """A stepped parameter can name its steps in its unit: "STACK|TWIN|FAN"."""
+    unit = info.unit.decode()
+    choices = tuple(unit.split("|")) if "|" in unit else ()
+    return ParamSpec(k, info.id.decode(), info.label.decode(), "" if choices else unit,
+                     info.min, info.max, info.default, info.flags, choices)
+
+
 class NativeError(RuntimeError):
     pass
 
@@ -192,10 +200,7 @@ class Engine:
             d = ptr.contents
             if d.abi != ABI_VERSION:
                 raise NativeError(f"{p.name}: module ABI {d.abi}, expected {ABI_VERSION}")
-            params = tuple(
-                ParamSpec(k, d.params[k].id.decode(), d.params[k].label.decode(), d.params[k].unit.decode(),
-                          d.params[k].min, d.params[k].max, d.params[k].default, d.params[k].flags)
-                for k in range(d.num_params))
+            params = tuple(_param_spec(k, d.params[k]) for k in range(d.num_params))
             spec = ModuleSpec(d.id.decode(), d.name.decode(), d.kind, params, bool(d.load_sample), ptr, bool(d.event))
             self.modules[spec.id] = spec
             found.append(spec.id)

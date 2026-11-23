@@ -69,8 +69,11 @@ jobs:
           python tools/package_port.py examples/grainbox --name "GrainBox" --no-build --with-bench --out dist
           python tools/package_port.py examples/checklist --name "Checklist" --no-build --out dist
           python tools/package_port.py examples/strings --name "Strings" --no-build --out dist
-      - name: Render the Strings demo
-        run: python examples/strings/main.py --render dist/strings-demo.wav
+          python tools/package_port.py examples/fm --name "FM" --no-build --out dist
+      - name: Render the demos
+        run: |
+          python examples/strings/main.py --render dist/strings-demo.wav
+          python examples/fm/main.py --render dist/fm-demo.wav
       - uses: actions/upload-artifact@v4
         with:
           name: handheld-ports

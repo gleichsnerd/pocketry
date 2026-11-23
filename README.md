@@ -15,7 +15,7 @@ core alone and runs on any processor, an instrument adds audio.
 
 An app is a folder plus a launcher script in the firmware's `ports` directory.
 
-Status: 0.7, written from scratch. Tested on desktop Linux (x86_64) with a
+Status: 0.8, written from scratch. Tested on desktop Linux (x86_64) with a
 headless display and a null audio device. **Not yet run on a handheld.** See
 "What has and hasn't been tested" below.
 
@@ -43,11 +43,13 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | Module ABI | `native/include/pocketry.h`, `pk_voice.h` | One C struct per module; any library exporting `pk_module_entry` plugs in. Notes arrive as timed events; `pk_voice.h` helps with voices and envelopes |
 | Standard modules | `native/src/pk_std.c` | `grain` (notes transpose it), `osc` (8-voice synth with an optional drone), `filter`, `delay`, `reverb` |
 | String synth | `native/src/pk_string.c` | `string`: an 8-voice plucked-string model with TENSION, DECAY, DETUNE and IMPULSE. Its own library, as a third-party module would be |
+| FM synth | `native/src/pk_fm.c` | `fm`: an 8-voice, four-operator FM synth with AMOUNT, FREQUENCY, six TOPOLOGY wirings and DETUNE, plus FEEDBACK and FADE |
+| Modulation | `native/include/pk_voice.h`, `native/src/engine.c` | A shared ADSR envelope for every note engine, and four engine LFOs that can move any control of any module, or a note engine's pitch |
 | Audio output | `native/src/pk_audio.c`, `audio/device.py` | The sound card's callback runs the engine in C (ALSA, PulseAudio, CoreAudio, WASAPI). Python fallbacks, offline WAV rendering, output recording |
 | Parameters | `audio/params.py` | Dotted ids (`grain.density`), log and stepped ranges |
 | MIDI | `audio/midi.py`, `audio/blemidi.py` | Wired MIDI in/out (raw device nodes on the handheld with hot-plug, PortMidi on desktops), CC learn, clock in and out; Bluetooth MIDI codec and BlueZ connection (experimental) |
 | Notes | `audio/service.py` | `audio.note_on/off`, sustain, pitch bend; MIDI keyboards play straight away (handled on the MIDI thread) |
-| Components | `audio/ui.py` | ParamRow, ParamKnob, ParamPages, NotePads, SampleView, and the header's lights and meters |
+| Components | `audio/ui.py` | ParamRow, ParamKnob (with a live dot while an LFO moves it), ParamPages, NotePads, SampleView, EnvelopeView, LfoView, `envelope_page` and `lfo_page`, and the header's lights and meters |
 
 **Tools**
 
@@ -315,7 +317,8 @@ Three themes ship as examples: `default`, `amber` (monospaced, square) and
 | App | Shows |
 |---|---|
 | `examples/grainbox` | The granular player and synth, a sample view, KEYS pads |
-| `examples/strings` | The `string` module behind four knobs, an animated picture of the string drawn with `Draw`, pads. `--render demo.wav` plays a demo without a screen |
+| `examples/strings` | The `string` module laid out as engine, envelope, effects and LFO pages, an animated picture of the string drawn with `Draw`, pads. `--render demo.wav` plays a demo without a screen |
+| `examples/fm` | The `fm` module in the same four-part layout, with a diagram of the operator wiring. `--render demo.wav` too |
 | `examples/checklist` | A core-only app with its own service |
 
 ### How `string` works
@@ -337,9 +340,57 @@ one period of shaped noise and the loop rings it out.
   from the loop, so tuning holds to within a few hundredths of a cent at any
   tension (measured from 41 Hz to 2.6 kHz).
 
-It is an original design. The controls were chosen after the string engine
-in Teenage Engineering's OP-1 field guide, which documents only control
-names; nothing about how their engine works was available or used.
+### How `fm` works
+
+Four sine operators per voice. TOPOLOGY wires them: STACK (4→3→2→1), TWIN
+(two pairs, the second an octave up), FAN (three modulators into one
+carrier), BRANCH (one chain into two carriers), ORGAN (no modulation; AMOUNT
+brings in partials at FREQUENCY ×1, ×2, ×3) and LOOP (two pairs whose
+modulators feed back on themselves).
+
+- **AMOUNT** is how far modulators push, linear in the knob: each quarter
+  turn roughly doubles the brightness of a STACK. Velocity adds to it, and
+  it is eased off on high notes, where it would only alias.
+- **FREQUENCY** is the modulators' ratio to the note. It snaps to whole and
+  half numbers within 3%, which keeps tones harmonic (stray energy under
+  0.02%); anything else rings like a bell.
+- **DETUNE** spreads the operators apart in cents. **FEEDBACK** lets the
+  top operator modulate itself. **FADE** lets the modulation die away after
+  the note starts: bright attack, mellow tail.
+
+### Both engines
+
+They are original designs. Their controls were chosen after the engines in
+Teenage Engineering's OP-1 field guide, which documents only control names;
+nothing about how those engines work was available or used.
+
+## Modulation: envelope and LFOs
+
+**The envelope** lives in `pk_voice.h`, shared by every note engine.
+Modules list `PK_ENV_PARAMS(...)` among their controls, which gives them
+`env_attack`, `env_decay`, `env_sustain` and `env_release`, so
+`envelope_page("<slot>")` works for any of them. Decay and release are
+exponential and reach -60 dB in the time shown. An attack always runs to
+the top, so even a note let go at once is heard.
+
+**LFOs** live in the engine: four of them, each able to move one control of
+any module, or the pitch of a module that plays notes (on top of the pitch
+wheel). Shapes: sine, triangle, saw, square, random (a new value each
+cycle) and drift (gliding between random values). Depth is in the
+control's own terms, logarithmic for a log control, so a cutoff sweep
+sounds even. The value the user set is never changed, and comes back when
+the LFO lets go. RETRIG restarts the cycle on every note.
+
+    lfo = audio.add_lfo(target="filter.cutoff", shape="TRI", rate=0.5, depth=0.3)
+    audio.params.set_lfo_target(lfo, "fm.pitch")      # vibrato instead
+
+LFOs are ordinary parameters (`lfo1.rate` ...), so they are saved in
+projects, shown with the usual components and MIDI-learnable. A project
+stores the target by name, so it survives changes to the module list.
+
+`lfo_page("lfo1")` shows one with its shape and a dot riding it; knobs it
+moves show a second dot for where the control is right now. Only those
+dots repaint.
 
 ## Writing a module
 
@@ -373,6 +424,9 @@ in `pocketry.music` will schedule against.
 ABI version 2 added `event`. Modules built for version 1 are refused with a
 clear error; rebuild them against the new header.
 
+A stepped control can name its steps in its unit, separated by `|`
+(`"STACK|TWIN|FAN"`): the UI shows the names instead of numbers.
+
 ## Threads
 
 | Thread | Does | Talks to the engine through |
@@ -402,7 +456,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 145 automated tests:
+Tested here (desktop Linux, x86_64, no sound card), 179 automated tests:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - Notes, measured by frequency: pitch, velocity, chords, voice stealing,
@@ -413,6 +467,15 @@ Tested here (desktop Linux, x86_64, no sound card), 145 automated tests:
   partial stretch, decay and damping times, stereo width from DETUNE,
   brightness from IMPULSE, velocity, re-plucking, and stability with every
   control at its limits.
+- The FM engine, measured: tuning, a pure sine at AMOUNT 0 and steadily
+  brighter above, harmonic and inharmonic ratios, exact snapping, all six
+  topologies distinct, ORGAN partials, FADE, DETUNE, FEEDBACK, velocity,
+  stability.
+- The envelope's stages and their timing, a quick tap still sounding, and
+  retriggering without a dropout. LFO rate, every shape, depth in the
+  control's own scale, put-back on release, vibrato together with the
+  pitch wheel, retrigger, stepped targets, saving targets by name, and that
+  a moving LFO repaints only the dial it moves.
 - The C audio thread on a null device: callbacks, load, the recording tap,
   and control calls hammering the engine lock while audio runs.
 - WAV loading, projects, file operations and their sandboxing.
@@ -449,8 +512,12 @@ Known limits:
 - A component that reads changing data without `use_watch` shows stale values.
 - PortMidi (desktop MIDI) only sees devices present when it starts; use
   "Rescan MIDI devices" in the MIDI menu after plugging one in.
-- There is no audio input or modulation yet (both belong in
-  `pocketry.audio`), and `pocketry.music` is empty: no tempo clock or sequencer.
+- There is no audio input yet (it belongs in `pocketry.audio`), and
+  `pocketry.music` is empty: no tempo clock or sequencer.
+- Control changes take effect at once; only notes can be scheduled for a
+  set frame. A sequencer will want timed control changes too.
+- LFOs run at control rate (every 64 frames, 750 times a second at 48 kHz):
+  fine for sweeps and vibrato, too slow for audio-rate effects.
 - Notes are not per-channel (MPE) and there is no portamento.
 - The `port.json` the packager writes is a starting point, not a verified
   PortMaster submission.
