@@ -270,6 +270,7 @@ static inline float pk_dry_gain(float mix) { return mix <= 0.5f ? 1.f : 2.f * (1
 PK_EXPORT void pk_pair_to_s16(const float *in, int frames, int channels, int pair, int16_t *out);
 PK_EXPORT void pk_f32_to_mono_f32(const float *in, int frames, int channels, float *out);
 PK_EXPORT void pk_peaks(const float *mono, int frames, float *out, int bins);
+PK_EXPORT float pk_yin(const float *x, int n, float sr, float lo, float hi, float *aperiodicity);
 PK_EXPORT void pk_resample(const float *in, int frames, double ratio, float *out, int out_frames);
 
 #ifdef __cplusplus

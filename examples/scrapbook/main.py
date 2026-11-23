@@ -82,7 +82,7 @@ def setup(audio, sample_path) -> None:
     audio.note_slot = "keys"  # keyboards and the KEYS page play the keys; pads play themselves
     p = audio.params
     for pid, v in {"pads.oneshot": 1, "pads.mode": 1, "keys.start": HUM_FROM, "keys.loop": 1,
-                   "keys.loop_start": 0.3, "keys.xfade": 60.0, "keys.root": 60, "keys.env_attack": 15.0,
+                   "keys.loop_start": 0.3, "keys.xfade": 60.0, "keys.root": 48, "keys.env_attack": 15.0,
                    "keys.env_release": 400.0, "delay.mix": 0.18, "delay.feedback": 0.35, "reverb.mix": 0.22,
                    "reverb.size": 0.6}.items():
         p.set(pid, v)

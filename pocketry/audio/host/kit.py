@@ -82,18 +82,60 @@ def build_kit(paths, out_path, rate: int | None = None) -> list[tuple[float, flo
     return [(a / last, (b - 1) / last) for a, b in spans]
 
 
-def chop(sample: Sample, count: int = PADS, how: str = "even", sensitivity: float = 0.5) -> list[tuple[float, float]]:
-    """Regions for `count` pads across a whole sample: equal parts ("even"),
-    or one per hit ("transients", at most `count`; `sensitivity` 0..1, higher
-    finds quieter hits)."""
+def chop(sample: Sample, count: int = PADS, how: str = "even", sensitivity: float = 0.5,
+         bpm: float | None = None, division: float = 0.25, snap: bool = False) -> list[tuple[float, float]]:
+    """Regions for up to `count` pads across a whole sample:
+
+      "even"        equal parts
+      "transients"  one per hit (`sensitivity` 0..1: higher finds quieter
+                    hits); with `snap` and a `bpm`, each cut moves to the
+                    nearest `division` of a beat when one is within half a
+                    division, so the parts line up with the tempo
+      "beats"       a part every `division` beats at `bpm` (0.25: sixteenths)
+    """
     count = max(1, min(PADS, int(count)))
     if how == "even":
         return [(i / count, (i + 1) / count) for i in range(count)]
-    if how != "transients":
+    if how == "beats":
+        if not bpm or bpm <= 0:
+            raise ValueError("chopping by beats needs a tempo")
+        cuts = [c for c in grid(sample, bpm, division)[:count]]
+    elif how == "transients":
+        cuts = transients(sample, count, sensitivity)
+        if snap and bpm:
+            lines = grid(sample, bpm, division)
+            step = lines[1] - lines[0] if len(lines) > 1 else 1.0
+            moved = []
+            for c in cuts:
+                near = min(lines, key=lambda g: abs(g - c))
+                moved.append(near if abs(near - c) <= step / 2 else c)
+            cuts = sorted(set(moved))
+    else:
         raise ValueError(f"unknown way to chop: {how!r}")
-    starts = transients(sample, count, sensitivity)
-    ends = starts[1:] + [1.0]
-    return list(zip(starts, ends))
+    ends = cuts[1:] + [1.0]
+    return list(zip(cuts, ends))
+
+
+def grid(sample: Sample, bpm: float, division: float = 0.25) -> list[float]:
+    """Where every `division` of a beat falls in the sample at `bpm`, as
+    shares of it, from 0."""
+    frames_per = division * 60.0 / bpm * sample.sample_rate
+    last = max(1, sample.frames - 1)
+    out, k = [], 0
+    while k * frames_per < last - 1:
+        out.append(k * frames_per / last)
+        k += 1
+    return out
+
+
+def loop_bpm(seconds: float, low: float = 80.0, high: float = 160.0) -> float | None:
+    """The tempo a loop of `seconds` is at, if it is 1, 2, 4 or 8 bars of
+    4/4: the one that lands between `low` and `high` BPM."""
+    for bars in (1, 2, 4, 8, 0.5):
+        bpm = bars * 4 * 60.0 / seconds if seconds > 0 else 0
+        if low <= bpm <= high:
+            return bpm
+    return None
 
 
 def transients(sample: Sample, most: int = PADS, sensitivity: float = 0.5) -> list[float]:

@@ -1079,6 +1079,51 @@ void pk_resample(const float *in, int frames, double ratio, float *out, int out_
     }
 }
 
+/* The period of one window of mono audio, by YIN (de Cheveigne and
+ * Kawahara): the cumulative-mean-normalised difference function, the first
+ * dip under a threshold, refined with a parabola. Looks between lo and hi
+ * Hz and needs at least two periods of the lowest (n >= 2 * sr / lo).
+ * Returns Hz, or 0 when nothing periodic was found; *aperiodicity (may be
+ * NULL) is 0 for a pure tone and near 1 for noise. */
+float pk_yin(const float *x, int n, float sr, float lo, float hi, float *aperiodicity) {
+    if (aperiodicity) *aperiodicity = 1.f;
+    if (!x || sr <= 0.f || lo <= 0.f || hi <= lo) return 0.f;
+    int tmin = (int)(sr / hi), tmax = (int)(sr / lo) + 1;
+    if (tmin < 2) tmin = 2;
+    int w = n - tmax;
+    if (w < tmax || tmax >= 8192) return 0.f;
+    float d[8194];
+    d[0] = 1.f;
+    double run = 0.0;
+    for (int tau = 1; tau <= tmax + 1; tau++) {
+        double s = 0.0;
+        for (int j = 0; j < w; j++) {
+            double diff = (double)x[j] - x[j + tau];
+            s += diff * diff;
+        }
+        run += s;
+        d[tau] = run > 0.0 ? (float)(s * tau / run) : 1.f;
+    }
+    int best = -1;
+    for (int tau = tmin; tau <= tmax; tau++) {
+        if (d[tau] < 0.12f) {
+            while (tau + 1 <= tmax && d[tau + 1] < d[tau]) tau++; /* to the bottom of the dip */
+            best = tau;
+            break;
+        }
+    }
+    if (best < 0) { /* no dip under the threshold: the deepest one, if it is clear enough */
+        best = tmin;
+        for (int tau = tmin; tau <= tmax; tau++)
+            if (d[tau] < d[best]) best = tau;
+    }
+    if (aperiodicity) *aperiodicity = d[best];
+    float a = d[best - 1], b = d[best], c = d[best + 1];
+    float den = a - 2.f * b + c, shift = den != 0.f ? 0.5f * (a - c) / den : 0.f;
+    if (shift > 1.f || shift < -1.f) shift = 0.f;
+    return sr / ((float)best + shift);
+}
+
 void pk_peaks(const float *mono, int frames, float *out, int bins) {
     if (!mono || !out || bins < 1) return;
     for (int b = 0; b < bins; b++) {

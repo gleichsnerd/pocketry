@@ -17,6 +17,7 @@ from __future__ import annotations
 from ...core.settings import use_setting
 from ...core.ui import (Column, FileBrowser, List, Menu, Row, Screen, Tabs, Text, TextEntry, Waveform, component,
                        use_app, use_effect, use_rect, use_state, use_theme, use_watch)
+from ..host.params import NOTE_NAMES
 from ..host.samples import EXTENSIONS
 from .views import use_audio
 
@@ -30,7 +31,11 @@ def describe(info) -> str:
         return f"{info.name}: cannot read"
     where = f"{info.folder}/" if info.folder else ""
     ch = "stereo" if info.channels == 2 else "mono" if info.channels == 1 else f"{info.channels}ch"
-    return f"{info.root}/{where}{info.name}   {info.sample_rate / 1000:g} kHz {ch}   peak {info.peak_db:.0f} dB"
+    key = ""
+    if info.pitch is not None and info.pitch_confidence >= 0.85:
+        n = round(info.pitch)
+        key = f"   {NOTE_NAMES[n % 12]}{n // 12 - 1} {(info.pitch - n) * 100:+.0f}ct"
+    return f"{info.root}/{where}{info.name}   {info.sample_rate / 1000:g} kHz {ch}   peak {info.peak_db:.0f} dB{key}"
 
 
 def short_time(seconds: float) -> str:

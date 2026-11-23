@@ -16,7 +16,7 @@ core alone and runs on any processor, an instrument adds audio.
 
 An app is a folder plus a launcher script in the firmware's `ports` directory.
 
-Status: 0.14, written from scratch. Tested on desktop Linux (x86_64) with a
+Status: 0.15, written from scratch. Tested on desktop Linux (x86_64) with a
 headless display and a null audio device. **Not yet run on a handheld.** See
 "What has and hasn't been tested" below.
 
@@ -455,6 +455,25 @@ seven controls). The menu gains "Kit from folder" and "Chop to pads".
 A control whose unit is `"note"` shows as a note name (ROOT: C4); modules
 may now have up to 192 controls (`PK_MAX_PARAMS`).
 
+**Root notes.** `audio.detect_root("keys")` finds the pitch of the part a
+sampler plays (YIN in C, over several windows of the steady part) and sets
+ROOT to the nearest note and FINE to the rest, so the root key plays it in
+tune: a sample at 452 Hz becomes A4 with FINE at -47 cents. It says when it
+is unsure: noise and most drums get nothing, and a chord is named by its
+lowest note with a low confidence. When you load or sample into a sampler
+in KEYS mode it runs by itself and applies only what it is sure of
+(setting `sampler.auto_root`). `audio.tune_pads("drums", 60)` tunes every
+pitched pad of a kit to one note. The library stores each sample's note,
+and the browser shows it ("A3 +12ct").
+
+**The beat grid.** `chop(..., "beats", bpm=120, division=0.25)` cuts every
+sixteenth; `chop(..., "transients", snap=True)` moves each hit to the
+nearest grid line within half a division, so the pads line up with the
+tempo (`bpm` defaults to the engine's). `loop_bpm(seconds)` says what tempo
+a loop of 1, 2, 4 or 8 bars is at. The sampler's LOOP BEATS holds a loop to
+a whole number of beats at the tempo, from LOOP START, and follows tempo
+changes.
+
 ## Mixing
 
     mixer = audio.mixer
@@ -617,6 +636,13 @@ MIDI keyboard go into the nearest step of the armed track (a chord if
 several land in one step, without being played twice), and moving a knob
 locks its value into the step being heard.
 
+**Quantize.** `sequencer.quantize` (0..1, from the menu: 100, 75, 50, 0%)
+sets how hard recorded notes snap to the steps. Below 100% each step keeps
+part of how early or late it was played as its `offset` (up to just under
+half a step either way), and plays back there; its locks stay on the grid.
+`track.quantize(strength)` pulls a track's steps in afterwards (menu:
+"Quantize track"), as one undo step. Swing is part of the grid.
+
 **MIDI clock.** From the menu: follow incoming clock (tempo and start/stop)
 or send clock while playing. Sending runs on its own thread and is not
 sample-accurate.
@@ -734,7 +760,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 350 automated tests:
+Tested here (desktop Linux, x86_64, no sound card), 372 automated tests:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -787,6 +813,21 @@ Tested here (desktop Linux, x86_64, no sound card), 350 automated tests:
 - Decoding: stereo mixdown, truncation, damaged files, FLAC bit-exact and
   MP3 to the same tone (files made with ffmpeg), and background loading
   reporting the sample or the error.
+- Root detection, measured: pitches from 41 Hz to 1.7 kHz within a cent
+  (two at the top), at another rate, harmonic tones, a strong octave
+  partial, a missing fundamental; nothing for noise or silence; a chord
+  named by its lowest note but unsure, and a kick unsure. The root key
+  then plays within a cent of the note, as one undo step; automatic only
+  when sure, allowed and in KEYS mode; pads tuned to a note; the library
+  and browser showing it.
+- The beat grid: grid lines, chops every sixteenth and every beat, hits
+  snapped to the grid, loop tempos, LOOP BEATS repeating every beat to the
+  sample at 120 and again after a change to 80.
+- Quantized recording against the exact schedule: full strength on the
+  step, half keeping half the timing, none keeping it all and played back
+  there, quantizing afterwards, the swung grid, an early step scheduled in
+  time, saving. Mutation checks: removing the chord rule, the step nudge or
+  LOOP BEATS fails them.
 - The sampler, measured: tuning within a cent at the root, transposed,
   with TUNE, FINE, ROOT and bend, from a sample at another rate; START and
   END playing only their part and stopping without a click; reverse; the
@@ -858,6 +899,8 @@ Known limits:
 - PortMidi (desktop MIDI) only sees devices present when it starts; use
   "Rescan MIDI devices" in the MIDI menu after plugging one in.
 - The input is not part of a bounce.
+- Root detection reads a stack of fifths and octaves (C3 G3 C4) an octave
+  low, as their common period; check ROOT on pads and chords.
 - The library has no tags yet, does not index USB sticks (browse them with
   "Browse files"), and loses a favourite mark when its file is renamed.
   Indexing MP3s on a handheld will be slower than the WAV figures above.

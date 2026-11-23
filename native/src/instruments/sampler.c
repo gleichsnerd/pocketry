@@ -14,6 +14,10 @@
  *         from several files is one sample with the files end to end; the
  *         Python side builds it and sets the pads.
  *
+ * LOOP BEATS makes the loop last a whole number of beats at the tempo
+ * (from LOOP START, cut short by END), so a loop stays in time with the
+ * sequencer; FREE leaves it to END.
+ *
  * Both: eight voices, the shared envelope on every note, ONE SHOT (play to
  * the end whatever the key does; no loop), REVERSE, VELOCITY (how much
  * velocity sets the level), pitch bend. Reading uses 4-point Hermite
@@ -33,7 +37,7 @@
 #define SM_PADS 16
 
 enum {
-    SP_MODE, SP_ROOT, SP_BASE, SP_TUNE, SP_FINE, SP_START, SP_END, SP_LOOP, SP_LOOP_START, SP_XFADE,
+    SP_MODE, SP_ROOT, SP_BASE, SP_TUNE, SP_FINE, SP_START, SP_END, SP_LOOP, SP_LOOP_START, SP_XFADE, SP_LOOP_BEATS,
     SP_ONESHOT, SP_REVERSE, SP_LEVEL, SP_VELOCITY, SP_ATTACK, SP_DECAY, SP_SUSTAIN, SP_RELEASE, SP_PADS
 };
 enum { PD_START, PD_END, PD_TUNE, PD_LEVEL, PD_PAN, PD_REVERSE, PD_CHOKE, PD_FIELDS };
@@ -42,6 +46,7 @@ enum { PD_START, PD_END, PD_TUNE, PD_LEVEL, PD_PAN, PD_REVERSE, PD_CHOKE, PD_FIE
 
 enum { MODE_KEYS, MODE_KIT };
 enum { LOOP_OFF, LOOP_FORWARD, LOOP_BOUNCE };
+static const float loop_beats[10] = {0.f, 0.25f, 0.5f, 1.f, 2.f, 3.f, 4.f, 6.f, 8.f, 16.f};
 
 #define PAD_PARAMS(n)                                                                     \
     {"p" #n "_start", "P" #n " START", "", 0.f, 1.f, ((n) - 1) / 16.f, 0},                \
@@ -63,6 +68,7 @@ static const pk_param_info sampler_params[SP_COUNT] = {
     {"loop", "LOOP", "OFF|FORWARD|BOUNCE", 0.f, 2.f, 0.f, PK_PARAM_STEPPED},
     {"loop_start", "LOOP START", "", 0.f, 1.f, 0.f, 0},
     {"xfade", "CROSSFADE", "ms", 0.f, 500.f, 10.f, 0},
+    {"loop_beats", "LOOP BEATS", "FREE|1/4|1/2|1|2|3|4|6|8|16", 0.f, 9.f, 0.f, PK_PARAM_STEPPED},
     {"oneshot", "ONE SHOT", "", 0.f, 1.f, 0.f, PK_PARAM_TOGGLE},
     {"reverse", "REVERSE", "", 0.f, 1.f, 0.f, PK_PARAM_TOGGLE},
     {"level", "LEVEL", "", 0.f, 1.f, 0.8f, 0},
@@ -86,6 +92,7 @@ typedef struct {
 } sm_voice;
 
 typedef struct {
+    const pk_ctx *ctx; /* for the tempo */
     float sr, p[SP_COUNT];
     float *buf;
     int len;
@@ -100,6 +107,7 @@ typedef struct {
 static void *sampler_create(const pk_ctx *ctx) {
     sampler_mod *m = (sampler_mod *)calloc(1, sizeof(*m));
     if (!m) return NULL;
+    m->ctx = ctx;
     m->sr = ctx->sample_rate;
     for (int i = 0; i < SP_COUNT; i++) m->p[i] = sampler_params[i].def;
     m->fast_mul = expf(-6.9078f / pk_frames(2.f, m->sr));
@@ -267,7 +275,7 @@ static void sampler_process(void *self, float *io, int frames) {
         const int pad = s->pad;
         double a, b;
         region(m, pad, &a, &b);
-        const double len = b - a;
+        double len = b - a;
         const int rev = (m->p[SP_REVERSE] > 0.5f) != (pad >= 0 && m->p[PADP(pad, PD_REVERSE)] > 0.5f);
         float semis = m->p[SP_TUNE] + m->p[SP_FINE] * 0.01f + m->bend;
         float gain = m->p[SP_LEVEL] * (1.f - velamt * (1.f - v->vel));
@@ -283,6 +291,11 @@ static void sampler_process(void *self, float *io, int frames) {
         }
         const double step = rate * pow(2.0, semis / 12.0);
         const double lsu = loop ? clampf(m->p[SP_LOOP_START], 0.f, 0.98f) * len : 0.0;
+        const int lb = (int)(m->p[SP_LOOP_BEATS] + 0.5f);
+        if (loop && lb > 0 && lb < 10 && m->ctx->bpm > 0.f) { /* the loop lasts whole beats at the tempo */
+            double beats_len = loop_beats[lb] * 60.0 / m->ctx->bpm * m->buf_sr;
+            if (lsu + beats_len < len) len = lsu + beats_len;
+        }
         const double L = len - lsu; /* loop length */
         double X = (double)m->p[SP_XFADE] * 0.001 * m->buf_sr; /* crossfade, source frames */
         if (X > 0.5 * L) X = 0.5 * L;

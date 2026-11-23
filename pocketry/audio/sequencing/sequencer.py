@@ -24,6 +24,7 @@ from ..host.native import SLOT_ALL
 from .clock import Transport
 
 MAX_STEPS = 64
+MAX_OFFSET = 0.49  # a step may be nudged up to just under half a step either way
 RATES = {"1/4": 1.0, "1/8": 0.5, "1/16": 0.25, "1/32": 0.125}  # beats per step
 
 
@@ -35,16 +36,21 @@ class Step:
     gate: float = 0.5                          # share of the step the notes are held; >1 ties over
     chance: float = 1.0                        # probability the step plays, 0..1
     locks: dict = field(default_factory=dict)  # param id -> value for this step
+    offset: float = 0.0                        # played early (<0) or late (>0), in steps, -0.5..0.5
 
     def to_dict(self) -> dict:
-        return {"on": self.on, "notes": list(self.notes), "velocity": round(self.velocity, 4),
-                "gate": round(self.gate, 4), "chance": round(self.chance, 4), "locks": dict(self.locks)}
+        d = {"on": self.on, "notes": list(self.notes), "velocity": round(self.velocity, 4),
+             "gate": round(self.gate, 4), "chance": round(self.chance, 4), "locks": dict(self.locks)}
+        if self.offset:
+            d["offset"] = round(self.offset, 4)
+        return d
 
     @classmethod
     def from_dict(cls, d: dict) -> "Step":
         return cls(bool(d.get("on")), [int(n) for n in d.get("notes", [])], float(d.get("velocity", 0.8)),
                    float(d.get("gate", 0.5)), float(d.get("chance", 1.0)),
-                   {str(k): float(v) for k, v in d.get("locks", {}).items()})
+                   {str(k): float(v) for k, v in d.get("locks", {}).items()},
+                   max(-MAX_OFFSET, min(MAX_OFFSET, float(d.get("offset", 0.0)))))
 
     @property
     def empty(self) -> bool:
@@ -113,6 +119,17 @@ class Track:
             return step
         return self._edit(f"{self.name} step {index + 1}", [index], change)
 
+    def quantize(self, strength: float = 1.0) -> None:
+        """Pull every step towards the grid: 1.0 puts them all on it, 0.5
+        halves how early or late each is. One undo step."""
+        keep = 1.0 - max(0.0, min(1.0, strength))
+        indexes = [i for i, st in enumerate(self.steps) if st.offset]
+
+        def change():
+            for i in indexes:
+                self.steps[i].offset *= keep
+        self._edit(f"quantize {self.name}", indexes, change)
+
     def clear(self, index: int | None = None) -> None:
         indexes = list(range(MAX_STEPS)) if index is None else [index]
 
@@ -147,6 +164,7 @@ class Sequencer:
         self.lookahead = int(lookahead * engine.sample_rate)
         self.tracks: list[Track] = []
         self.swing = 50.0             # percent: 50 straight, 75 a heavy shuffle
+        self.quantize = 1.0           # how hard recorded notes snap to the steps, 0..1
         self.dropped = 0              # events the engine's queue refused
         self.late = 0                 # steps scheduled after their frame was rendered (a stalled scheduler)
         self._horizon = 0
@@ -239,10 +257,11 @@ class Sequencer:
                 while True:
                     beat = self.step_beat(track, track._next)
                     frame = self.transport.frame_at(beat)
-                    if frame >= until:
-                        break
                     end = self.transport.frame_at(self.step_beat(track, track._next + 1))  # where the next begins
-                    self._emit(track, track._next, frame, max(1, end - frame))
+                    nudge = round(track.steps[track._next % track.length].offset * (end - frame))
+                    if min(frame, frame + nudge) >= until:  # an early step is scheduled in time for itself
+                        break
+                    self._emit(track, track._next, frame, max(1, end - frame), nudge)
                     track._next += 1
                     count += 1
             self._horizon = max(self._horizon, until)
@@ -255,8 +274,8 @@ class Sequencer:
         if not ok:
             self.dropped += 1
 
-    def _emit(self, track: Track, n: int, frame: int, length: int) -> None:
-        if frame < self.engine.frames:
+    def _emit(self, track: Track, n: int, frame: int, length: int, nudge: int = 0) -> None:
+        if min(frame, frame + nudge) < self.engine.frames:
             self.late += 1
         step = track.steps[n % track.length]
         if self.params is not None:
@@ -274,26 +293,34 @@ class Sequencer:
         if step.chance < 1.0 and self._rng.random() >= step.chance:
             return
         slot = self._slot_index(track)
-        off = frame + max(1, int(length * step.gate))
+        at = frame + nudge  # the notes move with the step's offset; its locks stay on the grid
+        off = at + max(1, int(length * step.gate))
         for note in step.notes:
-            self._send(self.engine.note_on(note, step.velocity, slot=slot, when=frame))
+            self._send(self.engine.note_on(note, step.velocity, slot=slot, when=at))
             self._send(self.engine.note_off(note, slot=slot, when=off))
 
     # -- recording ------------------------------------------------------------------
     def record_note(self, track: Track, note: int, velocity: float) -> int | None:
-        """Write a note played by hand into the nearest step. Returns the
-        step index, or None when stopped."""
+        """Write a note played by hand into the nearest step. How far it was
+        from the grid is kept as the step's offset, scaled by 1 - `quantize`
+        (1.0, the default, snaps it exactly; 0.5 keeps half the feel; 0
+        keeps all of it). Returns the step index, or None when stopped."""
         if not self.transport.playing:
             return None
         with self._lock:
-            n = max(0, int(round(self.transport.position() / track.rate)))
+            pos = self.transport.position()
+            guess = int(round(pos / track.rate))
+            n = min((k for k in (guess - 1, guess, guess + 1) if k >= 0),
+                    key=lambda k: abs(pos - self.step_beat(track, k)))  # nearest, swing included
+            offset = (pos - self.step_beat(track, n)) / track.rate * (1.0 - self.quantize)
+            offset = max(-MAX_OFFSET, min(MAX_OFFSET, offset))
             index = n % track.length
             step = track.steps[index]
             if n in track._skip and step.on:       # same pass, same step: a chord
                 if note not in step.notes:
                     track.edit(index, notes=step.notes + [note])
             else:
-                track.edit(index, merge=False, on=True, notes=[note], velocity=velocity)
+                track.edit(index, merge=False, on=True, notes=[note], velocity=velocity, offset=offset)
             if n >= track._next:                   # not scheduled yet: it was just played by hand
                 track._skip.add(n)
             return index
@@ -316,18 +343,21 @@ class Sequencer:
                          self.lookahead / self.engine.sample_rate, seed)
         with self._lock:
             copy.swing = self.swing
+            copy.quantize = self.quantize
             for t in self.tracks:
                 copy.add_track(t.name, t.slot).load_dict(t.to_dict())
         return copy
 
     def to_dict(self) -> dict:
-        return {"bpm": self.transport.bpm, "swing": self.swing, "tracks": [t.to_dict() for t in self.tracks]}
+        return {"bpm": self.transport.bpm, "swing": self.swing, "quantize": self.quantize,
+                "tracks": [t.to_dict() for t in self.tracks]}
 
     def load_dict(self, d: dict) -> list[str]:
         """Apply a saved sequence. Tracks this app does not have are
         returned rather than treated as errors."""
         self.set_bpm(float(d.get("bpm", self.transport.bpm)))
         self.swing = min(75.0, max(50.0, float(d.get("swing", 50.0))))
+        self.quantize = min(1.0, max(0.0, float(d.get("quantize", 1.0))))
         unknown = []
         for td in d.get("tracks", []):
             try:

@@ -7,4 +7,4 @@
 Audio may use core; core never uses audio. Import what you need from the
 layer itself, e.g. `from pocketry.core import App`.
 """
-__version__ = "0.14.0"
+__version__ = "0.15.0"

@@ -231,11 +231,27 @@ class Music:
                 return True
             return go
 
+        def cycle_quantize():
+            steps = (1.0, 0.75, 0.5, 0.0)
+            q = self.sequencer.quantize
+            nxt = steps[(min(range(len(steps)), key=lambda i: abs(steps[i] - q)) + 1) % len(steps)]
+            self.sequencer.quantize = nxt
+            app.toast(f"Recording snaps {nxt * 100:.0f}% to the steps")
+            return True
+
+        def quantize_track():
+            if self.armed is not None:
+                self.armed.quantize(1.0)
+                app.toast(f"{self.armed.name} on the grid")
+            return True
+
         items = [("Stop" if self.playing else "Play", lambda: self.toggle() or True)]
         if self.sequencer.tracks:
             items += [("Bounce song", bounce(False)), ("Bounce stems", bounce(True))]
         if self.armed is not None:
             items.append((f"Clear track: {self.armed.name}", clear))
+            items.append((f"Quantize track: {self.armed.name}", quantize_track))
+        items.append((f"Recording quantize: {self.sequencer.quantize * 100:.0f}%", cycle_quantize))
         if self.audio.midi:
             items.append((f"Follow MIDI clock: {'on' if self.follow_midi else 'off'}",
                           toggle_flag("follow_midi", "Follow MIDI clock")))

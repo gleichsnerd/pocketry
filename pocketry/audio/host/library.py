@@ -34,7 +34,7 @@ from .samples import EXTENSIONS, load_sample
 log = logging.getLogger("pocketry")
 
 BINS = 256            # overview columns stored per sample
-VERSION = 1           # of the measured part of the index; a change means a rescan
+VERSION = 2           # of the measured part of the index; a change means a rescan
 RECENT = 32           # recently used samples remembered
 LIBRARY_ROOTS = ("factory", "samples", "recordings", "bounces")
 
@@ -54,6 +54,8 @@ class SampleInfo:
     peak_db: float = -120.0
     peaks: bytes = b""        # BINS pairs of signed bytes: min, max
     error: str = ""           # set when the file could not be read
+    pitch: float | None = None  # MIDI note, fractional, when the sound has a clear one
+    pitch_confidence: float = 0.0
     favorite: bool = False
     used: float = 0.0         # when it was last loaded into a module (time.time())
 
@@ -84,8 +86,11 @@ def _measure(path: Path) -> dict:
         raw.append(max(-127, min(127, round(lo * 127))) & 0xFF)
         raw.append(max(-127, min(127, round(hi * 127))) & 0xFF)
         top = max(top, abs(lo), abs(hi))
+    from .pitch import detect
+    found = detect(sample)
     return {"seconds": round(sample.seconds, 4), "rate": sample.sample_rate, "channels": sample.channels,
-            "peak_db": round(20 * math.log10(top), 2) if top > 0 else -120.0, "peaks": raw.hex()}
+            "peak_db": round(20 * math.log10(top), 2) if top > 0 else -120.0, "peaks": raw.hex(),
+            "pitch": round(found.note, 3) if found else None, "pconf": found.confidence if found else 0.0}
 
 
 class SampleLibrary:
@@ -245,6 +250,7 @@ class SampleLibrary:
                     mtime=st.st_mtime, seconds=m.get("seconds", 0.0), sample_rate=m.get("rate", 0),
                     channels=m.get("channels", 0), peak_db=m.get("peak_db", -120.0),
                     peaks=bytes.fromhex(m.get("peaks", "")), error=m.get("error", ""),
+                    pitch=m.get("pitch"), pitch_confidence=m.get("pconf", 0.0),
                     favorite=bool(u.get("favorite")), used=float(u.get("used", 0.0)))
             if out != self._items:  # an unchanged listing repaints nothing
                 self._items = out

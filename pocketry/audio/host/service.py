@@ -29,6 +29,8 @@ from .native import Engine
 from .params import ParamStore
 from .mixer import Mixer
 from .library import SampleLibrary
+
+AUTO_ROOT_CONFIDENCE = 0.85  # how sure detection must be to set a root by itself
 from .samples import EXTENSIONS, load_sample
 
 log = logging.getLogger("pocketry")
@@ -189,6 +191,61 @@ class Audio:
                     for field in ("tune", "level", "pan", "reverse", "choke"):
                         p.set(pad_id(slot_key, i, field), p[pad_id(slot_key, i, field)].spec.default)
 
+    def detect_root(self, slot_key: str, apply: bool = True, min_confidence: float = 0.0):
+        """Find the pitch of the part of the sample a sampler plays and, with
+        `apply`, set ROOT to the nearest note and FINE to the rest, so the
+        keys play it in tune (one undo step). Returns the Pitch, or None
+        when there is no clear pitch or it is less sure than `min_confidence`."""
+        from .pitch import detect
+
+        sample = self.samples.get(slot_key)
+        if sample is None:
+            return None
+        p = self.params
+        found = detect(sample, p[f"{slot_key}.start"].value, p[f"{slot_key}.end"].value)
+        if found is None or found.confidence < min_confidence:
+            return None
+        if apply:
+            with self.app.history.group("detect root"):
+                p.set(f"{slot_key}.root", found.nearest)
+                p.set(f"{slot_key}.fine", -found.cents)
+        return found
+
+    def tune_pads(self, slot_key: str, note: int = 60, min_confidence: float = 0.5) -> int:
+        """Tune every pitched pad of a kit so it plays `note`; pads with no
+        clear pitch keep their tuning. Returns how many were tuned."""
+        from .kit import PADS, pad_id
+        from .pitch import detect
+
+        sample = self.samples.get(slot_key)
+        if sample is None:
+            return 0
+        p = self.params
+        tuned = 0
+        with self.app.history.group("tune pads"):
+            for i in range(PADS):
+                a, b = p[pad_id(slot_key, i, "start")].value, p[pad_id(slot_key, i, "end")].value
+                if abs(b - a) < 1e-6:
+                    continue
+                found = detect(sample, a, b)
+                if found is None or found.confidence < min_confidence:
+                    continue
+                shift = note - found.note
+                shift -= 12 * round(shift / 12) if abs(shift) > 24 else 0  # stay within the control's reach
+                p.set(pad_id(slot_key, i, "tune"), max(-24.0, min(24.0, shift)))
+                tuned += 1
+        return tuned
+
+    def _auto_root(self, slot_key: str):
+        """After the user loads or samples into a sampler in KEYS mode: set its
+        root, if the pitch is clear enough and the setting allows."""
+        slot = self.engine.slot(slot_key)
+        if slot.module.id != "sampler" or not self.app.settings.get("sampler.auto_root", True):
+            return None
+        if self.params[f"{slot_key}.mode"].value >= 0.5:
+            return None
+        return self.detect_root(slot_key, min_confidence=AUTO_ROOT_CONFIDENCE)
+
     def load_kit(self, slot_key: str, paths, name: str | None = None) -> Path:
         """Up to sixteen files as a kit: written end to end as one WAV in
         samples/kits (so projects keep it), loaded, and one pad each.
@@ -207,15 +264,19 @@ class Audio:
             self.library.scan(background=True)
         return path
 
-    def chop(self, slot_key: str, count: int = 16, how: str = "even", sensitivity: float = 0.5) -> int:
+    def chop(self, slot_key: str, count: int = 16, how: str = "even", sensitivity: float = 0.5,
+             bpm: float | None = None, division: float = 0.25, snap: bool = False) -> int:
         """Chop the sample a sampler holds onto its pads: `count` equal parts
-        ("even"), or one pad per hit ("transients"). Returns the pads used."""
+        ("even"), one pad per hit ("transients", `snap` to the beat grid),
+        or a pad every `division` beats ("beats"). `bpm` defaults to the
+        engine's tempo. Returns the pads used."""
         from .kit import chop
 
         sample = self.samples.get(slot_key)
         if sample is None:
             raise ValueError(f"no sample in {slot_key}")
-        regions = chop(sample, count, how, sensitivity)
+        bpm = bpm or self.engine.bpm
+        regions = chop(sample, count, how, sensitivity, bpm, division, snap)
         self.set_pads(slot_key, regions)
         return len(regions)
 
@@ -389,16 +450,24 @@ class Audio:
         app = self.app
         items = []
 
-        def loaded(result):
-            if isinstance(result, Exception):
-                app.toast(f"Cannot load: {result}")
-            else:
-                app.toast(f"Loaded {result.seconds:.1f}s" + (" (cut short)" if result.truncated else ""))
+        def loaded_into(key):
+            def loaded(result):
+                if isinstance(result, Exception):
+                    app.toast(f"Cannot load: {result}")
+                    return
+                note = ""
+                try:
+                    found = self._auto_root(key)
+                    note = f", root {found}" if found else ""
+                except Exception:  # detection must never spoil a load
+                    log.exception("root detection")
+                app.toast(f"Loaded {result.seconds:.1f}s" + (" (cut short)" if result.truncated else "") + note)
+            return loaded
 
         def pick_sample(slot):
             def chosen(path):
                 app.toast("Loading...")
-                self.load_sample(slot.key, path, background=True, done=loaded)
+                self.load_sample(slot.key, path, background=True, done=loaded_into(slot.key))
             from ..ui.browser import SampleBrowser
             app.push(SampleBrowser(f"Sample for {slot.key}", chosen))
             return True
@@ -442,18 +511,44 @@ class Audio:
                         app.toast(str(exc))
                     return True
                 return run
-            return [("Chop at hits", go(16, "transients")), ("Chop into 16", go(16, "even")),
-                    ("Chop into 8", go(8, "even")), ("Chop into 4", go(4, "even"))]
+            def beats(division, snap=False, how="beats"):
+                def run():
+                    try:
+                        n = self.chop(slot.key, 16, how, division=division, snap=snap)
+                        app.toast(f"{n} pads at {self.engine.bpm:.0f} BPM")
+                    except ValueError as exc:
+                        app.toast(str(exc))
+                    return True
+                return run
+            return [("Chop at hits", go(16, "transients")),
+                    ("Chop at hits, on the beat", beats(0.25, True, "transients")),
+                    ("Chop every 1/16", beats(0.25)), ("Chop every 1/8", beats(0.5)),
+                    ("Chop every beat", beats(1.0)),
+                    ("Chop into 16", go(16, "even")), ("Chop into 8", go(8, "even")),
+                    ("Chop into 4", go(4, "even"))]
 
         for s in self.engine.slots:  # the sampler's pads
             if s.module.id == "sampler":
                 items.append((f"Kit from folder ({s.key})", lambda s=s: kit_from_folder(s)))
                 if s.key in self.samples:
+                    def find_root(s=s):
+                        found = self.detect_root(s.key)
+                        app.toast(f"Root {found}" + (" (unsure)" if found.confidence < AUTO_ROOT_CONFIDENCE else "")
+                                  if found else "No clear pitch")
+                        return True
+
+                    def pads_to(s=s):
+                        n = self.tune_pads(s.key, int(self.params[f"{s.key}.root"].value))
+                        app.toast(f"Tuned {n} pads")
+                        return True
+                    items.append((f"Detect root ({s.key})", find_root))
+                    items.append((f"Tune pads to root ({s.key})", pads_to))
+                if s.key in self.samples:
                     items.append((f"Chop to pads ({s.key})",
                                   lambda s=s: app.push(ui.Menu(f"Chop {s.key}", chop_items(s))) or True))
         if self.sampling:
             items.append((f"Stop sampling ({self.sampling[0]})",
-                          lambda: self.stop_sampling(done=loaded) or True))
+                          lambda key=self.sampling[0]: self.stop_sampling(done=loaded_into(key)) or True))
         elif self.has_input:
             items += [(f"Sample input ({s.key})", lambda s=s: start_sampling(s)) for s in takers]
         if self.held_notes or self._sustained:
