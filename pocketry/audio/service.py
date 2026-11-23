@@ -1,0 +1,240 @@
+"""The audio service: attach one to an app to give it sound.
+
+    from pocketry.core import App
+    from pocketry.audio import Audio
+
+    app = App("GrainBox", app_dir)
+    audio = Audio(app)                    # also reachable as app.audio
+    audio.load_plugin("pk_std")
+    audio.add("grain")
+    audio.load_sample("grain", "samples/pad.wav")
+
+It owns the engine, the parameters, loaded samples, the audio device and the
+MIDI hub, and it plugs into the app: parameters and samples are saved in
+project files, the main menu gains sample, recording and MIDI items, and the
+header gains status lights, a load figure and output meters.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+from pathlib import Path
+
+from ..core import ui
+from .device import open_backend
+from .midi import MidiHub
+from .native import Engine
+from .params import ParamStore
+from .samples import load_wav
+
+log = logging.getLogger("pocketry")
+
+
+class Audio:
+    def __init__(self, app, sample_rate: int = 48000, block: int = 256, backend: str = "auto",
+                 midi: bool = True):
+        from .ui import AudioStatus  # here, not at the top: audio.ui imports this module's package
+
+        self.app = app
+        self.sample_rate = sample_rate
+        self.engine = Engine(sample_rate, max_block=max(block, 1024))
+        self.params = ParamStore(self.engine)
+        self.samples: dict = {}  # slot key -> Sample
+        self.samples_dir = app.files.add_root("samples", app.user_dir / "samples")
+        self.recordings_dir = app.files.add_root("recordings", app.user_dir / "recordings")
+        if (app.app_dir / "samples").is_dir():
+            app.files.add_root("factory", app.app_dir / "samples", create=False)
+        self.midi = MidiHub(self.params, app.user_dir / "midi.json") if midi else None
+        self.note_slot = None    # slot key that receives notes; None = every module that plays them
+        self.bend_range = 2.0    # semitones at full pitch-wheel travel
+        self.held_notes = set()  # notes currently down, from any source (for the UI)
+        self._sustain = False
+        self._sustained = set()
+        if self.midi:
+            self.midi.rt_handlers.append(self._midi_note)
+        self.backend = open_backend(self.engine, backend, sample_rate, block)
+        log.info("audio backend: %s%s, %d Hz, block %d", self.backend.name,
+                 f" ({self.backend.device_backend}, period {self.backend.period})"
+                 if hasattr(self.backend, "device_backend") else "", sample_rate, block)
+        self._ble = None
+        self._closed = False
+
+        app.provide("audio", self)
+        app.project_part("parameters", self.params.to_dict, self._load_params)
+        app.project_part("samples", self._dump_samples, self._load_samples)
+        app.add_menu(self._menu_items)
+        app.add_status(AudioStatus)
+        app.on_start(self.backend.start)
+        if self.midi:
+            app.on_frame(self._frame)
+        app.on_shutdown(self.close)
+
+    # -- building the instrument ---------------------------------------------
+    def load_plugin(self, name_or_path) -> list[str]:
+        return self.engine.load_plugin(name_or_path)
+
+    def add(self, module_id: str, key: str | None = None):
+        """Add a module to the chain and register its parameters."""
+        slot = self.engine.add(module_id, key)
+        self.params.register_slot(slot)
+        return slot
+
+    def load_sample(self, slot_key: str, path) -> None:
+        sample = load_wav(path)
+        slot = self.engine.slot(slot_key)
+        self.engine.load_sample(slot.index, sample.data, sample.frames, sample.sample_rate)
+        self.samples[slot_key] = sample
+        log.info("loaded %s into %s (%.1fs)", path, slot_key, sample.seconds)
+
+    # -- playing notes -------------------------------------------------------
+    def _where(self) -> dict:
+        return {"slot": self.engine.slot(self.note_slot).index} if self.note_slot else {}
+
+    def note_on(self, note: int, velocity: float = 1.0) -> None:
+        """Start a note (middle C = 60). Safe from any thread."""
+        self._sustained.discard(note)
+        self.held_notes.add(note)
+        self.engine.note_on(note, max(0.0, min(1.0, velocity)), **self._where())
+
+    def note_off(self, note: int) -> None:
+        self.held_notes.discard(note)
+        if self._sustain:
+            self._sustained.add(note)  # the pedal keeps it sounding
+        else:
+            self.engine.note_off(note, **self._where())
+
+    def all_notes_off(self) -> None:
+        self.held_notes.clear()
+        self._sustained.clear()
+        self.engine.all_notes_off()
+
+    def sustain(self, down: bool) -> None:
+        self._sustain = bool(down)
+        if not down:
+            for note in list(self._sustained):
+                self.engine.note_off(note, **self._where())
+            self._sustained.clear()
+
+    def _midi_note(self, msg) -> None:
+        """Runs on the MIDI thread, so notes do not wait for the next video frame."""
+        if msg.kind == "note_on" and msg.b > 0:
+            self.note_on(msg.a, msg.b / 127.0)
+        elif msg.kind in ("note_on", "note_off"):
+            self.note_off(msg.a)
+        elif msg.kind == "bend":
+            self.engine.bend(((msg.a | (msg.b << 7)) - 8192) / 8192.0 * self.bend_range, **self._where())
+        elif msg.kind == "cc" and msg.a == 64:
+            self.sustain(msg.b >= 64)
+        elif msg.kind == "cc" and msg.a in (120, 123):
+            self.all_notes_off()
+
+    # -- project files -------------------------------------------------------
+    def _load_params(self, values) -> None:
+        unknown = self.params.load_dict(values or {})
+        if unknown:
+            log.info("project has %d parameters this app does not: %s", len(unknown), unknown[:8])
+
+    def _dump_samples(self) -> dict:
+        return {key: self.app.relative(s.path) for key, s in self.samples.items()}
+
+    def _load_samples(self, stored) -> None:
+        for key, rel in (stored or {}).items():
+            try:
+                self.load_sample(key, self.app.resolve(rel))
+            except (OSError, ValueError, KeyError, EOFError) as exc:
+                self.app.toast(f"Missing sample: {Path(rel).name}")
+                log.warning("sample %s: %s", rel, exc)
+
+    # -- menu ----------------------------------------------------------------
+    def _menu_items(self) -> list:
+        app = self.app
+        items = []
+
+        def pick_sample(slot):
+            def chosen(path):
+                try:
+                    self.load_sample(slot.key, path)
+                except (OSError, ValueError, EOFError) as exc:
+                    app.toast(f"Cannot load: {exc}")
+            app.push(ui.FileBrowser(f"Sample for {slot.key}", None, {".wav"}, chosen))
+            return True
+
+        def toggle_record():
+            if self.backend.recording:
+                self.backend.stop_recording()
+                app.toast("Recording saved")
+            else:
+                path = app.files.unique(self.recordings_dir, time.strftime("REC %Y%m%d %H%M%S"), ".wav")
+                self.backend.start_recording(path)
+                app.toast("Recording...")
+
+        items += [(f"Load sample ({s.key})", lambda s=s: pick_sample(s))
+                  for s in self.engine.slots if s.module.accepts_sample]
+        if self.held_notes or self._sustained:
+            items.append(("All notes off", lambda: self.all_notes_off() or True))
+        items.append(("Stop recording" if self.backend.recording else "Record output", toggle_record))
+        if self.midi:
+            items.append(("MIDI", lambda: app.push(ui.Menu("MIDI", self._midi_items)) or True))
+        return items
+
+    def _midi_items(self) -> list:
+        midi = self.midi
+        items = [(f"Port: {n}", lambda: True) for n in midi.port_names()]
+        if not items:
+            items.append(("No MIDI ports connected", lambda: True))
+        if midi.bpm:
+            items.append((f"Clock in: {midi.bpm:.1f} BPM", lambda: True))
+        if not os.path.isdir("/dev/snd"):  # desktops: PortMidi cannot notice new devices by itself
+            items.append(("Rescan MIDI devices", self._midi_rescan))
+        items.append(("Bluetooth: scan and connect", self._ble_scan))
+        items.append((f"Clear {len(midi.bindings)} CC bindings", self._clear_bindings))
+        return items
+
+    def _midi_rescan(self):
+        found = self.midi.rescan_desktop()
+        self.app.toast(f"{len(found)} MIDI device{'s' if len(found) != 1 else ''} found")
+        return True
+
+    def _clear_bindings(self):
+        self.midi.bindings = {}
+        self.midi._save()
+        self.app.toast("Bindings cleared")
+        return True
+
+    def _ble_scan(self):
+        app = self.app
+
+        def work():
+            try:
+                from .blemidi import BleMidi
+                self._ble = self._ble or BleMidi()
+                found = self._ble.scan(6.0)
+                if not found:
+                    app.toast("No Bluetooth MIDI devices found", 3.0)
+                    return
+                path, name = found[0]
+                self.midi.add_port(f"ble:{path}", self._ble.connect(path))
+                app.toast(f"Connected {name}", 3.0)
+            except Exception as exc:  # BlueZ failures come in many shapes
+                log.exception("bluetooth midi")
+                app.toast(f"Bluetooth: {exc}", 4.0)
+
+        app.toast("Scanning for 6 seconds...", 6.0)
+        threading.Thread(target=work, name="pk-ble-scan", daemon=True).start()
+        return True
+
+    # -- lifecycle -------------------------------------------------------------
+    def _frame(self) -> None:
+        self.midi.rescan_wired()
+        self.midi.poll()
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self.backend.stop()
+        if self.midi:
+            self.midi.close()
+        self.engine.close()

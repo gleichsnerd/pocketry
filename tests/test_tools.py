@@ -1,0 +1,70 @@
+"""The packaging tool.  python3 -m unittest discover -s tests -v"""
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+TOOL = str(ROOT / "tools" / "package_port.py")
+
+
+def package(app, name, *extra):
+    d = tempfile.mkdtemp()
+    out = subprocess.run([sys.executable, TOOL, str(ROOT / "examples" / app), "--name", name, "--no-build",
+                          "--out", d, *extra], check=True, capture_output=True, text=True)
+    (path,) = Path(d).glob("*.zip")
+    return path, out.stdout
+
+
+class PackageTests(unittest.TestCase):
+    def test_audio_app_gets_core_and_audio_with_the_targets_libraries(self):
+        native = ROOT / "pocketry" / "audio" / "_native" / "linux-aarch64"
+        if not any(native.glob("libpocketry.*")):
+            self.skipTest("no handheld build present (python3 tools/build_native.py --target linux-aarch64)")
+        path, log = package("grainbox", "Grain Box", "--with-bench")
+        self.assertEqual(path.name, "grain-box-linux-aarch64.zip")
+        self.assertIn("layers: core, audio", log)
+        with zipfile.ZipFile(path) as z:
+            names = set(z.namelist())
+            launcher = z.read("Grain Box.sh").decode()
+            bench = z.read("Grain Box Benchmark.sh").decode()
+            mode = z.getinfo("Grain Box.sh").external_attr >> 16
+        self.assertTrue({"grain-box/main.py", "grain-box/pocketry/__init__.py", "grain-box/pocketry/core/app.py",
+                         "grain-box/pocketry/core/ui/runtime.py", "grain-box/pocketry/audio/service.py",
+                         "grain-box/pocketry/bench.py", "grain-box/port.json"} <= names)
+        libs = sorted(n.rsplit("/", 1)[1] for n in names if "_native" in n)
+        self.assertEqual(libs, ["libpk_audio.so", "libpk_std.so", "libpocketry.so"])
+        self.assertTrue(all("/audio/_native/linux-aarch64/" in n for n in names if "_native" in n))
+        self.assertFalse(any("/pocketry/music/" in n for n in names))            # not imported, not shipped
+        self.assertFalse(any("/user/" in n or "__pycache__" in n for n in names))
+        self.assertEqual(mode & 0o111, 0o111)                                     # executable
+        self.assertIn('PYTHONPYCACHEPREFIX="$APPDIR/user/pycache"', launcher)
+        self.assertNotIn("PYTHONDONTWRITEBYTECODE", launcher)
+        self.assertIn("pocketry.bench --on-screen", bench)
+
+    def test_core_only_app_ships_no_audio_and_no_native_code(self):
+        path, log = package("checklist", "Checklist")
+        self.assertEqual(path.name, "checklist-any.zip")                          # runs on any processor
+        self.assertIn("layers: core", log)
+        self.assertNotIn("audio", log)
+        with zipfile.ZipFile(path) as z:
+            names = set(z.namelist())
+        self.assertIn("checklist/pocketry/core/app.py", names)
+        self.assertFalse(any("/pocketry/audio/" in n or "/pocketry/music/" in n or "_native" in n
+                             or n.endswith((".so", ".dll", ".dylib", "bench.py")) for n in names))
+
+    def test_layers_can_be_forced_and_unknown_ones_are_refused(self):
+        path, log = package("checklist", "Checklist", "--layers", "core,music")
+        self.assertIn("layers: core, music", log)
+        with zipfile.ZipFile(path) as z:
+            self.assertIn("checklist/pocketry/music/__init__.py", z.namelist())
+        bad = subprocess.run([sys.executable, TOOL, str(ROOT / "examples" / "checklist"), "--name", "X",
+                              "--no-build", "--layers", "core,video"], capture_output=True, text=True)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("unknown layer", bad.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

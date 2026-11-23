@@ -1,0 +1,347 @@
+"""The application shell: display, input, files, themes, screens, projects
+and the main loop. It knows nothing about sound.
+
+    from pocketry.core import App
+    app = App("Notes", app_dir)
+    app.run(MyScreen())
+
+Other layers attach to an app as services, by composition:
+
+    from pocketry.audio import Audio
+    audio = Audio(app)            # adds an engine, MIDI, menu items, meters
+
+A service uses the hooks below to take part in the app's life: saving into
+project files, adding menu items and header widgets, running each frame.
+"""
+from __future__ import annotations
+
+import gc
+import json
+import logging
+import os
+import re
+import sys
+import time
+from pathlib import Path
+
+import pygame
+
+from . import paint
+from . import theme as themes
+from . import ui
+from .files import FileStore, write_json_atomic
+from .input import Input, InputEvent
+
+log = logging.getLogger("pocketry")
+PROJECT_FORMAT = 1
+
+
+class App:
+    def __init__(self, name: str, app_dir, fps: int = 60, theme=None):
+        self.name = name
+        self.slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "app"
+        self.app_dir = Path(app_dir).resolve()
+        self.user_dir = self.app_dir / "user"
+        self.user_dir.mkdir(parents=True, exist_ok=True)
+        logging.basicConfig(filename=str(self.user_dir / f"{self.slug}.log"), filemode="w",
+                            level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+        self.fps = fps
+        self.headless = bool(os.environ.get("PK_MAX_FRAMES"))
+
+        # Only the subsystems we use: pygame.init() would also open the
+        # mixer and could take the sound device before an audio service does.
+        pygame.display.init()
+        pygame.font.init()
+        pygame.joystick.init()
+        on_device = os.path.isdir("/userdata") or bool(os.environ.get("PK_FULLSCREEN"))
+        if on_device and not os.environ.get("PK_WINDOWED"):
+            self.display = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+            pygame.mouse.set_visible(False)
+        else:
+            self.display = pygame.display.set_mode((ui.W * 2, ui.H * 2))
+        pygame.display.set_caption(name)
+        self.canvas = pygame.Surface((ui.W, ui.H)).convert()  # same pixel format as the display
+        self.theme = self._pick_theme(theme)
+
+        self.files = FileStore()
+        self.projects_dir = self.files.add_root("projects", self.user_dir / "projects")
+        self.input = Input(self.user_dir / "buttons.json")
+
+        self.services: dict = {}
+        self.status_items: list = []     # header widgets added by services
+        self.project_name = "UNTITLED"
+        self._project_parts: dict = {}   # key -> (dump, load)
+        self._menu_providers: list = []
+        self._start_hooks: list = []
+        self._frame_hooks: list = []
+        self._shutdown_hooks: list = []
+
+        self.screens: list[ui.Tree] = []  # one mounted tree per open screen
+        self.running = True
+        self._toast = ("", 0.0)
+        self._script = [b for b in os.environ.get("PK_SCRIPT", "").split(",") if b]
+        self.frame_no = 0
+        self.presented: list = []       # canvas rectangles pushed to the display last frame
+        self._shown = None              # the screen the canvas currently shows
+        self._toast_shown = None        # (message, rect) of the toast on the canvas
+        self._full_present = bool(os.environ.get("PK_FULL_PRESENT"))
+        self._debug_paint = bool(os.environ.get("PK_DEBUG_PAINT"))
+        self._stats_at = 0.0
+        if getattr(self, "_theme_error", ""):
+            self.toast("Theme error, using default", 4.0)
+
+    def _pick_theme(self, theme):
+        """PK_THEME, then the `theme` argument (a Theme or a path), then
+        theme.json beside main.py, then the built-in default."""
+        choice = os.environ.get("PK_THEME") or theme
+        if choice is None and (self.app_dir / "theme.json").is_file():
+            choice = self.app_dir / "theme.json"
+        try:
+            if isinstance(choice, themes.Theme):
+                return themes.use(choice)
+            if choice is not None:
+                p = Path(choice)
+                return themes.use(themes.Theme.load(p if p.is_absolute() or p.is_file() else self.app_dir / p))
+        except themes.ThemeError as exc:
+            log.warning("theme not loaded, using the default: %s", exc)
+            self._theme_error = str(exc)
+        return themes.use(themes.Theme())
+
+    def set_theme(self, theme) -> None:
+        """Switch theme while running (a Theme, or a path to a theme file)."""
+        self.theme = themes.use(theme if isinstance(theme, themes.Theme) else themes.Theme.load(theme))
+        self._toast_shown = None  # redraw any toast in the new colours
+
+    # -- services and the hooks they use --------------------------------------
+    def provide(self, name: str, service) -> None:
+        """Register a service under a name. It is then reachable as
+        `app.service(name)` and, for convenience, as `app.<name>`."""
+        if name in self.services:
+            raise ValueError(f"a service called '{name}' is already attached")
+        if hasattr(self, name):
+            raise ValueError(f"'{name}' would hide an App attribute; pick another name")
+        self.services[name] = service
+        setattr(self, name, service)
+
+    def service(self, name: str):
+        try:
+            return self.services[name]
+        except KeyError:
+            raise LookupError(f"this app has no '{name}' service. Attach one before running, "
+                              f"e.g. `from pocketry.{name} import ...`") from None
+
+    def project_part(self, key: str, dump, load) -> None:
+        """Take part in project files. `dump()` returns JSON-able data saved
+        under `key`; `load(data)` restores it."""
+        self._project_parts[key] = (dump, load)
+
+    def add_menu(self, provider) -> None:
+        """`provider()` returns [(label, callback)] to show in the main menu."""
+        self._menu_providers.append(provider)
+
+    def add_status(self, make) -> None:
+        """`make()` returns an element shown at the right of the header."""
+        self.status_items.append(make)
+
+    def on_start(self, fn) -> None:
+        self._start_hooks.append(fn)
+
+    def on_frame(self, fn) -> None:
+        self._frame_hooks.append(fn)
+
+    def on_shutdown(self, fn) -> None:
+        self._shutdown_hooks.append(fn)
+
+    # -- projects ----------------------------------------------------------
+    def relative(self, path) -> str:
+        """A path as stored in project files: relative to the app if inside it."""
+        p = Path(path).resolve()
+        try:
+            return str(p.relative_to(self.app_dir))
+        except ValueError:
+            return str(p)
+
+    def resolve(self, stored: str) -> Path:
+        return Path(stored) if os.path.isabs(stored) else self.app_dir / stored
+
+    def save(self, name: str | None = None) -> None:
+        if name:
+            self.project_name = name
+        doc = {"format": PROJECT_FORMAT, "app": self.name, "name": self.project_name}
+        for key, (dump, _load) in self._project_parts.items():
+            doc[key] = dump()
+        write_json_atomic(self.projects_dir / f"{self.project_name}.json", doc)
+        self.toast(f"Saved {self.project_name}")
+
+    def load(self, path) -> None:
+        with open(path, "r", encoding="utf-8") as f:
+            doc = json.load(f)
+        if not isinstance(doc, dict) or doc.get("format", 0) > PROJECT_FORMAT:
+            raise ValueError("unsupported project file")
+        for key, (_dump, load) in self._project_parts.items():
+            if key in doc:  # a part that is missing from an older file is simply left alone
+                load(doc[key])
+        self.project_name = Path(path).stem
+        self.toast(f"Loaded {self.project_name}")
+
+    # -- screens -----------------------------------------------------------
+    @property
+    def top(self):
+        return self.screens[-1] if self.screens else None
+
+    def push(self, element) -> None:
+        """Open a screen on top of the current one. The screen underneath
+        keeps its state and reappears when this one is popped."""
+        self.screens.append(ui.Tree(element, self))
+
+    def pop(self) -> None:
+        if self.screens:
+            self.screens.pop().unmount()
+
+    def toast(self, message: str, seconds: float = 2.0) -> None:
+        self._toast = (message, time.monotonic() + seconds)
+
+    def quit(self) -> None:
+        self.running = False
+
+    # -- main menu -----------------------------------------------------------
+    def open_menu(self) -> None:
+        items = []
+        if self._project_parts:
+            items += [
+                ("Save project", lambda: self.save()),
+                ("Save as...", lambda: self.push(ui.TextEntry("Save as", self.project_name, self.save)) or True),
+                ("Load project", lambda: self.push(ui.FileBrowser(
+                    "Load project", self.projects_dir, {".json"}, self._load_guarded)) or True),
+            ]
+        for provider in self._menu_providers:
+            items += provider()
+        items += [
+            ("Files", lambda: self.push(ui.FileBrowser("Files")) or True),
+            ("Button setup", lambda: self.push(ui.ButtonMapper()) or True),
+            ("Quit", self.quit),
+        ]
+        self.push(ui.Menu(self.name, items))
+
+    def _load_guarded(self, path) -> None:
+        try:
+            self.load(path)
+        except (OSError, ValueError) as exc:
+            self.toast(f"Cannot load: {exc}")
+
+    # -- main loop -----------------------------------------------------------
+    def run(self, root) -> None:
+        self.push(root)
+        if self.input.has_joystick and not self.input.mapped and not self.headless:
+            self.push(ui.ButtonMapper())
+        sys.setswitchinterval(0.001)  # hand the interpreter to other threads promptly
+        gc.collect()
+        gc.freeze()  # startup objects never need scanning again
+        for fn in self._start_hooks:
+            fn()
+        clock = pygame.time.Clock()
+        max_frames = int(os.environ.get("PK_MAX_FRAMES", "0"))
+        frame = 0
+        try:
+            while self.running and self.screens:
+                clock.tick(self.fps)
+                now = time.monotonic()
+                events = pygame.event.get()
+                if any(e.type == pygame.QUIT for e in events):
+                    break
+                inputs = self.input.poll(events, now)
+                if self._script and frame % 4 == 2:
+                    inputs.append(InputEvent(self._script.pop(0), "press"))
+                for ev in inputs:
+                    if ev.button == "MENU" and ev.kind == "press" and self.input.held("SELECT"):
+                        self.running = False
+                    elif self.top:
+                        self.top.dispatch(ev, self.input.held)
+                for fn in self._frame_hooks:
+                    fn()
+                self._draw(now)
+                frame += 1
+                if max_frames and frame >= max_frames:
+                    shot = os.environ.get("PK_SCREENSHOT")
+                    if shot:
+                        pygame.image.save(self.canvas, shot)
+                    break
+        except Exception:
+            log.exception("main loop crashed")
+            raise
+        finally:
+            self.shutdown()
+
+    def _draw(self, now: float) -> None:
+        """Update the canvas and push only what changed to the display."""
+        self.frame_no += 1
+        c = self.canvas
+        area = c.get_rect()
+        top = self.top
+        switched = top is not self._shown  # a screen opened or closed: the canvas is stale
+        self._shown = top
+        if top:
+            rects = top.frame(c, area, force=switched)
+            if self.top is not top:  # the screen closed itself while updating
+                return self._draw(now)
+        else:
+            rects = [area] if switched else []
+            if switched:
+                c.fill(self.theme.color("bg"))
+        # the toast is drawn over the screen, so it joins the same bookkeeping
+        msg, until = self._toast
+        want = (msg, paint.toast_rect(area, msg)) if msg and now < until else None
+        changed = want != self._toast_shown
+        if changed:
+            if self._toast_shown and top and not switched:
+                rects += top.repaint(c, self._toast_shown[1])  # clear the old one
+            self._toast_shown = want
+        if want and (changed or any(r.colliderect(want[1]) for r in rects)):
+            paint.toast(c, area, msg)  # new, or something was repainted underneath it
+            rects.append(want[1])
+        self.presented = rects
+        if rects:
+            self._present(rects)
+        if self._debug_paint and now - self._stats_at >= 1.0 and top:
+            self._stats_at = now
+            log.info("ui stats: %s", dict(top.stats))
+            top.stats.clear()
+
+    def _present(self, rects: list) -> None:
+        """Scale canvas rectangles up to the display (whole-pixel scaling)."""
+        c = self.canvas
+        dw, dh = self.display.get_size()
+        k = max(1, min(dw // ui.W, dh // ui.H))
+        ox, oy = (dw - ui.W * k) // 2, (dh - ui.H * k) // 2
+        whole = any(r.contains(c.get_rect()) for r in rects)
+        if whole or self._full_present or self._debug_paint:
+            self.display.fill((0, 0, 0))
+            pygame.transform.scale(c, (ui.W * k, ui.H * k), self.display.subsurface((ox, oy, ui.W * k, ui.H * k)))
+            if self._debug_paint:  # outline what was repainted this frame
+                for r in rects:
+                    pygame.draw.rect(self.display, (255, 0, 255), (ox + r.x * k, oy + r.y * k, r.w * k, r.h * k), 1)
+            pygame.display.flip()
+            return
+        out = []
+        for r in rects:
+            dst = pygame.Rect(ox + r.x * k, oy + r.y * k, r.w * k, r.h * k)
+            pygame.transform.scale(c.subsurface(r), dst.size, self.display.subsurface(dst))
+            out.append(dst)
+        pygame.display.update(out)
+
+    def close(self) -> None:
+        """Close screens and stop services, leaving pygame running."""
+        while self.screens:
+            self.pop()
+        hooks, self._shutdown_hooks = self._shutdown_hooks, []
+        for fn in reversed(hooks):  # last attached, first stopped
+            try:
+                fn()
+            except Exception:
+                log.exception("a service failed to shut down")
+
+    def shutdown(self) -> None:
+        try:
+            self.close()
+        finally:
+            pygame.quit()

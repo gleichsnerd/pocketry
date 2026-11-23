@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+pocketry/audio/_native/
+dist/
+user/
+examples/*/samples/DEMO CHORD.wav

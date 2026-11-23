@@ -1,0 +1,50 @@
+{
+  "name": "amber",
+  "colors": {
+    "bg": "#100c04",
+    "surface": "#1f1708",
+    "track": "#3d2c0c",
+    "text": "#ffcf70",
+    "muted": "#a8823a",
+    "accent": "#ffb000",
+    "accent_alt": "#d98a00",
+    "danger": "#ff5030",
+    "on_accent": "#100c04"
+  },
+  "font": {
+    "file": "fonts/DejaVuSansMono-Bold.ttf",
+    "sizes": {
+      "xs": 10,
+      "sm": 11,
+      "md": 13,
+      "lg": 18,
+      "xl": 44
+    }
+  },
+  "radius": {
+    "sm": 0,
+    "md": 0,
+    "lg": 0
+  },
+  "size": {
+    "knob": 42
+  },
+  "styles": {
+    "param.label": {
+      "upper": true,
+      "width": 96
+    },
+    "knob.label": {
+      "upper": true
+    },
+    "tab.label": {
+      "upper": true
+    },
+    "param.value": {
+      "width": 96
+    },
+    "button": {
+      "radius": "sm"
+    }
+  }
+}

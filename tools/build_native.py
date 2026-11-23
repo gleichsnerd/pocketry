@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Compile the audio layer's native libraries into pocketry/audio/_native/<platform>/.
+
+  python3 tools/build_native.py                          # for this machine
+  python3 tools/build_native.py --target linux-aarch64   # for the handheld
+  python3 tools/build_native.py --target windows-x86_64  # a Windows build, from anywhere
+
+Building for another platform, or on Windows, uses `zig cc` (pip install
+ziglang) unless CC is set. macOS libraries must be built on a Mac.
+Extra module sources can be added with --module path/to/my_module.c (each
+becomes lib<name>).
+
+Three libraries are built:
+  libpocketry   the engine
+  libpk_std     the standard modules
+  libpk_audio   the audio device (optional: without it apps fall back to a
+                slower Python-driven backend)
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from pocketry.audio.native import lib_ext, platform_tag  # noqa: E402
+
+ZIG_TARGETS = {"linux-aarch64": "aarch64-linux-gnu.2.28", "linux-x86_64": "x86_64-linux-gnu.2.28",
+               "linux-armv7l": "arm-linux-gnueabihf.2.28", "windows-x86_64": "x86_64-windows-gnu"}
+
+
+def compiler(target: str, host: str) -> list[str]:
+    if os.environ.get("CC"):
+        return shlex.split(os.environ["CC"])
+    if target == host and (shutil.which("cc") or not target.startswith("windows")):
+        return ["cc"]  # Windows hosts rarely have one: fall through to zig
+    if target.startswith("darwin"):
+        sys.exit("macOS libraries have to be built on a Mac: run this script there")
+    if target not in ZIG_TARGETS:
+        sys.exit(f"don't know how to cross-compile for {target}; set CC")
+    try:
+        import ziglang  # noqa: F401
+    except ImportError:
+        sys.exit("cross-compiling needs zig: pip install ziglang (or set CC)")
+    return [sys.executable, "-m", "ziglang", "cc", "-target", ZIG_TARGETS[target]]
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    host = platform_tag()
+    ap.add_argument("--target", default=host)
+    ap.add_argument("--module", action="append", default=[], help="extra module .c file")
+    args = ap.parse_args()
+
+    out = ROOT / "pocketry" / "audio" / "_native" / args.target
+    out.mkdir(parents=True, exist_ok=True)
+    ext = lib_ext(args.target)
+    windows = args.target.startswith("windows")
+    cc = compiler(args.target, host)
+    flags = ["-O2", "-s", "-std=c11", "-shared", "-fvisibility=hidden", "-Wall", "-Wextra",
+             "-Wno-unused-parameter", "-I", str(ROOT / "native" / "include")]
+    if not windows:
+        flags.append("-fPIC")
+    math = [] if windows else ["-lm"]
+    src = ROOT / "native" / "src"
+    # (name, source, extra flags, libraries, required)
+    jobs = [("pocketry", src / "engine.c", [], math, True),
+            ("pk_std", src / "pk_std.c", [], math, True),
+            ("pk_audio", src / "pk_audio.c", ["-w", "-std=gnu11"],  # third-party header: quiet, and needs POSIX
+             [] if windows or args.target.startswith("darwin") else ["-ldl", "-lpthread", "-lm"], False)]
+    jobs += [(Path(m).stem, Path(m), [], math, True) for m in args.module]
+    built = 0
+    for name, source, extra, libs, required in jobs:
+        dst = out / f"lib{name}{ext}"
+        cmd = cc + flags + extra + [str(source), "-o", str(dst)] + libs
+        print(f"{source.name} -> {dst.relative_to(ROOT)}")
+        result = subprocess.run(cmd)
+        if result.returncode == 0:
+            built += 1
+        elif required:
+            sys.exit(f"failed to build {name}")
+        else:
+            print(f"  note: {name} did not build; apps will use the Python audio backends")
+    for junk in out.glob("*.lib"):  # import libraries the Windows linker leaves behind
+        junk.unlink()
+    for junk in out.glob("*.pdb"):
+        junk.unlink()
+    print(f"built {built} of {len(jobs)} libraries in {out}")
+
+
+if __name__ == "__main__":
+    main()

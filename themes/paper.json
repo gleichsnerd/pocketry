@@ -1,0 +1,31 @@
+{
+  "name": "paper",
+  "colors": {
+    "bg": "#f2efe6",
+    "surface": "#e4e0d3",
+    "track": "#c6c1b1",
+    "text": "#1c1b18",
+    "muted": "#625e54",
+    "accent": "#c8391a",
+    "accent_alt": "#2b6f8a",
+    "danger": "#b3261e",
+    "on_accent": "#ffffff"
+  },
+  "radius": {
+    "sm": 3,
+    "md": 6,
+    "lg": 10
+  },
+  "border": 2,
+  "styles": {
+    "param": {
+      "bg": "surface"
+    },
+    "button": {
+      "radius": "lg"
+    },
+    "header.name": {
+      "color": "accent"
+    }
+  }
+}

@@ -1,0 +1,430 @@
+# pocketry
+
+A toolkit for building apps on Linux gaming handhelds (TrimUI Brick,
+Anbernic RG series and similar) running KNULLI-style firmware, in layers:
+
+| Layer | What it is | Needs |
+|---|---|---|
+| `pocketry.core` | The general app toolkit: app shell, React-style UI, themes, input, files, projects | pygame. Pure Python, no native code |
+| `pocketry.audio` | Sound: a C engine and modules, the audio device, samples, parameters, MIDI | core, plus the native libraries |
+| `pocketry.music` | Musical time: tempo clock, sequencing, scales | core and audio. **Not built yet** |
+
+Each layer may use the ones above it and never the ones below; a test
+enforces this. Take only what an app needs: a reader or a file manager uses
+core alone and runs on any processor, an instrument adds audio.
+
+An app is a folder plus a launcher script in the firmware's `ports` directory.
+
+Status: 0.7, written from scratch. Tested on desktop Linux (x86_64) with a
+headless display and a null audio device. **Not yet run on a handheld.** See
+"What has and hasn't been tested" below.
+
+## What you get
+
+**pocketry.core**
+
+| Area | Module | What it does |
+|---|---|---|
+| App shell | `core/app.py` | Display, main loop, screens, toasts, project files, and the hooks services attach through |
+| UI runtime | `core/ui/runtime.py` | React-style components: elements, hooks, keyed reconciliation, flex layout, style states, d-pad focus, event bubbling, incremental updates |
+| Components | `core/ui/components.py` | Box/Row/Column/Text/Draw, Bar, Knob, Meter, Button, Tabs, List, TextField, Waveform, Grid, ValueRow, KnobCard, Header, Screen |
+| Screens | `core/ui/screens.py` | Menu, FileBrowser, TextEntry, ButtonMapper, each an ordinary component |
+| Theme | `core/theme.py` | Design tokens plus a stylesheet of named style classes, loaded from JSON, with validation and contrast checks |
+| Painters | `core/paint.py` | The pixel drawing behind the components, for use inside a `Draw` element |
+| Input | `core/input.py` | Logical buttons, key repeat, keyboard for desktop, on-device button mapper |
+| Files | `core/files.py` | Sandboxed browse, rename, duplicate, delete-to-trash, import from USB storage, atomic JSON writes |
+
+**pocketry.audio**
+
+| Area | Module | What it does |
+|---|---|---|
+| Service | `audio/service.py` | `Audio(app)`: owns everything below and plugs it into the app |
+| Audio engine | `native/src/engine.c` | Hosts a chain of modules, lock-free parameter queue, smoothing, output limiter, meters |
+| Module ABI | `native/include/pocketry.h`, `pk_voice.h` | One C struct per module; any library exporting `pk_module_entry` plugs in. Notes arrive as timed events; `pk_voice.h` helps with voices and envelopes |
+| Standard modules | `native/src/pk_std.c` | `grain` (notes transpose it), `osc` (8-voice synth with an optional drone), `filter`, `delay`, `reverb` |
+| Audio output | `native/src/pk_audio.c`, `audio/device.py` | The sound card's callback runs the engine in C (ALSA, PulseAudio, CoreAudio, WASAPI). Python fallbacks, offline WAV rendering, output recording |
+| Parameters | `audio/params.py` | Dotted ids (`grain.density`), log and stepped ranges |
+| MIDI | `audio/midi.py`, `audio/blemidi.py` | Wired MIDI in/out (raw device nodes on the handheld with hot-plug, PortMidi on desktops), CC learn, clock in and out; Bluetooth MIDI codec and BlueZ connection (experimental) |
+| Notes | `audio/service.py` | `audio.note_on/off`, sustain, pitch bend; MIDI keyboards play straight away (handled on the MIDI thread) |
+| Components | `audio/ui.py` | ParamRow, ParamKnob, ParamPages, NotePads, SampleView, and the header's lights and meters |
+
+**Tools**
+
+| Area | Module | What it does |
+|---|---|---|
+| Benchmark | `pocketry/bench.py` | Measures startup, engine speed, the audio device and UI frame times on whatever it runs on |
+| Build | `tools/build_native.py` | Compiles the audio layer's libraries, with cross-compiling for the handheld and Windows |
+| Packager | `tools/package_port.py` | Bundles an app with only the layers it imports |
+
+No NumPy anywhere: an audio app packages to about half a megabyte, a
+core-only app to under 100 KB.
+
+## Quick start (desktop)
+
+    pip install pygame
+    python3 examples/checklist/main.py      # core only: nothing to build
+    python3 tools/build_native.py           # the audio layer's libraries
+    python3 examples/grainbox/main.py       # an instrument
+    python3 -m unittest discover -s tests -v
+
+Keyboard: arrows = d-pad, X = A, Z = B, S = X, A = Y, Q/W = L1/R1,
+Enter = START, Tab = SELECT, Esc = MENU.
+
+## Where it runs
+
+| Platform | Audio | MIDI | State |
+|---|---|---|---|
+| Linux handheld (aarch64) | ALSA, from C | Raw device nodes, hot-plug; Bluetooth via BlueZ | Built and packaged here; never run on a device |
+| Linux desktop | ALSA or PulseAudio, from C | Raw device nodes | The test platform (with a null audio device) |
+| macOS | CoreAudio, from C | PortMidi through pygame | Written for; not built or run. Build on the Mac with `tools/build_native.py` |
+| Windows | WASAPI, from C | PortMidi through pygame | Libraries cross-compile here; never run |
+
+The same app code runs everywhere. Build for Windows from any machine with
+`python3 tools/build_native.py --target windows-x86_64`. The table is about
+the audio layer; a core-only app needs nothing built and runs wherever
+pygame does.
+
+## Put it on a handheld
+
+    pip install ziglang          # provides the cross-compiler
+    python3 tools/package_port.py examples/grainbox --name "GrainBox" --with-bench
+
+Unzip `dist/grainbox-linux-aarch64.zip` into the ports folder
+(`/userdata/roms/ports/` on KNULLI) and refresh the Ports list. On first
+launch the app asks you to press each button once and saves the mapping.
+
+The packager includes only the layers the app imports. GrainBox gets core
+and audio with the handheld's libraries; `examples/checklist` gets core
+alone and comes out as `checklist-any.zip`, with no native code in it.
+
+`--with-bench` adds a second entry, "GrainBox Benchmark". Run it once on a
+new device: it measures startup, engine speed, the audio device at three
+buffer sizes and UI frame times, shows the report and saves it to
+`user/bench.txt`. On any machine: `python3 -m pocketry.bench`.
+
+Environment switches:
+
+| Variable | Effect |
+|---|---|
+| `PK_AUDIO=native\|alsa\|sdl\|null` | Pick the audio backend (default: try them in that order) |
+| `PK_AUDIO_DEVICE_BACKEND=alsa\|pulse\|coreaudio\|wasapi\|null` | Pick the device layer inside `native` |
+| `PK_ALSA_DEVICE=hw:0,0` | A specific ALSA device |
+| `PK_THEME=path.json` | Try a theme |
+| `PK_WINDOWED=1`, `PK_FULLSCREEN=1` | Override the display mode |
+| `PK_DEBUG_PAINT=1`, `PK_FULL_PRESENT=1` | See "How updates work" |
+
+## Writing an app
+
+With core alone:
+
+    from pocketry.core import App
+    from pocketry.core.ui import component, Screen, Text
+
+    @component
+    def Hello():
+        return Screen(Text("hello", style="hero"), title="HELLO")
+
+    App("Hello", app_dir).run(Hello())
+
+An instrument attaches the audio service:
+
+    from pocketry.core import App
+    from pocketry.audio import Audio, ParamPages, SampleView
+
+    app = App("MySynth", app_dir)
+    audio = Audio(app)                 # also reachable as app.audio
+    audio.load_plugin("pk_std")
+    audio.add("grain")                 # modules process in the order they are added
+    audio.add("delay")
+    audio.load_sample("grain", "samples/pad.wav")
+    app.run(ParamPages([("MAIN", ["grain.position", "grain.size", "delay.mix"]),
+                        ("SPACE", ["delay.time", "delay.feedback", "delay.tone"], "knobs")],
+                       view=SampleView("grain")))
+
+START opens the main menu: save/load project, file manager, button setup,
+quit, plus whatever services add (audio adds load sample, record output and
+MIDI). SELECT on a parameter starts MIDI learn. SELECT+MENU quits from anywhere.
+
+## Services: how layers attach
+
+The core app knows nothing about sound. A layer joins an app by composition:
+an object that registers itself and uses the app's hooks. `Audio` is one;
+`examples/checklist` has a 25-line one for plain data.
+
+| Hook | What a service gets |
+|---|---|
+| `app.provide(name, service)` | Reachable as `app.service(name)` and `app.<name>` |
+| `app.project_part(key, dump, load)` | A section of every project file |
+| `app.add_menu(provider)` | Items in the main menu |
+| `app.add_status(make)` | A widget at the right of the header |
+| `app.on_start`, `on_frame`, `on_shutdown` | A place in the app's life cycle |
+
+Components reach a service with `use_app().service("audio")`, or the
+layer's own hook, `use_audio()`.
+
+## Building screens: components
+
+The UI works like React. A component is a function that returns elements;
+state lives in hooks; and only what changed is re-rendered, laid out and
+repainted (see "How updates work"). There is one optional base class
+(`Component`, for people who prefer classes). Everything else is
+composition.
+
+    from pocketry.core.ui import component, use_state, use_app, Screen, Column, Text, Button
+
+    @component
+    def Counter(step=1):
+        app = use_app()
+        n, set_n = use_state(0)
+        return Screen(
+            Column(Text(f"count {n}", style="note"),
+                   Button("+", on_press=lambda: set_n(n + step)),
+                   style="center", align="center"),
+            title="COUNTER", hints="A add   B back",
+            on_button=lambda ev: ev.button == "B" and ev.kind == "press" and (app.pop() or True))
+
+    app.push(Counter(step=5))
+
+| Piece | What it is |
+|---|---|
+| `Box`, `Row`, `Column` | Flex containers: `gap`, `padding`, `flex`, `width`, `height`, `align`, `justify` |
+| `Text`, `Draw` | Text, and a leaf you paint yourself with `painter(surf, rect, states)` |
+| `use_state`, `use_ref`, `use_memo`, `use_effect` | State, a mutable box, cached values, side effects with clean-up |
+| `use_watch`, `use_tick`, `use_frame` | Re-render when an outside value changes, re-render on a timer, run a callback every frame |
+| `use_app`, `use_theme`, `use_rect` | The running app, the theme, and where this component was laid out |
+| `key=` | Keeps a component's state attached to an item when a list reorders |
+| `focusable`, `on_press`, `on_adjust`, `on_button` | Input: the d-pad moves focus by position; A presses; unhandled buttons bubble from the focused box to the root |
+
+Input rules worth knowing:
+
+- `adjust="x"` (the default with `on_adjust`): left/right adjust, up/down move.
+- `adjust="hold"`: the d-pad moves, and A + d-pad adjusts. Used by knobs.
+- A handler that returns True stops the event; anything else lets it bubble.
+- Prefer `set_n(lambda n: n + 1)` over `set_n(n + 1)` when the new value
+  depends on the old one.
+
+`pocketry/core/ui/screens.py` and `pocketry/audio/ui.py` are the best examples: every built-in screen
+is written with the same public pieces.
+
+## How updates work
+
+Nothing is redrawn unless it changed. Three stages, each skipping what it can:
+
+| Stage | Runs when | Skips |
+|---|---|---|
+| Render | A component's state changed, a value it watches changed, or its parent re-rendered with different arguments | Every other component. Components are memoised by default; `@component(memo=False)` opts out |
+| Layout | Something rendered, or focus moved | Subtrees whose contents and position are unchanged keep their sizes and rectangles |
+| Paint | A node's own look or position changed | Everything outside the changed rectangles. Only those rectangles are scaled and pushed to the display |
+
+The rule that makes this work: **a component is a pure function of its
+arguments, its state and what it watches.** Read outside data through
+`use_watch`, or it will go stale:
+
+    @component
+    def ProjectName():
+        app = use_app()
+        name = use_watch(lambda: app.project_name)   # re-renders when it changes
+        return Text(name)
+
+For things that move constantly, skip rendering altogether and let a leaf
+repaint itself. `Draw(painter, watch=fn)` calls `fn` every frame and repaints
+just that leaf when the result changes; `Meter` and `Waveform` accept a
+function for this reason:
+
+    Meter(lambda: engine_peak())                      # no re-render, tiny repaint
+
+Arguments are compared with `==`, and functions and elements by identity.
+So a component given a fresh `lambda` re-renders with its parent (correct,
+since the lambda may have captured new values), while one given only data,
+or a `use_state` setter, is skipped.
+
+Measured on a desktop (x86_64), GrainBox's main page, per frame:
+
+| Situation | Time | Components run | Screen pushed |
+|---|---|---|---|
+| Everything redrawn (the previous behaviour) | 2.2 ms | 13 | 100% |
+| Idle | 0.01 ms | 0 | 0% |
+| Audio playing: meters and playhead | 0.06 ms | 0 | under 1% |
+| Adjusting a parameter | 0.2 ms | 1 | 2% |
+| Moving focus | 0.3 ms | 0 | 13% |
+| Switching page | 1.7 ms | 11 | 64% |
+
+Switches for checking it on a device:
+
+- `PK_DEBUG_PAINT=1` outlines each repainted rectangle and logs per-second
+  counts of components run, nodes measured and nodes painted.
+- `PK_FULL_PRESENT=1` pushes the whole screen whenever anything changed,
+  in case a display driver mishandles partial updates.
+- `tree.stats` holds the same counters for tests.
+
+## Styling: tokens and style classes
+
+Components never hard-code a colour, font or size. They name a style class,
+classes are built from tokens, and both live in the theme. So there are
+three ways to change the look, from broad to narrow:
+
+1. **Tokens**: change `accent` and every focused thing changes.
+2. **Classes**: change `param:focus` and every focused parameter row changes.
+3. **Inline**: pass style props to one element, `Row(..., gap="lg", bg="surface")`.
+
+A style class can have state variants, and a state on a box also applies to
+everything inside it, so the label inside a focused row can react too:
+
+    "param":             {"bg": "surface", "radius": "md"},
+    "param:focus":       {"border": "accent"},
+    "param.label":       {"color": "muted"},
+    "param.label:focus": {"color": "text"}
+
+States are `focus`, `active` (set with `active=True`) and `disabled`.
+Put a `theme.json` next to `main.py` (it is packaged with the app), pass
+`App(..., theme="my.json")`, or try one without editing anything:
+
+    PK_THEME=themes/amber.json python3 examples/grainbox/main.py
+
+A theme lists only what it changes:
+
+    {
+      "name": "amber",
+      "colors": {"bg": "#100c04", "accent": "#ffb000"},
+      "font": {"file": "fonts/DejaVuSansMono-Bold.ttf",
+               "sizes": {"xs": 10, "sm": 11, "md": 13, "lg": 18, "xl": 44}},
+      "radius": {"sm": 0, "md": 0, "lg": 0},
+      "styles": {"param.label": {"upper": true}, "button": {"radius": "sm"}}
+    }
+
+| Group | Contents |
+|---|---|
+| `colors` | `bg`, `surface`, `track`, `text`, `muted`, `accent`, `accent_alt`, `danger`, `on_accent`, plus any names of your own |
+| `font` | `file` (TTF/OTF, relative to the theme file), `antialias`, `sizes` (`xs` `sm` `md` `lg` `xl`) |
+| `space`, `radius`, `size` | Spacing steps, corner radii, and component sizes (`header`, `row`, `knob`, ...) |
+| `styles` | Style classes. Layout: `direction` `gap` `padding` `width` `height` `max_width` `max_height` `flex` `align` `justify`. Paint: `bg` `border` `border_width` `radius` `underline` `color` `font` `text_align` `upper` |
+
+`themes/default.json` lists every token and class with its default. Classes
+merge property by property, and `null` removes a property. A bad value is
+rejected with the key named; the app then starts in the default theme and
+logs why. Preview a theme and check its text contrast with:
+
+    python3 -m pocketry.core.gallery themes/paper.json out.png
+
+Three themes ship as examples: `default`, `amber` (monospaced, square) and
+`paper` (light).
+
+## Writing a module
+
+A module is a C struct of function pointers. Sources add into the stereo
+buffer, effects process it in place. Copy any module in `pk_std.c`, then:
+
+    python3 tools/build_native.py --module my_module.c
+    app.engine.load_plugin("my_module")
+
+Rules for `process()`: no allocation, no locks, no system calls. Parameters
+arrive already clamped and smoothed (about 20 ms) through `set_param`, which
+the engine calls on the audio thread. `load_sample` is never called while
+`process` runs. Details are in `native/include/pocketry.h`.
+
+To play notes, give the module an `event` function. Note on and off, pitch
+bend and pressure arrive on the audio thread between `process` calls, on a
+64-frame boundary (1.3 ms at 48 kHz). `pk_voice.h` has voice allocation
+(reuse, idle, quietest released, then oldest) and an attack/release
+envelope; `osc` in `pk_std.c` is a complete example.
+
+From Python, notes go to every module that takes them, or to one:
+
+    audio.note_on(60, 0.8)          # middle C
+    audio.note_off(60)
+    audio.note_slot = "lead"        # only the slot keyed "lead" hears notes
+    engine.note_on(64, when=engine.frames + 24000)   # half a second from now
+
+`when` is a position on the engine's frame clock, which is what a sequencer
+in `pocketry.music` will schedule against.
+
+ABI version 2 added `event`. Modules built for version 1 are refused with a
+clear error; rebuild them against the new header.
+
+## Threads
+
+| Thread | Does | Talks to the engine through |
+|---|---|---|
+| Main | UI, input, files, projects | `set_param` (queue), `load_sample` (brief lock) |
+| Audio | The sound card's callback, entirely in C: Python is not involved | `render_s16` |
+| MIDI | Reads ports, applies CC bindings, plays notes | `set_param`, `send_event` (serialised by a Python lock) |
+
+If the audio thread ever finds the engine locked it outputs one silent block
+and counts it (`engine.dropped`) instead of waiting.
+
+## For an existing app (such as GrainBrick)
+
+The pieces are separable, so adoption can be gradual:
+
+1. **Tooling only.** Use `package_port.py` and the relocatable launcher,
+   which finds its own folder instead of assuming an install path.
+2. **Core pieces.** `core/input.py` (button mapper) and `core/files.py`
+   stand alone; `audio/midi.py` and `audio/blemidi.py` are plain Python with
+   no dependency on the engine.
+3. **Core UI.** The whole of `pocketry.core` works with an app's own audio
+   code: attach it as a service and keep its engine.
+4. **Module ABI.** Wrap an existing DSP library in a `pk_module_desc` shim
+   (create / set_param / process / destroy). No change to its internals.
+5. **Audio layer.** Host those modules in the engine to get the parameter
+   queue, smoothing, limiter, the C audio thread and offline rendering.
+
+## What has and hasn't been tested
+
+Tested here (desktop Linux, x86_64, no sound card), 133 automated tests:
+
+- The engine and modules: level, clipping bounds, smoothing, echo, bypass.
+- Notes, measured by frequency: pitch, velocity, chords, voice stealing,
+  pitch bend, release, scheduled events landing within 64 frames, the event
+  queue refusing a flood, grains transposed by notes, MIDI keyboards,
+  sustain pedal, and the on-screen pads (including letting go after moving).
+- The C audio thread on a null device: callbacks, load, the recording tap,
+  and control calls hammering the engine lock while audio runs.
+- WAV loading, projects, file operations and their sandboxing.
+- MIDI parsing, CC learn, clock tempo, hot-unplug (pipes as stand-in
+  ports), desktop ports (a stand-in for pygame.midi), the Bluetooth packet codec.
+- Themes and stylesheets: loading, validation, fallback.
+- The component runtime: state, keys, effects, flex layout, style states,
+  focus movement, event bubbling.
+- Incremental updates, with every test frame compared pixel for pixel
+  against a from-scratch redraw.
+- Every built-in screen driven by button presses, and the packaging tool.
+- The layering: no layer imports one below it, core loads and runs with no
+  audio layer and no native libraries, and services can join projects, the
+  menu, the header and the life cycle.
+- Cross-compiling all three libraries for aarch64 Linux (needs glibc 2.27
+  or newer on the device) and for Windows.
+
+Not yet tested:
+
+- Anything on a real handheld: latency, CPU load, partial display updates,
+  the button mapper with real buttons, fullscreen scaling, how the themes read.
+- Real sound output on any platform. The code path to a real device is
+  miniaudio's, which is widely used, but Pocketry has only driven its null device.
+- macOS and Windows: nothing has been run there yet. The CI workflow in
+  `.github/workflows/ci.yml` builds and tests on both, but it has not run
+  until the code is pushed to GitHub. Every step was run here on Linux.
+- Real MIDI devices, wired or Bluetooth. The BlueZ code in `blemidi.py` has
+  never been run.
+
+Known limits:
+
+- The per-frame figures above are from a desktop. A handheld's processor is
+  several times slower; run the benchmark there.
+- A component that reads changing data without `use_watch` shows stale values.
+- PortMidi (desktop MIDI) only sees devices present when it starts; use
+  "Rescan MIDI devices" in the MIDI menu after plugging one in.
+- There is no audio input or modulation yet (both belong in
+  `pocketry.audio`), and `pocketry.music` is empty: no tempo clock or sequencer.
+- Notes are not per-channel (MPE) and there is no portamento.
+- The `port.json` the packager writes is a starting point, not a verified
+  PortMaster submission.
+
+## Third-party code
+
+`native/third_party/miniaudio.h` (audio device access) is by David Reid,
+public domain or MIT No Attribution. `themes/fonts/` holds DejaVu Sans Mono
+Bold with its licence. Everything else is original.
+
+## License
+
+MIT. See `LICENSE`.

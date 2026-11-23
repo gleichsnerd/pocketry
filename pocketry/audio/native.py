@@ -1,0 +1,279 @@
+"""ctypes bindings for the native engine and module libraries."""
+from __future__ import annotations
+
+import ctypes as C
+import os
+import platform
+import sys
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+
+ABI_VERSION = 2
+SLOT_MASTER = -1
+SLOT_ALL = -2  # events: every module that takes them
+EV_NOTE_ON, EV_NOTE_OFF, EV_ALL_OFF, EV_BEND, EV_PRESSURE = 1, 2, 3, 4, 5
+PARAM_LOG, PARAM_STEPPED, PARAM_TOGGLE = 1, 2, 4
+
+
+def platform_tag() -> str:
+    machine = platform.machine().lower()
+    machine = {"arm64": "aarch64", "amd64": "x86_64"}.get(machine, machine)
+    system = "darwin" if sys.platform == "darwin" else ("windows" if sys.platform == "win32" else "linux")
+    return f"{system}-{machine}"
+
+
+def lib_ext(tag: str | None = None) -> str:
+    tag = tag or platform_tag()
+    return ".dylib" if tag.startswith("darwin") else (".dll" if tag.startswith("windows") else ".so")
+
+
+LIB_EXT = lib_ext()
+
+
+def native_dir() -> Path:
+    override = os.environ.get("PK_NATIVE_DIR")
+    return Path(override) if override else Path(__file__).parent / "_native" / platform_tag()
+
+
+class _ParamInfo(C.Structure):
+    _fields_ = [("id", C.c_char_p), ("label", C.c_char_p), ("unit", C.c_char_p),
+                ("min", C.c_float), ("max", C.c_float), ("default", C.c_float), ("flags", C.c_int)]
+
+
+class _ModuleDesc(C.Structure):
+    _fields_ = [("abi", C.c_int), ("id", C.c_char_p), ("name", C.c_char_p), ("kind", C.c_int),
+                ("num_params", C.c_int), ("params", C.POINTER(_ParamInfo)),
+                ("create", C.c_void_p), ("destroy", C.c_void_p), ("reset", C.c_void_p),
+                ("set_param", C.c_void_p), ("process", C.c_void_p),
+                ("load_sample", C.c_void_p), ("readout", C.c_void_p), ("event", C.c_void_p)]
+
+
+class _Event(C.Structure):
+    _fields_ = [("type", C.c_int), ("note", C.c_int), ("channel", C.c_int), ("value", C.c_float)]
+
+
+@dataclass(frozen=True)
+class ParamSpec:
+    index: int
+    id: str
+    label: str
+    unit: str
+    min: float
+    max: float
+    default: float
+    flags: int
+
+    @property
+    def log(self) -> bool:
+        return bool(self.flags & PARAM_LOG)
+
+    @property
+    def stepped(self) -> bool:
+        return bool(self.flags & (PARAM_STEPPED | PARAM_TOGGLE))
+
+
+@dataclass(frozen=True)
+class ModuleSpec:
+    id: str
+    name: str
+    kind: int  # 0 source, 1 effect
+    params: tuple
+    accepts_sample: bool
+    _ptr: object = None
+    accepts_notes: bool = False
+
+
+@dataclass
+class Slot:
+    index: int
+    key: str
+    module: ModuleSpec
+
+
+class NativeError(RuntimeError):
+    pass
+
+
+def _load_core() -> C.CDLL:
+    path = native_dir() / f"libpocketry{LIB_EXT}"
+    if not path.exists():
+        raise NativeError(f"{path} not found. Run: python3 tools/build_native.py")
+    lib = C.CDLL(str(path))
+    f32p, i16p, vp = C.POINTER(C.c_float), C.POINTER(C.c_int16), C.c_void_p
+    sigs = {
+        "pk_abi_version": (C.c_int, []),
+        "pk_engine_create": (vp, [C.c_float, C.c_int]),
+        "pk_engine_destroy": (None, [vp]),
+        "pk_engine_add": (C.c_int, [vp, C.POINTER(_ModuleDesc)]),
+        "pk_engine_load_sample": (C.c_int, [vp, C.c_int, f32p, C.c_int, C.c_float]),
+        "pk_engine_reset": (None, [vp]),
+        "pk_engine_set_param": (C.c_int, [vp, C.c_int, C.c_int, C.c_float]),
+        "pk_engine_get_param": (C.c_float, [vp, C.c_int, C.c_int]),
+        "pk_engine_set_bypass": (None, [vp, C.c_int, C.c_int]),
+        "pk_engine_render_f32": (None, [vp, f32p, C.c_int]),
+        "pk_engine_render_s16": (None, [vp, i16p, C.c_int]),
+        "pk_engine_peak": (C.c_float, [vp, C.c_int]),
+        "pk_engine_dropped": (C.c_uint, [vp]),
+        "pk_engine_readout": (C.c_float, [vp, C.c_int, C.c_int]),
+        "pk_engine_send_event": (C.c_int, [vp, C.c_int, C.POINTER(_Event), C.c_uint64]),
+        "pk_engine_frames": (C.c_uint64, [vp]),
+        "pk_s16_to_mono_f32": (None, [i16p, C.c_int, C.c_int, f32p]),
+        "pk_peaks": (None, [f32p, C.c_int, f32p, C.c_int]),
+    }
+    for name, (res, args) in sigs.items():
+        fn = getattr(lib, name)
+        fn.restype, fn.argtypes = res, args
+    if lib.pk_abi_version() != ABI_VERSION:
+        raise NativeError("libpocketry ABI does not match this Python package")
+    return lib
+
+
+_core = None
+
+
+def engine_lib() -> C.CDLL:
+    global _core
+    if _core is None:
+        _core = _load_core()
+    return _core
+
+
+class Engine:
+    """Owns the native engine. All control calls must come from one thread
+    at a time; `set_param` takes a lock so MIDI threads can share it."""
+
+    def __init__(self, sample_rate: int = 48000, max_block: int = 1024):
+        self.lib = engine_lib()
+        self.sample_rate = int(sample_rate)
+        self.max_block = int(max_block)
+        self._h = self.lib.pk_engine_create(float(sample_rate), int(max_block))
+        if not self._h:
+            raise NativeError("pk_engine_create failed")
+        self.modules: dict[str, ModuleSpec] = {}
+        self.slots: list[Slot] = []
+        self._plugins = []  # keep CDLLs alive
+        self._lock = threading.Lock()
+
+    # -- modules ---------------------------------------------------------
+    def load_plugin(self, name_or_path) -> list[str]:
+        """Load a module library. A bare name such as "pk_std" is looked up
+        in the native directory as libpk_std.so."""
+        p = Path(name_or_path)
+        if not p.exists():
+            p = native_dir() / f"lib{name_or_path}{LIB_EXT}"
+        if not p.exists():
+            raise NativeError(f"module library not found: {name_or_path}")
+        lib = C.CDLL(str(p))
+        lib.pk_module_entry.restype = C.POINTER(_ModuleDesc)
+        lib.pk_module_entry.argtypes = [C.c_int]
+        self._plugins.append(lib)
+        found = []
+        i = 0
+        while True:
+            ptr = lib.pk_module_entry(i)
+            if not ptr:
+                break
+            d = ptr.contents
+            if d.abi != ABI_VERSION:
+                raise NativeError(f"{p.name}: module ABI {d.abi}, expected {ABI_VERSION}")
+            params = tuple(
+                ParamSpec(k, d.params[k].id.decode(), d.params[k].label.decode(), d.params[k].unit.decode(),
+                          d.params[k].min, d.params[k].max, d.params[k].default, d.params[k].flags)
+                for k in range(d.num_params))
+            spec = ModuleSpec(d.id.decode(), d.name.decode(), d.kind, params, bool(d.load_sample), ptr, bool(d.event))
+            self.modules[spec.id] = spec
+            found.append(spec.id)
+            i += 1
+        return found
+
+    def add(self, module_id: str, key: str | None = None) -> Slot:
+        spec = self.modules.get(module_id)
+        if spec is None:
+            raise NativeError(f"unknown module '{module_id}' (load its library first)")
+        key = key or module_id
+        if any(s.key == key for s in self.slots):
+            raise NativeError(f"slot key '{key}' already in use")
+        idx = self.lib.pk_engine_add(self._h, spec._ptr)
+        if idx < 0:
+            raise NativeError(f"pk_engine_add({module_id}) failed with {idx}")
+        slot = Slot(idx, key, spec)
+        self.slots.append(slot)
+        return slot
+
+    def slot(self, key: str) -> Slot:
+        for s in self.slots:
+            if s.key == key:
+                return s
+        raise KeyError(key)
+
+    # -- control ---------------------------------------------------------
+    def set_param(self, slot_index: int, param_index: int, value: float) -> bool:
+        with self._lock:
+            return self.lib.pk_engine_set_param(self._h, slot_index, param_index, float(value)) == 0
+
+    def get_param(self, slot_index: int, param_index: int) -> float:
+        return self.lib.pk_engine_get_param(self._h, slot_index, param_index)
+
+    def set_gain(self, gain: float) -> None:
+        self.set_param(SLOT_MASTER, 0, gain)
+
+    def set_bypass(self, slot_index: int, on: bool) -> None:
+        self.lib.pk_engine_set_bypass(self._h, slot_index, 1 if on else 0)
+
+    # -- notes -----------------------------------------------------------
+    def send_event(self, kind: int, note: int = 0, value: float = 0.0, slot: int = SLOT_ALL,
+                   channel: int = 0, when: int = 0) -> bool:
+        """Queue an event for one slot or, by default, every module that
+        plays notes. `when` is a position on the engine's frame clock (see
+        `frames`); 0 means as soon as possible. Safe from any thread."""
+        ev = _Event(kind, int(note), int(channel), float(value))
+        with self._lock:
+            return self.lib.pk_engine_send_event(self._h, slot, C.byref(ev), int(when)) == 0
+
+    def note_on(self, note: int, velocity: float = 1.0, **where) -> bool:
+        return self.send_event(EV_NOTE_ON, note, velocity, **where)
+
+    def note_off(self, note: int, **where) -> bool:
+        return self.send_event(EV_NOTE_OFF, note, 0.0, **where)
+
+    def all_notes_off(self, **where) -> bool:
+        return self.send_event(EV_ALL_OFF, **where)
+
+    def bend(self, semitones: float, **where) -> bool:
+        return self.send_event(EV_BEND, 0, semitones, **where)
+
+    @property
+    def frames(self) -> int:
+        """Frames rendered so far: the clock that `when` refers to."""
+        return self.lib.pk_engine_frames(self._h)
+
+    def load_sample(self, slot_index: int, data, frames: int, sample_rate: float) -> None:
+        r = self.lib.pk_engine_load_sample(self._h, slot_index, data, int(frames), float(sample_rate))
+        if r != 0:
+            raise NativeError(f"load_sample failed with {r}")
+
+    def reset(self) -> None:
+        self.lib.pk_engine_reset(self._h)
+
+    # -- audio -----------------------------------------------------------
+    def render_s16(self, buf, frames: int) -> None:
+        self.lib.pk_engine_render_s16(self._h, buf, frames)
+
+    def render_f32(self, buf, frames: int) -> None:
+        self.lib.pk_engine_render_f32(self._h, buf, frames)
+
+    def peaks(self) -> tuple[float, float]:
+        return self.lib.pk_engine_peak(self._h, 0), self.lib.pk_engine_peak(self._h, 1)
+
+    @property
+    def dropped(self) -> int:
+        return self.lib.pk_engine_dropped(self._h)
+
+    def readout(self, slot_index: int, what: int = 0) -> float:
+        return self.lib.pk_engine_readout(self._h, slot_index, what)
+
+    def close(self) -> None:
+        if self._h:
+            self.lib.pk_engine_destroy(self._h)
+            self._h = None
