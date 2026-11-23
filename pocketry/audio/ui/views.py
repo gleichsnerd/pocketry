@@ -349,6 +349,12 @@ def lfo_shape(shape: int, p: float, seed: int = 0) -> float:
         return 1 - 2 * p
     if shape == 3:
         return 1.0 if p < 0.5 else -1.0
+    if shape == 6:
+        return 2 * p - 1
+    if shape == 7:
+        return 2 * (math.exp(-5 * p) - 0.006738) / 0.993262 - 1
+    if shape == 8:
+        return 1.0 if p < 0.08 else 0.0
     if shape in (4, 5):  # a fixed sample of what the random shapes do
         steps = [random.Random(seed + k).uniform(-1, 1) for k in range(5)]
         i = min(int(p * 4), 3)

@@ -62,12 +62,14 @@ typedef struct {
     long long cycle;        /* synced: which cycle of the beat grid we are in */
     float a, b;             /* random shapes: last and next value */
     uint32_t rng;
+    float follow;           /* the followed level, for the non-WAVE sources */
+    float since;            /* seconds since the last note-on, for FADE */
 } pk_lfo;
 
-static const float lfo_min[PK_LFO_FIELDS] = {0.f, 0.01f, -1.f, -1.f, -1.f, 0.f, 0.f};
+static const float lfo_min[PK_LFO_FIELDS] = {0.f, 0.01f, -1.f, -1.f, -1.f, 0.f, 0.f, 0.f, 0.f};
 static const float lfo_max[PK_LFO_FIELDS] = {PK_SHAPE_COUNT - 1, 50.f, 1.f, PK_MAX_SLOTS - 1, PK_MAX_PARAMS - 1, 1.f,
-                                             PK_DIVISION_COUNT - 1};
-static const float lfo_def[PK_LFO_FIELDS] = {0.f, 2.f, 0.f, -1.f, 0.f, 0.f, 0.f};
+                                             PK_DIVISION_COUNT - 1, PK_SOURCE_COUNT - 1, 10000.f};
+static const float lfo_def[PK_LFO_FIELDS] = {0.f, 2.f, 0.f, -1.f, 0.f, 0.f, 0.f, 0.f, 0.f};
 
 typedef struct {
     const float *data; /* mono, or NULL for nothing */
@@ -100,6 +102,8 @@ struct pk_engine {
     atomic_uint dropped;
 
     pk_lfo lfo[PK_MAX_LFOS];
+    float in_level, mix_level, last_vel; /* for the LFO sources: this chunk's input, the last chunk's main */
+    int notes_held;
     float lfo_shadow[PK_MAX_LFOS][PK_LFO_FIELDS]; /* control thread */
     _Atomic float lfo_out[PK_MAX_LFOS], lfo_phase[PK_MAX_LFOS];
 
@@ -419,6 +423,7 @@ pk_engine *pk_engine_create(float sample_rate, int max_block) {
         for (int f = 0; f < PK_LFO_FIELDS; f++) e->lfo[i].f[f] = e->lfo_shadow[i][f] = lfo_def[f];
         e->lfo[i].rng = 0x9E3779B9u * (uint32_t)(i + 1);
         e->lfo[i].b = lfo_rand(&e->lfo[i]); /* the random shapes start somewhere */
+        e->lfo[i].since = 1e9f; /* no note yet: no fade */
     }
     atomic_flag_clear(&e->busy);
     atomic_flag_clear(&e->aud_lock);
@@ -538,8 +543,12 @@ void pk_engine_reset(pk_engine *e) {
         l->a = 0.f;
         l->b = lfo_rand(l);
         l->depth = l->f[PK_LFO_DEPTH]; /* settled, as if it had always been there */
+        l->follow = 0.f;
+        l->since = 1e9f;
     }
     e->gain_cur = e->gain_target;
+    e->notes_held = 0;
+    e->in_level = e->mix_level = e->last_vel = 0.f;
     unlock(e);
 }
 
@@ -690,9 +699,18 @@ static void deliver(pk_engine *e, const pk_timed *t) {
         apply_param_at(e, t);
         return;
     }
-    if (t->ev.type == PK_EV_NOTE_ON)
-        for (int i = 0; i < PK_MAX_LFOS; i++)
+    if (t->ev.type == PK_EV_NOTE_ON) {
+        for (int i = 0; i < PK_MAX_LFOS; i++) {
             if (e->lfo[i].f[PK_LFO_RETRIG] > 0.5f) e->lfo[i].phase = 0.0;
+            e->lfo[i].since = 0.f;
+        }
+        e->notes_held++;
+        e->last_vel = t->ev.value;
+    } else if (t->ev.type == PK_EV_NOTE_OFF) {
+        if (e->notes_held > 0) e->notes_held--;
+    } else if (t->ev.type == PK_EV_ALL_OFF) {
+        e->notes_held = 0;
+    }
     for (int si = 0; si < e->num_slots; si++) {
         pk_slot *s = &e->slots[si];
         if (!((t->slot == PK_SLOT_ALL || t->slot == si) && s->desc->event)) continue;
@@ -745,6 +763,9 @@ static float lfo_step(pk_lfo *l, int n, float sample_rate, double beat) {
     case PK_SHAPE_TRIANGLE: return p < 0.5f ? 4.f * p - 1.f : 3.f - 4.f * p;
     case PK_SHAPE_SAW: return 1.f - 2.f * p; /* falls, like a decay */
     case PK_SHAPE_SQUARE: return p < 0.5f ? 1.f : -1.f;
+    case PK_SHAPE_RAMP: return 2.f * p - 1.f; /* rises */
+    case PK_SHAPE_EXP: return 2.f * (expf(-5.f * p) - 0.006738f) / 0.993262f - 1.f; /* a quick fall, then slow */
+    case PK_SHAPE_BLIP: return p < 0.08f ? 1.f : 0.f;               /* a short tick each cycle */
     case PK_SHAPE_RANDOM: return l->b;     /* one step per cycle */
     case PK_SHAPE_DRIFT: {                 /* glides from one random value to the next */
         float k = p * p * (3.f - 2.f * p);
@@ -779,6 +800,18 @@ static void run_lfos(pk_engine *e, int n) {
         l->depth += (l->f[PK_LFO_DEPTH] - l->depth) * e->coef;
         if (fabsf(l->depth - l->f[PK_LFO_DEPTH]) < 1e-5f) l->depth = l->f[PK_LFO_DEPTH];
         float v = lfo_step(l, n, e->ctx.sample_rate, beat_at(e, e->pos));
+        int src = (int)(l->f[PK_LFO_SOURCE] + 0.5f);
+        if (src != PK_SOURCE_WAVE) { /* follow a level, RATE setting how quickly */
+            float x = src == PK_SOURCE_INPUT ? e->in_level
+                      : src == PK_SOURCE_MIX ? e->mix_level
+                      : src == PK_SOURCE_NOTES ? (e->notes_held > 0 ? 1.f : 0.f)
+                                               : e->last_vel;
+            float k = 1.f - expf(-2.f * 3.14159265f * l->f[PK_LFO_RATE] * (float)n / e->ctx.sample_rate);
+            l->follow += (x - l->follow) * k;
+            v = l->follow;
+        }
+        l->since += (float)n / e->ctx.sample_rate;
+        if (l->f[PK_LFO_FADE] > 0.f) v *= fminf(1.f, l->since / (l->f[PK_LFO_FADE] * 0.001f));
         atomic_store_explicit(&e->lfo_out[i], v, memory_order_relaxed);
         atomic_store_explicit(&e->lfo_phase[i], (float)l->phase, memory_order_relaxed);
         int ts = (int)l->f[PK_LFO_TARGET_SLOT], tp = (int)l->f[PK_LFO_TARGET_PARAM];
@@ -977,6 +1010,9 @@ static void render_block(pk_engine *e, float *out, int frames, int nch, const fl
         for (int k = 0; k < pairs; k++) memset(pair[k], 0, bytes);
         for (int b = 0; b < PK_BUSES; b++) memset(bus[b], 0, bytes);
         if (e->num_pending) run_events(e, e->pos + (uint64_t)(n + 1) / 2); /* nearest boundary */
+        e->in_level = 0.f;
+        if (in)
+            for (int i = 0; i < n * in_ch; i++) e->in_level = fmaxf(e->in_level, fabsf(in[(size_t)off * in_ch + i]));
         run_lfos(e, n);
         e->pos += (uint64_t)n;
         for (int si = 0; si < e->num_slots; si++) {
@@ -1022,6 +1058,8 @@ static void render_block(pk_engine *e, float *out, int frames, int nch, const fl
         audition_chunk(e, pair[0], n); /* browsing: heard at the master volume, never in a bounce */
         e->gain_cur += (e->gain_target - e->gain_cur) * e->coef;
         const float g = e->gain_cur;
+        e->mix_level = 0.f;
+        for (int i = 0; i < 2 * n; i++) e->mix_level = fmaxf(e->mix_level, fabsf(pair[0][i] * g));
         for (int k = 0; k < pairs; k++) {
             float *src = pair[k];
             float *dst = out + (size_t)off * (size_t)nch + 2 * (size_t)k;

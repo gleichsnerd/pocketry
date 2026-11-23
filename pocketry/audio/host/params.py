@@ -23,6 +23,8 @@ _LFO_PARAMS = (
     ParamSpec(native.LFO_TARGET_SLOT, "target", "TARGET", "", 0, 0, 0, 2, ("OFF",)),
     ParamSpec(native.LFO_RETRIG, "retrig", "RETRIG", "", 0, 1, 0, 4),
     ParamSpec(native.LFO_SYNC, "sync", "SYNC", "", 0, len(native.DIVISIONS) - 1, 0, 2, native.DIVISIONS),
+    ParamSpec(native.LFO_SOURCE, "source", "SOURCE", "", 0, len(native.SOURCES) - 1, 0, 2, native.SOURCES),
+    ParamSpec(native.LFO_FADE, "fade", "FADE IN", "ms", 0.0, 10000.0, 0.0, 0),
 )
 LFO_MODULE = ModuleSpec("lfo", "LFO", 2, _LFO_PARAMS, False)
 

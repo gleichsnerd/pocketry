@@ -215,8 +215,13 @@ class LfoEngineTests(unittest.TestCase):
                 self.assertEqual({round(abs(v), 4) for v in values}, {1.0})
             elif name == "RANDOM":
                 self.assertLessEqual(len({round(v, 6) for v in values}), 12)  # one value per cycle
-            elif name == "SAW":
+            elif name in ("SAW", "RAMP", "EXP"):
                 self.assertIn(sum(1 for s in steps if s > 1.5), (9, 10))       # one jump back per cycle
+            elif name == "BLIP":
+                self.assertEqual({round(v, 4) for v in values}, {0.0, 1.0})   # a tick, then nothing
+                self.assertIn(sum(1 for s in steps if s > 0.5), (19, 20))     # up and down once a cycle
+                e.close()
+                continue
             else:
                 self.assertLess(max(steps), 0.2, name)                         # smooth
             self.assertGreater(max(values) - min(values), 0.5, name)
@@ -252,6 +257,67 @@ class LfoEngineTests(unittest.TestCase):
         e.note_on(62)
         render(e, CHUNK)
         self.assertAlmostEqual(e.lfo_value(0), was, delta=0.01)
+        e.close()
+
+    def test_sources_follow_levels_instead_of_a_wave(self):
+        src = native.SOURCES.index
+        e, _ = rig("osc")
+        self.lfo(e, source=src("VELOCITY"), rate=50.0)
+        e.note_on(60, 0.6)
+        render(e, SR // 4)
+        self.assertAlmostEqual(e.lfo_value(0), 0.6, delta=0.01)        # the last note's velocity
+        self.lfo(e, source=src("NOTES"))
+        render(e, SR // 4)
+        self.assertGreater(e.lfo_value(0), 0.99)                        # open while a key is down
+        e.note_off(60)
+        render(e, SR // 4)
+        self.assertLess(e.lfo_value(0), 0.01)                           # shut once it's let go
+        self.lfo(e, source=src("MIX"))
+        e.note_on(60)
+        render(e, SR // 4)
+        self.assertGreater(e.lfo_value(0), 0.05)                        # the main out is playing
+        e.close()
+
+    def test_rate_sets_how_quickly_a_source_is_followed(self):
+        e, _ = rig("osc")
+        took = []
+        for rate in (2.0, 20.0):
+            self.lfo(e, source=native.SOURCES.index("NOTES"), rate=rate)
+            e.note_on(60)
+            values = watch(e, SR, lambda: e.lfo_value(0))
+            took.append(next(i for i, v in enumerate(values) if v > 0.5))
+            e.note_off(60)
+            render(e, SR)
+        self.assertAlmostEqual(took[0] / took[1], 10, delta=1.5)
+        e.close()
+
+    def test_input_source_follows_what_comes_in(self):
+        e, _ = rig("filter")
+        self.lfo(e, source=native.SOURCES.index("INPUT"), rate=30.0)
+
+        def feed(amp):
+            for _ in range(SR // 4 // CHUNK):
+                buf = (C.c_float * (CHUNK * 2))()
+                inp = (C.c_float * CHUNK)(*[amp * math.sin(i * 0.3) for i in range(CHUNK)])
+                e.render_duplex(buf, CHUNK, 2, inp, 1)
+            return e.lfo_value(0)
+        self.assertLess(feed(0.0), 0.01)
+        self.assertAlmostEqual(feed(0.5), 0.5, delta=0.05)
+        self.assertLess(feed(0.0), 0.01)
+        e.close()
+
+    def test_fade_brings_the_lfo_in_after_each_note(self):
+        e, _ = rig("osc")
+        self.lfo(e, shape=3, rate=20.0, fade=500.0)            # a square, faded in over half a second
+        render(e, SR)
+        self.assertAlmostEqual(abs(e.lfo_value(0)), 1.0, places=3)  # no note yet: no fade
+        e.note_on(60)
+        values = [abs(v) for v in watch(e, SR, lambda: e.lfo_value(0))]
+        q = SR // CHUNK // 8                                    # chunks per 1/8 s
+        self.assertLess(values[0], 0.02)
+        self.assertAlmostEqual(values[q], 0.25, delta=0.02)
+        self.assertAlmostEqual(values[2 * q], 0.5, delta=0.02)
+        self.assertAlmostEqual(min(values[4 * q + 2:]), 1.0, places=3)
         e.close()
 
     def test_stepped_parameters_move_in_steps(self):

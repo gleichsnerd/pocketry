@@ -14,12 +14,13 @@ ABI_VERSION = 3
 SLOT_MASTER = -1
 MAX_LFOS = 4
 TARGET_PITCH = -1
-LFO_SHAPE, LFO_RATE, LFO_DEPTH, LFO_TARGET_SLOT, LFO_TARGET_PARAM, LFO_RETRIG, LFO_SYNC = range(7)
+LFO_SHAPE, LFO_RATE, LFO_DEPTH, LFO_TARGET_SLOT, LFO_TARGET_PARAM, LFO_RETRIG, LFO_SYNC, LFO_SOURCE, LFO_FADE = range(9)
 # note values for anything that follows the tempo: names and lengths in beats (index 0 = off)
 DIVISIONS = ("OFF", "1/32", "1/16T", "1/16", "1/8T", "1/16D", "1/8", "1/4T", "1/8D", "1/4", "1/2T", "1/4D",
              "1/2", "1 BAR", "2 BAR", "4 BAR")
 DIVISION_BEATS = (0.0, 0.125, 1 / 6, 0.25, 1 / 3, 0.375, 0.5, 2 / 3, 0.75, 1.0, 4 / 3, 1.5, 2.0, 4.0, 8.0, 16.0)
-SHAPES = ("SINE", "TRI", "SAW", "SQUARE", "RANDOM", "DRIFT")
+SHAPES = ("SINE", "TRI", "SAW", "SQUARE", "RANDOM", "DRIFT", "RAMP", "EXP", "BLIP")
+SOURCES = ("WAVE", "INPUT", "MIX", "NOTES", "VELOCITY")
 
 
 CHANNELS, BUSES, MAX_OUTPUTS = 8, 2, 16
