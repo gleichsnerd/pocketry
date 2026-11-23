@@ -68,12 +68,29 @@ LAYERS = ("core", "audio", "music")  # each may use the ones before it
 def detect_layers(app: Path) -> list[str]:
     """Which layers the app imports. Core is always included, and a layer
     brings the ones it builds on."""
-    text = "\n".join(p.read_text(errors="replace") for p in app.rglob("*.py")
-                     if not any(part in SKIP_DIRS for part in p.relative_to(app).parts))
+    text = app_source(app)
     used = {layer for layer in LAYERS if re.search(rf"\bpocketry\.{layer}\b", text)}
     if "music" in used:
         used.add("audio")
     return [layer for layer in LAYERS if layer == "core" or layer in used]
+
+
+ENGINE_LIBS = {"pocketry", "pk_audio"}  # every audio app needs these
+
+
+def app_source(app: Path) -> str:
+    return "\n".join(p.read_text(errors="replace") for p in app.rglob("*.py")
+                     if not any(part in SKIP_DIRS for part in p.relative_to(app).parts))
+
+
+def detect_plugins(app: Path) -> set | None:
+    """Module libraries the app loads by name, such as {"pk_std"}. None if a
+    load_plugin call is given something other than a plain string: then the
+    package carries them all, to be safe."""
+    text = app_source(app)
+    calls = re.findall(r"load_plugin\(", text)
+    names = set(re.findall(r"load_plugin\(\s*[\"']([\w.-]+)[\"']\s*\)", text))
+    return names if len(calls) == len(re.findall(r"load_plugin\(\s*[\"'][\w.-]+[\"']\s*\)", text)) else None
 
 
 def main() -> None:
@@ -108,6 +125,9 @@ def main() -> None:
                            check=True)
         if not any(native.glob("libpocketry.*")):
             sys.exit(f"no native libraries for {args.target} in {native}")
+    plugins = detect_plugins(app)
+    if plugins is not None and args.with_bench:
+        plugins.add("pk_std")  # the benchmark plays the standard modules
 
     sys.path.insert(0, str(ROOT))
     from pocketry import __version__
@@ -135,7 +155,10 @@ def main() -> None:
                 return False
             if "_native" in rel.parts:                   # only the target's libraries
                 i = rel.parts.index("_native")
-                return len(rel.parts) > i + 1 and rel.parts[i + 1] == args.target
+                if len(rel.parts) <= i + 1 or rel.parts[i + 1] != args.target:
+                    return False
+                lib = rel.stem[3:] if rel.stem.startswith("lib") else rel.stem
+                return plugins is None or lib in ENGINE_LIBS or lib in plugins  # only modules it loads
             return True
 
         add_tree(z, ROOT / "pocketry", f"{slug}/pocketry", wanted)
@@ -144,7 +167,8 @@ def main() -> None:
             "attr": {"title": args.name, "desc": f"{args.name}, built with pocketry {__version__}",
                      "arch": [args.target.split("-")[1]] if has_audio else [], "rtr": True, "runtime": None}},
             indent=2))
-    print(f"wrote {dest} ({dest.stat().st_size / 1024:.0f} KB), layers: {', '.join(layers)}")
+    note = f", modules: {', '.join(sorted(plugins)) if plugins is not None else 'all'}" if has_audio else ""
+    print(f"wrote {dest} ({dest.stat().st_size / 1024:.0f} KB), layers: {', '.join(layers)}{note}")
 
 
 if __name__ == "__main__":

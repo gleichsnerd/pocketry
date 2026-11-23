@@ -13,6 +13,7 @@ becomes lib<name>).
 Three libraries are built:
   libpocketry   the engine
   libpk_std     the standard modules
+  libpk_string  the plucked-string synth
   libpk_audio   the audio device (optional: without it apps fall back to a
                 slower Python-driven backend)
 """
@@ -71,6 +72,7 @@ def main() -> None:
     # (name, source, extra flags, libraries, required)
     jobs = [("pocketry", src / "engine.c", [], math, True),
             ("pk_std", src / "pk_std.c", [], math, True),
+            ("pk_string", src / "pk_string.c", [], math, True),
             ("pk_audio", src / "pk_audio.c", ["-w", "-std=gnu11"],  # third-party header: quiet, and needs POSIX
              [] if windows or args.target.startswith("darwin") else ["-ldl", "-lpthread", "-lm"], False)]
     jobs += [(Path(m).stem, Path(m), [], math, True) for m in args.module]

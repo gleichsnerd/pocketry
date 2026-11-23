@@ -42,6 +42,7 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | Audio engine | `native/src/engine.c` | Hosts a chain of modules, lock-free parameter queue, smoothing, output limiter, meters |
 | Module ABI | `native/include/pocketry.h`, `pk_voice.h` | One C struct per module; any library exporting `pk_module_entry` plugs in. Notes arrive as timed events; `pk_voice.h` helps with voices and envelopes |
 | Standard modules | `native/src/pk_std.c` | `grain` (notes transpose it), `osc` (8-voice synth with an optional drone), `filter`, `delay`, `reverb` |
+| String synth | `native/src/pk_string.c` | `string`: an 8-voice plucked-string model with TENSION, DECAY, DETUNE and IMPULSE. Its own library, as a third-party module would be |
 | Audio output | `native/src/pk_audio.c`, `audio/device.py` | The sound card's callback runs the engine in C (ALSA, PulseAudio, CoreAudio, WASAPI). Python fallbacks, offline WAV rendering, output recording |
 | Parameters | `audio/params.py` | Dotted ids (`grain.density`), log and stepped ranges |
 | MIDI | `audio/midi.py`, `audio/blemidi.py` | Wired MIDI in/out (raw device nodes on the handheld with hot-plug, PortMidi on desktops), CC learn, clock in and out; Bluetooth MIDI codec and BlueZ connection (experimental) |
@@ -309,6 +310,37 @@ logs why. Preview a theme and check its text contrast with:
 Three themes ship as examples: `default`, `amber` (monospaced, square) and
 `paper` (light).
 
+## The example apps
+
+| App | Shows |
+|---|---|
+| `examples/grainbox` | The granular player and synth, a sample view, KEYS pads |
+| `examples/strings` | The `string` module behind four knobs, an animated picture of the string drawn with `Draw`, pads. `--render demo.wav` plays a demo without a screen |
+| `examples/checklist` | A core-only app with its own service |
+
+### How `string` works
+
+Each voice is two strings tuned DETUNE cents apart, one leaning left and
+one right. A string is a feedback loop: a delay line, a loss filter, four
+dispersion allpasses and a fine-tuning allpass. A note fills the loop with
+one period of shaped noise and the loop rings it out.
+
+- **TENSION** brightens the loss filter and gives the dispersion chain a
+  share of the period (up to 14%). Upper partials come round sooner and land
+  sharp, as on a stiff string: at full tension the 12th partial is about
+  80 cents sharp, the same at every pitch.
+- **DECAY** sets how long the fundamental takes to fall 60 dB while held;
+  **DAMP** sets it after release (longer than DECAY lets notes ring).
+- **IMPULSE** shapes the pluck: low-passed noise, brighter with IMPULSE and
+  velocity, combed to place the pluck from mid-string toward the bridge.
+- The phase delay of every filter at the note's frequency is subtracted
+  from the loop, so tuning holds to within a few hundredths of a cent at any
+  tension (measured from 41 Hz to 2.6 kHz).
+
+It is an original design. The controls were chosen after the string engine
+in Teenage Engineering's OP-1 field guide, which documents only control
+names; nothing about how their engine works was available or used.
+
 ## Writing a module
 
 A module is a C struct of function pointers. Sources add into the stereo
@@ -370,13 +402,17 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 133 automated tests:
+Tested here (desktop Linux, x86_64, no sound card), 145 automated tests:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - Notes, measured by frequency: pitch, velocity, chords, voice stealing,
   pitch bend, release, scheduled events landing within 64 frames, the event
   queue refusing a flood, grains transposed by notes, MIDI keyboards,
   sustain pedal, and the on-screen pads (including letting go after moving).
+- The string model, measured: tuning within 1 cent at both ends of TENSION,
+  partial stretch, decay and damping times, stereo width from DETUNE,
+  brightness from IMPULSE, velocity, re-plucking, and stability with every
+  control at its limits.
 - The C audio thread on a null device: callbacks, load, the recording tap,
   and control calls hammering the engine lock while audio runs.
 - WAV loading, projects, file operations and their sandboxing.

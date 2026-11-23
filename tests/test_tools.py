@@ -44,6 +44,23 @@ class PackageTests(unittest.TestCase):
         self.assertNotIn("PYTHONDONTWRITEBYTECODE", launcher)
         self.assertIn("pocketry.bench --on-screen", bench)
 
+    def test_only_the_module_libraries_an_app_loads_are_shipped(self):
+        native = ROOT / "pocketry" / "audio" / "_native" / "linux-aarch64"
+        if not any(native.glob("libpk_string.*")):
+            self.skipTest("no handheld build present (python3 tools/build_native.py --target linux-aarch64)")
+        path, log = package("strings", "Strings")
+        self.assertIn("modules: pk_std, pk_string", log)
+        with zipfile.ZipFile(path) as z:
+            libs = sorted(n.rsplit("/", 1)[1] for n in z.namelist() if "_native" in n)
+        self.assertEqual(libs, ["libpk_audio.so", "libpk_std.so", "libpk_string.so", "libpocketry.so"])
+        with tempfile.TemporaryDirectory() as d:  # a name the packager cannot read: ship them all
+            app = Path(d) / "dyn"
+            app.mkdir()
+            (app / "main.py").write_text("import pocketry.audio\nNAME = 'pk_std'\naudio.load_plugin(NAME)\n")
+            out = subprocess.run([sys.executable, TOOL, str(app), "--name", "Dyn", "--no-build", "--out", d],
+                                 check=True, capture_output=True, text=True).stdout
+            self.assertIn("modules: all", out)
+
     def test_core_only_app_ships_no_audio_and_no_native_code(self):
         path, log = package("checklist", "Checklist")
         self.assertEqual(path.name, "checklist-any.zip")                          # runs on any processor
