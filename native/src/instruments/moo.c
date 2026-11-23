@@ -9,6 +9,10 @@
  * detuned, a little late, and spread across the field. PASTURE is the
  * place: a few far-off reflections, from none (a barn wall in your face)
  * to an open field.
+ *
+ * readouts (for views): 0 how open the loudest cow's mouth is (0 shut, 1
+ * "ooo", 2 "uh"), 1 how far it has sagged (0..1 of LOWING's reach), 2 how
+ * loud it is (0..1), 3 CUD's wobble (-1..1), 4 how many keys are mooing.
  */
 #include "pocketry.h"
 #include "pk_dsp.h"
@@ -43,6 +47,7 @@ typedef struct {
     float room[2][MOO_ROOM];
     int w;
     uint32_t rng;
+    float show[5]; /* the readouts, written at the end of each process */
 } moo;
 
 static void moo_init(moo *m) {
@@ -54,6 +59,7 @@ static void moo_init(moo *m) {
     memset(m->room, 0, sizeof(m->room));
     m->w = 0;
     m->rng = 0xC0Bu;
+    memset(m->show, 0, sizeof(m->show));
 }
 static void moo_start(moo *m, int i, int fresh) {
     m->age[i] = 0.f; /* every note is a new moo, even legato */
@@ -84,6 +90,8 @@ static void moo_process(void *self, float *io, int frames) {
     const float late[MOO_HERD] = {0.f, 0.06f, 0.11f, 0.17f};       /* seconds */
     const float buzz_c = 1.f - expf(-2.f * (float)M_PI * 900.f / m->sr);
     float out[2][64];
+    float loud = 0.f, mouth = 0.f, sag = 0.f, wobble = 0.f;
+    int sounding = 0;
     for (int done = 0; done < frames; done += 64) {
         const int n = frames - done < 64 ? frames - done : 64;
         memset(out, 0, sizeof(out));
@@ -111,6 +119,13 @@ static void moo_process(void *self, float *io, int frames) {
                 gain[j] = MOO_A[a][j] + (MOO_A[a + 1][j] - MOO_A[a][j]) * f;
             }
             const float shut = 0.35f + 0.65f * fminf(1.f, mo); /* "mmm" is quieter */
+            sounding++;
+            if (v->env * v->vel >= loud) { /* the views show the loudest cow */
+                loud = v->env * v->vel;
+                mouth = mo;
+                sag = 1.f - expf(-t / 1.4f);
+                wobble = wob;
+            }
             for (int i = 0; i < n; i++) {
                 float e = pk_voice_adsr(v, &env) * v->vel;
                 float l = 0.f, r = 0.f;
@@ -165,5 +180,15 @@ static void moo_process(void *self, float *io, int frames) {
             io[2 * (done + i) + 1] += r + er;
         }
     }
+    m->show[0] = mouth;
+    m->show[1] = sag * m->p[moo_LOWING];
+    m->show[2] = fminf(1.f, loud);
+    m->show[3] = wobble;
+    m->show[4] = (float)sounding;
 }
-PK_POLY_MODULE(moo, "moo", "Moo")
+
+static float moo_readout(void *self, int what) {
+    moo *m = (moo *)self;
+    return what >= 0 && what < 5 ? m->show[what] : 0.f;
+}
+PK_POLY_MODULE_READOUT(moo, "moo", "Moo")

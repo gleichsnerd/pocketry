@@ -48,6 +48,9 @@ def lib():
             l.pk_chimera_say.argtypes = [C.c_char_p, C.c_int, C.c_float, C.c_float, fp]
             l.pk_chimera_sing.argtypes = [C.c_char_p, C.POINTER(C.c_float), C.c_int, C.c_float, C.c_int, C.c_float, fp]
             l.pk_chimera_free.argtypes = [C.POINTER(C.c_float), C.c_int]
+            l.pk_chimera_shape.argtypes = [C.c_int, C.c_int, C.POINTER(C.c_float), C.c_int]
+            l.pk_chimera_info.argtypes = [C.c_int, C.POINTER(C.c_float)]
+            l.pk_chimera_tell.argtypes = [C.c_int, C.c_char_p, C.c_float, C.c_float]
             if DICT.exists():
                 l.pk_chimera_load_dict(gzip.decompress(DICT.read_bytes()))
             _lib = l
@@ -93,6 +96,44 @@ def sing(lyrics: str, notes, bpm: float = 100.0, body="male", sample_rate: int =
     if n <= 0:
         raise ValueError(f"could not sing {lyrics!r}")
     return _take(l, out, n, sample_rate, "")
+
+
+# -- a live voice module ("voice"): what it looks like, and telling it to talk --------------
+SHAPES = ("outer", "inner", "tongue", "velum", "upper_lip", "lower_lip", "upper_teeth", "lower_teeth", "jaw",
+          "epiglottis", "nasal")
+
+
+def voice_id(engine, slot_key: str) -> int:
+    """Which CHIMERA voice a "voice" slot is (its readout 2)."""
+    return int(round(engine.readout(engine.slot(slot_key).index, 2)))
+
+
+def shapes(voice: int, max_points: int = 512) -> dict:
+    """The voice's vocal tract as drawn: name -> [(x, y)] in cm, from the
+    audio thread's latest picture (about 40 a second)."""
+    l = lib()
+    buf = (C.c_float * (2 * max_points))()
+    out = {}
+    for i, name in enumerate(SHAPES):
+        n = l.pk_chimera_shape(voice, i, buf, max_points)
+        out[name] = [(buf[2 * k], buf[2 * k + 1]) for k in range(max(0, n))]
+    return out
+
+
+def info(voice: int) -> dict:
+    """pitch (Hz), level (0..1), body, speaking, keys held."""
+    buf = (C.c_float * 5)()
+    if lib().pk_chimera_info(voice, buf) != 0:
+        return {}
+    return {"pitch": buf[0], "level": buf[1], "body": BODIES[int(buf[2]) % 3], "speaking": buf[3] > 0.5,
+            "keys": int(buf[4])}
+
+
+def tell(voice: int, text: str, rate: float = 1.0, pitch: float = 1.0) -> None:
+    """Make a live voice module say `text` (it starts within about 25 ms of
+    the next audio block): its mouth moves on screen as it talks."""
+    if lib().pk_chimera_tell(voice, text.encode("utf-8"), float(rate), float(pitch)) != 0:
+        raise ValueError("no such voice")
 
 
 def save_wav(sample: Sample, path) -> Path:

@@ -81,6 +81,7 @@ class Audio:
         self.sampling = None      # (slot key, path) while recording the input into a slot
         self.tuner = None         # a Tuner while start_tuner listens
         self.tape = None          # the Tape, once add_tape made one
+        self.told: dict = {}      # voice slot -> what it was last told to say (for views)
         self.loading: set = set()  # slot keys with a sample loading in the background
         if outputs > 2 and getattr(self.backend, "channels", 2) < outputs:
             log.warning("%d outputs asked for, %s backend plays 2: output pairs go to main",
@@ -382,6 +383,14 @@ class Audio:
         bpm = bpm or self.engine.bpm or 120.0
         return self._voice_job(slot_key, lambda: speech.sing(lyrics, notes, bpm, body, int(self.engine.sample_rate)),
                                "SING " + lyrics, background, done)
+
+    def tell(self, slot_key: str, text: str, rate: float = 1.0, pitch: float = 1.0) -> None:
+        """Make a live CHIMERA "voice" module say `text` now: it talks with its
+        own mouth (VoiceHead shows it). Planning takes a moment; the voice
+        starts within about 25 ms of it."""
+        from . import speech
+        speech.tell(speech.voice_id(self.engine, slot_key), text, rate, pitch)
+        self.told[slot_key] = text
 
     def _voice_job(self, slot_key, render, name: str, background: bool, done):
         from . import speech

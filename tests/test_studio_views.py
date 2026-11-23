@@ -189,5 +189,54 @@ class SketchViews(StudioCase):
         self.assertEqual(sk.drawn, [])
 
 
+class FaceViews(AppCase):
+    def render(self, frames):
+        buf = (C.c_float * (2 * frames))()
+        self.audio.engine.render_f32(buf, frames)
+
+    def test_the_herd_moves_only_while_it_moos(self):
+        from pocketry.audio import MooView
+        self.audio.load_plugin("pk_moo")
+        self.audio.add("moo", "moo", 1)
+        self.audio.params.set("moo.herd", 3)
+        self.app.push(Screen(MooView("moo")))
+        self.draw()
+        self.draw()
+        before = self.app.top.stats.get("painted", 0)
+        for _ in range(3):
+            self.draw()
+        self.assertEqual(self.app.top.stats.get("painted", 0), before)          # still: no repaints
+        self.audio.engine.note_on(45, 0.9, slot=self.audio.engine.slot("moo").index)
+        for _ in range(6):
+            self.render(SR // 10)
+            self.draw()
+        self.assertGreater(self.app.top.stats.get("painted", 0), before + 3)   # mooing: it moves
+        idx = self.audio.engine.slot("moo").index
+        self.assertGreater(self.audio.engine.readout(idx, 0), 0.5)              # the mouth is open
+        self.assertEqual(self.audio.engine.readout(idx, 4), 1.0)                # one key
+
+    @unittest.skipUnless(__import__("pocketry.audio.host.speech", fromlist=["x"]).available(), "no CHIMERA")
+    def test_the_head_follows_the_voice(self):
+        from pocketry.audio import VoiceHead
+        from pocketry.audio.host import speech
+        self.audio.load_plugin("pk_chimera")
+        self.audio.add("voice", "voice", 1)
+        self.app.push(Screen(VoiceHead("voice")))
+        self.render(4800)
+        self.draw()
+        vid = speech.voice_id(self.audio.engine, "voice")
+        tongue = speech.shapes(vid)["tongue"]
+        self.assertGreater(len(tongue), 10)
+        self.audio.tell("voice", "Hello there.")
+        moved = False
+        for _ in range(12):
+            self.render(SR // 20)
+            self.draw()
+            moved = moved or speech.shapes(vid)["tongue"] != tongue
+        self.assertTrue(moved)                                                  # it talks with its mouth
+        self.assertTrue(speech.info(vid)["speaking"])
+        self.assertEqual(self.audio.told["voice"], "Hello there.")
+
+
 if __name__ == "__main__":
     unittest.main()

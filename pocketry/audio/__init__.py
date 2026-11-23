@@ -34,6 +34,7 @@ from .host.kit import build_kit, chop, pad_id  # noqa: F401
 from .ui.browser import SampleBrowser, SampleOverview  # noqa: F401
 from .ui.tape import TapeDeck, TapeKnobs, TapeView  # noqa: F401
 from .ui.players import PlayerKnobs, PlayerView, SketchPad, TunerView  # noqa: F401
+from .ui.faces import MooView, VoiceHead  # noqa: F401
 from .ui.sampler import KitPads, PadKnobs, SamplerView, pick_pad, picked_pad  # noqa: F401
 from .ui.sequencing import (MusicStatus, PatternRow, SongList, StepCell, StepGrid, StepLocks, TransportBar,  # noqa: F401
                             bar_beat_step, use_music)
@@ -50,4 +51,4 @@ __all__ = ["Audio", "Engine", "NativeError", "ParamStore", "Mixer", "Strip", "fa
            "KitPads", "PadKnobs", "SamplerView", "pick_pad", "picked_pad", "PatternRow", "SongList", "StepLocks", "PATTERNS",
            "SongEntry", "Pitch", "Tuner", "detect", "Tape", "TAPE_STYLES",
            "PLAYERS", "Arpeggio", "Endless", "Finger", "Hold", "Sketch", "Tombola",
-           "TapeDeck", "TapeKnobs", "TapeView", "PlayerKnobs", "PlayerView", "SketchPad", "TunerView"]
+           "TapeDeck", "TapeKnobs", "TapeView", "PlayerKnobs", "PlayerView", "SketchPad", "TunerView", "MooView", "VoiceHead"]

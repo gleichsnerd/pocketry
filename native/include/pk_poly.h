@@ -132,7 +132,10 @@ static inline float pk_poly_note(pk_poly *p, int i, float glide_ms, int frames) 
  * PK_POLY_PARAMS last, the table T_params, and the functions
  * T_init(T *) (clear its own state), T_start(T *, voice, fresh) (a note
  * began) and T_process. Gives pk_module_entry. */
-#define PK_POLY_MODULE(T, ID, LABEL)                                                                     \
+#define PK_POLY_MODULE(T, ID, LABEL) PK_POLY_MODULE_WITH(T, ID, LABEL, NULL)
+/* The same, with a readout function (float T_readout(void *self, int what)) for views. */
+#define PK_POLY_MODULE_READOUT(T, ID, LABEL) PK_POLY_MODULE_WITH(T, ID, LABEL, T##_readout)
+#define PK_POLY_MODULE_WITH(T, ID, LABEL, READOUT)                                                       \
     static void *T##_create(const pk_ctx *ctx) {                                                         \
         T *m = (T *)calloc(1, sizeof(T));                                                                \
         if (!m) return NULL;                                                                             \
@@ -161,7 +164,7 @@ static inline float pk_poly_note(pk_poly *p, int i, float glide_ms, int frames) 
     }                                                                                                    \
     static const pk_module_desc T##_desc = {PK_ABI_VERSION, ID, LABEL, PK_SOURCE, T##_COUNT, T##_params, \
                                             T##_create, T##_destroy, T##_reset, T##_set_param,           \
-                                            T##_process, NULL, NULL, T##_event};                         \
+                                            T##_process, NULL, READOUT, T##_event};                      \
     const pk_module_desc *pk_module_entry(int index) { return index == 0 ? &T##_desc : NULL; }
 
 /* In process: the envelope constants, LEVEL and GLIDE of a PK_POLY engine. */

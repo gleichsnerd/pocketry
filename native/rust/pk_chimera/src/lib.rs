@@ -14,7 +14,10 @@
 //! with `pk_chimera_free`.
 
 use std::ffi::{CStr, c_char, c_int, c_void};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use chimera::control::score::Gesture;
+use chimera::engine::default_f0;
 
 use chimera::anatomy::human::{ArticKey, ArticPatch, BodyMix, BODY_CHILD, BODY_FEMALE, BODY_MALE, HumanBody};
 use chimera::engine::Engine;
@@ -133,8 +136,38 @@ static PARAMS: [PkParamInfo; N] = [
     param!("level", "LEVEL", "", 0.0, 1.0, 0.7, 0),
 ];
 
+/// What a view can see of a voice, refreshed from the audio thread about 40 times a second
+/// (it only tries the lock: a view drawing never makes the audio wait), and what a caller wants
+/// it to say next.
+const SHAPES: usize = 11;
+const SHAPE_POINTS: usize = 512;
+struct Shared {
+    /// contours, cm: outer wall, inner wall, tongue, velum, upper lip, lower lip, upper teeth,
+    /// lower teeth, jaw bone, epiglottis, nasal cavity
+    xy: [Vec<f32>; SHAPES],
+    /// pitch (Hz), loudness (0..1), body, speaking (1) or not, keys held
+    info: [f32; 5],
+    /// gestures to start saying, and spent lists for the caller to free (not the audio thread)
+    say: Option<Vec<Gesture>>,
+    spent: Vec<Vec<Gesture>>,
+}
+
+fn registry() -> &'static Mutex<Vec<(i32, Arc<Mutex<Shared>>)>> {
+    static R: OnceLock<Mutex<Vec<(i32, Arc<Mutex<Shared>>)>>> = OnceLock::new();
+    R.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn shared_of(id: i32) -> Option<Arc<Mutex<Shared>>> {
+    registry().lock().unwrap().iter().find(|(i, _)| *i == id).map(|(_, s)| s.clone())
+}
+
 struct Voice {
     engine: Engine,
+    id: i32,
+    shared: Arc<Mutex<Shared>>,
+    since_show: usize,
+    loud: f32,
+    speaking_until: f64,
     spares: [Option<Box<HumanVoice>>; 3],
     body: usize,
     p: [f32; N],
@@ -155,8 +188,22 @@ impl Voice {
         let engine = Engine::new(sr);
         let spares = [None, Some(Engine::prepare_voice(sr, BodyMix::FEMALE)), Some(Engine::prepare_voice(sr, BodyMix::CHILD))];
         let vowels = BODIES.map(|b| VOWELS.map(|v| vowel_patch(v, b)));
+        static NEXT: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(1);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let shared = Arc::new(Mutex::new(Shared {
+            xy: std::array::from_fn(|_| Vec::with_capacity(2 * SHAPE_POINTS)),
+            info: [0.0; 5],
+            say: None,
+            spent: Vec::with_capacity(16),
+        }));
+        registry().lock().unwrap().push((id, shared.clone()));
         let mut v = Voice {
             engine,
+            id,
+            shared,
+            since_show: 0,
+            loud: 0.0,
+            speaking_until: 0.0,
             spares,
             body: 0,
             p: std::array::from_fn(|i| PARAMS[i].def),
@@ -250,8 +297,44 @@ impl Voice {
         }
     }
 
+    /// Hand the views a fresh picture, and start any speech waiting. Never blocks.
+    fn exchange(&mut self, frames: usize) {
+        self.since_show += frames;
+        if self.since_show < (self.engine.sample_rate / 40.0) as usize {
+            return;
+        }
+        let Ok(mut sh) = self.shared.try_lock() else { return };
+        self.since_show = 0;
+        if let Some(g) = sh.say.take() {
+            let at = self.engine.schedule(&g, 0.03, true);
+            self.speaking_until = at + g.iter().fold(0.0f64, |e, x| e.max(x.t1)) + 0.2;
+            if sh.spent.len() < sh.spent.capacity() {
+                sh.spent.push(g); // freed by the next caller, not here
+            } else {
+                std::mem::forget(g); // never free on the audio thread (and this cannot really happen)
+            }
+        }
+        let voice = self.engine.voice();
+        if let Some(f) = voice.airway.frame.as_ref() {
+            let parts: [&Vec<chimera::anatomy::geom::Vec2>; SHAPES] = [&f.outer, &f.inner, &f.tongue, &f.velum,
+                &f.upper_lip, &f.lower_lip, &f.upper_teeth, &f.lower_teeth, &f.jaw_bone, &f.epiglottis,
+                &f.nasal_cavity];
+            for (dst, src) in sh.xy.iter_mut().zip(parts) {
+                dst.clear();
+                for p in src.iter().take(SHAPE_POINTS) {
+                    dst.push(p.x as f32);
+                    dst.push(p.y as f32);
+                }
+            }
+        }
+        let clock = voice.clock;
+        sh.info = [voice.source.f0 as f32, self.loud.min(1.0), self.body as f32,
+                   if clock < self.speaking_until { 1.0 } else { 0.0 }, self.keys.len() as f32];
+    }
+
     fn process(&mut self, io: &mut [f32]) {
         self.apply();
+        self.exchange(io.len() / 2);
         let frames = io.len() / 2;
         let vel = self.keys.last().map_or(1.0, |k| k.1);
         let target = self.p[P::Level as usize] * (0.5 + 0.5 * vel);
@@ -261,6 +344,8 @@ impl Voice {
             let buf = &mut self.scratch[..n];
             self.engine.render(buf);
             for (i, x) in buf.iter().enumerate() {
+                let a = x.abs() * 4.0;
+                self.loud += (a - self.loud) * if a > self.loud { 0.01 } else { 0.0005 };
                 self.level_now += (target - self.level_now) * 0.002;
                 let y = x * self.level_now;
                 io[2 * (done + i)] += y;
@@ -277,7 +362,9 @@ unsafe extern "C" fn create(ctx: *const PkCtx) -> *mut c_void {
     Box::into_raw(v) as *mut c_void
 }
 unsafe extern "C" fn destroy(s: *mut c_void) {
-    drop(unsafe { Box::from_raw(s as *mut Voice) });
+    let v = unsafe { Box::from_raw(s as *mut Voice) };
+    registry().lock().unwrap().retain(|(i, _)| *i != v.id);
+    drop(v);
 }
 unsafe extern "C" fn reset(s: *mut c_void) {
     let v = unsafe { &mut *(s as *mut Voice) };
@@ -306,6 +393,7 @@ unsafe extern "C" fn readout(s: *mut c_void, what: c_int) -> f32 {
     match what {
         0 => v.keys.last().map_or(-1.0, |k| k.0 as f32), // the note being sung, -1 for none
         1 => v.body as f32,
+        2 => v.id as f32, // which voice: for pk_chimera_shape, pk_chimera_info and pk_chimera_tell
         _ => 0.0,
     }
 }
@@ -456,6 +544,51 @@ pub extern "C" fn pk_chimera_sing(lyrics: *const c_char, notes: *const f32, coun
         v.render(block);
     }
     hand_over(buf, out)
+}
+
+/// Copy contour `which` (see Shared) of voice `id` into `xy` as x, y pairs (cm); returns the
+/// number of points (at most `max`), or -1 for no such voice.
+#[unsafe(no_mangle)]
+pub extern "C" fn pk_chimera_shape(id: c_int, which: c_int, xy: *mut f32, max: c_int) -> c_int {
+    let Some(sh) = shared_of(id) else { return -1 };
+    let sh = sh.lock().unwrap();
+    let Some(src) = sh.xy.get(which.max(0) as usize) else { return 0 };
+    let n = (src.len() / 2).min(max.max(0) as usize);
+    if !xy.is_null() {
+        unsafe { std::ptr::copy_nonoverlapping(src.as_ptr(), xy, 2 * n) };
+    }
+    n as c_int
+}
+
+/// Voice `id`'s pitch (Hz), loudness (0..1), body, speaking (1/0) and keys held, into `out[5]`.
+#[unsafe(no_mangle)]
+pub extern "C" fn pk_chimera_info(id: c_int, out: *mut f32) -> c_int {
+    let Some(sh) = shared_of(id) else { return -1 };
+    let sh = sh.lock().unwrap();
+    if !out.is_null() {
+        unsafe { std::ptr::copy_nonoverlapping(sh.info.as_ptr(), out, 5) };
+    }
+    0
+}
+
+/// Make voice `id` say English `text` live, at `rate` (1: normal) and its body's voice scaled by
+/// `pitch`. Plans here (allocating, off the audio thread); the voice starts it within ~25 ms.
+#[unsafe(no_mangle)]
+pub extern "C" fn pk_chimera_tell(id: c_int, text: *const c_char, rate: f32, pitch: f32) -> c_int {
+    let Some(text) = text_arg(text) else { return -1 };
+    let Some(sh) = shared_of(id) else { return -1 };
+    let body = BODIES[(sh.lock().unwrap().info[2] as usize).min(2)];
+    let phrases = g2p().lock().unwrap().to_phrases(&text);
+    let inputs: Vec<PhraseInput> = phrases
+        .iter()
+        .map(|p| PhraseInput { segments: p.segments.clone(), intonation: Some(p.intonation), pause: Some(p.pause) })
+        .collect();
+    let f0 = default_f0(body) * pitch.max(0.1) as f64;
+    let plan = plan_phrases(&inputs, &PlanOptions { body, t0: 0.0, rate: Some(rate.max(0.2) as f64), f0: Some(f0), ..Default::default() });
+    let mut sh = sh.lock().unwrap();
+    sh.spent.clear(); // the lists the voice is done with: freed here, on this thread
+    sh.say = Some(plan.gestures.clone());
+    0
 }
 
 /// Free a buffer from pk_chimera_say or pk_chimera_sing.
