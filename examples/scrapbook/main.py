@@ -73,8 +73,8 @@ def make_demo_sample(path: Path, seconds: float = 5.0) -> None:
 
 def setup(audio, sample_path) -> None:
     """The instrument: two samplers on one sound, into a little room."""
-    for lib in ("pk_sampler", "pk_fx"):
-        audio.load_plugin(lib)
+    audio.load_plugin("pk_sampler")  # named plainly, so the packager ships just these two
+    audio.load_plugin("pk_fx")
     audio.add("sampler", "pads")
     audio.add("sampler", "keys")
     audio.add("delay")
@@ -151,9 +151,7 @@ def render_demo(sample_path: Path, out: Path, sample_rate: int = 48000) -> None:
             self.params = ParamStore(self.engine)
             self.samples = {}
             self.note_slot = None
-
-        def load_plugin(self, name):
-            self.engine.load_plugin(name)
+            self.load_plugin = self.engine.load_plugin
 
         def add(self, module, key=None, channel=0):
             self.params.register_slot(self.engine.add(module, key, channel))
