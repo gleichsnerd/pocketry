@@ -36,6 +36,7 @@ ENGINES = {
     "phase": (["shift", "amount", "filter", "tilt"], {}),
     "pulse": (["filter", "amplitude", "second", "modulation"], {"second": 0.0}),
     "voltage": (["modulation", "ground", "filter", "detune"], {"modulation": 0.0, "detune": 0.0}),
+    "moo": (["lowing", "cud", "herd", "pasture"], {"lowing": 0.0, "cud": 0.0, "pasture": 0.0}),
 }
 
 
@@ -200,6 +201,47 @@ class WhatEachIsFor(unittest.TestCase):
         quiet = self.tone(self.synth("voltage", ground=0.0), note=69)
         hum = self.tone(self.synth("voltage", ground=1.0), note=69)
         self.assertGreater(magnitude(hum, 50), 10 * magnitude(quiet, 50))
+
+
+class MooTests(unittest.TestCase):
+    def synth(self, **kw):
+        s = Synth("moo", **dict({"cud": 0.0, "herd": 1, "pasture": 0.0}, **kw))
+        self.addCleanup(s.close)
+        return s
+
+    def test_scoops_up_then_sags_by_lowing(self):
+        s = self.synth(lowing=0.6)
+        s.e.note_on(45, 0.9)
+        x = s.left(SR * 2)
+        at = [peak_hz(x[int(a * SR):int(a * SR) + 4800], 70, 140) for a in (0.0, 0.2, 1.8)]
+        self.assertLess(at[0], at[1])                              # up into the note
+        self.assertGreater(cents(at[1], at[2]), 150)               # then down, while held
+        flat = self.synth(lowing=0.0)
+        flat.e.note_on(45, 0.9)
+        y = flat.left(SR * 2)
+        self.assertLess(abs(cents(peak_hz(y[int(1.8 * SR):int(1.8 * SR) + 4800], 100, 120), 110.0)), 15)
+
+    def test_the_mouth_opens(self):
+        s = self.synth(lowing=0.0)
+        s.e.note_on(45, 0.9)
+        x = s.left(SR)
+        mmm, ooo = x[1200:4800], x[24000:30000]
+        self.assertGreater(rms(ooo), 1.8 * rms(mmm))               # "mmm" is quieter
+
+    def test_herd_spreads_and_pasture_answers(self):
+        s = self.synth(herd=4)
+        s.e.note_on(45, 0.9)
+        y = s.render(SR)
+        left, right = y[0::2][SR // 2:], y[1::2][SR // 2:]
+        self.assertGreater(rms([a - b for a, b in zip(left, right)]), 0.05 * rms(left))
+        dry, wet = self.synth(env_release=5.0), self.synth(env_release=5.0, pasture=1.0)
+        tails = []
+        for syn in (dry, wet):
+            syn.e.note_on(45, 0.9)
+            syn.left(SR // 2)
+            syn.e.note_off(45)
+            tails.append(rms(syn.left(SR // 10)[960:]))            # 20..100 ms after letting go
+        self.assertGreater(tails[1], 5 * tails[0] + 1e-6)
 
 
 class PlayModeTests(unittest.TestCase):

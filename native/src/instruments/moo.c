@@ -1,0 +1,169 @@
+/* moo.c -- the moo instrument (library pk_moo)
+ *
+ * A bovine voice. Each note is a low, buzzy throat (a softened pulse
+ * train) through three vocal formants that move from a closed "mmm"
+ * (lips shut: dark and quiet) to an open "ooo", then relax towards "uh".
+ * The pitch scoops up into the note and then sags for as long as it is
+ * held: LOWING is how far (up to five semitones down). CUD is a slow,
+ * uneven wobble of pitch and mouth. HERD adds up to three more cows,
+ * detuned, a little late, and spread across the field. PASTURE is the
+ * place: a few far-off reflections, from none (a barn wall in your face)
+ * to an open field.
+ */
+#include "pocketry.h"
+#include "pk_dsp.h"
+#include "pk_poly.h"
+
+#define MOO_HERD 4
+#define MOO_ROOM 9600 /* frames of reflections, enough for 100 ms at 96 kHz */
+
+enum { moo_LOWING, moo_CUD, moo_HERD_N, moo_PASTURE, moo_LEVEL, moo_A, moo_D, moo_S, moo_R, moo_GLIDE, moo_MODE,
+       moo_COUNT };
+static const pk_param_info moo_params[moo_COUNT] = {
+    {"lowing", "LOWING", "", 0.f, 1.f, 0.5f, 0},
+    {"cud", "CUD", "", 0.f, 1.f, 0.3f, 0},
+    {"herd", "HERD", "", 1.f, 4.f, 1.f, PK_PARAM_STEPPED},
+    {"pasture", "PASTURE", "", 0.f, 1.f, 0.3f, 0},
+    PK_POLY_PARAMS(60.f, 900.f, 0.8f, 350.f),
+};
+
+/* formants (Hz) and their strengths: closed lips, "ooo", "uh" */
+static const float MOO_F[3][3] = {{250.f, 700.f, 2300.f}, {320.f, 800.f, 2400.f}, {550.f, 1000.f, 2500.f}};
+static const float MOO_A[3][3] = {{1.f, 0.08f, 0.02f}, {1.f, 0.45f, 0.08f}, {1.f, 0.6f, 0.15f}};
+
+typedef struct {
+    const pk_ctx *ctx;
+    float sr, p[moo_COUNT];
+    pk_poly poly;
+    float ph[PK_POLY_VOICES][MOO_HERD];
+    float age[PK_POLY_VOICES];     /* seconds since the note began */
+    float wob[PK_POLY_VOICES][2];  /* CUD's two slow phases */
+    pk_svf form[PK_POLY_VOICES][3];
+    float buzz[PK_POLY_VOICES];    /* the throat's low-pass */
+    float room[2][MOO_ROOM];
+    int w;
+    uint32_t rng;
+} moo;
+
+static void moo_init(moo *m) {
+    memset(m->ph, 0, sizeof(m->ph));
+    memset(m->age, 0, sizeof(m->age));
+    memset(m->wob, 0, sizeof(m->wob));
+    memset(m->form, 0, sizeof(m->form));
+    memset(m->buzz, 0, sizeof(m->buzz));
+    memset(m->room, 0, sizeof(m->room));
+    m->w = 0;
+    m->rng = 0xC0Bu;
+}
+static void moo_start(moo *m, int i, int fresh) {
+    m->age[i] = 0.f; /* every note is a new moo, even legato */
+    if (fresh) {
+        for (int h = 0; h < MOO_HERD; h++) m->ph[i][h] = 0.17f * (float)h;
+        memset(m->form[i], 0, sizeof(m->form[i]));
+        m->buzz[i] = 0.f;
+        m->wob[i][0] = 0.13f * (float)i;
+        m->wob[i][1] = 0.31f * (float)i;
+    }
+}
+
+/* how open the mouth is (0 shut, 1 "ooo", 2 "uh") this far into a moo */
+static inline float moo_mouth(float t) {
+    if (t < 0.12f) return 0.f;
+    if (t < 0.45f) return (t - 0.12f) / 0.33f;
+    return 1.f + fminf(1.f, (t - 0.45f) / 1.2f) * 0.7f;
+}
+
+static void moo_process(void *self, float *io, int frames) {
+    moo *m = (moo *)self;
+    PK_POLY_ENV(moo, m, env);
+    const float lowing = m->p[moo_LOWING], cud = m->p[moo_CUD];
+    const int herd = (int)(m->p[moo_HERD_N] + 0.5f);
+    const float amp = PK_POLY_LEVEL(moo, m) * 0.5f / sqrtf((float)herd);
+    const float spread[MOO_HERD] = {0.f, -0.55f, 0.6f, -0.2f};
+    const float detune[MOO_HERD] = {0.f, -0.23f, 0.17f, -0.09f};   /* semitones */
+    const float late[MOO_HERD] = {0.f, 0.06f, 0.11f, 0.17f};       /* seconds */
+    const float buzz_c = 1.f - expf(-2.f * (float)M_PI * 900.f / m->sr);
+    float out[2][64];
+    for (int done = 0; done < frames; done += 64) {
+        const int n = frames - done < 64 ? frames - done : 64;
+        memset(out, 0, sizeof(out));
+        for (int vi = 0; vi < PK_POLY_VOICES; vi++) {
+            pk_voice *v = &m->poly.v[vi];
+            if (pk_voice_idle(v)) continue;
+            const float t = m->age[vi];
+            m->wob[vi][0] += (float)n * 0.9f / m->sr;
+            m->wob[vi][1] += (float)n * 2.3f / m->sr;
+            m->wob[vi][0] -= floorf(m->wob[vi][0]);
+            m->wob[vi][1] -= floorf(m->wob[vi][1]);
+            const float wob = cud * (0.7f * sinf(2.f * (float)M_PI * m->wob[vi][0]) +
+                                     0.3f * sinf(2.f * (float)M_PI * m->wob[vi][1]));
+            /* scoop up into the note, then sag while it is held */
+            float bend = -2.5f * expf(-t / 0.07f) - 5.f * lowing * (1.f - expf(-t / 1.4f)) + 0.35f * wob;
+            const float base = pk_poly_note(&m->poly, vi, PK_POLY_GLIDE(moo, m), n) + bend;
+            /* the mouth, and from it the three formants */
+            float mo = fminf(2.f, fmaxf(0.f, moo_mouth(t) + 0.15f * wob));
+            int a = mo < 1.f ? 0 : 1;
+            float f = mo - (float)a;
+            float g[3], k = pk_svf_k(0.82f), gain[3];
+            for (int j = 0; j < 3; j++) {
+                float hz = MOO_F[a][j] + (MOO_F[a + 1][j] - MOO_F[a][j]) * f;
+                g[j] = pk_svf_g(fminf(hz, 0.45f * m->sr), m->sr);
+                gain[j] = MOO_A[a][j] + (MOO_A[a + 1][j] - MOO_A[a][j]) * f;
+            }
+            const float shut = 0.35f + 0.65f * fminf(1.f, mo); /* "mmm" is quieter */
+            for (int i = 0; i < n; i++) {
+                float e = pk_voice_adsr(v, &env) * v->vel;
+                float l = 0.f, r = 0.f;
+                for (int h = 0; h < herd; h++) {
+                    if (t + (float)i / m->sr < late[h]) continue; /* this cow has not started yet */
+                    float d = fminf(0.45f, pk_note_hz(base + detune[h] - (float)h * 0.4f * lowing * (t > 0.5f))
+                                               / m->sr);
+                    float s = pk_saw(m->ph[vi][h], d);
+                    m->ph[vi][h] += d;
+                    m->ph[vi][h] -= floorf(m->ph[vi][h]);
+                    float pan = spread[h];
+                    l += s * (1.f - fmaxf(0.f, pan));
+                    r += s * (1.f + fminf(0.f, pan));
+                }
+                float x = 0.5f * (l + r);
+                m->buzz[vi] += (x - m->buzz[vi]) * buzz_c + TINY; /* a throat, not a saw */
+                x = m->buzz[vi] + 0.03f * pk_noise(&m->rng) * fminf(1.f, mo);
+                float y = 0.f;
+                for (int j = 0; j < 3; j++) {
+                    float band;
+                    pk_svf_run(&m->form[vi][j], x, g[j], k, &band, NULL);
+                    y += band * gain[j];
+                }
+                y = pk_soft(y * 1.6f) * shut * e * amp;
+                float side = (l - r) / (fabsf(l) + fabsf(r) + 1.f) * 0.5f; /* where the herd stands */
+                out[0][i] += y * (1.f + side);
+                out[1][i] += y * (1.f - side);
+            }
+            m->age[vi] += (float)n / m->sr;
+        }
+        /* PASTURE: far-off reflections, a little duller each time */
+        const float past = m->p[moo_PASTURE];
+        static const float taps[4] = {0.023f, 0.041f, 0.067f, 0.089f};
+        for (int i = 0; i < n; i++) {
+            float l = out[0][i], r = out[1][i];
+            float el = 0.f, er = 0.f;
+            if (past > 0.f) {
+                for (int q = 0; q < 4; q++) {
+                    int back = (int)(taps[q] * m->sr);
+                    if (back >= MOO_ROOM) back = MOO_ROOM - 1;
+                    int at = m->w - back;
+                    if (at < 0) at += MOO_ROOM;
+                    float gq = past * 0.55f / (float)(q + 1);
+                    el += m->room[q & 1][at] * gq;
+                    er += m->room[(q + 1) & 1][at] * gq;
+                }
+            }
+            m->room[0][m->w] = l + 0.35f * el;
+            m->room[1][m->w] = r + 0.35f * er;
+            if (++m->w >= MOO_ROOM) m->w = 0;
+            io[2 * (done + i)] += l + el;
+            io[2 * (done + i) + 1] += r + er;
+        }
+    }
+}
+PK_POLY_MODULE(moo, "moo", "Moo")

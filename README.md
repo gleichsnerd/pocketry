@@ -402,6 +402,7 @@ described below the table.
 | `pulse` | `pk_pulse` | FILTER, AMPLITUDE, SECOND, MODULATION |
 | `voltage` | `pk_voltage` | MODULATION, GROUND, FILTER, DETUNE |
 | `vocoder` | `pk_vocoder` | WAVEFORM, FORMANT, BANDS, MIX; whatever reaches its channel is the voice |
+| `moo` | `pk_moo` | LOWING (how far each moo sags), CUD (a slow, uneven wobble), HERD (1-4 cows, detuned, late, spread), PASTURE (far-off reflections). Not in the guide: it was asked for |
 | `cwo` | `pk_fxbox` | FREQUENCY, DELAY, FEEDBACK, SIDEBAND (frequency shift in a feedback delay) |
 | `fazer` | `pk_fxbox` | FREQUENCY, FEEDBACK, SPEED, DEPTH |
 | `grid` | `pk_fxbox` | X SIZE, Y SIZE, Z FEEDBACK, MIX |
