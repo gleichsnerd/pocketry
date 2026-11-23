@@ -84,7 +84,7 @@ core-only app to under 100 KB.
     pip install pygame
     python3 examples/checklist/main.py      # core only: nothing to build
     python3 tools/build_native.py           # the audio layer's libraries
-    python3 examples/grainbox/main.py       # an instrument
+    python3 examples/drift/main.py          # an instrument
     python3 -m unittest discover -s tests -v
 
 Keyboard: arrows = d-pad, X = A, Z = B, S = X, A = Y, Q/W = L1/R1,
@@ -107,17 +107,17 @@ pygame does.
 ## Put it on a handheld
 
     pip install ziglang          # provides the cross-compiler
-    python3 tools/package_port.py examples/grainbox --name "GrainBox" --with-bench
+    python3 tools/package_port.py examples/drift --name "Drift" --with-bench
 
-Unzip `dist/grainbox-linux-aarch64.zip` into the ports folder
+Unzip `dist/drift-linux-aarch64.zip` into the ports folder
 (`/userdata/roms/ports/` on KNULLI) and refresh the Ports list. On first
 launch the app asks you to press each button once and saves the mapping.
 
-The packager includes only the layers the app imports. GrainBox gets core
+The packager includes only the layers the app imports. Drift gets core
 and audio with the handheld's libraries; `examples/checklist` gets core
 alone and comes out as `checklist-any.zip`, with no native code in it.
 
-`--with-bench` adds a second entry, "GrainBox Benchmark". Run it once on a
+`--with-bench` adds a second entry, "Drift Benchmark". Run it once on a
 new device: it measures startup, engine speed, the audio device at three
 buffer sizes and UI frame times, shows the report and saves it to
 `user/bench.txt`. On any machine: `python3 -m pocketry.bench`.
@@ -258,7 +258,7 @@ So a component given a fresh `lambda` re-renders with its parent (correct,
 since the lambda may have captured new values), while one given only data,
 or a `use_state` setter, is skipped.
 
-Measured on a desktop (x86_64), GrainBox's main page, per frame:
+Measured on a desktop (x86_64), the main page of the first example app (a granular instrument), per frame:
 
 | Situation | Time | Components run | Screen pushed |
 |---|---|---|---|
@@ -299,7 +299,7 @@ States are `focus`, `active` (set with `active=True`) and `disabled`.
 Put a `theme.json` next to `main.py` (it is packaged with the app), pass
 `App(..., theme="my.json")`, or try one without editing anything:
 
-    PK_THEME=themes/amber.json python3 examples/grainbox/main.py
+    PK_THEME=themes/amber.json python3 examples/drift/main.py
 
 A theme lists only what it changes:
 
@@ -333,7 +333,7 @@ Three themes ship as examples: `default`, `amber` (monospaced, square) and
 
 | App | Shows |
 |---|---|
-| `examples/grainbox` | The granular player and synth, a sample view, KEYS pads |
+| `examples/drift` | A slow texture machine: the `grain` module reading a recording or a library sample while LFOs wander its position and filter. Input sampling, the sample library, a sample view |
 | `examples/strings` | The `string` module laid out as engine, envelope, effects and LFO pages, an animated picture of the string drawn with `Draw`, pads. `--render demo.wav` plays a demo without a screen |
 | `examples/fm` | The `fm` module in the same four-part layout, with a diagram of the operator wiring. `--render demo.wav` too |
 | `examples/pocketbox` | Both engines and the sequencer: an FM bass track and a string lead track, with locks, swing and chance. `--render demo.wav` plays the pattern |

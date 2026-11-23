@@ -23,17 +23,17 @@ class PackageTests(unittest.TestCase):
         native = ROOT / "pocketry" / "audio" / "_native" / "linux-aarch64"
         if not any(native.glob("libpocketry.*")):
             self.skipTest("no handheld build present (python3 tools/build_native.py --target linux-aarch64)")
-        path, log = package("grainbox", "Grain Box", "--with-bench")
-        self.assertEqual(path.name, "grain-box-linux-aarch64.zip")
+        path, log = package("drift", "Slow Drift", "--with-bench")
+        self.assertEqual(path.name, "slow-drift-linux-aarch64.zip")
         self.assertIn("layers: core, audio", log)
         with zipfile.ZipFile(path) as z:
             names = set(z.namelist())
-            launcher = z.read("Grain Box.sh").decode()
-            bench = z.read("Grain Box Benchmark.sh").decode()
-            mode = z.getinfo("Grain Box.sh").external_attr >> 16
-        self.assertTrue({"grain-box/main.py", "grain-box/pocketry/__init__.py", "grain-box/pocketry/core/app.py",
-                         "grain-box/pocketry/core/ui/runtime.py", "grain-box/pocketry/audio/service.py",
-                         "grain-box/pocketry/bench.py", "grain-box/port.json"} <= names)
+            launcher = z.read("Slow Drift.sh").decode()
+            bench = z.read("Slow Drift Benchmark.sh").decode()
+            mode = z.getinfo("Slow Drift.sh").external_attr >> 16
+        self.assertTrue({"slow-drift/main.py", "slow-drift/pocketry/__init__.py", "slow-drift/pocketry/core/app.py",
+                         "slow-drift/pocketry/core/ui/runtime.py", "slow-drift/pocketry/audio/service.py",
+                         "slow-drift/pocketry/bench.py", "slow-drift/port.json"} <= names)
         libs = sorted(n.rsplit("/", 1)[1] for n in names if "_native" in n)
         self.assertEqual(libs, ["libpk_audio.so", "libpk_std.so", "libpocketry.so"])
         self.assertTrue(all("/audio/_native/linux-aarch64/" in n for n in names if "_native" in n))

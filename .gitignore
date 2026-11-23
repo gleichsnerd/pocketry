@@ -4,3 +4,4 @@ pocketry/audio/_native/
 dist/
 user/
 examples/*/samples/DEMO CHORD.wav
+examples/drift/samples/SHORE.wav

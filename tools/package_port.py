@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Bundle an app into a zip that installs as a port on KNULLI-style firmware.
 
-  python3 tools/package_port.py examples/grainbox --name "GrainBox"
+  python3 tools/package_port.py examples/drift --name "Drift"
 
 The zip unpacks into the firmware's ports folder as:
   <Name>.sh        launcher shown in the Ports list
@@ -96,7 +96,7 @@ def detect_plugins(app: Path) -> set | None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("app", help="folder containing main.py")
-    ap.add_argument("--name", required=True, help='display name, e.g. "GrainBox"')
+    ap.add_argument("--name", required=True, help='display name, e.g. "Drift"')
     ap.add_argument("--target", default="linux-aarch64")
     ap.add_argument("--out", default=str(ROOT / "dist"))
     ap.add_argument("--no-build", action="store_true")

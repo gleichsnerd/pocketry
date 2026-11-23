@@ -3,7 +3,7 @@
     from pocketry.core import App
     from pocketry.audio import Audio
 
-    app = App("GrainBox", app_dir)
+    app = App("Drift", app_dir)
     audio = Audio(app)                    # also reachable as app.audio
     audio.load_plugin("pk_std")
     audio.add("grain")
