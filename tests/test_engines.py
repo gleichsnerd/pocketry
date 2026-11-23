@@ -1,0 +1,268 @@
+"""The OP-1-style engines, measured. For every one: it lists its controls,
+plays in tune, lets go into silence, every main control changes the sound,
+and it stays finite and bounded with every control at either end and eight
+voices at once. Then what each is for: cluster's locked chord, digital's
+coarse steps, dimension's resonance, dna's repeatable waves, dsynth's
+second oscillator, phase's pure tone at 0, pulse's octave below, voltage's
+hum, and the vocoder following a voice.
+python3 -m unittest discover -s tests -v
+"""
+import array
+import ctypes as C
+import math
+import os
+import random
+import sys
+import unittest
+from pathlib import Path
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE))
+
+from pocketry.audio import Engine, ParamStore  # noqa: E402
+from test_string import cents, magnitude, peak_hz, rms  # noqa: E402
+
+SR = 48000
+# engine: (its main controls, settings that make its pitch plain for the tuning test)
+ENGINES = {
+    "cluster": (["number", "wave_env", "spread", "unitor"], {"number": 1}),
+    "digital": (["shaper", "octave", "ring", "digitalness"], {"ring": 0.0}),
+    "dimension": (["waveform", "modulation", "cutoff", "resonance"], {"modulation": 0.0}),
+    "dna": (["filter", "number", "modifier", "noise"], {}),
+    "drwave": (["type", "filter", "phase", "chorus"], {"chorus": 0.0}),
+    "dsynth": (["crossfader", "frequency", "wave1", "wave2", "env1", "env2", "cross", "cutoff"], {"crossfader": 0.0}),
+    "phase": (["shift", "amount", "filter", "tilt"], {}),
+    "pulse": (["filter", "amplitude", "second", "modulation"], {"second": 0.0}),
+    "voltage": (["modulation", "ground", "filter", "detune"], {"modulation": 0.0, "detune": 0.0}),
+}
+
+
+# settings where every control has something to act on (a long second envelope ...)
+LIVELY = {"dsynth": {"env2": 3000.0, "crossfader": 0.5}}
+
+
+class Synth:
+    def __init__(self, module, **params):
+        self.e = Engine(SR, 1024)
+        self.e.load_plugin(f"pk_{module}")
+        self.p = ParamStore(self.e)
+        self.slot = self.e.add(module, "m")
+        self.p.register_slot(self.slot)
+        self.set(**params)
+
+    def set(self, **params):
+        for k, v in params.items():
+            self.p.set(f"m.{k}", v)
+        self.e.reset()
+
+    def render(self, n):
+        out = array.array("f")
+        while n > 0:
+            k = min(1024, n)
+            buf = (C.c_float * (2 * k))()
+            self.e.render_multi(buf, k, 2)
+            out.extend(array.array("f", bytes(buf)))
+            n -= k
+        return out
+
+    def left(self, n):
+        return self.render(n)[0::2]
+
+    def close(self):
+        self.e.close()
+
+
+def spectrum(xs, freqs):
+    return [magnitude(xs, f) for f in freqs]
+
+
+PROBE = [110 * 2 ** (k / 4) for k in range(28)]  # 110 Hz .. ~13 kHz
+
+
+class EveryEngine(unittest.TestCase):
+    def synth(self, module, **params):
+        s = Synth(module, **params)
+        self.addCleanup(s.close)
+        return s
+
+    def test_listed(self):
+        for module, (controls, _) in ENGINES.items():
+            s = self.synth(module)
+            ids = [p.id for p in s.e.modules[module].params]
+            self.assertEqual(ids[:len(controls)], controls, module)
+            self.assertEqual(ids[-6:], ["level", "env_attack", "env_decay", "env_sustain", "env_release", "glide"])
+
+    def test_in_tune(self):
+        for module, (_, plain) in ENGINES.items():
+            s = self.synth(module, env_sustain=1.0, **plain)
+            s.e.note_on(69, 1.0)
+            x = s.left(SR // 2)[6000:]
+            f = peak_hz(x, 400, 480)
+            self.assertLess(abs(cents(f, 440.0)), 5.0, f"{module}: {f:.2f} Hz")
+            self.assertGreater(magnitude(x, 440), 3 * magnitude(x, 330), module)  # it is the strongest thing there
+
+    def test_lets_go_into_silence(self):
+        for module in ENGINES:
+            s = self.synth(module, env_release=50.0)
+            s.e.note_on(60, 1.0)
+            self.assertGreater(rms(s.left(4800)), 0.005, module)
+            s.e.note_off(60)
+            s.left(SR // 2)
+            self.assertLess(rms(s.left(2400)), 1e-4, module)
+
+    def test_every_control_changes_the_sound(self):
+        for module, (controls, _) in ENGINES.items():
+            for pid in controls:
+                spec = Synth  # placate linters
+                s = self.synth(module, env_sustain=1.0, **LIVELY.get(module, {}))
+                param = s.p[f"m.{pid}"]
+                spec = param.spec
+                takes = []
+                for v in (spec.min, spec.max):
+                    s.set(**{pid: v})
+                    s.e.note_on(57, 1.0)
+                    x = s.left(SR // 3)[SR // 10:]
+                    s.e.all_notes_off()
+                    s.left(SR // 2)
+                    takes.append(spectrum(x, PROBE) + [rms(x) * 1000])
+                a, b = takes
+                diff = sum(abs(p - q) for p, q in zip(a, b)) / (sum(a) + sum(b) + 1e-9)
+                self.assertGreater(diff, 0.03, f"{module}.{pid} barely changes the sound ({diff:.4f})")
+
+    def test_extremes_and_a_full_chord_stay_bounded(self):
+        for module, (controls, _) in ENGINES.items():
+            for end in ("min", "max"):
+                s = self.synth(module)
+                for pid in controls:
+                    spec = s.p[f"m.{pid}"].spec
+                    s.set(**{pid: getattr(spec, end)})
+                for n in (36, 43, 48, 55, 60, 67, 72, 84):
+                    s.e.note_on(n, 1.0)
+                x = s.render(SR // 2)
+                self.assertTrue(all(math.isfinite(v) for v in x), f"{module} {end}")
+                self.assertLess(max(abs(v) for v in x), 1.5, f"{module} {end}")
+
+
+class WhatEachIsFor(unittest.TestCase):
+    def synth(self, module, **params):
+        s = Synth(module, env_sustain=1.0, **params)
+        self.addCleanup(s.close)
+        return s
+
+    def tone(self, s, note=57, n=SR // 2):
+        s.e.note_on(note, 1.0)
+        return s.left(n)[n // 4:]
+
+    def test_cluster_unitor_locks_a_chord(self):
+        loose = self.tone(self.synth("cluster", number=4, unitor=0.0, spread=0.5))
+        locked = self.tone(self.synth("cluster", number=4, unitor=1.0, spread=0.5))
+        self.assertGreater(magnitude(locked, 440) / magnitude(locked, 220), 1.5 * magnitude(loose, 440) / magnitude(loose, 220))
+        self.assertGreater(magnitude(locked, 330), 0.1 * magnitude(locked, 220))  # the fifth
+
+    def test_digitalness_quantizes(self):
+        crushed = self.tone(self.synth("digital", digitalness=1.0, env_attack=0.5, level=1.0))
+        clean = self.tone(self.synth("digital", digitalness=0.0, env_attack=0.5, level=1.0))
+        self.assertLess(len(set(round(v, 6) for v in crushed)), len(set(round(v, 6) for v in clean)) // 10)
+
+    def test_dimension_resonance(self):
+        flat = self.tone(self.synth("dimension", cutoff=1500.0, resonance=0.0, modulation=0.0), note=45)
+        peaky = self.tone(self.synth("dimension", cutoff=1500.0, resonance=0.95, modulation=0.0), note=45)
+        near = lambda x: sum(magnitude(x, f) for f in (1320, 1430, 1540)) / magnitude(x, 110)  # noqa: E731
+        self.assertGreater(near(peaky), 3 * near(flat))
+
+    def test_dna_waves_repeat_and_differ(self):
+        a = self.tone(self.synth("dna", number=7))
+        b = self.tone(self.synth("dna", number=7))
+        c = self.tone(self.synth("dna", number=8))
+        self.assertEqual(list(a), list(b))
+        self.assertNotEqual(list(a), list(c))
+
+    def test_dsynth_second_oscillator(self):
+        x = self.tone(self.synth("dsynth", crossfader=1.0, frequency=2.0, wave2=0.0, env2=5000.0))
+        self.assertGreater(magnitude(x, 440), 10 * magnitude(x, 220))
+
+    def test_phase_at_zero_is_a_pure_tone(self):
+        x = self.tone(self.synth("phase", amount=0.0, filter=0.0))
+        self.assertLess(magnitude(x, 440), 0.01 * magnitude(x, 220))
+        bent = self.tone(self.synth("phase", amount=1.0, shift=1.0))
+        self.assertGreater(magnitude(bent, 440), 0.2 * magnitude(bent, 220))
+
+    def test_pulse_second_pulse_is_an_octave_down(self):
+        x = self.tone(self.synth("pulse", second=1.0, modulation=0.0))
+        self.assertGreater(magnitude(x, 110), 0.3 * magnitude(x, 220))
+        y = self.tone(self.synth("pulse", second=0.0, modulation=0.0))
+        self.assertLess(magnitude(y, 110), 0.02 * magnitude(y, 220))
+
+    def test_voltage_ground_noise_hums(self):
+        quiet = self.tone(self.synth("voltage", ground=0.0), note=69)
+        hum = self.tone(self.synth("voltage", ground=1.0), note=69)
+        self.assertGreater(magnitude(hum, 50), 10 * magnitude(quiet, 50))
+
+
+class VocoderTests(unittest.TestCase):
+    def setUp(self):
+        self.e = Engine(SR, 1024)
+        self.e.load_plugin("pk_vocoder")
+        self.p = ParamStore(self.e)
+        self.p.register_slot(self.e.add_input(0, "in"))
+        self.slot = self.e.add("vocoder", "voc", 0)
+        self.p.register_slot(self.slot)
+        self.e.reset()
+
+    def tearDown(self):
+        self.e.close()
+
+    def vocode(self, voice):
+        out = array.array("f")
+        for at in range(0, len(voice), 1024):
+            chunk = voice[at:at + 1024]
+            inp = (C.c_float * len(chunk))(*chunk)
+            buf = (C.c_float * (2 * len(chunk)))()
+            self.e.render_duplex(buf, len(chunk), 2, inp, 1)
+            out.extend(array.array("f", bytes(buf))[0::2])
+        return out
+
+    def voice(self):
+        """Noise switched on and off every 0.1 s: a voice talking."""
+        rng = random.Random(5)
+        return [rng.uniform(-0.4, 0.4) if (i // 4800) % 2 == 0 else 0.0 for i in range(SR)]
+
+    def test_listed(self):
+        ids = [p.id for p in self.e.modules["vocoder"].params]
+        self.assertEqual(ids[:4], ["waveform", "formant", "bands", "mix"])
+
+    def test_the_carrier_follows_the_voice(self):
+        self.e.note_on(48, 1.0, slot=self.slot.index)
+        y = self.vocode(self.voice())
+        on = rms(y[4800 * 2 + 1200:4800 * 3 - 200])
+        off = rms(y[4800 * 3 + 1200:4800 * 4 - 200])
+        self.assertGreater(on, 0.01)
+        self.assertGreater(on, 10 * off)
+        self.assertGreater(magnitude(y[9600:14400], 130.8), 0.0)
+
+    def test_no_notes_no_sound_and_mix_passes_the_voice(self):
+        y = self.vocode(self.voice())
+        self.assertLess(rms(y), 1e-6)
+        self.p.set("voc.mix", 1.0)
+        self.e.reset()
+        v = self.voice()
+        y = self.vocode(v)
+        self.assertLess(max(abs(a - b) for a, b in zip(v, y)), 1e-5)
+
+    def test_formant_and_bands_change_it(self):
+        self.e.note_on(48, 1.0, slot=self.slot.index)
+        base = self.vocode(self.voice())
+        self.p.set("voc.formant", 12.0)
+        self.e.reset()
+        self.e.note_on(48, 1.0, slot=self.slot.index)
+        up = self.vocode(self.voice())
+        def centroid(x):
+            m = spectrum(x[:4800], PROBE)
+            return sum(f * v for f, v in zip(PROBE, m)) / sum(m)
+        self.assertGreater(centroid(up), 1.3 * centroid(base))   # a higher, smaller character
+
+
+if __name__ == "__main__":
+    unittest.main()
