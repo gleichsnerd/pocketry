@@ -265,6 +265,7 @@ class Sequencer:
         self.song: list[SongEntry] = []
         self.song_mode = False        # play the song (entries in turn) rather than each track's pattern
         self.midi_out = None          # fn(kind, channel 1-16, note, velocity 0-1, frame): see Music
+        self.player = None            # a players.Player turning held keys into notes, or None
         self.dropped = 0              # events the engine's queue refused
         self.late = 0                 # steps scheduled after their frame was rendered (a stalled scheduler)
         self._horizon = 0
@@ -371,6 +372,9 @@ class Sequencer:
                 t._next = 0
                 t._origin = 0
                 t._skip.clear()
+            if self.player is not None:
+                self.player.stop(self)
+                self.player.start(self, start, 0.0)
 
     def stop(self) -> None:
         """Stop, forget what was scheduled, silence the sequenced notes and
@@ -378,6 +382,10 @@ class Sequencer:
         with self._lock:
             self.transport.stop()
             slots = {self._slot_index(t) for t in self.tracks}
+            pl = self.player
+            if pl is not None and pl.kind != "HOLD":
+                slots.add(self.engine.slot(pl.slot).index if pl.slot else SLOT_ALL)
+                pl.stop(self)
             for slot in ([SLOT_ALL] if SLOT_ALL in slots else sorted(slots)):
                 self.engine.clear_events(slot)
             for slot in slots:
@@ -404,10 +412,13 @@ class Sequencer:
     def advance(self, until: int | None = None) -> int:
         """Schedule every step that starts before frame `until` (default: the
         engine's frame plus the lookahead). Returns the number of steps."""
+        until = self.engine.frames + self.lookahead if until is None else until
+        if self.player is not None:
+            with self._lock:
+                self.player.advance(self, until)
         if not self.transport.playing:
             return 0
         with self._lock:
-            until = self.engine.frames + self.lookahead if until is None else until
             count = 0
             for track in self.tracks:
                 while True:
@@ -513,12 +524,18 @@ class Sequencer:
             copy.song_mode = self.song_mode
             for t in self.tracks:
                 copy.add_track(t.name, t.slot).load_dict(t.to_dict())
+            pl = self.player
+            if pl is not None and pl.kind in ("SKETCH",):   # the players that need no hands
+                from .players import make
+                copy.player = make(pl.kind, slot=pl.slot)
+                copy.player.load_dict(pl.to_dict())
         return copy
 
     def to_dict(self) -> dict:
         return {"bpm": self.transport.bpm, "swing": self.swing, "quantize": self.quantize,
                 "song": [e.to_dict() for e in self.song], "song_mode": self.song_mode,
-                "tracks": [t.to_dict() for t in self.tracks]}
+                "tracks": [t.to_dict() for t in self.tracks],
+                **({"player": self.player.to_dict()} if self.player is not None else {})}
 
     def load_dict(self, d: dict) -> list[str]:
         """Apply a saved sequence. Tracks this app does not have are

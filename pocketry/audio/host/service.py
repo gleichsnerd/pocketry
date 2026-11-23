@@ -70,6 +70,7 @@ class Audio:
         self.bend_range = 2.0    # semitones at full pitch-wheel travel
         self.held_notes = set()  # notes currently down, from any source (for the UI)
         self.note_listeners = []  # fn(note, velocity) for every note played by hand; any thread
+        self.key_filter = None    # fn(note, velocity or None for a release) -> True if it took the key (a player)
         self._sustain = False
         self._sustained = set()
         if self.midi:
@@ -522,12 +523,18 @@ class Audio:
         self._sustained.discard(note)
         self.held_notes.add(note)
         velocity = max(0.0, min(1.0, velocity))
+        kf = self.key_filter
+        if slot is None and kf is not None and kf(note, velocity):
+            return
         self.engine.note_on(note, velocity, **self._where(slot))
         for fn in self.note_listeners:
             fn(note, velocity)
 
     def note_off(self, note: int, slot: str | None = None) -> None:
         self.held_notes.discard(note)
+        kf = self.key_filter
+        if slot is None and kf is not None and kf(note, None):
+            return
         if self._sustain:
             self._sustained.add(note)  # the pedal keeps it sounding
         else:

@@ -308,8 +308,59 @@ class Music:
             elif not midi.running and self.playing:
                 self.stop()
 
+    # -- players ----------------------------------------------------------------
+    def use_player(self, player) -> None:
+        """Make a player (players.Arpeggio, Tombola ...) the active one: the
+        keys go to it from now on. None goes back to keys that just play.
+        Its slot defaults to the armed track's."""
+        with self.sequencer._lock:
+            old = self.sequencer.player
+            if old is not None:
+                old.stop(self.sequencer)
+                if old.kind == "HOLD":
+                    old.clear()
+            if player is not None:
+                if player.slot is None and self.armed is not None:
+                    player.slot = self.armed.slot
+                player._seq = self.sequencer
+                if player.kind == "HOLD":
+                    player.attach(self.audio.engine)
+                if self.playing:
+                    player.start(self.sequencer, self.transport.frame_at(self.transport.position()),
+                                 self.transport.beat_at(self.audio.engine.frames + self.sequencer.lookahead))
+            self.sequencer.player = player
+            self.audio.key_filter = self._key if player is not None else None
+
+    @property
+    def player(self):
+        return self.sequencer.player
+
+    def _key(self, note: int, velocity) -> bool:
+        pl = self.sequencer.player
+        if pl is None:
+            return False
+        if pl.kind == "HOLD" and not pl.takes(note):
+            return False                       # above the break point: played as usual
+        if velocity is None:
+            pl.release(note)
+        else:
+            pl.press(note, velocity)
+            if pl.kind == "ENDLESS" and pl.recording:
+                return False                   # heard while recorded
+        return True
+
     def _load(self, stored) -> None:
-        unknown = self.sequencer.load_dict(stored or {})
+        stored = stored or {}
+        saved = stored.get("player")
+        if isinstance(saved, dict) and saved.get("kind"):
+            from .players import make
+            try:
+                pl = make(saved["kind"], slot=saved.get("slot"))
+                pl.load_dict(saved)
+                self.use_player(pl)
+            except (KeyError, ValueError, TypeError):
+                log.info("project has a player this version does not know: %s", saved.get("kind"))
+        unknown = self.sequencer.load_dict(stored)
         if unknown:
             log.info("project has tracks this app does not: %s", unknown)
 
