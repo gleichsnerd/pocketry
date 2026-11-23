@@ -1,0 +1,122 @@
+/* struck.c -- the struck instrument (library pk_struck)
+ *
+ * Things you hit: eight tuned resonances per note, rung by a mallet.
+ * MATERIAL goes from wood (a marimba's tuned bar: short, overtones at 4 and
+ * 10 times) through metal (a bell's clustered, inharmonic overtones, long)
+ * to glass (bright, pure and very long). HARDNESS is the mallet: soft ones
+ * only wake the low modes, hard ones add a click and the top. SIZE scales
+ * how long it rings. POSITION is where it is struck: the middle silences
+ * the modes that have a node there, the edge rings them all.
+ *
+ * readouts: 0 the loudest note ringing (-1 none), 1 its level.
+ */
+#include "pocketry.h"
+#include "pk_dsp.h"
+#include "pk_poly.h"
+
+#define MODES 8
+enum { struck_MATERIAL, struck_HARDNESS, struck_SIZE, struck_POSITION, struck_LEVEL, struck_A, struck_D,
+       struck_S, struck_R, struck_GLIDE, struck_MODE, struck_COUNT };
+static const pk_param_info struck_params[struck_COUNT] = {
+    {"material", "MATERIAL", "", 0.f, 1.f, 0.f, 0},
+    {"hardness", "HARDNESS", "", 0.f, 1.f, 0.5f, 0},
+    {"size", "SIZE", "", 0.f, 1.f, 0.5f, 0},
+    {"position", "POSITION", "", 0.f, 1.f, 0.3f, 0},
+    PK_POLY_PARAMS(0.5f, 6000.f, 1.f, 3000.f),
+};
+/* ratios and decay (seconds at SIZE 0.5) per mode, for wood, metal and glass */
+static const float ST_RATIO[3][MODES] = {{1.f, 3.99f, 10.65f, 20.3f, 31.f, 42.5f, 55.f, 69.f},
+                                         {1.f, 2.76f, 5.40f, 8.93f, 13.34f, 18.64f, 24.8f, 31.9f},
+                                         {1.f, 2.32f, 4.25f, 6.63f, 9.38f, 12.5f, 16.0f, 19.8f}};
+static const float ST_DECAY[3][MODES] = {{0.45f, 0.18f, 0.07f, 0.04f, 0.03f, 0.02f, 0.015f, 0.01f},
+                                         {4.5f, 3.2f, 2.4f, 1.7f, 1.2f, 0.9f, 0.6f, 0.4f},
+                                         {6.f, 5.f, 4.f, 3.2f, 2.5f, 2.f, 1.5f, 1.1f}};
+typedef struct {
+    const pk_ctx *ctx;
+    float sr, p[struck_COUNT];
+    pk_poly poly;
+    float y1[PK_POLY_VOICES][MODES], y2[PK_POLY_VOICES][MODES];
+    float hit[PK_POLY_VOICES];   /* the mallet's push, decaying */
+    float click[PK_POLY_VOICES];
+    uint32_t rng;
+    float show[2];
+} struck;
+static void struck_init(struck *m) {
+    memset(m->y1, 0, sizeof(m->y1));
+    memset(m->y2, 0, sizeof(m->y2));
+    memset(m->hit, 0, sizeof(m->hit));
+    memset(m->click, 0, sizeof(m->click));
+    m->rng = 0x57u;
+    m->show[0] = -1.f;
+    m->show[1] = 0.f;
+}
+static void struck_start(struck *m, int i, int fresh) {
+    (void)fresh;
+    m->hit[i] = m->poly.v[i].vel;
+    m->click[i] = m->poly.v[i].vel;
+}
+static void struck_process(void *self, float *io, int frames) {
+    struck *m = (struck *)self;
+    PK_POLY_ENV(struck, m, env);
+    const float mat = m->p[struck_MATERIAL] * 2.f, hard = m->p[struck_HARDNESS];
+    const float size = powf(4.f, m->p[struck_SIZE] * 2.f - 1.f), pos = 0.02f + 0.48f * m->p[struck_POSITION];
+    const int a = mat < 1.f ? 0 : 1;
+    const float f = mat - (float)a;
+    const float amp = PK_POLY_LEVEL(struck, m) * 6.f;
+    const float hit_fall = expf(-1.f / ((0.0015f + 0.006f * (1.f - hard)) * m->sr));
+    float loud = 0.f;
+    int loud_note = -1;
+    for (int vi = 0; vi < PK_POLY_VOICES; vi++) {
+        pk_voice *v = &m->poly.v[vi];
+        if (pk_voice_idle(v)) continue;
+        const float hz = pk_note_hz(pk_poly_note(&m->poly, vi, PK_POLY_GLIDE(struck, m), frames));
+        float b1[MODES], b2[MODES], g[MODES];
+        int live = 0;
+        for (int k = 0; k < MODES; k++) {
+            float ratio = ST_RATIO[a][k] + (ST_RATIO[a + 1][k] - ST_RATIO[a][k]) * f;
+            float dec = (ST_DECAY[a][k] + (ST_DECAY[a + 1][k] - ST_DECAY[a][k]) * f) * size;
+            float w = 2.f * (float)M_PI * hz * ratio / m->sr;
+            if (w >= (float)M_PI * 0.95f) {
+                b1[k] = b2[k] = g[k] = 0.f;
+                continue;
+            }
+            float r = expf(-1.f / (dec * m->sr));
+            b1[k] = 2.f * r * cosf(w);
+            b2[k] = -r * r;
+            /* where it is struck, and how hard the mallet (soft: the top stays quiet) */
+            g[k] = fabsf(sinf((float)M_PI * (float)(k + 1) * pos)) * powf(0.25f + 0.75f * hard, (float)k * 0.7f)
+                   * (1.f - r) * 4.f;
+            live = k + 1;
+        }
+        for (int i = 0; i < frames; i++) {
+            float push = m->hit[vi];
+            m->hit[vi] *= hit_fall;
+            float y = 0.f;
+            for (int k = 0; k < live; k++) {
+                float o = b1[k] * m->y1[vi][k] + b2[k] * m->y2[vi][k] + g[k] * push;
+                m->y2[vi][k] = m->y1[vi][k];
+                m->y1[vi][k] = o + TINY;
+                y += o;
+            }
+            float c = m->click[vi] * hard * pk_noise(&m->rng) * 0.3f;
+            m->click[vi] *= 0.96f;
+            float e = pk_voice_adsr(v, &env);
+            float out = (y + c) * e * amp;
+            io[2 * i] += out;
+            io[2 * i + 1] += out;
+            float al = fabsf(out);
+            if (al > loud) {
+                loud = al;
+                loud_note = v->note;
+            }
+        }
+        if (fabsf(m->y1[vi][0]) < 1e-6f && m->hit[vi] < 1e-6f && !v->gate) v->stage = PK_ENV_IDLE;
+    }
+    m->show[0] = (float)loud_note;
+    m->show[1] = fminf(1.f, loud * 4.f);
+}
+static float struck_readout(void *self, int what) {
+    struck *m = (struck *)self;
+    return what >= 0 && what < 2 ? m->show[what] : 0.f;
+}
+PK_POLY_MODULE_READOUT(struck, "struck", "Struck")
