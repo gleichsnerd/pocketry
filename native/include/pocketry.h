@@ -143,6 +143,19 @@ PK_EXPORT void pk_engine_set_bypass(pk_engine *e, int slot, int bypass);
  * possible". Shares the single-producer rule with pk_engine_set_param.
  * Returns 0, or <0 if the slot takes no events or the queue is full. */
 PK_EXPORT int pk_engine_send_event(pk_engine *e, int slot, const pk_event *ev, uint64_t when);
+/* Change a parameter (or an LFO field, on PK_SLOT_LFO(i)) at a set frame,
+ * through the same queue as events, so it lands in order with the notes
+ * around it. `glide` 0 jumps straight to the value; 1 glides there as an
+ * ordinary change would. It is a performance change: pk_engine_get_param
+ * still reports the value last given to pk_engine_set_param, and the next
+ * such call replaces it. Returns 0, or <0 if the slot or parameter does not
+ * exist or the queue is full. */
+PK_EXPORT int pk_engine_set_param_at(pk_engine *e, int slot, int param, float value, uint64_t when, int glide);
+/* Drop every queued event and timed change for a slot that has not happened
+ * yet (PK_SLOT_ALL: for every slot). Events sent to PK_SLOT_ALL are only
+ * dropped by clearing PK_SLOT_ALL. Notes already sounding keep sounding:
+ * follow with an all-off event. Shares the single-producer rule. */
+PK_EXPORT int pk_engine_clear_events(pk_engine *e, int slot);
 
 /* Audio-thread calls. `frames` may exceed max_block; it is split internally. */
 PK_EXPORT void pk_engine_render_f32(pk_engine *e, float *out, int frames);

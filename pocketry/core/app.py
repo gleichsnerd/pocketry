@@ -164,14 +164,17 @@ class App:
     def resolve(self, stored: str) -> Path:
         return Path(stored) if os.path.isabs(stored) else self.app_dir / stored
 
-    def save(self, name: str | None = None) -> None:
+    def save(self, name: str | None = None) -> Path:
+        """Write the project file and return its path."""
         if name:
             self.project_name = name
         doc = {"format": PROJECT_FORMAT, "app": self.name, "name": self.project_name}
         for key, (dump, _load) in self._project_parts.items():
             doc[key] = dump()
-        write_json_atomic(self.projects_dir / f"{self.project_name}.json", doc)
+        path = self.projects_dir / f"{self.project_name}.json"
+        write_json_atomic(path, doc)
         self.toast(f"Saved {self.project_name}")
+        return path
 
     def load(self, path) -> None:
         with open(path, "r", encoding="utf-8") as f:
@@ -209,7 +212,7 @@ class App:
         items = []
         if self._project_parts:
             items += [
-                ("Save project", lambda: self.save()),
+                ("Save project", lambda: self.save() and None),  # None: close the menu
                 ("Save as...", lambda: self.push(ui.TextEntry("Save as", self.project_name, self.save)) or True),
                 ("Load project", lambda: self.push(ui.FileBrowser(
                     "Load project", self.projects_dir, {".json"}, self._load_guarded)) or True),

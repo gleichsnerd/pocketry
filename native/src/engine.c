@@ -31,6 +31,9 @@ typedef struct {
 } pk_timed;
 
 #define PK_EV_RING 256 /* power of two */
+/* engine-only event types, never handed to a module */
+#define PK_EV_PARAM_AT 100 /* note = parameter, channel = glide */
+#define PK_EV_CLEAR 101
 #define PK_PENDING 256
 
 typedef struct {
@@ -232,6 +235,36 @@ int pk_engine_send_event(pk_engine *e, int slot, const pk_event *ev, uint64_t wh
     return 0;
 }
 
+static int push_timed(pk_engine *e, int slot, pk_event ev, uint64_t when) {
+    unsigned h = atomic_load_explicit(&e->ev_head, memory_order_relaxed);
+    unsigned t = atomic_load_explicit(&e->ev_tail, memory_order_acquire);
+    if (h - t >= PK_EV_RING) return -2;
+    e->ev_ring[h & (PK_EV_RING - 1)] = (pk_timed){slot, when, ev};
+    atomic_store_explicit(&e->ev_head, h + 1, memory_order_release);
+    return 0;
+}
+
+int pk_engine_set_param_at(pk_engine *e, int slot, int param, float value, uint64_t when, int glide) {
+    if (!e) return -1;
+    int li = lfo_index(slot);
+    if (li >= 0) {
+        if (param < 0 || param >= PK_LFO_FIELDS) return -1;
+        value = clampf(value, lfo_min[param], lfo_max[param]);
+        if (param != PK_LFO_RATE && param != PK_LFO_DEPTH) value = floorf(value + 0.5f);
+    } else {
+        if (slot < 0 || slot >= e->num_slots) return -1;
+        const pk_module_desc *d = e->slots[slot].desc;
+        if (param < 0 || param >= d->num_params) return -1;
+        value = clampf(value, d->params[param].min, d->params[param].max);
+    }
+    return push_timed(e, slot, (pk_event){PK_EV_PARAM_AT, param, glide ? 1 : 0, value}, when);
+}
+
+int pk_engine_clear_events(pk_engine *e, int slot) {
+    if (!e || (slot != PK_SLOT_ALL && (slot < 0 || slot >= e->num_slots))) return -1;
+    return push_timed(e, slot, (pk_event){PK_EV_CLEAR, 0, 0, 0.f}, 0);
+}
+
 float pk_engine_get_param(pk_engine *e, int slot, int param) {
     if (!e) return 0.f;
     if (slot == PK_SLOT_MASTER) return e->gain_shadow;
@@ -264,7 +297,29 @@ static void drain(pk_engine *e) {
     atomic_store_explicit(&e->tail, t, memory_order_release);
 }
 
+static void apply_param_at(pk_engine *e, const pk_timed *t) {
+    int li = lfo_index(t->slot), p = t->ev.note;
+    if (li >= 0) {
+        e->lfo[li].f[p] = t->ev.value;
+        return;
+    }
+    if (t->slot < 0 || t->slot >= e->num_slots) return;
+    pk_slot *s = &e->slots[t->slot];
+    s->target[p] = t->ev.value;
+    if (!t->ev.channel) { /* jump: the module hears it from this chunk on */
+        s->cur[p] = t->ev.value;
+        if (!s->modded[p]) {
+            atomic_store_explicit(&s->live[p], t->ev.value, memory_order_relaxed);
+            s->desc->set_param(s->self, p, t->ev.value);
+        }
+    }
+}
+
 static void deliver(pk_engine *e, const pk_timed *t) {
+    if (t->ev.type == PK_EV_PARAM_AT) {
+        apply_param_at(e, t);
+        return;
+    }
     if (t->ev.type == PK_EV_NOTE_ON)
         for (int i = 0; i < PK_MAX_LFOS; i++)
             if (e->lfo[i].f[PK_LFO_RETRIG] > 0.5f) e->lfo[i].phase = 0.0;
@@ -363,6 +418,13 @@ static void drain_events(pk_engine *e) {
     unsigned h = atomic_load_explicit(&e->ev_head, memory_order_acquire);
     for (; t != h; t++) {
         const pk_timed *m = &e->ev_ring[t & (PK_EV_RING - 1)];
+        if (m->ev.type == PK_EV_CLEAR) { /* forget what is waiting for this slot */
+            int keep = 0;
+            for (int i = 0; i < e->num_pending; i++)
+                if (!(m->slot == PK_SLOT_ALL || e->pending[i].slot == m->slot)) e->pending[keep++] = e->pending[i];
+            e->num_pending = keep;
+            continue;
+        }
         if (e->num_pending < PK_PENDING)
             e->pending[e->num_pending++] = *m;
         else

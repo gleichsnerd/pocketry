@@ -7,7 +7,7 @@ Anbernic RG series and similar) running KNULLI-style firmware, in layers:
 |---|---|---|
 | `pocketry.core` | The general app toolkit: app shell, React-style UI, themes, input, files, projects | pygame. Pure Python, no native code |
 | `pocketry.audio` | Sound: a C engine and modules, the audio device, samples, parameters, MIDI | core, plus the native libraries |
-| `pocketry.music` | Musical time: tempo clock, sequencing, scales | core and audio. **Not built yet** |
+| `pocketry.music` | Musical time: a tempo clock and a step sequencer with parameter locks, recording and MIDI clock | core and audio |
 
 Each layer may use the ones above it and never the ones below; a test
 enforces this. Take only what an app needs: a reader or a file manager uses
@@ -15,7 +15,7 @@ core alone and runs on any processor, an instrument adds audio.
 
 An app is a folder plus a launcher script in the firmware's `ports` directory.
 
-Status: 0.8, written from scratch. Tested on desktop Linux (x86_64) with a
+Status: 0.9, written from scratch. Tested on desktop Linux (x86_64) with a
 headless display and a null audio device. **Not yet run on a handheld.** See
 "What has and hasn't been tested" below.
 
@@ -50,6 +50,16 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | MIDI | `audio/midi.py`, `audio/blemidi.py` | Wired MIDI in/out (raw device nodes on the handheld with hot-plug, PortMidi on desktops), CC learn, clock in and out; Bluetooth MIDI codec and BlueZ connection (experimental) |
 | Notes | `audio/service.py` | `audio.note_on/off`, sustain, pitch bend; MIDI keyboards play straight away (handled on the MIDI thread) |
 | Components | `audio/ui.py` | ParamRow, ParamKnob (with a live dot while an LFO moves it), ParamPages, NotePads, SampleView, EnvelopeView, LfoView, `envelope_page` and `lfo_page`, and the header's lights and meters |
+
+**pocketry.music**
+
+| Area | Module | What it does |
+|---|---|---|
+| Transport | `music/clock.py` | Tempo, play/stop, and the mapping between beats and the engine's frames |
+| Sequencer | `music/sequencer.py` | Tracks of up to 64 steps, each with notes (chords too), velocity, gate, chance and parameter locks; swing; scheduled to the exact frame |
+| Service | `music/service.py` | `Music(app)`: a scheduling thread, project files, menu, header, recording notes and knob moves, MIDI clock in and out |
+| Components | `music/ui.py` | StepGrid, TransportBar, TempoView, `sequencer_page` and `tempo_page` |
+| Rendering | `music/render.py` | A sequence to a WAV file, faster than real time |
 
 **Tools**
 
@@ -319,6 +329,7 @@ Three themes ship as examples: `default`, `amber` (monospaced, square) and
 | `examples/grainbox` | The granular player and synth, a sample view, KEYS pads |
 | `examples/strings` | The `string` module laid out as engine, envelope, effects and LFO pages, an animated picture of the string drawn with `Draw`, pads. `--render demo.wav` plays a demo without a screen |
 | `examples/fm` | The `fm` module in the same four-part layout, with a diagram of the operator wiring. `--render demo.wav` too |
+| `examples/pocketbox` | Both engines and the sequencer: an FM bass track and a string lead track, with locks, swing and chance. `--render demo.wav` plays the pattern |
 | `examples/checklist` | A core-only app with its own service |
 
 ### How `string` works
@@ -392,6 +403,45 @@ stores the target by name, so it survives changes to the module list.
 moves show a second dot for where the control is right now. Only those
 dots repaint.
 
+## Sequencing
+
+    music = Music(app, bpm=104)
+    bass = music.add_track("bass", slot="fm")            # notes go to the fm slot only
+    bass.set(0, 36)                                      # step 1: C2
+    bass.set(6, 43, gate=0.9, locks={"fm.amount": 0.8})  # step 7, held longer, brighter
+    bass.set(8, [36, 43], chance=0.5)                    # a chord, half the time
+    music.play()
+
+**Timing.** The transport maps beats onto the engine's frame counter, and
+a thread schedules each step about 120 ms ahead as events at exact frames.
+Python can be late without the music being late; a step only lands off
+time if scheduling stalls for longer than the lookahead (`sequencer.late`
+counts those). Steps land on the engine's 64-frame boundaries (1.3 ms at
+48 kHz). A tempo change applies from the end of what is already scheduled,
+so the beat stays continuous.
+
+**Parameter locks.** A step can carry its own value for any control. It is
+sent to the engine for that frame (`Engine.set_param_at`) and the control
+is put back when the step ends. The value the user set is never changed, so
+the knob does not jump around while the pattern plays.
+
+**Stop** drops everything still queued (`Engine.clear_events`), silences the
+sequenced notes and puts locked controls back.
+
+**Recording.** With SELECT (record) on, notes played on the KEYS page or a
+MIDI keyboard go into the nearest step of the armed track (a chord if
+several land in one step, without being played twice), and moving a knob
+locks its value into the step being heard.
+
+**MIDI clock.** From the menu: follow incoming clock (tempo and start/stop)
+or send clock while playing. Sending runs on its own thread and is not
+sample-accurate.
+
+On the SEQ page: A switches a step on or off; hold A and press up or down to
+change its note (hold Y too for octaves), left or right to change its
+length; X clears it; START plays; SELECT records; L2/R2 change track; MENU
+opens the menu.
+
 ## Writing a module
 
 A module is a C struct of function pointers. Sources add into the stereo
@@ -418,8 +468,8 @@ From Python, notes go to every module that takes them, or to one:
     audio.note_slot = "lead"        # only the slot keyed "lead" hears notes
     engine.note_on(64, when=engine.frames + 24000)   # half a second from now
 
-`when` is a position on the engine's frame clock, which is what a sequencer
-in `pocketry.music` will schedule against.
+`when` is a position on the engine's frame clock, which is what the sequencer
+in `pocketry.music` schedules against.
 
 ABI version 2 added `event`. Modules built for version 1 are refused with a
 clear error; rebuild them against the new header.
@@ -456,7 +506,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 179 automated tests:
+Tested here (desktop Linux, x86_64, no sound card), 208 automated tests:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - Notes, measured by frequency: pitch, velocity, chords, voice stealing,
@@ -476,6 +526,14 @@ Tested here (desktop Linux, x86_64, no sound card), 179 automated tests:
   control's own scale, put-back on release, vibrato together with the
   pitch wheel, retrigger, stepped targets, saving targets by name, and that
   a moving LFO repaints only the dial it moves.
+- The sequencer, to the exact frame: sixteenths, loop lengths, swing,
+  chords, chance, mute, parameter locks and their put-back order, stop,
+  tempo changes, two tracks at different rates, recording without
+  doubling, saving. End to end with sound: steps heard within 48 frames of
+  their time and a locked step audibly brighter. Timed control changes and
+  clearing in the engine. The SEQ and TEMPO pages driven by buttons, and a
+  moving playhead repainting only the cells it passes. Run in real time
+  with the C audio thread: no late steps, nothing dropped.
 - The C audio thread on a null device: callbacks, load, the recording tap,
   and control calls hammering the engine lock while audio runs.
 - WAV loading, projects, file operations and their sandboxing.
@@ -512,10 +570,11 @@ Known limits:
 - A component that reads changing data without `use_watch` shows stale values.
 - PortMidi (desktop MIDI) only sees devices present when it starts; use
   "Rescan MIDI devices" in the MIDI menu after plugging one in.
-- There is no audio input yet (it belongs in `pocketry.audio`), and
-  `pocketry.music` is empty: no tempo clock or sequencer.
-- Control changes take effect at once; only notes can be scheduled for a
-  set frame. A sequencer will want timed control changes too.
+- There is no audio input yet (it belongs in `pocketry.audio`).
+- The step grid shows 32 steps; longer tracks play but need paging on
+  screen. Locks can be recorded by moving knobs but not yet edited per step
+  on screen. There is no song mode (patterns chained) and no MIDI output
+  of sequenced notes yet.
 - LFOs run at control rate (every 64 frames, 750 times a second at 48 kHz):
   fine for sweeps and vibrato, too slow for audio-rate effects.
 - Notes are not per-channel (MPE) and there is no portamento.

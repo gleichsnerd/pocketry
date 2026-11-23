@@ -44,8 +44,14 @@ def Meter(level, **props):
     itself when its reading moves, without re-rendering anything.
     A tall box is vertical."""
     read = level if callable(level) else (lambda: level)
-    return Draw(lambda surf, rect, states: paint.meter(surf, rect, read()),
-                watch=lambda: round(read(), 3), **props)
+    seen = {"v": None}
+
+    def watch():
+        seen["v"] = round(read(), 3)  # what is checked is exactly what gets painted
+        return seen["v"]
+
+    return Draw(lambda surf, rect, states: paint.meter(surf, rect, seen["v"] if seen["v"] is not None else read()),
+                watch=watch, **props)
 
 
 def Dot(color="accent", radius: int = 4):

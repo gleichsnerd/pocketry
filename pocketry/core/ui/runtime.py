@@ -369,9 +369,11 @@ def _collect_hosts(nodes, out) -> list:
     return out
 
 
-def _merge_rects(rects: list, bounds: pygame.Rect) -> list:
-    """Clip to bounds, join rectangles that touch, and fall back to one
-    covering rectangle when there are too many to be worth separating."""
+def _merge_rects(rects: list, bounds: pygame.Rect, keep: int = 4) -> list:
+    """Clip to bounds, join rectangles that touch, then, while there are
+    more than `keep`, join the two whose union wastes the least area: two
+    meters stacked in a header become one strip without dragging in a step
+    halfway down the screen."""
     out: list[pygame.Rect] = []
     for r in rects:
         r = r.clip(bounds)
@@ -387,8 +389,19 @@ def _merge_rects(rects: list, bounds: pygame.Rect) -> list:
                     merged = True
                     break
         out.append(r)
-    if len(out) > 4:
-        out = [out[0].unionall(out[1:])]
+    if len(out) > 24:  # a burst of changes: not worth sorting out
+        return [out[0].unionall(out[1:])]
+    while len(out) > keep:
+        best = None
+        for i in range(len(out)):
+            for j in range(i + 1, len(out)):
+                u = out[i].union(out[j])
+                waste = u.width * u.height - out[i].width * out[i].height - out[j].width * out[j].height
+                if best is None or waste < best[0]:
+                    best = (waste, i, j, u)
+        _waste, i, j, u = best
+        del out[j]
+        out[i] = u
     return out
 
 

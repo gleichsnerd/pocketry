@@ -138,6 +138,8 @@ def _load_core() -> C.CDLL:
         "pk_engine_readout": (C.c_float, [vp, C.c_int, C.c_int]),
         "pk_engine_send_event": (C.c_int, [vp, C.c_int, C.POINTER(_Event), C.c_uint64]),
         "pk_engine_frames": (C.c_uint64, [vp]),
+        "pk_engine_set_param_at": (C.c_int, [vp, C.c_int, C.c_int, C.c_float, C.c_uint64, C.c_int]),
+        "pk_engine_clear_events": (C.c_int, [vp, C.c_int]),
         "pk_engine_lfo_value": (C.c_float, [vp, C.c_int]),
         "pk_engine_lfo_phase": (C.c_float, [vp, C.c_int]),
         "pk_engine_param_live": (C.c_float, [vp, C.c_int, C.c_int]),
@@ -250,6 +252,19 @@ class Engine:
         ev = _Event(kind, int(note), int(channel), float(value))
         with self._lock:
             return self.lib.pk_engine_send_event(self._h, slot, C.byref(ev), int(when)) == 0
+
+    def set_param_at(self, slot_index: int, param_index: int, value: float, when: int, glide: bool = False) -> bool:
+        """Change a parameter at a frame, in order with the notes around it.
+        A performance change: `get_param` and the ParamStore keep the value
+        that was set, and the next ordinary change replaces it."""
+        with self._lock:
+            return self.lib.pk_engine_set_param_at(self._h, slot_index, param_index, float(value), int(when),
+                                                   1 if glide else 0) == 0
+
+    def clear_events(self, slot: int = SLOT_ALL) -> bool:
+        """Forget queued events and timed changes that have not happened yet."""
+        with self._lock:
+            return self.lib.pk_engine_clear_events(self._h, slot) == 0
 
     def note_on(self, note: int, velocity: float = 1.0, **where) -> bool:
         return self.send_event(EV_NOTE_ON, note, velocity, **where)

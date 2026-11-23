@@ -50,6 +50,7 @@ class Audio:
         self.note_slot = None    # slot key that receives notes; None = every module that plays them
         self.bend_range = 2.0    # semitones at full pitch-wheel travel
         self.held_notes = set()  # notes currently down, from any source (for the UI)
+        self.note_listeners = []  # fn(note, velocity) for every note played by hand; any thread
         self._sustain = False
         self._sustained = set()
         if self.midi:
@@ -116,7 +117,10 @@ class Audio:
         """Start a note (middle C = 60). Safe from any thread."""
         self._sustained.discard(note)
         self.held_notes.add(note)
-        self.engine.note_on(note, max(0.0, min(1.0, velocity)), **self._where())
+        velocity = max(0.0, min(1.0, velocity))
+        self.engine.note_on(note, velocity, **self._where())
+        for fn in self.note_listeners:
+            fn(note, velocity)
 
     def note_off(self, note: int) -> None:
         self.held_notes.discard(note)

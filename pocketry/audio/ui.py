@@ -102,7 +102,7 @@ def ParamPages(pages, view=None):
             return False
         if ev.button in ("L1", "R1"):
             set_page((page + (1 if ev.button == "R1" else -1)) % len(pages))
-        elif ev.button == "START":
+        elif ev.button in ("START", "MENU"):  # MENU too, for pages that use START themselves
             app.open_menu()
         else:
             return False
@@ -110,7 +110,8 @@ def ParamPages(pages, view=None):
 
     if not isinstance(ids, (list, tuple)):
         body = ids
-        hints = (pages[page][2] if len(pages[page]) > 2 else "") + "   L1/R1 page   START menu"
+        given = pages[page][2] if len(pages[page]) > 2 else ""
+        hints = given + ("   L1/R1 page" if "START" in given else "   L1/R1 page   START menu")
     elif knobs:
         body = Grid(*[ParamKnob(pid, key=pid) for pid in ids], cols=4)
         hints = "A+d-pad adjust   L1/R1 page   X reset   SELECT learn   START menu"
