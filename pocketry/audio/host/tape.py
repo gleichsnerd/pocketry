@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import array
 import ctypes as C
+import math
 import mmap
 import time
 import wave
@@ -44,8 +45,10 @@ class Tape:
         self.slot = audio.add("tape", key, channel)
         self.engine.load_sample(self.engine.slot(key).index, self._data, TRACKS * self.frames * 2,
                                 float(self.sample_rate))
-        self.clipboard = None                                     # (frames, array of floats) after lift
+        self.clipboard = None                                     # interleaved floats, after lift or copy
         self.memos: dict[int, dict] = {}
+        self.selected = 0                                         # the track the screen works on
+        self.version = 0                                          # bumped by every edit, for views
 
     # -- controls ----------------------------------------------------------------
     def _set(self, name: str, value: float) -> None:
@@ -139,6 +142,29 @@ class Tape:
         base = track * self.frames
         return (base + a) * 2, (base + b) * 2
 
+    def peaks(self, track: int, start: float, end: float, bins: int) -> list:
+        """(low, high) pairs for `bins` slices of a track between two times
+        (outside the tape: silence). Cheap enough for every frame."""
+        out = [(0.0, 0.0)] * bins
+        if end <= start or bins < 1:
+            return out
+        span = (end - start) / bins
+        first = 0 if start >= 0 else min(bins, math.ceil(-start / span))
+        last = min(bins, int((self.length - start) / span))
+        if last <= first:
+            return out
+        a, b = self._range(track, start + first * span, start + last * span)
+        n = (b - a)
+        if n < 2:
+            return out
+        seg = (C.c_float * n).from_buffer(self._map, a * 4)
+        res = (C.c_float * (2 * (last - first)))()
+        from .native import engine_lib
+        engine_lib().pk_peaks(seg, n, res, last - first)
+        del seg
+        out[first:last] = [(res[2 * i], res[2 * i + 1]) for i in range(last - first)]
+        return out
+
     def read(self, track: int, start: float = 0.0, end: float | None = None) -> array.array:
         """A track's stereo frames (interleaved floats) between two times."""
         a, b = self._range(track, start, self.length if end is None else end)
@@ -149,11 +175,13 @@ class Tape:
         data = array.array("f", frames)
         a, b = self._range(track, at, at + len(data) / 2 / self.sample_rate)
         memoryview(self._map)[a * 4:b * 4] = data.tobytes()[: (b - a) * 4]
+        self.version += 1
 
     def erase(self, track: int, start: float, end: float) -> None:
         self._halt()
         a, b = self._range(track, start, end)
         memoryview(self._map)[a * 4:b * 4] = bytes((b - a) * 4)
+        self.version += 1
 
     def lift(self, track: int, start: float, end: float) -> None:
         """Take a stretch off a track into the clipboard, leaving silence."""

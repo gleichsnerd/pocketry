@@ -1,4 +1,4 @@
-"""Pocketbox -- two engines and a step sequencer.
+"""Pocketbox -- two engines, a step sequencer, players and a tape.
 
 An FM bass and a plucked-string lead, each with its own track and its own
 mixer channel, sending to a delay bus and a reverb bus. The SEQ page edits
@@ -6,6 +6,10 @@ the armed track (L2/R2 switches); START plays. With SELECT (record) on,
 notes from the KEYS page or a MIDI keyboard go into the armed track, and
 moving a knob locks that value into the step being heard. The MIX page has
 the four strips; a MIDI control surface can drive them (MENU > MIDI).
+PLAY picks a player (arpeggio, tombola ...) that turns the KEYS into
+music; SKETCH draws notes for the sketch player. TAPE records the whole
+mix onto four tracks: SELECT records, START rolls, the d-pad winds and
+picks a track.
 
     python3 examples/pocketbox/main.py                  # play it
     PK_OUTPUTS=8 python3 examples/pocketbox/main.py     # with an 8-output interface
@@ -24,6 +28,7 @@ from pocketry.audio import (Audio, ChannelStrip, EnvelopeView, LfoView, NotePads
 from pocketry.core import App  # noqa: E402
 from pocketry.core.ui import Column, Grid, KnobCard, Row, Text, component, use_watch  # noqa: E402
 from pocketry.audio import RATES, Music, PatternRow, SongList, StepGrid, TransportBar, use_music  # noqa: E402
+from pocketry.audio import PlayerKnobs, PlayerView, SketchPad, TapeDeck, TapeKnobs  # noqa: E402
 
 KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
 
@@ -213,6 +218,7 @@ def main() -> None:
     tracks(music)
     write_pattern(music.sequencer)
     audio.add_lfo(target="string.tension", shape="DRIFT", rate=0.3)
+    tape = audio.add_tape("master", minutes=float(os.environ.get("PK_TAPE_MINUTES", "3")))
     pages = [
         sequencer_page(),
         ("SONG", Column(PatternRow(music.sequencer.track("bass")), PatternRow(music.sequencer.track("lead")),
@@ -226,6 +232,10 @@ def main() -> None:
         ("FX", ["delay.time", "delay.sync", "delay.feedback", "reverb.size", "reverb.damp"], "knobs"),
         lfo_page("lfo1", "LFO"),
         ("KEYS", NotePads([36, 38, 41, 43, 46, 48, 55, 58, 60, 62, 65, 67]), "A play"),
+        ("PLAY", Column(PlayerView(), PlayerKnobs(), gap="sm", flex=1), "A+d-pad adjust   X let go of held notes"),
+        ("SKETCH", SketchPad(), "d-pad cursor   A draw (+R longer)   X erase"),
+        ("TAPE", Column(TapeDeck(tape), TapeKnobs(tape), gap="sm", flex=1),
+         "START roll  SELECT rec  d-pad trk/wind  L2/R2 loop  X loop"),
     ]
     app.run(ParamPages(pages))
 

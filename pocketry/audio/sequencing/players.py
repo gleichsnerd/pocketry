@@ -65,6 +65,7 @@ class Player:
         self._anchor = None           # frame of beat 0 when the transport is not running
         self._next = 0                # the next step to schedule
         self._sounding: dict = {}     # note -> frame its off is scheduled at
+        self.last_played = None
 
     # -- keys ----------------------------------------------------------------
     def press(self, note: int, velocity: float = 0.8) -> None:
@@ -86,6 +87,22 @@ class Player:
         with self._lock:
             self.held.clear()
             self._down.clear()
+
+    def set(self, **fields) -> None:
+        """Change settings safely while it plays: set(type="DOWN", gate=0.3)."""
+        with self._lock:
+            for name, value in fields.items():
+                if name == "recording" and value and not getattr(self, "recording", True):
+                    self.start_recording()
+                setattr(self, name, value)
+
+    def now_step(self, frame: int):
+        """The step being heard at engine frame `frame`, or None while it is
+        not running."""
+        seq = self._seq
+        if seq is None or (self._anchor is None and not seq.transport.playing):
+            return None
+        return int(math.floor(self.beat_at(frame) / self.step_beats()))
 
     def _pressed(self, note, velocity) -> None:
         pass
@@ -166,6 +183,7 @@ class Player:
         if not ok:
             self.dropped += 1
         self._sounding[note] = frame + length
+        self.last_played = (note, frame, frame + length)   # for views: what it played last, and when
 
     def stop(self, seq) -> None:
         """Silence it and start from the top next time."""
@@ -227,12 +245,13 @@ class Arpeggio(Player):
         self.skip = skip
         self.trigger = trigger
         self._i = 0                  # position in the run
+        self.pattern_origin = 0      # the step its pattern starts from (KEY trigger moves it)
         self._rng = random.Random(seed)
 
     def _pressed(self, note, velocity) -> None:
         if self.trigger == "KEY" and len(self._down) == 1:
             self._i = 0                          # a fresh chord: the run and its pattern start over
-            self._pattern_origin = self._next
+            self.pattern_origin = self._next
 
     def run(self) -> list:
         notes = list(self.held)
@@ -248,7 +267,7 @@ class Arpeggio(Player):
     def step(self, n):
         if not self.held:
             return ()
-        origin = getattr(self, "_pattern_origin", 0)
+        origin = self.pattern_origin
         on = self.pattern[(n - origin) % len(self.pattern)] if self.pattern else True
         notes = self.run()
         if not on:
@@ -268,7 +287,7 @@ class Arpeggio(Player):
     def stop(self, seq):
         super().stop(seq)
         self._i = 0
-        self._pattern_origin = 0
+        self.pattern_origin = 0
 
 
 # ---------------------------------------------------------------------------
@@ -432,6 +451,8 @@ class Hold(Player):
         e = self._engine
         if e is None:
             return
+        if kind == "on":
+            self.last_played = (note + self.transpose, e.frames, e.frames + 4800)
         where = {"slot": e.slot(self.slot).index} if self.slot else {}
         n = note + self.transpose
         if 0 <= n <= 127:
@@ -532,6 +553,11 @@ class Sketch(Player):
             gone = len(self.drawn) - len(keep)
             self.drawn = keep
             return gone
+
+    def set_length(self, item, beats: float) -> None:
+        """Make a drawn note (as draw returned it) `beats` long."""
+        with self._lock:
+            item[1] = max(self.step_beats() if self.divider else 0.01, beats)
 
     def move(self, beats: float = 0.0, semitones: int = 0) -> None:
         """Shift everything later (move x) or higher (move y)."""

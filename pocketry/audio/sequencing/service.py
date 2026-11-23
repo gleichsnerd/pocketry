@@ -98,6 +98,7 @@ class Music:
         self.note_out = MidiNoteOut(audio.midi, audio.engine) if audio.midi else None
         self.sequencer.midi_out = self.note_out
         self.armed = None           # the track recording and the on-screen keys play
+        self.players: dict = {}     # kind -> the player of that kind choose_player keeps
         self.recording = False
         self.follow_midi = False    # take tempo and start/stop from incoming MIDI clock
         self.send_midi = False      # send MIDI clock while playing
@@ -373,6 +374,20 @@ class Music:
     @property
     def player(self):
         return self.sequencer.player
+
+    def choose_player(self, kind: str | None):
+        """Make a player of `kind` ("ARPEGGIO" ...) the active one, or none.
+        One of each is kept, so switching back finds it as it was."""
+        from .players import make
+        if kind is None:
+            self.use_player(None)
+            return None
+        if self.player is not None:
+            self.players[self.player.kind] = self.player
+        if kind not in self.players:
+            self.players[kind] = make(kind)
+        self.use_player(self.players[kind])
+        return self.players[kind]
 
     def _key(self, note: int, velocity) -> bool:
         pl = self.sequencer.player
