@@ -1001,6 +1001,49 @@ FOLD makes every key a scale step from middle C. `ScaleLockView()`.
 
 Pocketbox: MOD, MAKE, GEAR and SCALE pages, and the wavetable on ZOO.
 
+### Tunings, expression, freezing, slicing, MIDI files and CPU
+
+**Tunings**: `audio.set_tuning("lead", "JUST", root=57)` retunes a slot's
+keys: built-in JUST, PYTHAGOREAN, MEANTONE, WELL (Werckmeister III),
+QUARTER (24 steps), 19-EDO, SLENDRO and TRITAVE (Bohlen-Pierce), or any
+Scala `.scl` (with a `.kbm` beside it, its mapping). Without a `.kbm`, `root`
+plays degree 0 and A4 stays 440 Hz. The pk_poly engines, FM, OSC and STRING
+follow it (samplers and the granular engines play pads or a pitch control,
+not keys). Undoable, kept with the project; scale lock picks the key, the
+tuning its pitch. `TuningView(slot)` shows each key's distance from equal
+temperament in cents.
+
+**Per-note expression (MPE)**: `audio.note_bend(note, semitones)` bends
+one held note, `note_pressure` and `note_slide` (MPE's CC74) feed it; SLIDE
+is a mod matrix source. With `audio.mpe = True` (a setting, for the
+controller) MIDI channels 2-16 each carry one note's bend (48 semitones),
+pressure and slide; channel 1 stays the whole instrument's.
+
+**The autosampler**: `audio.autosample("lead", "frozen")` plays a slot
+across the keys (every 6th from C2, `notes=` and `velocities=` to choose),
+cuts each note into a file in `samples/autosampled/<name>/` and maps them
+into a `multi` slot: a patch frozen into recordings, for almost no CPU.
+
+**Slices to steps**: `music.slice_to_track("break")` fits the tempo to the
+loop in a sampler (1, 2, 4 or 8 bars), chops it at its hits onto the pads and
+writes a track that plays each slice where it fell. Change the tempo and the
+loop follows; move, mute or swap slices as steps.
+
+**MIDI files**: `music.export_midi("song.mid")` writes what the sequence
+plays (a copy of it played into a recorder: chance, components, transposer
+and song mode included), a MIDI track per track with its channel, program and
+controllers. `music.import_midi("riff.mid")` puts each MIDI track's notes on
+a track of sixteenth steps (chords on one step); a long file fills patterns
+A-H and becomes the song. Both are in the menu.
+
+**CPU**: `audio.cpu()` gives the render's share of real time (smoothed and
+its worst block lately) and each slot's own; `CpuView()` lists them busiest
+first. `audio.set_polyphony(slot, 4)` caps a slot's voices; a full engine
+takes the oldest voice but spares the lowest and highest held notes. CHIMERA's
+voice, critter and mouth stop rendering after half a second of silence (they
+cost as much silent as sounding). `python3 tools/cpu_budget.py` times every
+engine with 1 and 8 notes on the machine it runs on; run it on the handheld.
+
 ### Writing your own views
 
 The library's views use only what an app can use, and a test holds them to
@@ -1116,7 +1159,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 643 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 673 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -1373,6 +1416,16 @@ Tested here (desktop Linux, x86_64, no sound card), 643 automated tests; CI runs
   menu, the header and the life cycle.
 - Cross-compiling all three libraries for aarch64 Linux (needs glibc 2.27
   or newer on the device) and for Windows.
+- Tunings measured by pitch on four kinds of engine (a quarter-tone key at
+  269.3 Hz), Scala files and keyboard maps (cents, ratios, unmapped keys,
+  periods other than the octave), per-note bend moving one note of a chord,
+  MPE from MIDI (a bend before its note, scale-locked keys). Voice caps and
+  stealing by which notes still sound; CPU figures; CHIMERA asleep costing
+  nothing and waking on a note. The autosampler's files by pitch, layers by
+  level, a multi playing them; a synthetic loop sliced onto the hits it was
+  made with; MIDI files written and read (running status, velocity-0 offs),
+  exported with chance, components and the transposer applied, imported as a
+  song.
 
 Not yet tested:
 
