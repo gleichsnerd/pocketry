@@ -5,7 +5,7 @@ const html = fs.readFileSync(new URL('./build/pocketry-tracker.html', import.met
 const grab = (start, end) => html.slice(html.indexOf(start), html.indexOf(end, html.indexOf(start)));
 const core = grab('const CORE = `', '`;\nconst WORKLET').replace('const CORE = `', '');
 const b64 = html.match(/const WASM_B64 = "([^"]+)"/)[1];
-const presets = JSON.parse(html.match(/const PRESETS = (\[.*?\]);\n/s)[1]);
+const presets = JSON.parse(html.match(/const PRESETS = (\{.*?\});\n/s)[1]);
 const PKCore = new Function(core + '; return PKCore;')();
 const bytes = Buffer.from(b64, 'base64');
 const sr = 48000, c = new PKCore(bytes, sr, presets);
@@ -14,7 +14,7 @@ const env = new Function('localStorage', script.replace('song = load();', '') + 
 const {demo, TRACKS, GROOVES} = env({getItem: () => null, setItem() {}});
 const s = demo();
 const msg = {t: 'song', song: {len: s.len, bpm: s.bpm, grooveRatio: GROOVES[s.groove][1], levels: TRACKS.map(t => t[2]),
-  tracks: s.tracks.map(t => ({def: t.def, chain: t.chain, pats: t.pats.map(p => p.slice(0, s.len))}))}};
+  tracks: s.tracks.map(t => ({engine: t.engine, def: t.def, chain: t.chain, pats: t.pats.map(p => p.slice(0, s.len))}))}};
 c.on(msg); c.on({t: 'play', v: true});
 const L = new Float32Array(128), R = new Float32Array(128);
 let peak = 0, sum = 0, n = 0, rows = new Set(), mixPeak = [0, 0, 0, 0], links = new Set();
@@ -40,3 +40,12 @@ const bytes2 = make(s, GROOVES);
 fs.writeFileSync(new URL('./build/demo.mid', import.meta.url), bytes2);
 if (String.fromCharCode(...bytes2.slice(0, 4)) !== 'MThd') { console.log('FAIL midi'); process.exit(1); }
 console.log('midi', bytes2.length, 'bytes');
+
+// another engine on a track: string for the lead, organ for the chords
+msg.song.tracks[2].engine = 'string'; msg.song.tracks[2].def = 0;
+msg.song.tracks[3].engine = 'organ'; msg.song.tracks[3].def = 0;
+c.on(msg); c.on({t: 'play', v: true});
+let p2 = [0, 0, 0, 0];
+for (let i = 0; i < sr * 4 / 128; i++) { const m = c.render(L, R); if (m) m.pk.forEach((p, k) => p2[k] = Math.max(p2[k], p)); for (const v of L) if (!isFinite(v)) throw new Error('nan'); }
+console.log('string/organ peaks', p2.map(p => p.toFixed(3)).join(' '));
+if (p2[2] < 0.01 || p2[3] < 0.01) { console.log('FAIL engines'); process.exit(1); }

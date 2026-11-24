@@ -49,8 +49,11 @@ python3 - "$ROOT" <<'PY'
 import base64, json, sys
 from pathlib import Path
 root = Path(sys.argv[1])
-chip = [json.loads(p.read_text()) for p in sorted((root / "pocketry/audio/presets/chip").glob("*.json"))]
-presets = [{"name": d["name"], "values": d["values"]} for d in chip]
+presets = {}
+for folder in sorted((root / "pocketry/audio/presets").iterdir()):
+    if folder.is_dir():
+        docs = [json.loads(p.read_text()) for p in sorted(folder.glob("*.json"))]
+        presets[folder.name] = [{"name": d["name"], "values": d["values"]} for d in docs]
 b = base64.b64encode(open("build/pk.wasm", "rb").read()).decode()
 page = open("tracker.html").read().replace("%%WASM%%", b).replace("%%PRESETS%%", json.dumps(presets))
 open("build/pocketry-tracker.html", "w").write(page)

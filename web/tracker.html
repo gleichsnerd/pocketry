@@ -63,7 +63,7 @@ button.play{min-width:84px;font-family:"Chakra Petch",sans-serif;font-size:16px}
 </head>
 <body>
 <div class="wrap">
-  <div class="top"><h1>Pocketry Tracker</h1><p>Four chip voices from the real Pocketry engine (WebAssembly), written row by row. Tap a field, then use the panel. Press play.</p></div>
+  <div class="top"><h1>Pocketry Tracker</h1><p>Four voices from the real Pocketry engines (WebAssembly), written row by row: chip by default, any engine per track. Tap a field, then use the panel. Press play.</p></div>
   <div class="case">
     <div class="bar">
       <button id="play" class="play">PLAY</button>
@@ -100,7 +100,9 @@ const FX = [ // [letter shown, name, min, max, default, what it does]
   ['O','OCTAVE',-2,2,1,'moved by octaves'],
   ['L','LENGTH',1,16,4,'held this many eighths of a row (otherwise to the next note)'],
 ];
-const pid = n => PRESETS.findIndex(p => p.name === n);
+const ENGINES = ['chip', 'fm', 'string', 'organ', 'struck', 'bowed', 'tube', 'pulse', 'voltage', 'dimension', 'cluster', 'dsynth', 'phase'];
+const presetsOf = t => PRESETS[t.engine || 'chip'] || [];
+const pid = (n, eng = 'chip') => (PRESETS[eng] || []).findIndex(p => p.name === n);
 const TRACKS = [['DRUMS','Tracker kick',0.95],['BASS','Tracker bass',0.85],['LEAD','Tracker lead',0.55],['CHORDS','Arcade arpeggio',0.42]];
 const GROOVES = [['STRAIGHT',[1,1]],['SHUFFLE',[1.34,0.66]],['LILT',[1.2,0.8]]];
 
@@ -109,7 +111,7 @@ function emptyRow() { return {n: null, i: -1, v: 12, f: -1, x: 0}; }
 let song = null;
 const PATS = 4, PNAMES = 'ABCD';
 const emptyPat = () => Array.from({length: 64}, emptyRow);
-function blank(len) { return {len, bpm: 132, groove: 0, tracks: TRACKS.map(([name, def]) => ({name, def: pid(def), pats: Array.from({length: PATS}, emptyPat), edit: 0, chain: [0]}))}; }
+function blank(len) { return {len, bpm: 132, groove: 0, tracks: TRACKS.map(([name, def]) => ({name, engine: 'chip', def: pid(def), pats: Array.from({length: PATS}, emptyPat), edit: 0, chain: [0]}))}; }
 const rowsOf = t => t.pats[t.edit];
 function demo() {
   const s = blank(16);
@@ -141,6 +143,7 @@ function load() {
   try {
     const s = JSON.parse(localStorage.getItem('pk-tracker') || 'null');
     if (s && s.tracks && s.tracks.length === 4) {
+      for (const t of s.tracks) if (!t.engine) t.engine = 'chip';
       for (const t of s.tracks) if (!t.pats) { t.pats = [t.rows, emptyPat(), emptyPat(), emptyPat()]; delete t.rows; t.edit = 0; t.chain = [0]; }   // from before patterns
       return s;
     }
@@ -158,19 +161,29 @@ class PKCore {
     this.x = new WebAssembly.Instance(m, {wasi_snapshot_preview1: new Proxy({}, {get: () => () => 0})}).exports;
     const x = this.x; x.setup(sr); this.sr = sr; this.P = presets;
     const dec = p => { const u = new Uint8Array(x.memory.buffer); let e = p; while (u[e]) e++; return new TextDecoder().decode(u.subarray(p, e)); };
-    let chip = -1; for (let i = 0; i < x.n_modules(); i++) if (dec(x.mod_id(i)) === 'chip') chip = i;
-    this.pi = {}; for (let p = 0; p < x.mod_np(chip); p++) this.pi[dec(x.p_id(chip, p))] = p;
-    this.h = [0, 1, 2, 3].map(() => x.make(chip));
+    this.mods = {}; for (let i = 0; i < x.n_modules(); i++) this.mods[dec(x.mod_id(i))] = i;
+    this.pis = {};
+    for (const id in this.mods) { const i = this.mods[id], m = {}; for (let p = 0; p < x.mod_np(i); p++) m[dec(x.p_id(i, p))] = p; this.pis[id] = m; }
+    this.eng = ['chip', 'chip', 'chip', 'chip'];
+    this.h = [0, 1, 2, 3].map(() => x.make(this.mods.chip));
     this.song = null; this.play = false; this.pos = -1; this.left = 0; this.now = 0; this.n = 0;
     this.q = []; this.held = [null, null, null, null]; this.applied = [-2, -2, -2, -2]; this.vib = []; this.vibAt = 0;
     this.link = [0, 0, 0, 0]; this.started = false;
   }
+  engine(k, id) {          // a new instrument for track k
+    if (this.eng[k] === id || !(id in this.mods)) return;
+    const x = this.x;
+    x.unmake(this.h[k]); this.h[k] = x.make(this.mods[id]); this.eng[k] = id; this.applied[k] = -2; this.held[k] = null;
+    if (this.song) x.set_mix(k, this.h[k], this.song.levels[k]);
+  }
+  presets(k) { return this.P[this.eng[k]] || []; }
   preset(k, i) {
-    if (i < 0 || !this.P[i]) return;
-    const v = this.P[i].values; for (const id in v) if (id in this.pi) this.x.set_now(this.h[k], this.pi[id], v[id]);
+    const list = this.presets(k), pi = this.pis[this.eng[k]];
+    if (i < 0 || !list[i]) { this.applied[k] = i; return; }
+    const v = list[i].values; for (const id in v) if (id in pi) this.x.set_now(this.h[k], pi[id], v[id]);
     this.applied[k] = i;
   }
-  base(k) { const p = this.P[this.applied[k]]; return p ? p.values : {}; }
+  base(k) { const p = this.presets(k)[this.applied[k]]; return p ? p.values : {}; }
   at(t, f) { this.q.push({at: t, f}); }
   stepFrames(pos) { const g = this.song.grooveRatio || [1, 1]; return Math.round(60 / this.song.bpm / 4 * this.sr * g[pos % 2] / ((g[0] + g[1]) / 2)); }
   off(k, t) { const h = this.held[k]; if (!h) return; this.held[k] = null; const x = this.x, hd = this.h[k]; this.at(t, () => x.event(hd, 2, h, 0)); this.vib = this.vib.filter(v => !(v.k === k && v.note === h)); }
@@ -190,14 +203,22 @@ class PKCore {
       note = Math.max(0, Math.min(127, note));
       this.off(k, t0);
       const want = r.i >= 0 ? r.i : s.tracks[k].def;
-      const vel = (r.v + 1) / 16, fx = r.f, val = r.x, pi = this.pi;
+      const vel = (r.v + 1) / 16, fx = r.f, val = r.x, pi = this.pis[this.eng[k]], chip = this.eng[k] === 'chip';
       this.at(t0, () => {
         if (this.applied[k] !== want) this.preset(k, want);
+        if (!chip) return;
         const b = this.base(k);
         x.set_now(hd, pi.arp, fx === 0 ? val : (b.arp || 0));
         x.set_now(hd, pi.sweep, fx === 2 ? val : (b.sweep || 0));
         x.set_now(hd, pi.sweep_time, fx === 2 ? Math.max(10, len / this.sr * 1000) : (b.sweep_time || 150));
       });
+      if (!chip && fx === 0) {              // other engines: the arp as short notes through the chord shape
+        const shape = [[0, 12], [0, 4, 7], [0, 3, 7], [0, 7], [0, 4, 7, 10]][Math.max(1, Math.min(5, val)) - 1];
+        const each = Math.max(64, Math.floor(len / 4));
+        for (let j = 0; j < 4; j++) { const n2 = Math.min(127, note + shape[j % shape.length]), a = t0 + j * each; this.at(a, () => x.event(hd, 1, n2, vel)); this.at(a + Math.floor(each * 0.8), () => x.event(hd, 2, n2, 0)); }
+        continue;
+      }
+      if (!chip && fx === 2) this.vib.push({k, note, depth: 0, t0, sweep: val, len});
       if (fx === 3) {                       // repeats: short notes across the row
         const each = Math.max(64, Math.floor(len / val));
         for (let j = 0; j < val; j++) { const a = t0 + j * each; this.at(a, () => x.event(hd, 1, note, vel * (1 - j * 0.12))); this.at(a + Math.floor(each * 0.7), () => x.event(hd, 2, note, 0)); }
@@ -214,7 +235,11 @@ class PKCore {
     const x = this.x;
     if (d.t === 'song') {
       this.song = d.song;
-      for (let k = 0; k < 4; k++) { x.set_mix(k, this.h[k], d.song.levels[k]); if (this.applied[k] === -2) this.preset(k, d.song.tracks[k].def); }
+      for (let k = 0; k < 4; k++) {
+        this.engine(k, d.song.tracks[k].engine || 'chip');
+        x.set_mix(k, this.h[k], d.song.levels[k]);
+        if (this.applied[k] === -2) this.preset(k, d.song.tracks[k].def);
+      }
     } else if (d.t === 'play') {
       this.play = d.v; this.pos = -1; this.left = 0; this.q = []; this.vib = []; this.link = [0, 0, 0, 0]; this.started = false;
       for (let k = 0; k < 4; k++) { x.event(this.h[k], 3, 0, 0); this.held[k] = null; }
@@ -234,7 +259,11 @@ class PKCore {
       const due = this.q.filter(e => e.at <= this.now); this.q = this.q.filter(e => e.at > this.now);
       due.sort((a, b) => a.at - b.at); for (const e of due) e.f();
       if (this.vib.length && this.now >= this.vibAt) {
-        for (const v of this.vib) x.event(this.h[v.k], 6, v.note, v.depth * Math.sin(2 * Math.PI * 6 * (this.now - v.t0) / this.sr));
+        for (const v of this.vib) {
+          const age = this.now - v.t0;
+          x.event(this.h[v.k], 6, v.note, v.sweep !== undefined ? v.sweep * Math.min(1, Math.max(0, age / v.len))
+                                                                : v.depth * Math.sin(2 * Math.PI * 6 * age / this.sr));
+        }
         this.vibAt = this.now + 400;
       }
       x.render(k);
@@ -257,7 +286,7 @@ registerProcessor('pk', PK);`;
 const bytes = Uint8Array.from(atob(WASM_B64), c => c.charCodeAt(0)).buffer;
 let ctx = null, node = null, last = {pos: -1, pk: [0, 0, 0, 0]}, playing = false;
 function send(d) { if (node) node.port.postMessage(d); }
-function songMsg() { return {t: 'song', song: {len: song.len, bpm: song.bpm, grooveRatio: GROOVES[song.groove][1], levels: TRACKS.map(t => t[2]), tracks: song.tracks.map(t => ({def: t.def, chain: t.chain.length ? t.chain : [t.edit], pats: t.pats.map(p => p.slice(0, song.len))}))}}; }
+function songMsg() { return {t: 'song', song: {len: song.len, bpm: song.bpm, grooveRatio: GROOVES[song.groove][1], levels: TRACKS.map(t => t[2]), tracks: song.tracks.map(t => ({engine: t.engine || 'chip', def: t.def, chain: t.chain.length ? t.chain : [t.edit], pats: t.pats.map(p => p.slice(0, song.len))}))}}; }
 function changed() { keep(); send(songMsg()); paint(); }
 async function power() {
   if (ctx) return true;
@@ -297,7 +326,7 @@ function build() {
   grid.appendChild(document.createElement('div'));
   song.tracks.forEach((t, k) => {
     const h = document.createElement('div'); h.className = 'h'; h.dataset.k = k;
-    h.innerHTML = `${t.name} <b class="pl">${PNAMES[t.edit]}</b> <span style="color:var(--teal)">${(PRESETS[t.def] || {name: '?'}).name.replace('Tracker ', '').slice(0, 10)}</span><span class="m"><i></i></span>`;
+    h.innerHTML = `${t.name} <b class="pl">${PNAMES[t.edit]}</b> <span style="color:var(--teal)">${(presetsOf(t)[t.def] || {name: t.engine.toUpperCase()}).name.replace('Tracker ', '').slice(0, 10)}</span><span class="m"><i></i></span>`;
     h.onclick = () => { cur.k = k; cur.f = 1; cur.r = cur.r; paint(); };
     grid.appendChild(h);
   });
@@ -357,6 +386,15 @@ function patPanel() {
   line2.appendChild(mk('+', () => { if (t.chain.length < 16) t.chain.push(t.chain[t.chain.length - 1] ?? t.edit); patPanel(); changed(); }));
   line2.appendChild(mk('−', () => { if (t.chain.length > 1) t.chain.pop(); patPanel(); changed(); }));
   box.appendChild(line2);
+  const line3 = document.createElement('div'); line3.className = 'chips'; line3.style.marginTop = '8px';
+  line3.appendChild(lab('ENGINE'));
+  for (const e of ENGINES) line3.appendChild(mk(e, () => {
+    if (t.engine === e) return;
+    t.engine = e; t.def = (PRESETS[e] || []).length ? 0 : -1;
+    for (const pat of t.pats) for (const r of pat) r.i = -1;   // the old engine's presets mean nothing here
+    build(); changed();
+  }, t.engine === e));
+  box.appendChild(line3);
 }
 
 // ---- the panel: what the field is, and what can be done to it
@@ -381,13 +419,14 @@ function editor() {
     ed.appendChild(keys);
     line(btn('NOTE OFF ===', () => { Object.assign(r, {n: -1, f: -1}); changed(); moveRow(1); }), btn('CLEAR', () => { Object.assign(r, emptyRow()); changed(); }));
   } else if (cur.f === 1) {
-    why = "Which sound this row plays: one of the chip's presets for this row only, or the track's own ('.'). Tap the track's name to change its own.";
+    why = presetsOf(t).length ? `Which sound this row plays: one of ${t.engine}'s presets for this row only, or the track's own ('.').` : `${t.engine} has no presets yet: the track's sound is its own.`;
     const chips = document.createElement('div'); chips.className = 'chips';
     chips.appendChild(btn(". track's own", () => { r.i = -1; changed(); }, r.i < 0));
-    PRESETS.forEach((p, i) => chips.appendChild(btn(`${i.toString(16).toUpperCase()} ${p.name.replace('Tracker ', '')}`, () => { r.i = i; if (r.n === null) r.n = rowsOf(t).find(x => x.n > 0)?.n ?? 48; changed(); hear(cur.k, r.n, i); }, r.i === i)));
+    presetsOf(t).forEach((p, i) => chips.appendChild(btn(`${i.toString(16).toUpperCase()} ${p.name.replace('Tracker ', '')}`, () => { r.i = i; if (r.n === null) r.n = rowsOf(t).find(x => x.n > 0)?.n ?? 48; changed(); hear(cur.k, r.n, i); }, r.i === i)));
     ed.appendChild(chips);
     const own = document.createElement('div'); own.className = 'chips'; own.style.marginTop = '8px';
-    PRESETS.forEach((p, i) => own.appendChild(btn(p.name.replace('Tracker ', ''), () => { t.def = i; build(); changed(); }, t.def === i)));
+    own.appendChild(btn('plain', () => { t.def = -1; build(); changed(); }, t.def < 0));
+    presetsOf(t).forEach((p, i) => own.appendChild(btn(p.name.replace('Tracker ', ''), () => { t.def = i; build(); changed(); }, t.def === i)));
     const lab = span("TRACK'S OWN SOUND", 'lab'); lab.style.display = 'block'; lab.style.marginTop = '10px'; ed.appendChild(lab); ed.appendChild(own);
   } else if (cur.f === 2) {
     why = 'How loud, 0 to F (hex).';
