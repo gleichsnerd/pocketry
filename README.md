@@ -1044,6 +1044,15 @@ voice, critter and mouth stop rendering after half a second of silence (they
 cost as much silent as sounding). `python3 tools/cpu_budget.py` times every
 engine with 1 and 8 notes on the machine it runs on; run it on the handheld.
 
+### The arranger
+
+`SongTimeline()` lays the song out in time: a row per track, a block per
+song part as wide as it lasts, the pattern each track plays there (a dash
+where it is muted), the part playing marked. From the d-pad: a track's
+pattern or mute in a part, copy, move and remove parts, their repeats
+(`music.set_entry_pattern`, `set_entry_mute`, `duplicate_entry`,
+`move_entry`, each one undo step).
+
 ### Project bundles
 
 `app.export_bundle()` writes the project and every file it names (samples,
@@ -1214,7 +1223,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 693 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 695 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

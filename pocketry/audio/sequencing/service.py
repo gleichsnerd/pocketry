@@ -364,6 +364,39 @@ class Music:
             self.sequencer.song[index].repeats = max(1, int(repeats))
         self._song_edit("song repeats", change)
 
+    def set_entry_pattern(self, index: int, track: str, pattern: int) -> None:
+        """Which pattern `track` plays in song part `index`."""
+        from .sequencer import PATTERNS
+
+        def change():
+            self.sequencer.song[index].patterns[track] = max(0, min(PATTERNS - 1, int(pattern)))
+        self._song_edit("song pattern", change)
+
+    def set_entry_mute(self, index: int, track: str, muted: bool) -> None:
+        """Silence `track` in song part `index` (or let it play again)."""
+        def change():
+            mutes = self.sequencer.song[index].mutes
+            if muted:
+                mutes[track] = True
+            else:
+                mutes.pop(track, None)
+        self._song_edit("song mute", change)
+
+    def duplicate_entry(self, index: int) -> None:
+        """A copy of song part `index` straight after it."""
+        import copy as _copy
+
+        def change():
+            self.sequencer.song.insert(index + 1, _copy.deepcopy(self.sequencer.song[index]))
+        self._song_edit("copy song part", change)
+
+    def move_entry(self, index: int, to: int) -> None:
+        """Move song part `index` to position `to`."""
+        def change():
+            song = self.sequencer.song
+            song.insert(max(0, min(len(song) - 1, int(to))), song.pop(index))
+        self._song_edit("move song part", change)
+
     # -- scenes --------------------------------------------------------------------
     def _scene_edit(self, label: str, change):
         import copy as _copy
