@@ -550,3 +550,17 @@ class StrikeIn(unittest.TestCase):
         ratio = lambda seg: magnitude(seg, 440.0) / (magnitude(seg, 880.0) + 1e-9)
         self.assertLess(ratio(early), 0.3 * ratio(late))  # no fundamental while it squeals
         self.assertLess(abs(cents(peak_hz(late, 380, 500), 440.0)), 30)
+
+
+class AnvilBeats(unittest.TestCase):
+    def test_hard_steel_anvil_rings_with_a_pulse(self):
+        """A hard anvil's ring pulses as its paired modes beat."""
+        def wobble(metal):
+            s = Synth("forge", strike=0, metal=metal, damp=0.0)
+            self.addCleanup(s.close)
+            s.e.note_on(72, 1.0)
+            x = s.left(SR)[SR // 20:]
+            hop = 960
+            e = [math.log(sum(v * v for v in x[i:i + hop]) / hop + 1e-12) for i in range(0, len(x) - hop, hop)]
+            return sum(abs(e[i + 1] - 2 * e[i] + e[i - 1]) for i in range(1, len(e) - 1)) / (len(e) - 2)
+        self.assertGreater(wobble(1.0), 0.01)  # a perfect anvil measures about 0.003

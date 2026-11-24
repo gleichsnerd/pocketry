@@ -12,6 +12,10 @@
  *   KIT      C2 hammer, D2 anvil, E2 chain, F2 quench, G2 bellows, and from
  *            C3 up, anvils at the key's pitch
  *
+ * An anvil, like a bell, is never perfect: each of its modes is a close
+ * pair that beats as it rings, the same anvil the same way every time, and
+ * where the hammer lands on the face changes the balance from blow to blow.
+ *
  * METAL is the anvil's steel, soft iron (short and dull) to hard tool steel
  * (long and bright); WEIGHT is the hammer, a light peen to a sledge (lower,
  * more thump); DAMP is a hand on the work to stop it ringing.
@@ -46,6 +50,7 @@ typedef struct {
     int on, kind;
     float vel, env, fall, noise, noise_fall, breath_t, breath_len;
     float c[FG_MODES], s[FG_MODES], rc[FG_MODES], rs[FG_MODES], mag[FG_MODES], mfall[FG_MODES], gain[FG_MODES];
+    float bc[FG_MODES], bs[FG_MODES], brc[FG_MODES], brs[FG_MODES], bdepth[FG_MODES]; /* an anvil's modes beat */
     pk_svf f;
     uint32_t born;
 } fg_hit;
@@ -140,6 +145,29 @@ static void fg_strike(forge_mod *m, int kind, float hz, float vel) {
         h->gain[k] = (kind == FG_ANVIL ? FG_ANVIL_GAIN[k] : 1.f / (1.f + (float)k)) * (0.4f + 0.8f * vel);
         /* a heavy hammer drives the low modes; a light peen picks out the high ones */
         h->gain[k] *= (0.6f + 0.8f * weight) * (1.f - 0.7f * weight * (float)k / (FG_MODES - 1));
+        h->bc[k] = 1.f;
+        h->bs[k] = 0.f;
+        h->brc[k] = 1.f;
+        h->brs[k] = 0.f;
+        h->bdepth[k] = 0.f;
+        if (kind == FG_ANVIL) {
+            /* where the hammer lands on the face moves the balance of the modes */
+            h->gain[k] *= 1.f + 0.3f * pk_noise(&m->rng) * (k > 0);
+            /* the same anvil beats the same way every time: each mode a close pair,
+               heard as a pulse 1.5-6 times a second (a hash of its pitch) */
+            uint32_t hsh = (uint32_t)(12.f * log2f(hz / 55.f) + 0.5f) * 2654435761u ^ (uint32_t)(k + 1) * 40503u;
+            hsh ^= hsh >> 15;
+            hsh *= 2246822519u;
+            hsh ^= hsh >> 13;
+            float beat = 1.5f + 4.5f * (float)(hsh & 0xFFFF) / 65535.f;
+            float bw = 2.f * (float)M_PI * beat / m->sr;
+            h->brc[k] = cosf(bw);
+            h->brs[k] = sinf(bw);
+            float ph = (float)M_PI * pk_noise(&m->rng);
+            h->bc[k] = cosf(ph);
+            h->bs[k] = sinf(ph);
+            h->bdepth[k] = (k == 0 ? 0.15f : 0.45f) * (0.4f + 0.6f * metal);
+        }
     }
 }
 
@@ -215,7 +243,16 @@ static void forge_render(forge_mod *m, float *io, int frames) {
                 h->c[q] = c * norm;
                 h->s[q] = s * norm;
                 h->mag[q] = h->mag[q] > 1e-5f ? h->mag[q] * h->mfall[q] : 0.f;
-                body += h->s[q] * h->mag[q] * h->gain[q];
+                float pulse = 1.f;
+                if (h->bdepth[q] > 0.f) { /* the beating: a slow phasor, kept round with the mode's */
+                    float bc = h->bc[q] * h->brc[q] - h->bs[q] * h->brs[q];
+                    float bs = h->bc[q] * h->brs[q] + h->bs[q] * h->brc[q];
+                    float bn = 1.f / sqrtf(bc * bc + bs * bs + 1e-20f);
+                    h->bc[q] = bc * bn;
+                    h->bs[q] = bs * bn;
+                    pulse = 1.f + h->bdepth[q] * h->bc[q];
+                }
+                body += h->s[q] * h->mag[q] * h->gain[q] * pulse;
             }
             float n = pk_noise(&m->rng), noise = 0.f;
             if (h->kind == FG_BELLOWS) { /* breath in, a pause, breath out */
