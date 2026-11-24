@@ -698,6 +698,59 @@ class Audio:
             self.chop(slot_key, 16, chop)
         return Path(take)
 
+    def autosample(self, source: str, dest: str, notes=None, velocities=(0.8,), hold: float = 1.5,
+                   release: float = 1.0, name: str | None = None, background: bool = False, done=None):
+        """Freeze a slot's sound into a multisample: play `source` at each of
+        `notes` (default every 6th key from C2 to C7) and `velocities`, cut
+        the notes into files in samples/autosampled/<name>/ and load them into
+        the "multi" slot `dest` (see host/autosample.py). Returns the zones,
+        or with `background` runs on a thread and calls `done(zones or error)`."""
+        from .autosample import autosample, safe_name
+
+        if self.engine.slot(dest).module.id != "multi":
+            raise ValueError(f"{dest} is not a multi slot")
+        if source == dest:
+            raise ValueError("a slot cannot sample itself")
+        if not self.engine.slot(source).module.accepts_notes:
+            raise ValueError(f"{source} does not play notes")
+        notes = list(notes) if notes is not None else list(range(36, 97, 6))
+        from .multisample import MAX_ZONES
+        if not notes or not velocities:
+            raise ValueError("no notes to sample")
+        if len(notes) * len(velocities) > MAX_ZONES:
+            raise ValueError(f"at most {MAX_ZONES} notes and layers together")
+        if self.bouncing:
+            raise RuntimeError("already bouncing")
+        name = safe_name(name or source.title())
+        folder = self.app.files.unique(self.samples_dir / "autosampled", name, "")
+
+        def work():
+            paths = autosample(self, source, Path(folder), name, notes, list(velocities), hold, release)
+            return paths
+
+        def load(paths):
+            zones = self.load_multisample(dest, [str(p) for p in paths])
+            if hasattr(self, "library"):
+                self.library.scan(background=True)
+            return zones
+
+        if not background:
+            return load(work())
+
+        def run():
+            try:
+                result = load(work())
+            except (OSError, ValueError, RuntimeError) as exc:
+                log.exception("autosample")
+                result = exc
+            if done:
+                done(result)
+
+        self.bouncing = True  # a second press must not get in before the thread starts
+        threading.Thread(target=lambda: (setattr(self, "bouncing", False), run()), name="pk-autosample",
+                         daemon=True).start()
+        return None
+
     # -- editing samples -------------------------------------------------------
     def edit_sample(self, slot_key: str, op: str, **kw) -> Path:
         """Edit the sample a module holds: "trim" (to the sampler's START and
@@ -1006,6 +1059,20 @@ class Audio:
 
         takers = [s for s in self.engine.slots if s.module.accepts_sample]
         items += [(f"Load sample ({s.key})", lambda s=s: pick_sample(s)) for s in takers]
+        multis = [s for s in self.engine.slots if s.module.id == "multi"]
+        if multis:
+            def freeze(src, dst):
+                def finished(result):
+                    if isinstance(result, Exception):
+                        app.toast(f"Cannot autosample: {result}")
+                    else:
+                        app.toast(f"{src.key} frozen into {dst.key}: {len(result)} notes")
+                app.toast(f"Autosampling {src.key}...")
+                self.autosample(src.key, dst.key, background=True, done=finished)
+                return True
+            items += [(f"Autosample {s.key} into {m.key}", lambda s=s, m=m: freeze(s, m))
+                      for s in self.engine.slots if s.module.accepts_notes and s.module.id != "multi"
+                      for m in multis[:1]]
         from . import speech
         if speech.available():
             def speak_into(slot):
