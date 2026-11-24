@@ -84,7 +84,8 @@ class VoiceModule(unittest.TestCase):
         speech.set_rate("full")
         self.assertEqual(speech.rate(48000), "full")
         with tempfile.TemporaryDirectory() as d:
-            audio = Audio(App("Test", Path(d) / "app"), backend="null")
+            app = App("Test", Path(d) / "app")
+            audio = Audio(app, backend="null")
             audio.chimera_rate = "third"                           # a setting, applied at once
             self.assertEqual(speech.rate(48000), "third")
             speech.set_rate("full")
@@ -93,6 +94,7 @@ class VoiceModule(unittest.TestCase):
             with self.assertRaises(ValueError):
                 audio.chimera_rate = "quarter"
             audio.close()
+            app.close()  # its log file too: Windows won't delete an open file
 
     def test_listed(self):
         ids = [p.id for p in self.e.modules["voice"].params]
