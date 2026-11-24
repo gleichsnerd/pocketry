@@ -73,6 +73,7 @@ button.play{min-width:84px;font-family:"Chakra Petch",sans-serif;font-size:16px}
       <button id="clear">CLEAR TRACK</button>
       <button id="demo">DEMO SONG</button>
       <button id="mid">SAVE .MID</button>
+      <button id="json">SAVE SONG</button>
     </div>
     <div class="layout">
       <div class="screen"><div class="grid" id="grid"></div></div>
@@ -500,6 +501,24 @@ function midiFile(loops = 1) {
 }
 let saver = null;   // inside Claude's artifact viewer, files go through its downloads capability
 if (window.claude && window.claude.use) window.claude.use('downloads').then(d => { saver = d; }).catch(() => {});
+async function offer(filename, data, type) {
+  if (saver) {
+    try { await saver.save({filename, data}); } catch (e) { $('why').textContent = 'Not saved: ' + (e.message || e); }
+    return;
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], {type})); a.download = filename; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+// the song as Pocketry reads it (music.import_tracker_song): every pattern, chain, sound and effect
+$('json').onclick = () => offer('pocketry-tracker.json', new TextEncoder().encode(JSON.stringify({
+  format: 'pocketry-tracker', version: 1, bpm: song.bpm, groove: GROOVES[song.groove][0], len: song.len,
+  effects: FX.map(f => f[1]),
+  tracks: song.tracks.map(t => ({name: t.name, engine: t.engine || 'chip',
+    sound: (presetsOf(t)[t.def] || {}).name || null, chain: t.chain.map(p => PNAMES[p]),
+    patterns: t.pats.map(p => p.slice(0, song.len).map(r => ({n: r.n, i: r.i >= 0 ? (presetsOf(t)[r.i] || {}).name || null : null,
+      v: r.v, f: r.f >= 0 ? FX[r.f][1] : null, x: r.x}))),
+  })),
+}, null, 1)), 'application/json');
 $('mid').onclick = async () => {
   const data = midiFile(1);
   if (saver) {

@@ -340,6 +340,103 @@ class Music:
             self._song_edit("song from MIDI", song)
         return made
 
+    # -- the browser tracker ---------------------------------------------------------
+    def import_tracker_song(self, song) -> list:
+        """A song from the browser tracker (web/tracker.html's SAVE SONG: a path
+        or the parsed JSON) as tracks of steps: each track a slot of its
+        engine (made on channels 0-3 when missing), its own sound and each
+        row's instrument as presets, patterns A-D, its chain, the groove and
+        the tempo. Effects become components and fields: VIBRATO, REPEAT,
+        OCTAVE and SWEEP the step components (on chip, ARP and SWEEP its own
+        controls, locked for the step), CHANCE, DELAY and LENGTH the step's
+        chance, offset and gate. A note holds until the next one or a
+        note-off, as it did there. One undo step for the steps."""
+        import json as _json
+        from .sequencer import GROOVES, MAX_STEPS
+        if not isinstance(song, dict):
+            song = _json.loads(Path(song).read_text())
+        if song.get("format") != "pocketry-tracker":
+            raise ValueError("not a song from the browser tracker")
+        audio = self.audio
+        length = max(1, min(MAX_STEPS, int(song.get("len", 16))))
+        made = []
+        with self.app.history.group("import tracker song"):
+            for k, td in enumerate(song["tracks"]):
+                engine = td.get("engine", "chip")
+                key = td["name"].lower()
+                if engine not in audio.engine.modules:
+                    try:
+                        audio.load_plugin(f"pk_{engine}")
+                    except Exception as exc:  # noqa: BLE001 - a library this build lacks
+                        raise ValueError(f"no {engine} engine here: {exc}") from None
+                if not audio.engine.has_slot(key):
+                    audio.add(engine, key, k % 8)
+                elif audio.engine.slot(key).module.id != engine:
+                    raise ValueError(f"slot {key} is {audio.engine.slot(key).module.id}, the song wants {engine}")
+                sound = td.get("sound")
+                if sound and audio.presets.find(engine, sound):
+                    audio.presets.load(key, sound)
+                try:
+                    t = self.sequencer.track(key)
+                except KeyError:
+                    t = self.add_track(key, slot=key)
+                t.follow, t.rate = False, 0.25
+                for p, rows in enumerate(td.get("patterns", [])[:8]):
+                    t.select(p)
+                    t.clear()
+                    t.length = length
+                    self._tracker_rows(t, rows[:length], engine, key, sound)
+                t.select(0)
+                t.chain = ["ABCDEFGH".index(c) for c in td.get("chain", []) if c in "ABCDEFGH"][:16]
+                made.append(t)
+            if song.get("groove") in GROOVES:
+                for t in made:
+                    self.set_groove(t, song["groove"])
+        if song.get("bpm"):
+            self.set_bpm(float(song["bpm"]))
+        return made
+
+    def _tracker_rows(self, t, rows, engine: str, key: str, sound) -> None:
+        events = [i for i, r in enumerate(rows) if r.get("n") is not None]
+        step_ms = 60000.0 / self.sequencer.transport.bpm / 4
+        for j, i in enumerate(events):
+            r = rows[i]
+            if r["n"] < 0:
+                continue   # a note-off: the note before ends here (its gate stops at it)
+            nxt = events[j + 1] if j + 1 < len(events) else len(rows)
+            gate = max(0.25, min(16.0, float(nxt - i) * 0.98))
+            fx, x = r.get("f"), r.get("x", 0)
+            comps, locks = {}, {}
+            chance, offset = 1.0, 0.0
+            if fx == "VIBRATO":
+                comps["vibrato"] = max(0.05, x / 10)
+            elif fx == "REPEAT":
+                comps["repeat"] = max(2, int(x))
+            elif fx == "OCTAVE":
+                comps["octave"] = int(x)
+            elif fx == "CHANCE":
+                chance = max(0.0, min(1.0, x / 10))
+            elif fx == "DELAY":
+                offset = max(0.0, min(0.45, x / 8))
+            elif fx == "LENGTH":
+                gate = max(0.125, x / 8)
+            elif fx == "ARP" and engine == "chip":
+                locks[f"{key}.arp"] = float(x)
+            elif fx == "ARP":
+                comps["arp"] = 4
+            elif fx == "SWEEP" and engine == "chip":
+                locks[f"{key}.sweep"] = float(x)
+                locks[f"{key}.sweep_time"] = max(10.0, step_ms)
+            elif fx == "SWEEP":
+                comps["sweep"] = int(x)
+            locks = {pid: v for pid, v in locks.items() if pid in self.audio.params}
+            t.set(i, int(r["n"]), velocity=(int(r.get("v", 12)) + 1) / 16, gate=gate, chance=chance, locks=locks)
+            if comps or offset:
+                t.edit(i, merge=False, comps=comps, offset=offset)
+            inst = r.get("i")
+            if inst and inst != sound and self.audio.presets.find(engine, inst):
+                self.set_step_preset(t, i, inst)
+
     # -- slicing ---------------------------------------------------------------------
     def slice_to_track(self, slot: str, track: str | None = None, how: str = "transients", count: int = 16,
                        sensitivity: float = 0.5, fit_tempo: bool = True, bars: int | None = None):
@@ -862,9 +959,22 @@ class Music:
                     app.toast(f"{len(made)} track{'s' if len(made) != 1 else ''} from {Path(path).name}", 3.0)
             app.push(FileBrowser("MIDI file", exts={".mid", ".midi"}, on_pick=chosen))
             return True
+        def import_song():
+            from ...core.ui import FileBrowser
+
+            def chosen(path):
+                try:
+                    made = self.import_tracker_song(path)
+                except (OSError, ValueError, KeyError) as exc:
+                    app.toast(f"Cannot import: {exc}", 4.0)
+                else:
+                    app.toast(f"{len(made)} tracks from the browser tracker", 3.0)
+            app.push(FileBrowser("Browser tracker song", exts={".json"}, on_pick=chosen))
+            return True
         if self.sequencer.tracks:
             items.append(("Export MIDI file", export_midi))
         items.append(("Import MIDI file", import_midi))
+        items.append(("Import browser tracker song", import_song))
 
         armed = self.armed
         if armed is not None:

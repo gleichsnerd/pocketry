@@ -49,3 +49,11 @@ let p2 = [0, 0, 0, 0];
 for (let i = 0; i < sr * 4 / 128; i++) { const m = c.render(L, R); if (m) m.pk.forEach((p, k) => p2[k] = Math.max(p2[k], p)); for (const v of L) if (!isFinite(v)) throw new Error('nan'); }
 console.log('string/organ peaks', p2.map(p => p.toFixed(3)).join(' '));
 if (p2[2] < 0.01 || p2[3] < 0.01) { console.log('FAIL engines'); process.exit(1); }
+// the song file for Pocketry: written here, read by the Python tests
+const sf = page.slice(page.indexOf("$('json').onclick = () => offer("), page.indexOf("$('mid').onclick"));
+const body = sf.slice(sf.indexOf('new TextEncoder().encode(') + 'new TextEncoder().encode('.length, sf.lastIndexOf(", 'application/json')") - 1);
+const PNAMES = 'ABCD', FX = new Function(html.slice(html.indexOf('const FX = ['), html.indexOf('];', html.indexOf('const FX = [')) + 2) + '; return FX;')();
+const presetsOf = t => presets[t.engine || 'chip'] || [];
+const json = new Function('song', 'GROOVES', 'FX', 'PNAMES', 'presetsOf', 'return ' + body + ';')(s, GROOVES, FX, PNAMES, presetsOf);
+fs.writeFileSync(new URL('./build/demo-song.json', import.meta.url), json);
+console.log('song file', json.length, 'bytes');
