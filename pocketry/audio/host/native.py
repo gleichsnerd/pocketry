@@ -182,6 +182,11 @@ def _load_core() -> C.CDLL:
         "pk_engine_peak": (C.c_float, [vp, C.c_int]),
         "pk_engine_dropped": (C.c_uint, [vp]),
         "pk_engine_readout": (C.c_float, [vp, C.c_int, C.c_int]),
+        "pk_engine_stream_pool": (C.c_int, [vp, C.c_int]),
+        "pk_engine_stream_add": (C.c_int, [vp, C.c_char_p, C.c_int, C.c_int]),
+        "pk_engine_stream_remove": (None, [vp, C.c_int]),
+        "pk_engine_stream_service": (C.c_int, [vp, C.c_int]),
+        "pk_engine_stream_stats": (None, [vp, C.POINTER(C.c_int)]),
         "pk_engine_send_event": (C.c_int, [vp, C.c_int, C.POINTER(_Event), C.c_uint64]),
         "pk_engine_frames": (C.c_uint64, [vp]),
         "pk_f32_to_mono_f32": (None, [C.POINTER(C.c_float), C.c_int, C.c_int, C.POINTER(C.c_float)]),
@@ -519,6 +524,33 @@ class Engine:
         r = self.lib.pk_engine_load_sample(self._h, slot_index, data, int(frames), float(sample_rate))
         if r != 0:
             raise NativeError(f"load_sample failed with {r}")
+
+    # -- streams: long samples read from disk a block at a time ---------------------------
+    STREAM_BLOCK = 16384  # frames
+
+    def stream_pool(self, blocks: int) -> None:
+        """The pool's size in blocks of STREAM_BLOCK frames, before the first stream."""
+        if self.lib.pk_engine_stream_pool(self._h, int(blocks)) != 0:
+            raise NativeError("the stream pool is already made, or too small")
+
+    def stream_add(self, path, frames: int, pinned: int = 0) -> int:
+        """A file of raw 32-bit floats (mono), `frames` long, its first `pinned` kept in memory."""
+        r = self.lib.pk_engine_stream_add(self._h, os.fsencode(str(path)), int(frames), int(pinned))
+        if r < 0:
+            raise NativeError(f"stream_add failed with {r}")
+        return r
+
+    def stream_remove(self, stream: int) -> None:
+        self.lib.pk_engine_stream_remove(self._h, int(stream))
+
+    def stream_service(self, budget: int = 16) -> int:
+        """Read what the audio thread asked for: at most `budget` blocks. Returns how many."""
+        return self.lib.pk_engine_stream_service(self._h, int(budget))
+
+    def stream_stats(self) -> dict:
+        out = (C.c_int * 4)()
+        self.lib.pk_engine_stream_stats(self._h, out)
+        return {"blocks": out[0], "used": out[1], "misses": out[2], "reads": out[3]}
 
     def reset(self) -> None:
         self.lib.pk_engine_reset(self._h)

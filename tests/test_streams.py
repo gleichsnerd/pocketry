@@ -1,0 +1,212 @@
+"""Streams: long samples played from disk through a small pool -- the same
+sound as from memory when the loader keeps up, silence (never a crash)
+when it can't, memory bounded by the pool whatever the length, removal
+while playing, grains reading anywhere, and the app's side: decoding a
+piece at a time into the cache, choosing to stream by length, the project."""
+import array
+import ctypes as C
+import math
+import os
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+
+from test_engines import SR
+from test_string import rms
+
+from pocketry.audio import Engine, ParamStore
+
+SECONDS = 20
+DRY = {"reverb_mix": 0.0, "lfo1_swell": 0.0, "env_attack": 1.0, "env_release": 50.0, "s2_type": 0, "beds_space": 0.0,
+       "s1_type": 7, "s1_beat": 0.0, "s1_spread": 0.0}
+
+
+def signal(n):
+    """A tone whose loudness steps every block, so a block out of place shows."""
+    return [(0.2 + 0.6 * ((i // 16384) % 5) / 4) * math.sin(2 * math.pi * 220.0 * i / SR) for i in range(n)]
+
+
+class Rig:
+    def __init__(self, test, pool=None, **params):
+        self.e = Engine(SR, 1024)
+        test.addCleanup(self.e.close)
+        if pool:
+            self.e.stream_pool(pool)
+        self.e.load_plugin("pk_drone")
+        self.p = ParamStore(self.e)
+        self.slot = self.e.add("drone", "d")
+        self.p.register_slot(self.slot)
+        for k, v in {**DRY, **params}.items():
+            self.p.set(f"d.{k}", v)
+        self.e.reset()
+
+    def load_memory(self, xs):
+        buf = (C.c_float * (4 + len(xs)))(7300.0, 0.0, 57.0, float(SR), *xs)
+        self.e.load_sample(self.slot.index, buf, len(buf), float(SR))
+
+    def load_stream(self, path, frames, pinned=16384):
+        sid = self.e.stream_add(path, frames, pinned)
+        buf = (C.c_float * 6)(7300.0, 0.0, 57.0, float(SR), -7301.0, float(sid))
+        self.e.load_sample(self.slot.index, buf, 6, float(SR))
+        return sid
+
+    def play(self, seconds, service=True, note=57):
+        self.e.note_on(note, 0.9)
+        out = array.array("f")
+        for _ in range(int(seconds * SR) // 1024):
+            buf = (C.c_float * 2048)()
+            self.e.render_multi(buf, 1024, 2)
+            out.extend(array.array("f", bytes(buf)))
+            if service:
+                self.e.stream_service(64)
+        return out
+
+
+class EngineStreams(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.xs = signal(SECONDS * SR)
+        cls.raw = Path(cls.tmp.name) / "long.f32"
+        cls.raw.write_bytes(bytes(array.array("f", cls.xs)))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_same_as_from_memory(self):
+        mem = Rig(self)
+        mem.load_memory(self.xs)
+        a = mem.play(15)
+        st = Rig(self, pool=16)                                     # 1 MB: 16 blocks of a 59-block sound
+        st.load_stream(self.raw, len(self.xs))
+        b = st.play(15)
+        self.assertEqual(max(abs(x - y) for x, y in zip(a, b)), 0.0)
+        stats = st.e.stream_stats()
+        self.assertEqual(stats["misses"], 0)                        # always ahead
+        self.assertLessEqual(stats["used"], 16)
+        self.assertGreater(stats["reads"], 40)                      # it went the length of it
+
+    def test_starved_is_silent_not_broken(self):
+        st = Rig(self, pool=16)
+        st.load_stream(self.raw, len(self.xs), pinned=16384)
+        x = st.play(2, service=False)                               # nobody reads ahead
+        self.assertGreater(rms(x[:2 * 8000]), 0.01)                 # the pinned start plays at once
+        self.assertLess(rms(x[2 * 20000:2 * 30000]), 1e-6)          # then nothing, not garbage
+        self.assertGreater(st.e.stream_stats()["misses"], 0)
+        st.e.stream_service(64)
+        y = st.play(1)                                              # and it comes back once read
+        self.assertGreater(rms(y[2 * 24000:]), 0.02)
+
+    def test_removed_while_playing(self):
+        st = Rig(self, pool=16)
+        sid = st.load_stream(self.raw, len(self.xs))
+        st.play(1)
+        st.e.stream_remove(sid)
+        self.assertEqual(st.e.stream_stats()["used"], 0)
+        x = st.play(1)
+        self.assertLess(rms(x[SR // 5:]), 1e-6)                       # past the filter's last ring: nothing
+        sid2 = st.load_stream(self.raw, len(self.xs))               # the number comes round again
+        self.assertEqual(sid2, sid)
+        self.assertGreater(rms(st.play(1)[SR:]), 0.05)
+
+    def test_grains_anywhere(self):
+        st = Rig(self, pool=24, s1_mode=1, grain_scatter=1.0, grain_position=0.5, grain_size=120.0)
+        st.load_stream(self.raw, len(self.xs))
+        x = st.play(4)
+        self.assertTrue(all(math.isfinite(v) for v in x))
+        self.assertGreater(rms(x[SR * 4:]), 0.02)                  # past the first misses, it sounds
+        self.assertLessEqual(st.e.stream_stats()["used"], 24)
+
+    def test_the_loader_thread_keeps_up(self):
+        import time
+        from pocketry.audio.host.streams import Streams
+        mem = Rig(self)
+        mem.load_memory(self.xs)
+        a = mem.play(12)
+        st = Rig(self, pool=12)
+        streams = Streams(st.e, self.tmp.name)
+        self.addCleanup(streams.stop)
+        sid = st.load_stream(self.raw, len(self.xs))
+        streams.open_streams[sid] = {}
+        streams._start()                                          # a thread of its own, as on the device
+        st.e.note_on(57, 0.9)
+        b = array.array("f")
+        for _ in range(12 * SR // 1024):                          # rendering at four times real time
+            buf = (C.c_float * 2048)()
+            st.e.render_multi(buf, 1024, 2)
+            b.extend(array.array("f", bytes(buf)))
+            time.sleep(1024 / SR / 4)
+        self.assertEqual(st.e.stream_stats()["misses"], 0)
+        self.assertEqual(max(abs(x - y) for x, y in zip(a, b)), 0.0)
+
+    def test_pool_fixed_before_first_stream(self):
+        e = Engine(SR, 256)
+        self.addCleanup(e.close)
+        e.stream_pool(8)
+        e.stream_add(self.raw, len(self.xs), 0)
+        with self.assertRaises(Exception):
+            e.stream_pool(64)
+        with self.assertRaises(Exception):
+            e.stream_add(Path(self.tmp.name) / "missing.f32", 100, 0)
+
+
+from test_screens import AppCase  # noqa: E402
+
+
+class AppStreams(AppCase):
+    def wav(self, d, name, seconds, stereo=False, hz=220.0):
+        path = Path(d) / name
+        n = int(seconds * SR)
+        ch = 2 if stereo else 1
+        pcm = array.array("h")
+        for i in range(n):
+            v = int(12000 * math.sin(2 * math.pi * hz * i / SR))
+            pcm.extend([v, -v // 3] if stereo else [v])
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(ch), w.setsampwidth(2), w.setframerate(SR), w.writeframes(pcm.tobytes())
+        return path
+
+    def test_decode_a_piece_at_a_time(self):
+        from pocketry.audio.host.samples import decode_to_raw
+        with tempfile.TemporaryDirectory() as d:
+            src = self.wav(d, "st.wav", 3.0, stereo=True)
+            frames, rate = decode_to_raw(src, Path(d) / "st.f32")
+            self.assertEqual((frames, rate), (3 * SR, SR))
+            raw = array.array("f", (Path(d) / "st.f32").read_bytes())
+            self.assertEqual(len(raw), 3 * SR)
+            i = SR // 7
+            want = (12000 * math.sin(2 * math.pi * 220.0 * i / SR) * (1 - 1 / 3)) / 2 / 32768
+            self.assertAlmostEqual(raw[i], want, places=3)          # the two sides mixed
+
+    def test_long_sounds_stream_short_ones_dont(self):
+        self.audio.load_plugin("pk_drone")
+        self.audio.add("drone", "dr")
+        with tempfile.TemporaryDirectory() as d:
+            short = self.wav(d, "short.wav", 2.0)
+            long = self.wav(d, "long.wav", 12.0)
+            self.audio.load_drone_sample("dr", short, 1)
+            self.assertNotIn("dr:1", self.audio._drone_streams)
+            self.assertEqual(self.audio.load_drone_sample("dr", long, 2), 57)   # root by ear, from the start
+            sid = self.audio._drone_streams["dr:2"]
+            self.assertIn(sid, self.audio.streams.open_streams)
+            cache = self.audio.streams.cache_path(long)
+            self.assertTrue(cache.exists())
+            self.assertEqual(cache.stat().st_size, 12 * SR * 4)
+            slot = self.audio.engine.slot("dr").index
+            self.assertAlmostEqual(self.audio.engine.readout(slot, 11), 12.0, places=2)
+            self.audio.load_drone_sample("dr", long, 2)             # again: the old stream goes
+            self.assertNotIn(sid, self.audio.streams.open_streams) if self.audio._drone_streams["dr:2"] != sid else None
+            self.assertEqual(len(self.audio.streams.open_streams), 1)
+            self.audio.load_drone_sample("dr", short, 2)            # a short one in its place: no streams left
+            self.assertEqual(self.audio.streams.open_streams, {})
+            self.audio.load_drone_sample("dr", short, 3, stream=True)
+            self.assertIn("dr:3", self.audio._drone_streams)
+            dumped = self.audio._dump_drone_samples()
+            self.audio._load_drone_samples(dumped)                  # the project, again
+            self.assertIn("dr:3", self.audio._drone_streams)
+
+
+if __name__ == "__main__":
+    unittest.main()

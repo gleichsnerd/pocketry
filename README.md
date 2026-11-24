@@ -761,6 +761,19 @@ and route it like anything else.
 on a thread; only that module goes quiet while it takes the new sample, the
 rest keeps playing.
 
+**Streams.** A long sound needn't sit in memory. `audio.streams.open(path)`
+decodes it once, a piece at a time, into a raw file in the user folder's
+cache (named for the file's path, size and time: the next load decodes
+nothing), and adds it to the engine's stream pool: its first two seconds
+pinned in memory so it starts at once, the rest read from disk by a loader
+thread as the audio thread asks, two blocks (0.7 s) ahead of every reader.
+Memory is the pool, 32 MB by default whatever the sounds' lengths (an hour
+is fine), plus the pinned starts; `audio.streams.stats()` says how full it
+is, how many reads came too late (they play as silence: never a click of
+garbage) and how many blocks were read. The drone streams any sound longer
+than eight seconds by itself (`load_drone_sample(..., stream=True)` forces
+it), and a project remembers which.
+
 **The sample library** (`audio.library`) indexes every WAV, FLAC and MP3
 in the factory, samples, recordings and bounces folders, subfolders
 included: length, rate, channels, peak level and an overview waveform for
@@ -1284,6 +1297,12 @@ arrive already clamped and smoothed (about 20 ms) through `set_param`, which
 the engine calls on the audio thread. `load_sample` is never called while
 `process` runs. Details are in `native/include/pocketry.h`.
 
+A module that plays long sounds can take a stream rather than the sound:
+`ctx->host` (NULL where there are none, as on the web) hands out blocks of
+it on the audio thread without ever waiting, and a `pk_reader` reads it a
+frame at a time (`pk_reader_begin` at the top of every `process`, since a
+block is only good until it returns). `drone.c` shows both ways in.
+
 To play notes, give the module an `event` function. Note on and off, pitch
 bend and pressure arrive on the audio thread between `process` calls, on a
 64-frame boundary (1.3 ms at 48 kHz). `pk_voice.h` has voice allocation
@@ -1345,7 +1364,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 744 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 752 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -1479,7 +1498,14 @@ Tested here (desktop Linux, x86_64, no sound card), 744 automated tests; CI runs
   a gap, grains of a sample, an empty sample silent, comb, filter and a
   breathing swell, all sixteen beds alone and bounded, delay, reverb and
   shimmer ringing on then dying away, everything on within real time,
-  a sample's root found by ear and kept with the project. Euclidean spreads (3 in 8, 5 in
+  a sample's root found by ear and kept with the project. Streams: the
+  same sound sample for sample as from memory through a pool of 16 blocks
+  for a 59-block sound, with no late reads; starved, silence after the
+  pinned start and back once read; removed while playing; grains reading
+  anywhere within the pool; the loader thread keeping up at four times
+  real time; decoding a piece at a time with the sides mixed; long sounds
+  streamed and short ones not, the old stream let go, the project.
+  Euclidean spreads (3 in 8, 5 in
   8, 5 in 16), rotation, filling with notes kept and one undo; dice in key
   with chord shapes kept, velocity bounds, rhythm flips, seeds. A preset on
   a step heard and put back, its locks winning. MIDI tracks: program and

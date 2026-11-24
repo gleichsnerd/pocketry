@@ -137,6 +137,7 @@ typedef struct {
     double pos, inc;
     float env, env_inc, gl, gr;
     int on;
+    pk_reader rd; /* a streamed sample, where this grain reads */
 } grain;
 typedef struct {
     double ph[3];   /* the three copies */
@@ -144,6 +145,7 @@ typedef struct {
     pk_svf f[2][3]; /* per side: formants or body */
     float jit, nlp[2];
     double play[2]; /* a sample's read heads (left, right) */
+    pk_reader rd[2], fade[2]; /* a streamed sample: where each head reads, and where its loop fade reads */
     float *ring;
     int w, filled;
     grain g[GRAINS];
@@ -156,10 +158,12 @@ typedef struct {
     pk_svf lp[2];
 } dvoice;
 typedef struct {
-    float *data;
+    float *data;    /* in memory, or NULL and ... */
+    int stream;     /* ... a stream of the host's (see pk_host), or -1 */
     int frames, root;
     float sr;
 } sample;
+#define SMP_ON(s) ((s)->data || (s)->stream >= 0)
 typedef struct { /* one bed's running state */
     pk_svf f[4];
     float a, b, c, d, e, ph[4], env[4], t;
@@ -237,7 +241,7 @@ static void src_setup(drone *m, int si, float note, srcnow *o) {
     o->smp = NULL;
     if (o->type >= T_SAMPLE) {
         o->smp = &m->smp[o->type - T_SAMPLE];
-        if (!o->smp->data) o->on = 0;
+        if (!SMP_ON(o->smp)) o->on = 0;
     }
     if (!o->on) return;
     o->tone = q[SP_TONE];
@@ -288,7 +292,13 @@ static void src_setup(drone *m, int si, float note, srcnow *o) {
     default: break;
     }
 }
-static inline float smp_read(const sample *s, double pos) { /* the whole sample looped over its last three quarters */
+static inline float smp_at(const drone *m, const sample *s, pk_reader *r, long i) {
+    if (s->data) return s->data[i];
+    r->stream = s->stream;
+    return pk_reader_at(r, m->ctx, i);
+}
+/* the whole sample looped over its last three quarters */
+static inline float smp_read(const drone *m, const sample *s, double pos, pk_reader *r, pk_reader *rf) {
     const int n = s->frames, ls = n / 4, len = n - ls;
     int xf = len / 2 < 2400 ? len / 2 : 2400;
     if (xf > ls) xf = ls; /* the fade reads back from the loop's start */
@@ -296,12 +306,12 @@ static inline float smp_read(const sample *s, double pos) { /* the whole sample 
     if (pos >= n) pos = ls + fmod(pos - ls, (double)len);
     int i = (int)pos;
     float fr = (float)(pos - i);
-    float a = s->data[i], b = s->data[i + 1 < n ? i + 1 : ls];
+    float a = smp_at(m, s, r, i), b = smp_at(m, s, r, i + 1 < n ? i + 1 : ls);
     float x = a + (b - a) * fr;
     if (i >= n - xf) { /* fade into the loop's start */
         float t = (float)(i - (n - xf)) / (float)xf;
         int j = i - len;
-        float y = s->data[j] + (s->data[j + 1] - s->data[j]) * fr;
+        float y0 = smp_at(m, s, rf, j), y = y0 + (smp_at(m, s, rf, j + 1) - y0) * fr;
         x = x * (1.f - t) + y * t;
     }
     return x;
@@ -389,8 +399,8 @@ static inline void src_play(drone *m, srcst *s, const srcnow *o, float *l, float
         break;
     }
     default: /* a sample: two heads, a few cents apart */
-        L = smp_read(o->smp, s->play[0]);
-        R = smp_read(o->smp, s->play[1]);
+        L = smp_read(m, o->smp, s->play[0], &s->rd[0], &s->fade[0]);
+        R = smp_read(m, o->smp, s->play[1], &s->rd[1], &s->fade[1]);
         for (int c = 0; c < 2; c++) {
             s->play[c] += o->sinc[c];
             const int n = o->smp->frames, ls = n / 4;
@@ -466,7 +476,8 @@ static inline void src_grains(drone *m, srcst *s, const srcnow *o, float in, flo
             int i = (int)p;
             if (i >= o->smp->frames - 1) i = o->smp->frames - 2;
             float fr = (float)(p - i);
-            x = o->smp->data[i] + (o->smp->data[i + 1] - o->smp->data[i]) * fr;
+            float x0 = smp_at(m, o->smp, &gr->rd, i);
+            x = x0 + (smp_at(m, o->smp, &gr->rd, i + 1) - x0) * fr;
         } else {
             double p = gr->pos;
             long i = (long)floor(p);
@@ -839,6 +850,12 @@ static void drone_start(drone *m, int i, int fresh) {
 static void drone_process(void *self, float *io, int frames) {
     drone *m = (drone *)self;
     PK_POLY_ENV(drone, m, env);
+    for (int vi = 0; vi < PK_POLY_VOICES; vi++) /* a streamed block is good for one call only */
+        for (int s = 0; s < NSRC; s++) {
+            srcst *st = &m->v[vi].s[s];
+            for (int c = 0; c < 2; c++) pk_reader_begin(&st->rd[c]), pk_reader_begin(&st->fade[c]);
+            for (int k = 0; k < GRAINS; k++) pk_reader_begin(&st->g[k].rd);
+        }
     const float level = PK_POLY_LEVEL(drone, m) * 0.5f;
     float loud = 0.f;
     for (int at = 0; at < frames; at += CR) {
@@ -921,13 +938,23 @@ static int drone_load(void *self, const float *data, int frames, float sr) {
     if (frames < 5 || data[0] != MAGIC) return -1;
     int which = (int)data[1];
     if (which < 0 || which >= NSAMP) return -1;
-    int n = frames - 4;
-    if (n < 64) return -1;
-    float *d = (float *)malloc(sizeof(float) * (size_t)n);
-    if (!d) return -1;
-    memcpy(d, data + 4, sizeof(float) * (size_t)n);
+    float *d = NULL;
+    int n, stream = -1;
+    if (frames >= 6 && data[4] == PK_STREAM_MARK) { /* a stream of the host's: nothing to copy */
+        stream = (int)data[5];
+        if (!m->ctx->host || stream < 0) return -1;
+        n = m->ctx->host->frames(m->ctx->host->self, stream);
+        if (n < 64) return -1;
+    } else {
+        n = frames - 4;
+        if (n < 64) return -1;
+        d = (float *)malloc(sizeof(float) * (size_t)n);
+        if (!d) return -1;
+        memcpy(d, data + 4, sizeof(float) * (size_t)n);
+    }
     free(m->smp[which].data);
     m->smp[which].data = d;
+    m->smp[which].stream = stream;
     m->smp[which].frames = n;
     m->smp[which].root = (int)data[2];
     m->smp[which].sr = data[3] > 0.f ? data[3] : m->sr;
@@ -938,7 +965,7 @@ static int drone_load(void *self, const float *data, int frames, float sr) {
 static float drone_readout(void *self, int what) {
     drone *m = (drone *)self;
     if (what >= 0 && what < 4) return m->show[what];
-    if (what >= 10 && what < 10 + NSAMP) return m->smp[what - 10].data ? m->smp[what - 10].frames / m->smp[what - 10].sr : 0.f;
+    if (what >= 10 && what < 10 + NSAMP) return SMP_ON(&m->smp[what - 10]) ? m->smp[what - 10].frames / m->smp[what - 10].sr : 0.f;
     return 0.f;
 }
 static void drone_destroy(void *self) {
@@ -981,6 +1008,7 @@ static void *drone_create(const pk_ctx *ctx) {
     for (int i = 0; i < drone_COUNT; i++) m->p[i] = drone_params[i].def;
     m->rng = 0x6d2b79f5u;
     m->bed_note = 48;
+    for (int i = 0; i < NSAMP; i++) m->smp[i].stream = -1;
     m->rings = (float *)malloc(sizeof(float) * (size_t)PK_POLY_VOICES * NSRC * RING);
     m->combs = (float *)malloc(sizeof(float) * (size_t)PK_POLY_VOICES * 2 * COMB);
     m->wow = (float *)malloc(sizeof(float) * 2 * 1024);

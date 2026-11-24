@@ -53,6 +53,8 @@ def _decoder_lib():
                 lib.pk_decode.argtypes = [C.c_char_p, C.c_int] + [C.POINTER(C.c_int)] * 4
                 lib.pk_decode_free.argtypes = [C.POINTER(C.c_float)]
                 lib.pk_decode_free.restype = None
+                lib.pk_decode_to_raw.restype = C.c_int
+                lib.pk_decode_to_raw.argtypes = [C.c_char_p, C.c_char_p, C.c_int] + [C.POINTER(C.c_int)] * 2
                 _decoder = lib
             except (OSError, AttributeError):
                 _decoder = False
@@ -84,6 +86,24 @@ def load_sample(path, max_seconds: float = MAX_SECONDS) -> Sample:
         return Sample(out, n, rate.value, str(path), ch, bool(cut.value) or n < frames.value)
     finally:
         lib.pk_decode_free(ptr)
+
+
+def decode_to_raw(path, out_path, max_seconds: float = 3 * 3600) -> tuple[int, int]:
+    """Any supported file, mixed to mono and written to `out_path` as raw
+    32-bit floats, a piece at a time: a long file never sits in memory
+    whole. Returns (frames, sample rate)."""
+    lib = _decoder_lib()
+    if lib is not None:
+        rate, cut = C.c_int(), C.c_int()
+        n = lib.pk_decode_to_raw(str(path).encode(), str(out_path).encode(), int(max_seconds * 192000),
+                                 C.byref(rate), C.byref(cut))
+        if n <= 0:
+            raise ValueError(f"cannot read {path}: not a WAV, FLAC or MP3 file, or damaged")
+        return n, rate.value
+    sample = load_sample(path, max_seconds)  # no device library: whole, the slow way
+    with open(out_path, "wb") as f:
+        f.write(bytes(sample.data))
+    return sample.frames, sample.sample_rate
 
 
 def load_wav(path) -> Sample:

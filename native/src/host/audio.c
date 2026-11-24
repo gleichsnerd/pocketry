@@ -322,3 +322,48 @@ PK_EXPORT float *pk_decode(const char *path, int max_frames, int *frames, int *c
 }
 
 PK_EXPORT void pk_decode_free(float *data) { ma_free(data, NULL); }
+
+/* The same, mixed to mono and written to `out_path` as raw 32-bit floats a
+ * piece at a time, so a long file never sits in memory whole (for streams).
+ * Returns the frames written, or < 0. */
+PK_EXPORT int pk_decode_to_raw(const char *path, const char *out_path, int max_frames, int *rate, int *truncated) {
+    if (!path || !out_path || max_frames < 1 || !rate) return -1;
+    ma_decoder_config cfg = ma_decoder_config_init(ma_format_f32, 0, 0);
+    ma_decoder dec;
+    if (ma_decoder_init_file(path, &cfg, &dec) != MA_SUCCESS) return -2;
+    int nc = (int)dec.outputChannels;
+    FILE *out = nc >= 1 && nc <= 8 ? fopen(out_path, "wb") : NULL;
+    if (!out) {
+        ma_decoder_uninit(&dec);
+        return -3;
+    }
+    enum { PIECE = 16384 };
+    float *buf = (float *)ma_malloc(sizeof(float) * PIECE * (size_t)nc, NULL);
+    float *mono = (float *)ma_malloc(sizeof(float) * PIECE, NULL);
+    long total = 0;
+    int bad = !buf || !mono;
+    while (!bad && total < max_frames) {
+        ma_uint64 want = (ma_uint64)(max_frames - total < PIECE ? max_frames - total : PIECE), got = 0;
+        ma_result r = ma_decoder_read_pcm_frames(&dec, buf, want, &got);
+        if (got == 0) break;
+        for (ma_uint64 i = 0; i < got; i++) {
+            float x = 0.f;
+            for (int c = 0; c < nc; c++) x += buf[i * (size_t)nc + (size_t)c];
+            mono[i] = x / (float)nc;
+        }
+        if (fwrite(mono, sizeof(float), (size_t)got, out) != (size_t)got) bad = 1;
+        total += (long)got;
+        if (r != MA_SUCCESS) break;
+    }
+    if (truncated) {
+        ma_uint64 more = 0;
+        float probe[16];
+        *truncated = total >= max_frames && ma_decoder_read_pcm_frames(&dec, probe, 1, &more) == MA_SUCCESS && more > 0;
+    }
+    *rate = (int)dec.outputSampleRate;
+    ma_decoder_uninit(&dec);
+    ma_free(buf, NULL);
+    ma_free(mono, NULL);
+    if (fclose(out) != 0) bad = 1;
+    return bad ? -4 : (int)total;
+}

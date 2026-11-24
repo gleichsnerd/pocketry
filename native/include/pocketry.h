@@ -70,12 +70,50 @@ typedef struct pk_event {
     float value;
 } pk_event;
 
+/* Streamed samples: long sounds kept on disk, a few blocks of them in
+ * memory at a time (the host's pool, shared by every stream). A module is
+ * handed a stream by load_sample (see PK_STREAM_MARK) and reads it a block
+ * at a time on the audio thread with pk_reader (below): `block` never
+ * waits; it returns NULL when that block isn't in yet (play silence) and
+ * asks for it, and asks for the next ones whenever a reader moves on, so
+ * a sound played forward is always in ahead of the head. A pointer it
+ * returns is good until the end of that process() call. */
+typedef struct pk_host {
+    int version;      /* 1 */
+    int block_frames; /* frames per block */
+    void *self;
+    const float *(*block)(void *self, int stream, int block);
+    int (*frames)(void *self, int stream); /* a stream's length, 0 if it is gone */
+} pk_host;
+#define PK_STREAM_MARK -7301.f /* a load_sample buffer whose [4] is this carries no sound: [5] is a stream */
+
 typedef struct pk_ctx {
     float sample_rate;
     int max_block; /* process() is never called with more frames than this */
     float bpm;     /* the current tempo (pk_engine_set_tempo). Keep the ctx
                     * pointer from create() and read this in process(). */
+    const pk_host *host; /* NULL where there are no streams (the web) */
 } pk_ctx;
+
+/* Reading a stream one sample at a time. Call pk_reader_begin on every
+ * reader at the start of each process() (it forgets the block it held:
+ * the host may reuse it between calls), then pk_reader_at for each frame.
+ * Missing blocks read as silence. */
+typedef struct pk_reader {
+    int stream, block;
+    const float *p;
+} pk_reader;
+static inline void pk_reader_begin(pk_reader *r) { r->block = -1, r->p = 0; }
+static inline float pk_reader_at(pk_reader *r, const pk_ctx *ctx, long frame) {
+    if (frame < 0 || !ctx->host) return 0.f;
+    const int bf = ctx->host->block_frames;
+    int b = (int)(frame / bf);
+    if (b != r->block) {
+        r->block = b;
+        r->p = ctx->host->block(ctx->host->self, r->stream, b);
+    }
+    return r->p ? r->p[frame - (long)b * bf] : 0.f;
+}
 
 /* Note values for anything that follows the tempo, as a stepped
  * parameter's step names (put PK_DIVISIONS in its unit) and their length
@@ -233,6 +271,20 @@ PK_EXPORT void pk_engine_destroy(pk_engine *e);
 /* Control-side calls. Not real-time safe; they briefly take the engine lock
  * (the audio thread outputs one silent block if it collides). */
 PK_EXPORT int pk_engine_add(pk_engine *e, const pk_module_desc *desc); /* slot or <0 */
+/* Streams (see pk_host): a file of raw 32-bit floats, mono, `frames` long.
+ * Its first `pinned` frames stay in memory; the rest come through the pool
+ * (pk_engine_stream_pool sets its size in blocks, before the first stream;
+ * 512 blocks of 16384 frames, 32 MB, otherwise). Returns the stream's
+ * number, or < 0. pk_engine_stream_service does the reading the audio thread
+ * asked for, at most `budget` blocks; call it from a thread of your own,
+ * often (it returns how many it read). Removing a stream waits until no
+ * render can be reading it. */
+PK_EXPORT int pk_engine_stream_pool(pk_engine *e, int blocks);
+PK_EXPORT int pk_engine_stream_add(pk_engine *e, const char *path, int frames, int pinned);
+PK_EXPORT void pk_engine_stream_remove(pk_engine *e, int stream);
+PK_EXPORT int pk_engine_stream_service(pk_engine *e, int budget);
+/* [0] blocks in the pool, [1] in use, [2] reads asked for that weren't in, [3] blocks read */
+PK_EXPORT void pk_engine_stream_stats(pk_engine *e, int *out4);
 PK_EXPORT int pk_engine_load_sample(pk_engine *e, int slot, const float *mono,
                                     int frames, float sample_rate);
 PK_EXPORT void pk_engine_reset(pk_engine *e);

@@ -103,8 +103,13 @@ typedef struct {
     float gain;
 } pk_audition;
 
+struct st_pool_s;
 struct pk_engine {
     pk_ctx ctx;
+    pk_host host;                  /* streams: ctx.host points here */
+    _Atomic(struct st_pool_s *) streams; /* made with the first stream */
+    int stream_slots;              /* the pool's size, in blocks, when it is made */
+    atomic_uint render_seq;        /* odd while a render is under way */
     pk_slot slots[PK_MAX_SLOTS];
     int num_slots;
 
@@ -451,6 +456,158 @@ static inline void lock_wait(pk_engine *e) {
 }
 static inline void unlock(pk_engine *e) { atomic_flag_clear_explicit(&e->busy, memory_order_release); }
 
+/* ---- streams (see stream.h) ------------------------------------------------------------ */
+#include "stream.h"
+
+/* the audio thread's way in: never waits */
+static const float *st_block_entry(void *self, int stream, int block) {
+    pk_engine *e = (pk_engine *)self;
+    st_pool *p = atomic_load_explicit(&e->streams, memory_order_acquire);
+    if (!p || stream < 0 || stream >= ST_MAX) return NULL;
+    st_stream *s = &p->s[stream];
+    if (!atomic_load_explicit(&s->live, memory_order_acquire) || block < 0 || block >= s->nblocks) return NULL;
+    int slot = atomic_load_explicit(&s->slot_of[block], memory_order_seq_cst);
+    for (int k = 1; k <= ST_AHEAD; k++) st_want(p, stream, block + k);
+    if (slot < 0) {
+        st_want(p, stream, block);
+        atomic_fetch_add_explicit(&p->misses, 1, memory_order_relaxed);
+        return NULL;
+    }
+    atomic_store_explicit(&p->touched[slot], e->pos + 1, memory_order_release);
+    return p->pool + (size_t)slot * ST_BLOCK;
+}
+static int st_frames_entry(void *self, int stream) {
+    pk_engine *e = (pk_engine *)self;
+    st_pool *p = atomic_load_explicit(&e->streams, memory_order_acquire);
+    if (!p || stream < 0 || stream >= ST_MAX || !atomic_load(&p->s[stream].live)) return 0;
+    return p->s[stream].frames;
+}
+/* wait out a render already under way (the audio thread marks each one odd while it runs) */
+static void st_settle(pk_engine *e) {
+    unsigned seq = atomic_load_explicit(&e->render_seq, memory_order_seq_cst);
+    if (!(seq & 1)) return;
+    while (atomic_load_explicit(&e->render_seq, memory_order_seq_cst) == seq) pk_yield();
+}
+
+int pk_engine_stream_pool(pk_engine *e, int blocks) {
+    if (!e || blocks < 4 || atomic_load(&e->streams)) return -1;
+    e->stream_slots = blocks;
+    return 0;
+}
+
+int pk_engine_stream_add(pk_engine *e, const char *path, int frames, int pinned) {
+    if (!e || !path || frames < 1) return -1;
+    st_pool *p = atomic_load(&e->streams);
+    if (!p) {
+        p = (st_pool *)calloc(1, sizeof(st_pool));
+        if (!p || st_alloc(p, e->stream_slots) != 0) {
+            st_free(p);
+            return -2;
+        }
+        atomic_flag_clear(&p->busy);
+        atomic_store_explicit(&e->streams, p, memory_order_release);
+    }
+    st_lock(p);
+    int id = -1;
+    for (int i = 0; i < ST_MAX; i++)
+        if (!p->s[i].file) {
+            id = i;
+            break;
+        }
+    if (id < 0) {
+        st_unlock(p);
+        return -3;
+    }
+    st_stream *s = &p->s[id];
+    s->file = fopen(path, "rb");
+    s->frames = frames;
+    s->nblocks = (frames + ST_BLOCK - 1) / ST_BLOCK;
+    s->slot_of = (_Atomic int *)malloc(sizeof(int) * (size_t)s->nblocks);
+    s->asked = (atomic_char *)calloc((size_t)s->nblocks, 1);
+    if (!s->file || !s->slot_of || !s->asked) {
+        if (s->file) fclose(s->file);
+        free((void *)s->slot_of);
+        free((void *)s->asked);
+        memset(s, 0, sizeof(*s));
+        st_unlock(p);
+        return -4;
+    }
+    for (int b = 0; b < s->nblocks; b++) atomic_store(&s->slot_of[b], -1);
+    int want = (pinned + ST_BLOCK - 1) / ST_BLOCK;
+    if (want > s->nblocks) want = s->nblocks;
+    uint64_t now = atomic_load(&e->frames), grace = (uint64_t)(e->ctx.sample_rate * 0.25f);
+    for (int b = 0; b < want; b++) { /* the start, in memory for good: what's left of the pool keeps a quarter for reading */
+        int pinned_now = 0;
+        for (int i = 0; i < p->nslots; i++) pinned_now += p->pinned[i];
+        if (pinned_now >= p->nslots * 3 / 4) break;
+        int slot = st_victim(p, now, grace);
+        if (slot < 0) break;
+        st_settle(e);
+        if (st_fill(p, id, b, slot, now) != 0) break;
+        p->pinned[slot] = 1;
+        s->pinned++;
+    }
+    atomic_store_explicit(&s->live, 1, memory_order_release);
+    st_unlock(p);
+    return id;
+}
+
+void pk_engine_stream_remove(pk_engine *e, int stream) {
+    st_pool *p = e ? atomic_load(&e->streams) : NULL;
+    if (!p || stream < 0 || stream >= ST_MAX) return;
+    st_lock(p);
+    st_stream *s = &p->s[stream];
+    if (s->file) {
+        atomic_store_explicit(&s->live, 0, memory_order_seq_cst);
+        st_settle(e); /* a render under way may still read it: let it finish */
+        for (int i = 0; i < p->nslots; i++)
+            if (p->owner[i] == stream) p->owner[i] = p->owner_block[i] = -1, p->pinned[i] = 0;
+        fclose(s->file);
+        free((void *)s->slot_of);
+        free((void *)s->asked);
+        memset(s, 0, sizeof(*s));
+    }
+    st_unlock(p);
+}
+
+int pk_engine_stream_service(pk_engine *e, int budget) {
+    st_pool *p = e ? atomic_load(&e->streams) : NULL;
+    if (!p) return 0;
+    st_lock(p);
+    int done = 0;
+    uint64_t now = atomic_load(&e->frames), grace = (uint64_t)(e->ctx.sample_rate * 0.25f);
+    while (done < budget) {
+        unsigned t = atomic_load_explicit(&p->want_tail, memory_order_relaxed);
+        if (t == atomic_load_explicit(&p->want_head, memory_order_acquire)) break;
+        int w = atomic_load_explicit(&p->want[t % ST_WANTS], memory_order_relaxed);
+        atomic_store_explicit(&p->want_tail, t + 1, memory_order_release);
+        int si = w / 1048576, b = w % 1048576;
+        st_stream *s = &p->s[si];
+        if (!s->file || !atomic_load(&s->live) || b >= s->nblocks) continue;
+        if (atomic_load(&s->slot_of[b]) < 0) {
+            int slot = st_victim(p, now, grace);
+            if (slot >= 0) {
+                st_settle(e);
+                if (st_fill(p, si, b, slot, now) == 0) done++;
+            }
+        }
+        atomic_store_explicit(&s->asked[b], 0, memory_order_release);
+    }
+    st_unlock(p);
+    return done;
+}
+
+void pk_engine_stream_stats(pk_engine *e, int *out4) {
+    if (!out4) return;
+    st_pool *p = e ? atomic_load(&e->streams) : NULL;
+    out4[0] = out4[1] = out4[2] = out4[3] = 0;
+    if (!p) return;
+    out4[0] = p->nslots;
+    for (int i = 0; i < p->nslots; i++) out4[1] += p->owner[i] >= 0;
+    out4[2] = (int)atomic_load(&p->misses);
+    out4[3] = (int)atomic_load(&p->reads);
+}
+
 int pk_abi_version(void) { return PK_ABI_VERSION; }
 
 pk_engine *pk_engine_create(float sample_rate, int max_block) {
@@ -460,6 +617,13 @@ pk_engine *pk_engine_create(float sample_rate, int max_block) {
     e->ctx.sample_rate = sample_rate;
     e->ctx.max_block = max_block;
     e->ctx.bpm = 120.f;
+    e->host.version = 1;
+    e->host.block_frames = 16384;
+    e->host.self = e;
+    e->host.block = st_block_entry;
+    e->host.frames = st_frames_entry;
+    e->ctx.host = &e->host;
+    e->stream_slots = 512;
     atomic_store(&e->bpm_now, 120.f);
     e->scratch = (float *)calloc((size_t)max_block * 2, sizeof(float));
     if (!e->scratch) {
@@ -489,6 +653,7 @@ void pk_engine_destroy(pk_engine *e) {
         if (e->slots[s].desc && e->slots[s].self) e->slots[s].desc->destroy(e->slots[s].self);
     e->num_slots = 0;
     unlock(e);
+    st_free(atomic_load(&e->streams));
     free(e->scratch);
     free(e);
 }
@@ -1201,7 +1366,9 @@ static void fp_restore(pk_fpmode old) { (void)old; }
 static void render_block_now(pk_engine *e, float *out, int frames, int nch, const float *in, int in_ch);
 static void render_block(pk_engine *e, float *out, int frames, int nch, const float *in, int in_ch) {
     pk_fpmode mode = fp_flush();
+    atomic_fetch_add_explicit(&e->render_seq, 1, memory_order_seq_cst); /* odd: a stream's slot may be in use */
     render_block_now(e, out, frames, nch, in, in_ch);
+    atomic_fetch_add_explicit(&e->render_seq, 1, memory_order_seq_cst);
     fp_restore(mode);
 }
 

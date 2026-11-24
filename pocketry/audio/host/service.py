@@ -98,6 +98,8 @@ class Audio:
         self.multisamples: dict = {}   # multi slot -> its zones (host/multisample.py)
         self.wavetables: dict = {}     # wavetable slot -> the table's path
         self.drone_samples: dict = {}  # "<drone slot>:<n>" -> (path, root)
+        self._drone_streams: dict = {}  # "<drone slot>:<n>" -> the stream it plays
+        self._streams = None
         from .presets import Presets
         from .modmatrix import ModMatrix
         self.presets = Presets(self)   # one engine's sound by name: see host/presets.py
@@ -453,37 +455,77 @@ class Audio:
         self.wavetables[slot_key if osc == "a" else f"{slot_key}:b"] = str(path)
         return count
 
+    @property
+    def streams(self):
+        """Long samples played from disk (host/streams.py), made when first used."""
+        if self._streams is None:
+            from .streams import Streams
+            self._streams = Streams(self.engine, self.app.user_dir / "cache" / "streams")
+        return self._streams
+
+    STREAM_SECONDS = 8.0  # longer sounds are streamed from disk rather than held in memory
+
     # -- the drone's samples ------------------------------------------------------------
-    def load_drone_sample(self, slot_key: str, path, which: int = 1, root: int | None = None) -> int:
+    def load_drone_sample(self, slot_key: str, path, which: int = 1, root: int | None = None,
+                          stream: bool | None = None) -> int:
         """Give a "drone" slot a sound for its SAMPLE `which` (1-4) source.
         Its root note is `root`, else from its name ("C3", "_60"), else
-        heard, else middle C. Returns the root."""
+        heard, else middle C. Sounds longer than STREAM_SECONDS (or any,
+        with `stream`) play from disk, a few blocks in memory at a time,
+        and may be hours long. Returns the root."""
         import ctypes as C
         from . import multisample as ms
         from .pitch import detect
         if not 1 <= which <= 4:
             raise ValueError("which is 1 to 4")
-        sample = load_sample(path)
+        key = f"{slot_key}:{which}"
+        index = self.engine.slot(slot_key).index
         if root is None:
             root = ms.root_from_name(str(path))
-        if root is None:
-            found = detect(sample)
-            root = found.nearest if found is not None else 60
-        buf = (C.c_float * (4 + sample.frames))()
-        buf[0], buf[1], buf[2], buf[3] = 7300.0, float(which - 1), float(root), float(sample.sample_rate)
-        C.memmove(C.addressof(buf) + 16, sample.data, 4 * sample.frames)
-        self.engine.load_sample(self.engine.slot(slot_key).index, buf, 4 + sample.frames, float(sample.sample_rate))
-        self.drone_samples[f"{slot_key}:{which}"] = (str(path), int(root))
+        if stream is None:
+            from .samples import load_sample as probe
+            head = probe(path, self.STREAM_SECONDS + 0.5)  # no more than that read to decide
+            stream = head.truncated
+        else:
+            head = None
+        old = self._drone_streams.pop(key, None)
+        if stream:
+            sid, frames, rate = self.streams.open(path)
+            if root is None:
+                head = head or load_sample(path, 10.0)
+                found = detect(head)
+                root = found.nearest if found is not None else 60
+            buf = (C.c_float * 6)(7300.0, float(which - 1), float(root), float(rate), -7301.0, float(sid))
+            try:
+                self.engine.load_sample(index, buf, 6, float(rate))
+            except Exception:
+                self.streams.close(sid)
+                raise
+            self._drone_streams[key] = sid
+        else:
+            sample = head if head is not None and not head.truncated else load_sample(path)
+            if root is None:
+                found = detect(sample)
+                root = found.nearest if found is not None else 60
+            buf = (C.c_float * (4 + sample.frames))()
+            buf[0], buf[1], buf[2], buf[3] = 7300.0, float(which - 1), float(root), float(sample.sample_rate)
+            C.memmove(C.addressof(buf) + 16, sample.data, 4 * sample.frames)
+            self.engine.load_sample(index, buf, 4 + sample.frames, float(sample.sample_rate))
+        if old is not None:  # the module has let go of it: load_sample returned
+            self.streams.close(old)
+        self.drone_samples[key] = (str(path), int(root))
         return int(root)
 
     def _dump_drone_samples(self) -> dict:
-        return {k: {"path": self.app.relative(p), "root": r} for k, (p, r) in self.drone_samples.items()}
+        return {k: {"path": self.app.relative(p), "root": r, "stream": k in self._drone_streams}
+                for k, (p, r) in self.drone_samples.items()}
 
     def _load_drone_samples(self, stored) -> None:
         for key, d in (stored or {}).items():
             slot, _, which = key.rpartition(":")
             try:
-                self.load_drone_sample(slot, self.app.resolve(d["path"]), int(which), int(d["root"]))
+                self.load_drone_sample(slot, self.app.resolve(d["path"]), int(which), int(d["root"]),
+                                       stream=d.get("stream"))
             except (OSError, ValueError, KeyError, EOFError) as exc:
                 self.app.toast(f"Missing drone sample for {slot}")
                 log.warning("drone sample %s: %s", key, exc)
@@ -1398,6 +1440,8 @@ class Audio:
         if self.midi:
             self.midi.close()
         self.library.close()
+        if self._streams is not None:
+            self._streams.stop()  # before the engine: its loader reads into the engine's pool
         self.engine.close()
         if self.tape is not None:
             self.tape.close()     # after the engine: the module pointed into it
