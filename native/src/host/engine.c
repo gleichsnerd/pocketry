@@ -125,6 +125,7 @@ struct pk_engine {
 
     _Atomic float peak[2];
     _Atomic float load, load_peak; /* the whole render's share of real time: smoothed, worst lately */
+    float chan_key[PK_CHANNELS];   /* audio thread: each channel's last chunk peak, for ducking */
     atomic_uint dropped;
 
     pk_lfo lfo[PK_MAX_LFOS];
@@ -180,6 +181,9 @@ static const pk_param_info strip_params[PK_STRIP_PARAMS] = {
     {"eq_mid", "MID", "dB", -15.f, 15.f, 0.f, 0},
     {"eq_freq", "MID FREQ", "Hz", 200.f, 8000.f, 1000.f, PK_PARAM_LOG},
     {"eq_high", "HIGH", "dB", -15.f, 15.f, 0.f, 0},
+    {"duck_from", "DUCK FROM", "OFF|CH 1|CH 2|CH 3|CH 4|CH 5|CH 6|CH 7|CH 8", 0.f, 8.f, 0.f, PK_PARAM_STEPPED},
+    {"duck", "DUCK", "dB", 0.f, 30.f, 0.f, 0},
+    {"duck_release", "DUCK RELEASE", "ms", 20.f, 1000.f, 150.f, PK_PARAM_LOG},
 };
 
 /* RBJ cookbook biquads, transposed direct form II */
@@ -233,6 +237,8 @@ typedef struct {
     float eq_z[3][2][2];  /* band, channel, state */
     float eq_was[4];      /* the settings the coefficients are for */
     int eq_on;
+    float key;            /* set by the engine: the DUCK FROM channel's peak this chunk */
+    float duck_env;       /* the key followed: instant rise, falling over DUCK RELEASE */
 } pk_strip;
 
 static void *strip_create(const pk_ctx *ctx) {
@@ -242,6 +248,7 @@ static void *strip_create(const pk_ctx *ctx) {
         s->fall = powf(10.f, -1.f / ctx->sample_rate); /* -20 dB = x0.1 over one second of frames */
         s->sr = ctx->sample_rate;
         s->p[PK_STRIP_EQ_FREQ] = 1000.f;
+        s->p[PK_STRIP_DUCK_RELEASE] = 150.f;
         s->eq_was[2] = -1.f; /* coefficients made on first use */
     }
     return s;
@@ -278,6 +285,14 @@ static void strip_process(void *self, float *io, int frames) {
     if (io) strip_eq(s, io, frames);
     float g = s->p[PK_STRIP_LEVEL] <= -69.9f ? 0.f : powf(10.f, s->p[PK_STRIP_LEVEL] / 20.f);
     if (s->p[PK_STRIP_MUTE] > 0.5f || s->silenced) g = 0.f;
+    if (s->p[PK_STRIP_DUCK_FROM] > 0.5f && s->p[PK_STRIP_DUCK] > 0.f) { /* sidechain: the key pulls it down */
+        const float rel = expf(-(float)frames / (fmaxf(1.f, s->p[PK_STRIP_DUCK_RELEASE]) * 0.001f * s->sr));
+        s->duck_env = s->key > s->duck_env ? s->key : s->duck_env * rel;
+        const float x = fminf(1.f, s->duck_env * 8.f); /* fully down from a -18 dBFS key */
+        g *= powf(10.f, -s->p[PK_STRIP_DUCK] * x / 20.f);
+    } else {
+        s->duck_env = 0.f;
+    }
     /* balance: the side panned away from follows an equal-power curve,
      * the other stays put, so centre is unity */
     float pan = s->p[PK_STRIP_PAN], gl = g, gr = g;
@@ -322,6 +337,7 @@ static float strip_readout(void *self, int what) {
 
 static void strip_reset(void *self) { /* gains settled at their values, meters empty */
     pk_strip *s = (pk_strip *)self;
+    s->key = s->duck_env = 0.f;
     strip_process(s, NULL, 0);
     s->peak[0] = s->peak[1] = 0.f;
     memset(s->eq_z, 0, sizeof(s->eq_z));
@@ -571,6 +587,7 @@ void pk_engine_reset(pk_engine *e) {
         sl->pitch_modded = sl->pitch_was = 0;
         sl->level = 0.f;
     }
+    memset(e->chan_key, 0, sizeof(e->chan_key));
     for (int i = 0; i < PK_MAX_LFOS; i++) {
         pk_lfo *l = &e->lfo[i];
         l->phase = 0.0;
@@ -1166,6 +1183,8 @@ static void render_block(pk_engine *e, float *out, int frames, int nch, const fl
     drain_events(e);
     const int pairs = nch / 2;
     float pk[2] = {0.f, 0.f};
+    float key[PK_CHANNELS]; /* each channel's peak after its modules, before its strip: the duck keys */
+    memcpy(key, e->chan_key, sizeof(key));
     float pair[PK_MAX_OUTPUTS / 2][2 * PK_CHUNK]; /* [0] is main */
     float bus[PK_BUSES][2 * PK_CHUNK], ch[2 * PK_CHUNK];
     for (int off = 0; off < frames; off += PK_CHUNK) {
@@ -1204,10 +1223,19 @@ static void render_block(pk_engine *e, float *out, int frames, int nch, const fl
             float *io = w < PK_CHANNELS ? ch : bus[w - PK_CHANNELS];
             if (w < PK_CHANNELS) memset(ch, 0, bytes);
             run_chain(e, where, strip, io, n);
+            if (w < PK_CHANNELS) {
+                float kp = 0.f;
+                for (int i = 0; i < 2 * n; i++) kp = fmaxf(kp, fabsf(io[i]));
+                key[w] = kp;
+            }
             int dest = 0;
             if (strip >= 0) {
                 pk_slot *ss = &e->slots[strip];
                 pk_strip *st = (pk_strip *)ss->self;
+                {
+                    int from = (int)(st->p[PK_STRIP_DUCK_FROM] + 0.5f) - 1; /* an earlier channel: this chunk's */
+                    st->key = from >= 0 && from < PK_CHANNELS && from != w ? key[from] : 0.f;
+                }
                 st->silenced = w < PK_CHANNELS && any_solo && st->p[PK_STRIP_SOLO] <= 0.5f;
                 st->send_a = w < PK_CHANNELS ? bus[0] : NULL;
                 st->send_b = w < PK_CHANNELS ? bus[1] : NULL;
@@ -1239,6 +1267,7 @@ static void render_block(pk_engine *e, float *out, int frames, int nch, const fl
     }
     atomic_store(&e->peak[0], pk[0]);
     atomic_store(&e->peak[1], pk[1]);
+    memcpy(e->chan_key, key, sizeof(key));
     measure_load(e, pk_seconds() - t_start, frames);
     atomic_store_explicit(&e->frames, e->pos, memory_order_relaxed);
     atomic_store_explicit(&e->beat_now, beat_at(e, e->pos), memory_order_relaxed);

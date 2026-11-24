@@ -1044,6 +1044,15 @@ voice, critter and mouth stop rendering after half a second of silence (they
 cost as much silent as sounding). `python3 tools/cpu_budget.py` times every
 engine with 1 and 8 notes on the machine it runs on; run it on the handheld.
 
+### Sidechain ducking
+
+Every mixer strip can duck: `mixer.channel(1).duck(0, db=9, release=150)`
+pulls channel 2 down by up to 9 dB whenever channel 1 sounds (fully down
+from a key at -18 dBFS) and lets it back over 150 ms: the kick making room
+for the bass, the pumping pad. The key is the channel after its modules and
+before its own strip, so a muted kick can still duck. Strip controls DUCK
+FROM, DUCK and DUCK RELEASE (Pocketbox's DUCK page).
+
 ### The tracker
 
 `TrackerView()` shows the tracks as columns of rows, top to bottom, edited
@@ -1177,7 +1186,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 681 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 683 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

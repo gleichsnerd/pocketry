@@ -149,7 +149,13 @@ typedef struct pk_engine pk_engine;
 #define PK_MAX_OUTPUTS 16 /* channels of a multichannel render */
 
 enum { PK_STRIP_LEVEL, PK_STRIP_PAN, PK_STRIP_MUTE, PK_STRIP_SOLO, PK_STRIP_SEND_A, PK_STRIP_SEND_B,
-       PK_STRIP_OUTPUT, PK_STRIP_EQ_LOW, PK_STRIP_EQ_MID, PK_STRIP_EQ_FREQ, PK_STRIP_EQ_HIGH, PK_STRIP_PARAMS };
+       PK_STRIP_OUTPUT, PK_STRIP_EQ_LOW, PK_STRIP_EQ_MID, PK_STRIP_EQ_FREQ, PK_STRIP_EQ_HIGH,
+       PK_STRIP_DUCK_FROM, PK_STRIP_DUCK, PK_STRIP_DUCK_RELEASE, PK_STRIP_PARAMS };
+/* DUCK FROM: a channel (1-8, 0 off) whose sound pulls this strip down by up
+ * to DUCK dB (sidechain ducking: the kick making room in the bass), coming
+ * back over DUCK RELEASE ms (fully down from a key at -18 dBFS). The key is
+ * that channel after its modules,
+ * before its own strip. */
 /* The strip's EQ, before the fader: a low shelf at 120 Hz, a bell at
  * EQ FREQ, a high shelf at 8 kHz, each +-15 dB. All at 0 dB: no EQ at all. */
 /* readouts of a strip: 0, 1 = meter level left/right after the fader (peak, falling ~20 dB/s) */

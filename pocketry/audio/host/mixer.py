@@ -66,6 +66,21 @@ class Strip:
     def set_fader(self, position: float) -> None:
         self.set("level", fader_db(position))
 
+    def duck(self, channel: int | None, db: float = 12.0, release: float = 150.0) -> None:
+        """Sidechain ducking: channel `channel`'s sound (0-7, after its
+        modules) pulls this strip down by up to `db`, recovering over
+        `release` ms; None turns it off. A kick on channel 0 making room for
+        the bass: mixer.channel(1).duck(0, 9). One undo step."""
+        with self.audio.app.history.group(f"duck {self.name}"):
+            if channel is None:
+                self.set("duck_from", 0)
+                return
+            if not 0 <= int(channel) < CHANNELS or channel == self.place:
+                raise ValueError("duck from another channel, 0-7")
+            self.set("duck_from", int(channel) + 1)
+            self.set("duck", float(db))
+            self.set("duck_release", float(release))
+
     def meter(self) -> tuple[float, float]:
         """Meter level after the fader (left, right): peaks that fall back
         about 20 dB a second. Reading it changes nothing."""

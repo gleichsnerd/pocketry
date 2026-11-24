@@ -342,6 +342,8 @@ def main() -> None:
         ("LEAD", ["string.tension", "string.decay", "string.impulse", "string.detune"], "knobs"),
         envelope_page("fm", "B.ENV"),
         ("MIX", MixView(), "A+d-pad adjust   A mute/solo   X reset"),
+        ("DUCK", ["lead.duck_from", "lead.duck", "lead.duck_release", "zoo.duck_from", "zoo.duck",
+                  "zoo.duck_release"], "knobs"),
         ("FX", ["delay.time", "delay.sync", "delay.feedback", "reverb.size", "reverb.damp"], "knobs"),
         lfo_page("lfo1", "LFO"),
         ("MOD", ModMatrixView(), "A+d-pad amount   A source   X remove"),
