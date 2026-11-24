@@ -566,7 +566,7 @@ little from stroke to stroke.
 | Module | Library | Controls |
 |---|---|---|
 | `gurdy` | `pk_gurdy` | WHEEL, ROSIN, DRONES, DRONE NOTE, BUZZ, COUP, ACTION. A hurdy-gurdy: friction strings on a wheel (the bowed engine's stick and slip), a bourdon and mouche droning while any key is held, and the trompette's buzzing bridge, jerked in time (COUP follows the tempo), and the machine itself: rosin hiss under a not-quite-round wheel and the tangents clacking onto the string (ACTION) |
-| `pipes` | `pk_pipes` | CHANTER, DRONES, DRONE NOTE, GRACE, BAG. War pipes: a double-reed chanter over three cylinder drones (two tenors beating slowly), a high-G gracenote cutting each new note, the bag's wavering pressure and the drones groaning up into tune. LEGATO by default |
+| `pipes` | `pk_pipes` | CHANTER, DRONES, DRONE NOTE, GRACE, BAG. War pipes: a double-reed chanter over three cylinder drones (two tenors beating slowly), a high-G gracenote cutting each new note, the bag's wavering pressure and the drones groaning up into tune. LEGATO by default. Striking in from an empty bag, the first note squeals an octave high before the pressure settles (longer with a looser BAG) |
 | `shawm` | `pk_shawm` | BORE (SHAWM, CRUMHORN), BITE, SIZE, BREATH, TONGUE. The double reeds: an open cone (every harmonic, loud) or a capped cylinder (odd harmonics, a soft buzz), brighter as they're played harder. TONGUE: each note begun with the tongue's release, a push and a spit (slurred LEGATO notes are not tongued) |
 | `brass` | `pk_brass` | PITCHES (BUGLE, VALVES), KEY, LIPS, BLAT, MUTE. A lip reed. BUGLE holds every key to the natural harmonics of KEY, as nature tunes them (the 7th well flat); louder is much brighter; BLAT scoops up into the note with a splat of air |
 | `field` | `pk_field` | DRUM (SNARE, TABOR, BASS, TIMPANI, FRAME, KIT), TENSION, SNARES, MUFFLE, ROLL, FLAM, ACTION. Membranes at their modal ratios with stick noise and snare wires. A held key ROLLs (alternating hands); FLAM adds a grace stroke; MUFFLE is the cloth of a funeral march. KIT: C2 bass, C#2 frame, D2 and E2 snare, D#2 tabor, F2 to G3 timpani at pitch, frame above. ACTION: the stick's click as it lands (wood, felt or palm) and the snares buzzing in sympathy with the other drums |
@@ -1148,7 +1148,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 675 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 676 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

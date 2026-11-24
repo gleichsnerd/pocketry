@@ -537,3 +537,16 @@ class Tonguing(unittest.TestCase):
 class CarnyxTonguing(Tonguing):
     """The carnyx's blasts are tongued the same way."""
     module, quiet = "carnyx", {}
+
+
+class StrikeIn(unittest.TestCase):
+    def test_first_note_squeals_then_settles(self):
+        """From an empty bag the chanter's first note sounds an octave high for a moment."""
+        s = Synth("pipes", grace=0.0, drones=0.0, drone_note=45, bag=0.5)
+        self.addCleanup(s.close)
+        s.e.note_on(69, 1.0)
+        x = s.left(SR)
+        early, late = x[2400:7200], x[SR // 2:]
+        ratio = lambda seg: magnitude(seg, 440.0) / (magnitude(seg, 880.0) + 1e-9)
+        self.assertLess(ratio(early), 0.3 * ratio(late))  # no fundamental while it squeals
+        self.assertLess(abs(cents(peak_hz(late, 380, 500), 440.0)), 30)

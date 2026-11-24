@@ -15,7 +15,9 @@
  * drone, high G ten semitones over that and an octave up.
  *
  * BAG is how steady the piper's arm is: the pressure (and with it the
- * pitch) wavers, and at the start the drones groan up into tune.
+ * pitch) wavers, and at the start the drones groan up into tune. Striking
+ * in from an empty bag, the chanter's first note squeals an octave high
+ * for a moment before the pressure settles: longer for a looser arm.
  * CHANTER is the reed's brightness.
  *
  * readouts: 0 bag pressure (0..1), 1 the chanter's level.
@@ -52,7 +54,7 @@ typedef struct {
     pp_reed drone[3];
     pk_drift drift[PK_POLY_VOICES];
     float grace_left[PK_POLY_VOICES];
-    float bag, bag_wobble, bag_target, groan;
+    float bag, bag_wobble, bag_target, groan, strike;
     int wobble_count;
     uint32_t rng;
     float show[2];
@@ -64,6 +66,7 @@ static void pipes_init(pipes *m) {
     memset(m->grace_left, 0, sizeof(m->grace_left));
     m->bag = m->bag_wobble = m->bag_target = 0.f;
     m->groan = 1.f;
+    m->strike = 0.f;
     m->wobble_count = 0;
     m->rng = 0xBA6u;
     m->show[0] = m->show[1] = 0.f;
@@ -73,7 +76,10 @@ static void pipes_start(pipes *m, int i, int fresh) {
     pk_drift_start(&m->drift[i], 0xB16u * (uint32_t)(i + 3));
     /* a gracenote between notes; the very first note of a tune gets one too */
     m->grace_left[i] = m->p[pipes_GRACE] * 0.001f * m->sr;
-    if (m->bag < 0.05f) m->groan = 1.f; /* the bag was empty: the drones groan up again */
+    if (m->bag < 0.05f) { /* the bag was empty: the drones groan up again, the chanter squeals */
+        m->groan = 1.f;
+        m->strike = 1.f;
+    }
 }
 /* a conical double reed (STK Saxofony), one sample */
 static inline float pp_cone(pp_reed *r, float len, float press, float slope, float c) {
@@ -108,6 +114,7 @@ static void pipes_process(void *self, float *io, int frames) {
     const float groan_k = expf(-1.f / (0.35f * m->sr));
     const float tone_k = 1.f - expf(-2.f * (float)M_PI * (2500.f + 5500.f * bright) / m->sr);
     const float slope = 0.3f, c = 0.42f + 0.16f * bright;
+    const float strike_k = expf(-1.f / ((0.06f + 0.2f * m->p[pipes_BAG]) * m->sr));
     float loud = 0.f;
     int any = 0;
     for (int vi = 0; vi < PK_POLY_VOICES; vi++) any |= !pk_voice_idle(&m->poly.v[vi]);
@@ -128,19 +135,28 @@ static void pipes_process(void *self, float *io, int frames) {
             if (pk_voice_idle(v)) continue;
             float e = pk_voice_adsr(v, &env);
             float note = notes[vi];
+            float squeal = 0.f;
             if (m->grace_left[vi] > 0.f) {
                 note = high_g;
                 m->grace_left[vi] -= 1.f;
+            } else if (m->strike > 0.f) { /* striking in: overblown until the bag settles */
+                squeal = m->strike;
+                if (squeal > 0.35f) note += 12.f;
             }
             float bend = pk_drift_step(&m->drift[vi], m->sr, 0.15f + 0.4f * m->p[pipes_BAG], 0.f, 5.f);
             float hz = pk_note_hz(note + bend + m->bag_wobble * 0.1f);
-            float press = (0.62f + 0.18f * v->vel) * e * (0.9f + 0.1f * m->bag);
+            float press = (0.62f + 0.18f * v->vel) * e * (0.9f + 0.1f * m->bag) * (1.f + 0.3f * squeal);
             press += press * 0.02f * pk_noise(&m->rng); /* the air through the reed */
             float x = pp_cone(&m->chanter[vi], m->sr / hz - 0.5f, press, slope, c);
             x = pk_dcblock_run(&m->chanter[vi].dc, x);
             x = pk_onepole_run(&m->chanter[vi].tone, x, tone_k);
             out += x;
             if (fabsf(x) > loud) loud = fabsf(x);
+        }
+        if (m->strike > 0.f) { /* the squeal passes once the grace is played */
+            int graced = 0;
+            for (int vi = 0; vi < PK_POLY_VOICES; vi++) graced |= m->grace_left[vi] > 0.f;
+            if (!graced) m->strike = m->strike > 1e-3f ? m->strike * strike_k : 0.f;
         }
         /* the bag fills while anything is played, and the drones go with it */
         float target = any ? 1.f + 0.04f * m->bag_target : 0.f;
