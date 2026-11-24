@@ -20,6 +20,12 @@
  * when it began, so a sequencer step can lock ROLL for just its first moment. FLAM puts a soft grace stroke
  * just before each hit, wider as FLAM rises (0: none).
  *
+ * ACTION is everything around the skin: the stick's own click as it lands
+ * (wood on the snare and tabor, a felt beater's thud on the bass drum and
+ * kettles, a palm's slap on the frame drum), and the snare drum's wires
+ * buzzing in sympathy whenever the other drums sound near it, as they do in
+ * every band.
+ *
  * readouts: 0 how many drums are ringing.
  */
 #include "pocketry.h"
@@ -34,7 +40,7 @@
 #define FD_PENDING 16
 #define FD_ROLLS 8
 enum { FD_SNARE, FD_TABOR, FD_BASS, FD_TIMPANI, FD_FRAME, FD_KIT };
-enum { FD_DRUM, FD_TENSION, FD_SNARES, FD_MUFFLE, FD_ROLL, FD_FLAM, FD_LEVEL, FD_COUNT };
+enum { FD_DRUM, FD_TENSION, FD_SNARES, FD_MUFFLE, FD_ROLL, FD_FLAM, FD_ACTION, FD_LEVEL, FD_COUNT };
 static const pk_param_info field_params[FD_COUNT] = {
     {"drum", "DRUM", "SNARE|TABOR|BASS|TIMPANI|FRAME|KIT", 0.f, 5.f, 5.f, PK_PARAM_STEPPED},
     {"tension", "TENSION", "", 0.f, 1.f, 0.5f, 0},
@@ -42,6 +48,7 @@ static const pk_param_info field_params[FD_COUNT] = {
     {"muffle", "MUFFLE", "", 0.f, 1.f, 0.f, 0},
     {"roll", "ROLL", "", 0.f, 1.f, 0.f, 0},
     {"flam", "FLAM", "", 0.f, 1.f, 0.f, 0},
+    {"action", "ACTION", "", 0.f, 1.f, 0.4f, 0},
     {"level", "LEVEL", "", 0.f, 1.f, 0.8f, 0},
 };
 
@@ -50,8 +57,8 @@ typedef struct {
     float vel, t, hz;
     float c[FD_MODES], s[FD_MODES], mag[FD_MODES], rot_c[FD_MODES], rot_s[FD_MODES], amp[FD_MODES], fall[FD_MODES];
     float drop;        /* the head's pitch falling after the strike (bass drum, frame) */
-    float noise, noise_fall, wires, wires_fall;
-    pk_svf nf, wf, mf;
+    float noise, noise_fall, wires, wires_fall, tick, tick_fall;
+    pk_svf nf, wf, mf, tf;
     uint32_t born;
 } fd_hit;
 typedef struct {
@@ -68,8 +75,14 @@ typedef struct {
     fd_hit h[FD_HITS];
     fd_pending q[FD_PENDING];
     fd_roll r[FD_ROLLS];
+    float sym[32];     /* this block's drive from the drums the snares are not on */
+    float sym_env;
+    pk_svf sym_f;
     uint32_t clock, rng;
 } field_mod;
+/* the stick: where its click sits (Hz), how long (s), how loud, per drum */
+static const float fd_tick[5][3] = {{2900.f, 0.004f, 0.9f}, {3600.f, 0.003f, 0.8f}, {520.f, 0.012f, 0.9f},
+                                    {700.f, 0.008f, 0.6f}, {1500.f, 0.005f, 0.7f}};
 
 /* a drum's voice: its fundamental at the key, its mode ratios and decays */
 typedef struct {
@@ -104,6 +117,9 @@ static void field_reset(void *self) {
     memset(m->h, 0, sizeof(m->h));
     memset(m->q, 0, sizeof(m->q));
     memset(m->r, 0, sizeof(m->r));
+    memset(m->sym, 0, sizeof(m->sym));
+    memset(&m->sym_f, 0, sizeof(m->sym_f));
+    m->sym_env = 0.f;
     m->rng = 0xF1E1Du;
 }
 static void field_set_param(void *self, int i, float v) {
@@ -175,6 +191,8 @@ static void fd_strike(field_mod *m, int drum, float hz, float vel) {
     h->wires = s->wires * m->p[FD_SNARES] * (0.5f + 0.5f * vel);
     float wire_s = (0.16f + 0.12f * (1.f - tension)) * (1.f - 0.6f * muffle);
     h->wires_fall = expf(-6.9078f / (wire_s * m->sr));
+    h->tick = fd_tick[drum][2] * m->p[FD_ACTION] * (0.3f + 0.9f * vel) * (1.f - 0.5f * muffle);
+    h->tick_fall = expf(-6.9078f / (fd_tick[drum][1] * m->sr));
 }
 
 static void fd_queue(field_mod *m, int frames, int note, int drum, float vel) {
@@ -242,6 +260,8 @@ static void field_render(field_mod *m, float *io, int frames) {
         const float wg = pk_svf_g(5200.f, m->sr), wk = pk_svf_k(0.3f);
         const float mg = pk_svf_g(3000.f - 2200.f * m->p[FD_MUFFLE], m->sr), mk = pk_svf_k(0.05f);
         const float drop_k = expf(-1.f / (0.03f * m->sr));
+        const float tg = pk_svf_g(fd_tick[h->drum][0], m->sr), tk = pk_svf_k(0.55f);
+        const int snared = h->drum == FD_SNARE || h->drum == FD_TABOR;
         for (int i = 0; i < frames; i++) {
             float body = 0.f;
             float bend = 1.f + h->drop;
@@ -267,7 +287,14 @@ static void field_render(field_mod *m, float *io, int frames) {
                 wires = 2.2f * band * h->wires * drive;
                 h->wires *= h->wires_fall;
             }
-            float y = (body * 0.6f + stick + wires) * h->vel;
+            float tick = 0.f;
+            if (h->tick > 1e-5f) {
+                pk_svf_run(&h->tf, n, tg, tk, &tick, NULL);
+                tick *= 3.f * h->tick;
+                h->tick *= h->tick_fall;
+            }
+            if (!snared) m->sym[i] += fabsf(body) * h->vel;
+            float y = (body * 0.6f + stick + wires) * h->vel + tick;
             y = pk_svf_run(&h->mf, y, mg, mk, NULL, NULL) * m->p[FD_MUFFLE] + y * (1.f - m->p[FD_MUFFLE]);
             y = pk_soft(y * amp * 1.5f);
             io[2 * i] += y;
@@ -275,7 +302,23 @@ static void field_render(field_mod *m, float *io, int frames) {
         }
         float left = 0.f;
         for (int k = 0; k < FD_MODES; k++) left += h->mag[k] * h->amp[k];
-        if (left < 2e-4f && h->noise < 1e-4f && h->wires < 1e-4f) h->on = 0;
+        if (left < 2e-4f && h->noise < 1e-4f && h->wires < 1e-4f && h->tick < 1e-4f) h->on = 0;
+    }
+    /* the snare drum stands among the others: its wires answer them */
+    const float act = m->p[FD_ACTION] * m->p[FD_SNARES];
+    const float sg = pk_svf_g(4800.f, m->sr), sk = pk_svf_k(0.3f);
+    const float rise = 1.f - expf(-1.f / (0.004f * m->sr)), fall = 1.f - expf(-1.f / (0.06f * m->sr));
+    for (int i = 0; i < frames; i++) {
+        float d = m->sym[i];
+        m->sym[i] = 0.f;
+        m->sym_env += (d - m->sym_env) * (d > m->sym_env ? rise : fall);
+        if (m->sym_env < 1e-6f) m->sym_env = 0.f;
+        if (act <= 0.f || m->sym_env <= 0.f) continue;
+        float band;
+        pk_svf_run(&m->sym_f, pk_noise(&m->rng), sg, sk, &band, NULL);
+        float y = band * act * fminf(1.f, m->sym_env) * 0.35f * amp;
+        io[2 * i] += y;
+        io[2 * i + 1] += y;
     }
 }
 

@@ -33,7 +33,7 @@ ENGINES = {
     "pipes": ["chanter", "drones", "drone_note", "grace", "bag"],
     "shawm": ["bore", "bite", "size", "breath"],
     "brass": ["pitches", "key", "lips", "blat", "mute"],
-    "field": ["drum", "tension", "snares", "muffle", "roll", "flam"],
+    "field": ["drum", "tension", "snares", "muffle", "roll", "flam", "action"],
     "harp": ["tone", "decay", "body", "shimmer", "run"],
     "carnyx": ["growl", "rattle", "head", "blare"],
     "forge": ["strike", "metal", "weight", "damp"],
@@ -43,7 +43,7 @@ ENGINES = {
 LIVELY = {"brass": {"pitches": 1}, "gurdy": {"buzz": 0.8}}
 HELD = {"field": {"drum": 0}, "forge": {"strike": 0}}
 # over in a moment, so measured on their own below: the pipes' gracenote, the bugle's blat
-MOMENTARY = {("gurdy", "action"), ("pipes", "grace"), ("brass", "blat"), ("harp", "run"), ("positive", "chiff"),
+MOMENTARY = {("gurdy", "action"), ("field", "action"), ("pipes", "grace"), ("brass", "blat"), ("harp", "run"), ("positive", "chiff"),
              ("positive", "tremulant")}  # a shake over time, measured below
 
 
@@ -443,3 +443,26 @@ class CastBells(unittest.TestCase):
 
     def test_bells_beat(self):
         self.assertGreater(self.wobble(0.5), 2 * self.wobble(0.25))
+
+
+class FieldAction(unittest.TestCase):
+    """ACTION: the stick's click on landing, and the snares buzzing when the bass drum sounds."""
+
+    def hf(self, x):
+        return sum(abs(x[i] - 2 * x[i - 1] + x[i - 2]) for i in range(2, len(x)))
+
+    def take(self, **kw):
+        s = Synth("field", **kw)
+        self.addCleanup(s.close)
+        s.e.note_on(60, 1.0)
+        return s.left(SR // 2)
+
+    def test_stick_click(self):
+        on = self.take(drum=0, action=1.0, snares=0.0)[:240]
+        off = self.take(drum=0, action=0.0, snares=0.0)[:240]
+        self.assertGreater(self.hf(on), 1.3 * self.hf(off))
+
+    def test_snares_answer_the_bass_drum(self):
+        on = self.take(drum=2, action=1.0, snares=1.0)[SR // 20:]
+        loose = self.take(drum=2, action=1.0, snares=0.0)[SR // 20:]
+        self.assertGreater(self.hf(on), 2 * self.hf(loose))
