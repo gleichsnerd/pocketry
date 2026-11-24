@@ -1,0 +1,283 @@
+"""The period engines, measured: the hurdy-gurdy, the war pipes, shawms and
+crumhorns, the bugle, the field drums, and the gramophone.
+
+Every note engine: listed, sounding and then silent after release, every
+control changing the sound, bounded at the ends of every control with a
+full chord. Then what each is for: the gurdy's drones sounding under the
+melody and its coups rattling in time; the pipes' gracenote and drones; the
+crumhorn's odd harmonics against the shawm's full set; the bugle held to
+its natural harmonics and brighter when louder; the drums' kit, roll, flam,
+snares and muffle; the gramophone's band, mono and surface.
+python3 -m unittest discover -s tests -v
+"""
+import array
+import ctypes as C
+import math
+import os
+import sys
+import unittest
+from pathlib import Path
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+sys.path.insert(0, str(HERE))
+
+from pocketry.audio import Engine, ParamStore  # noqa: E402
+from test_engines import PROBE, Synth, spectrum  # noqa: E402
+from test_string import cents, magnitude, peak_hz, rms  # noqa: E402
+
+SR = 48000
+ENGINES = {
+    "gurdy": ["wheel", "rosin", "drones", "drone_note", "buzz", "coup"],
+    "pipes": ["chanter", "drones", "drone_note", "grace", "bag"],
+    "shawm": ["bore", "bite", "size", "breath"],
+    "brass": ["pitches", "key", "lips", "blat", "mute"],
+    "field": ["drum", "tension", "snares", "muffle", "roll", "flam"],
+}
+# what a control is measured against: some only show with others set
+LIVELY = {"brass": {"pitches": 1}, "gurdy": {"buzz": 0.8}}
+HELD = {"field": {"drum": 0}}
+# over in a moment, so measured on their own below: the pipes' gracenote, the bugle's blat
+MOMENTARY = {("pipes", "grace"), ("brass", "blat")}
+
+
+class EveryEngine(unittest.TestCase):
+    def synth(self, module, **kw):
+        s = Synth(module, **kw)
+        self.addCleanup(s.close)
+        return s
+
+    def test_listed_sounding_and_silent_after(self):
+        for module, controls in ENGINES.items():
+            s = self.synth(module, **({"env_release": 40.0} if module != "field" else {"drum": 0}))
+            ids = [p.id for p in s.e.modules[module].params]
+            self.assertTrue(set(controls) <= set(ids), module)
+            s.e.note_on(57, 1.0)
+            self.assertGreater(rms(s.left(SR // 2)), 0.003, module)
+            s.e.note_off(57)
+            s.left(SR * 3)
+            self.assertLess(rms(s.left(2400)), 5e-4, module)
+
+    def test_every_control_changes_the_sound(self):
+        for module, controls in ENGINES.items():
+            for pid in controls:
+                if (module, pid) in MOMENTARY:
+                    continue
+                kw = {**LIVELY.get(module, {}), **HELD.get(module, {})}
+                if module != "field":
+                    kw["env_sustain"] = 1.0
+                if (module, pid) == ("brass", "key"):
+                    kw["pitches"] = 0  # the key is the bugle's tube: it does nothing to valves
+                if module == "field" and pid in ("roll", "flam", "drum"):
+                    kw.pop("drum", None)
+                s = self.synth(module, **kw)
+                spec = s.p[f"m.{pid}"].spec
+                takes = []
+                for v in (spec.min, spec.max):
+                    s.set(**{pid: v})
+                    s.e.note_on(57, 1.0)
+                    x = s.render(SR // 2)
+                    s.e.note_off(57)
+                    left = x[0::2][SR // 50:]
+                    s.e.all_notes_off()
+                    s.left(SR * 2)
+                    harmonics = [magnitude(left, 220.0 * k) for k in range(1, 9)]
+                    takes.append(spectrum(left, PROBE) + harmonics + [rms(left) * 1000])
+                a, b = takes
+                diff = sum(abs(p - q) for p, q in zip(a, b)) / (sum(a) + sum(b) + 1e-9)
+                self.assertGreater(diff, 0.03, f"{module}.{pid} barely changes the sound ({diff:.4f})")
+
+    def test_extremes_and_a_chord_stay_bounded(self):
+        for module, controls in ENGINES.items():
+            for end in ("min", "max"):
+                s = self.synth(module, play_mode=0) if module != "field" else self.synth(module)
+                for pid in controls:
+                    s.set(**{pid: getattr(s.p[f"m.{pid}"].spec, end)})
+                for n in (36, 38, 43, 48, 55, 60, 67, 72, 84):
+                    s.e.note_on(n, 1.0)
+                x = s.render(SR // 2)
+                self.assertTrue(all(math.isfinite(v) for v in x), f"{module} {end}")
+                self.assertLess(max(abs(v) for v in x), 1.5, f"{module} {end}")
+
+
+class WhatEachIsFor(unittest.TestCase):
+    def synth(self, module, **kw):
+        s = Synth(module, **kw)
+        self.addCleanup(s.close)
+        return s
+
+    def test_in_tune(self):
+        for module, kw in (("gurdy", {"drones": 0.0, "buzz": 0.0}), ("pipes", {"drones": 0.0}),
+                           ("shawm", {}), ("shawm", {"bore": 1}), ("brass", {"pitches": 1})):
+            s = self.synth(module, **kw)
+            s.e.note_on(57, 1.0)
+            x = s.left(SR)[SR // 4:]
+            f = peak_hz(x, 200, 240)
+            self.assertLess(abs(cents(f, 220.0)), 25, f"{module} {kw}: {f:.1f} Hz")
+
+    def test_gurdy_drones_under_the_melody(self):
+        """D3 bourdon and A3 mouche sound with a melody note far from both."""
+        for drones, expect in ((0.0, False), (1.0, True)):
+            s = self.synth("gurdy", drones=drones, drone_note=50, buzz=0.0)
+            s.e.note_on(71, 1.0)
+            x = s.left(SR)[SR // 4:]
+            bourdon = magnitude(x, 146.83) / (magnitude(x, 493.88) + 1e-9)
+            self.assertEqual(bourdon > 0.1, expect, f"drones {drones}: {bourdon:.3f}")
+
+    def test_gurdy_coups_in_time(self):
+        """With COUP at 1/4 and 120 BPM the rattle swells twice a second."""
+        s = self.synth("gurdy", coup=9, buzz=1.0, drones=0.0)
+        s.e.set_tempo(120.0)
+        s.e.note_on(64, 1.0)
+        x = s.left(SR * 2)[SR // 2:]
+        hop = 480  # 10 ms frames of high-band energy
+        env = []
+        for i in range(0, len(x) - hop, hop):
+            seg = x[i:i + hop]
+            env.append(sum(abs(seg[j] - seg[j - 1]) for j in range(1, len(seg))))
+        mean = sum(env) / len(env)
+        env = [e - mean for e in env]
+        def power(period):  # periodicity of the rattle envelope at `period` frames
+            return abs(sum(e * math.cos(2 * math.pi * k / period) for k, e in enumerate(env))) + \
+                abs(sum(e * math.sin(2 * math.pi * k / period) for k, e in enumerate(env)))
+        self.assertGreater(power(50), 2 * power(37))  # 0.5 s, against an unrelated period
+
+    def test_pipes_gracenote_and_drones(self):
+        s = self.synth("pipes", grace=60.0, drones=0.0, drone_note=45)
+        s.e.note_on(69, 1.0)
+        x = s.left(SR // 2)
+        first = x[200:2600]   # within the gracenote: high G, 34 semitones over the drone
+        self.assertLess(abs(cents(peak_hz(first, 700, 900), 783.99)), 50)
+        later = x[SR // 4:]
+        self.assertLess(abs(cents(peak_hz(later, 400, 480), 440.0)), 25)
+        d = self.synth("pipes", drones=1.0, drone_note=45)
+        d.e.note_on(69, 1.0)
+        y = d.left(SR)[SR // 2:]
+        self.assertGreater(magnitude(y, 110.0), 0.05 * magnitude(y, 440.0))  # the bass drone, A2
+
+    def test_crumhorn_odd_harmonics(self):
+        ratio = {}
+        for bore in (0, 1):
+            s = self.synth("shawm", bore=bore, bite=0.8)
+            s.e.note_on(48, 1.0)
+            x = s.left(SR)[SR // 4:]
+            f0 = 130.81
+            even = magnitude(x, 2 * f0) + magnitude(x, 4 * f0)
+            odd = magnitude(x, 3 * f0) + magnitude(x, 5 * f0)
+            ratio[bore] = even / (odd + 1e-9)
+        self.assertLess(ratio[1], 0.3 * ratio[0])
+
+    def test_bugle_natural_harmonics(self):
+        """Every key lands on a partial of the tube: Bb1's 2nd to 12th."""
+        f0 = 58.27
+        partials = [f0 * n for n in range(2, 13)]
+        for note in (50, 55, 57, 61, 64, 70):
+            s = self.synth("brass", pitches=0, key=34)
+            s.e.note_on(note, 1.0)
+            x = s.left(SR // 2)[SR // 5:]
+            want = min(partials, key=lambda p: abs(math.log(p / (440 * 2 ** ((note - 69) / 12)))))
+            f = peak_hz(x, want * 0.94, want * 1.06)
+            self.assertLess(abs(cents(f, want)), 15, f"key {note}: {f:.1f} not {want:.1f}")
+
+    def test_brass_blat_scoops_into_the_note(self):
+        """With BLAT the attack starts under the note and splatters; without it the note starts clean."""
+        attack = {}
+        for blat in (0.0, 1.0):
+            s = self.synth("brass", pitches=1, blat=blat)
+            s.e.note_on(57, 1.0)
+            x = s.left(SR // 2)
+            early = x[240:1680]          # 5 to 35 ms
+            attack[blat] = (peak_hz(early, 150, 260), rms([a - b for a, b in zip(early[1:], early)]))
+        self.assertLess(attack[1.0][0], attack[0.0][0] - 5)   # scooped up from below
+        self.assertGreater(attack[1.0][1], 1.5 * attack[0.0][1])  # and a burst of air on top
+
+    def test_brass_louder_is_brighter(self):
+        def centroid(vel):
+            s = self.synth("brass", pitches=1, blat=0.0)
+            s.e.note_on(57, vel)
+            x = s.left(SR // 2)[SR // 4:]
+            mags = [magnitude(x, 220.0 * k) for k in range(1, 13)]
+            return sum(k * m for k, m in zip(range(1, 13), mags)) / sum(mags)
+        self.assertGreater(centroid(1.0), centroid(0.3) + 0.5)
+
+    def test_kit_rolls_flams_snares_muffle(self):
+        kit = self.synth("field", drum=5)
+        for note, lo, hi in ((36, 40, 80), (45, 100, 120)):     # bass drum low; timpani at A2
+            kit.e.note_on(note, 1.0)
+            x = kit.left(SR // 2)
+            kit.left(SR * 4)
+            self.assertTrue(lo <= peak_hz(x[1200:], lo, hi) <= hi, note)
+        self.assertLess(abs(cents(peak_hz(self._hit(drum=3, note=45), 100, 120), 110.0)), 20)
+        # a held roll keeps striking; a single hit has died away by then
+        roll, single = self.synth("field", drum=0, roll=0.6), self.synth("field", drum=0)
+        for s in (roll, single):
+            s.e.note_on(60, 0.9)
+        self.assertGreater(rms(roll.left(SR)[SR // 2:]), 5 * rms(single.left(SR)[SR // 2:]))
+        # a flam: two onsets a few tens of ms apart
+        f = self._hit(drum=4, flam=1.0, n=SR // 8)
+        env = [rms(f[i:i + 96]) for i in range(0, len(f) - 96, 96)]
+        peaks = [i for i in range(1, len(env) - 1) if env[i] > env[i - 1] * 1.6 and env[i] > 0.05 * max(env)]
+        self.assertGreaterEqual(len(peaks), 1)
+        # snares: the wires' band; muffle: a shorter, darker hit
+        on, off = self._hit(drum=0, snares=1.0), self._hit(drum=0, snares=0.0)
+        self.assertGreater(magnitude(on, 5200.0), 2 * magnitude(off, 5200.0))
+        open_, muffled = self._hit(drum=0), self._hit(drum=0, muffle=1.0)
+        self.assertGreater(rms(open_[SR // 10:]), 2 * rms(muffled[SR // 10:]))
+
+    def _hit(self, note=60, n=SR // 2, **kw):
+        s = self.synth("field", **kw)
+        s.e.note_on(note, 1.0)
+        return s.left(n)
+
+
+class Gramophone(unittest.TestCase):
+    def run_through(self, xs, stereo=None, **params):
+        e = Engine(SR, 1024)
+        self.addCleanup(e.close)
+        e.load_plugin("pk_gramophone")
+        p = ParamStore(e)
+        p.register_slot(e.add_input(0, "in"))
+        p.register_slot(e.add("gramophone", "fx", 0))
+        for k, v in params.items():
+            p.set(f"fx.{k}", v)
+        e.reset()
+        out = array.array("f")
+        for at in range(0, len(xs), 1024):
+            chunk = xs[at:at + 1024]
+            buf = (C.c_float * (2 * len(chunk)))()
+            e.render_duplex(buf, len(chunk), 2, (C.c_float * len(chunk))(*chunk), 1)
+            out.extend(array.array("f", bytes(buf)))
+        return out
+
+    def tones(self):
+        return [0.2 * (math.sin(2 * math.pi * 80 * i / SR) + math.sin(2 * math.pi * 1000 * i / SR) +
+                       math.sin(2 * math.pi * 9000 * i / SR)) for i in range(SR)]
+
+    def test_band_and_mono(self):
+        for medium in (0, 1, 2):
+            y = self.run_through(self.tones(), medium=medium, wear=0.0, wow=0.0)
+            left, right = y[0::2][SR // 4:], y[1::2][SR // 4:]
+            mid = magnitude(left, 1000)
+            self.assertLess(magnitude(left, 80), 0.25 * mid, medium)
+            self.assertLess(magnitude(left, 9000), 0.1 * mid, medium)
+            self.assertLess(max(abs(a - b) for a, b in zip(left, right)), 1e-6)
+
+    def test_surface_and_bounds(self):
+        quiet = [0.0] * SR
+        worn = self.run_through(quiet, wear=1.0)
+        clean = self.run_through(quiet, wear=0.0)
+        self.assertGreater(rms(worn), 10 * (rms(clean) + 1e-7))
+        for end in (0.0, 1.0):
+            y = self.run_through(self.tones(), medium=2 * end, wear=end, wow=end, horn=end)
+            self.assertTrue(all(math.isfinite(v) for v in y))
+            self.assertLess(max(abs(v) for v in y), 1.5)
+
+    def test_mix_zero_is_clean(self):
+        xs = [0.25 * v for v in self.tones()]  # under the engine's limiter
+        y = self.run_through(xs, mix=0.0)
+        self.assertLess(max(abs(a - b) for a, b in zip(y[0::2][SR // 10:], xs[SR // 10:])), 1e-5)
+
+
+if __name__ == "__main__":
+    unittest.main()

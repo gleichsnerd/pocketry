@@ -16,7 +16,7 @@ core alone and runs on any processor, an instrument adds audio.
 
 An app is a folder plus a launcher script in the firmware's `ports` directory.
 
-Status: 0.16, written from scratch. Tested on desktop Linux (x86_64) with a
+Status: 0.25, written from scratch. Tested on desktop Linux (x86_64) with a
 headless display and a null audio device. **Not yet run on a handheld.** See
 "What has and hasn't been tested" below.
 
@@ -552,6 +552,25 @@ when cargo is installed (cross builds need `rustup target add` and
 to the input and returns a Tuner: read `tuner.pitch` (a name and cents)
 as often as the screen wants. It shares the input with a recording.
 
+### Period engines
+
+Instruments from before the microphone: a medieval band and a 1916
+regiment. Each is its own library; all of them are original designs.
+
+| Module | Library | Controls |
+|---|---|---|
+| `gurdy` | `pk_gurdy` | WHEEL, ROSIN, DRONES, DRONE NOTE, BUZZ, COUP. A hurdy-gurdy: friction strings on a wheel (the bowed engine's stick and slip), a bourdon and mouche droning while any key is held, and the trompette's buzzing bridge, jerked in time (COUP follows the tempo) |
+| `pipes` | `pk_pipes` | CHANTER, DRONES, DRONE NOTE, GRACE, BAG. War pipes: a double-reed chanter over three cylinder drones (two tenors beating slowly), a high-G gracenote cutting each new note, the bag's wavering pressure and the drones groaning up into tune. LEGATO by default |
+| `shawm` | `pk_shawm` | BORE (SHAWM, CRUMHORN), BITE, SIZE, BREATH. The double reeds: an open cone (every harmonic, loud) or a capped cylinder (odd harmonics, a soft buzz), brighter as they're played harder |
+| `brass` | `pk_brass` | PITCHES (BUGLE, VALVES), KEY, LIPS, BLAT, MUTE. A lip reed. BUGLE holds every key to the natural harmonics of KEY, as nature tunes them (the 7th well flat); louder is much brighter; BLAT scoops up into the note with a splat of air |
+| `field` | `pk_field` | DRUM (SNARE, TABOR, BASS, TIMPANI, FRAME, KIT), TENSION, SNARES, MUFFLE, ROLL, FLAM. Membranes at their modal ratios with stick noise and snare wires. A held key ROLLs (alternating hands); FLAM adds a grace stroke; MUFFLE is the cloth of a funeral march. KIT: C2 bass, C#2 frame, D2 and E2 snare, D#2 tabor, F2 to G3 timpani at pitch, frame above |
+| `gramophone` | `pk_gramophone` | MEDIUM (CYLINDER, DISC, WIRELESS), WEAR, WOW, HORN, MIX. An acoustic recording: the narrow band, mono, the horn's honk, hiss, crackle and the scratch once a turn, the motor wavering; WIRELESS fades and whistles |
+
+Factory presets: Village dance and Lament (gurdy), Highland and Lament at
+dawn (pipes), Town wait, Crumhorn consort and Great bass (shawm),
+Reveille, Last post and Muted cornet (brass), Regimental kit, Snare roll,
+Funeral drum and Timpani (field).
+
 ### Both engines
 
 They are original designs. Their controls were chosen after the engines in
@@ -944,7 +963,7 @@ ringing), with AMOUNT against the dry sound. None of it goes into undo.
 **Presets** keep one engine's sound: `audio.presets.save("lead", "Glass
 bell")` writes user/presets/<module>/Glass bell.json, `audio.presets.load(slot,
 name)` puts it into any slot of that module as one undo step, `list(module)`
-gives the factory ones (23, for ten engines) then yours. `PresetBrowser(slot)`:
+gives the factory ones (37, for fifteen engines) then yours. `PresetBrowser(slot)`:
 A load, SELECT save, X delete one of yours. Wavedraw presets keep the drawings.
 
 **The multisampler**: `audio.load_multisample("piano", folder_or_files)`
@@ -1116,7 +1135,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 643 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 658 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -1226,7 +1245,7 @@ Tested here (desktop Linux, x86_64, no sound card), 643 automated tests; CI runs
   untouched when none is held, REPEAT and REVERSE holding the past, ROLL,
   STOP silent within a beat, LOW and HIGH sweeping, GATE chopping, SLOW an
   octave down, THROW leaving the echo, letting go coming back, pads with
-  nothing in undo. Presets: all 23 factory ones loading exactly, saving,
+  nothing in undo. Presets: all 37 factory ones loading exactly, saving,
   ordering, loading by name into another slot as one undo step, mismatches
   refused, drawings kept, deleting. The multisampler: roots from names and
   pitch, key and velocity mapping, every key in tune within 5 cents from
