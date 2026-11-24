@@ -65,7 +65,7 @@ class ZooTrack(unittest.TestCase):
 
     def test_engine_knob_switches_the_track(self):
         names = [m for m, _f in self.pb.zoo_engines(self.audio)]
-        self.assertEqual(names[:8], ["chip", "organ", "struck", "tube", "bowed", "wavedraw", "goose", "frogs"])
+        self.assertEqual(names[:9], ["chip", "organ", "struck", "wavetable", "tube", "bowed", "wavedraw", "goose", "frogs"])
         self.app.top.focus("zoo:engine")
         self.press("RIGHT", held=("A",))
         self.assertEqual(self.zoo.slot, "organ")

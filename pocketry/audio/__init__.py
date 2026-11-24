@@ -44,7 +44,8 @@ from .host.modmatrix import ModMatrix, Route  # noqa: F401
 from .host.native import MOD_SOURCES  # noqa: F401
 from .host.presets import Preset, Presets  # noqa: F401
 from .ui.creatures import (ChipFace, CritterView, FrogsView, GooseView, OrganView, StruckView,  # noqa: F401
-                           WaveDrawEditor)
+                           WaveDrawEditor, WavetableView)
+from .host.wavetables import factory_tables  # noqa: F401
 from .ui.sampler import KitPads, MultiSampleView, PadKnobs, SamplerView, pick_pad, picked_pad  # noqa: F401
 from .host.multisample import Zone, root_from_name  # noqa: F401
 from .ui.sequencing import (MusicStatus, PatternRow, SongList, StepCell, StepComponents, SceneRow, StepGrid, TransposeView, GenerateView, StepLocks, TransportBar,  # noqa: F401
@@ -65,4 +66,4 @@ __all__ = ["Audio", "Engine", "NativeError", "ParamStore", "Mixer", "Strip", "fa
            "PLAYERS", "Arpeggio", "Endless", "Finger", "Hold", "Sketch", "Tombola",
            "TapeDeck", "TapeKnobs", "TapeView", "PlayerKnobs", "PlayerView", "SketchPad", "TunerView", "MooView", "VoiceHead",
            "GooseView", "FrogsView", "ChipFace", "CritterView", "OrganView", "StruckView", "WaveDrawEditor", "PresetBrowser", "Preset", "Presets", "PunchPads", "MultiSampleView", "Zone", "root_from_name",
-           "ModMatrixView", "ModMatrix", "Route", "MOD_SOURCES"]
+           "ModMatrixView", "ModMatrix", "Route", "MOD_SOURCES", "WavetableView", "factory_tables"]

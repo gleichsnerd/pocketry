@@ -83,6 +83,7 @@ class Audio:
         self.tape = None          # the Tape, once add_tape made one
         self.wave_drawings: dict = {}  # wavedraw slot -> Drawings
         self.multisamples: dict = {}   # multi slot -> its zones (host/multisample.py)
+        self.wavetables: dict = {}     # wavetable slot -> the table's path
         from .presets import Presets
         from .modmatrix import ModMatrix
         self.presets = Presets(self)   # one engine's sound by name: see host/presets.py
@@ -105,6 +106,7 @@ class Audio:
         app.project_part("samples", self._dump_samples, self._load_samples)
         app.project_part("multisamples", self._dump_multisamples, self._load_multisamples)
         app.project_part("modmatrix", lambda: self.mod.to_dict(), lambda d: self.mod.load(d))
+        app.project_part("wavetables", self._dump_wavetables, self._load_wavetables)
         app.add_menu(self._menu_items)
         if status is not None:
             app.add_status(AudioStatus if status == "default" else status)
@@ -264,6 +266,20 @@ class Audio:
         self.multisamples[slot_key] = list(zones)
         return list(zones)
 
+    def _dump_wavetables(self) -> dict:
+        from .wavetables import FACTORY
+        return {k: Path(p).stem if Path(p).parent == FACTORY else self.app.relative(p)
+                for k, p in self.wavetables.items()}   # a factory table by name: it moves with the app
+
+    def _load_wavetables(self, stored) -> None:
+        for key, rel in (stored or {}).items():
+            try:
+                self.load_wavetable(key, rel if "/" not in rel and "\\" not in rel and not rel.lower().endswith(".wav")
+                                    else self.app.resolve(rel))
+            except (OSError, ValueError, KeyError, EOFError) as exc:
+                self.app.toast(f"Missing wavetable for {key}")
+                log.warning("wavetable %s: %s", key, exc)
+
     def _dump_multisamples(self) -> dict:
         return {key: [{**z.to_dict(), "path": self.app.relative(z.path)} for z in zones]
                 for key, zones in self.multisamples.items()}
@@ -281,6 +297,18 @@ class Audio:
             except (OSError, ValueError, KeyError, EOFError) as exc:
                 self.app.toast(f"Missing multisample for {key}")
                 log.warning("multisample %s: %s", key, exc)
+
+    # -- wavetables --------------------------------------------------------------------
+    def load_wavetable(self, slot_key: str, table, frame: int | None = None) -> int:
+        """Put a wavetable (a factory name or a WAV path, see host/wavetables.py)
+        into a "wavetable" slot. Returns how many frames it has."""
+        from . import wavetables as wt
+        path = wt.resolve(table)
+        sample = load_sample(path)
+        buf, n, count = wt.pack(sample, frame or wt.frame_length(path))
+        self.engine.load_sample(self.engine.slot(slot_key).index, buf, n, float(sample.sample_rate))
+        self.wavetables[slot_key] = str(path)
+        return count
 
     def add_punch_in(self, key: str = "punch_in") -> str:
         """Performance effects held for a moment, last on the master chain

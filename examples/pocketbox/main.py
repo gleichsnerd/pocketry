@@ -37,7 +37,7 @@ from pocketry.audio import (RATES, GenerateView, Music, PatternRow, SceneRow, So
                             TransposeView, use_music)
 from pocketry.audio import PlayerKnobs, PlayerView, SketchPad, TapeDeck, TapeKnobs  # noqa: E402
 from pocketry.audio import (ChipFace, CritterView, FrogsView, GooseView, OrganView, StruckView,  # noqa: E402
-                            PresetBrowser, PunchPads, VoiceHead, WaveDrawEditor, ModMatrixView)
+                            PresetBrowser, PunchPads, VoiceHead, WaveDrawEditor, ModMatrixView, WavetableView)
 
 KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
 
@@ -143,7 +143,7 @@ STRIPS = ((0, "bass"), (1, "lead"), (2, "zoo"), ("a", "echo"), ("b", "room"))
 # the ZOO track's engines, all on channel 2 (only the chosen one gets notes): module,
 # library, face. The time effects follow them on that channel, in this order.
 ZOO = (("chip", "pk_chip", ChipFace), ("organ", "pk_organ", OrganView), ("struck", "pk_struck", StruckView),
-       ("tube", "pk_tube", None), ("bowed", "pk_bowed", None), ("wavedraw", "pk_wavedraw", None),
+       ("wavetable", "pk_wavetable", WavetableView), ("tube", "pk_tube", None), ("bowed", "pk_bowed", None), ("wavedraw", "pk_wavedraw", None),
        ("goose", "pk_goose", GooseView), ("frogs", "pk_frogs", FrogsView),
        ("critter", "pk_chimera", CritterView), ("mouth", "pk_chimera", VoiceHead))
 ZOO_FX = (("harmonizer", "harm"), ("graindelay", "grains"), ("shimmer", "shimmer"), ("looper", "looper"))

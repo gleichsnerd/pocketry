@@ -25,6 +25,7 @@ Each repaints only while something moves. Built from public pieces only.
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import pygame
 
@@ -491,3 +492,46 @@ def WaveDrawEditor(slot_key: str, height: int = 180, columns: int = 32):
 
     return Column(Draw(painter, watch=state, height=height), focusable=True, focus_id=f"wavedraw:{slot_key}",
                   on_button=on_button)
+
+
+# ---------------------------------------------------------------------------
+# wavetable
+# ---------------------------------------------------------------------------
+@component
+def WavetableView(slot_key: str, height: int = 170):
+    """A wavetable slot's frames, stacked back to front, the one POSITION is
+    on drawn bright; it lights up as notes play."""
+    audio, t = use_audio(), use_theme()
+    idx = audio.engine.slot(slot_key).index
+    eng = audio.engine
+
+    def state():
+        return (round(eng.readout(idx, 0), 3), int(eng.readout(idx, 2)), round(eng.readout(idx, 1), 1),
+                audio.wavetables.get(slot_key, ""))
+
+    def painter(surf, rect, states) -> None:
+        pos, frames, loud, _path = state()
+        inner = _frame(surf, t, rect)
+        frames = max(1, frames)
+        shown = sorted({int(round(k * (frames - 1) / 11)) for k in range(12)}) if frames > 12 else list(range(frames))
+        depth = inner.height * 0.45
+        for f in reversed(shown):                               # far frames first
+            u = 1 - (shown.index(f) / max(1, len(shown) - 1))
+            ox, oy = u * inner.width * 0.18, -u * depth
+            amp = inner.height * 0.22
+            base = inner.top + inner.height * 0.62
+            pts = [(inner.left + 8 + ox + i * (inner.width * 0.78) / 63, base + oy - eng.readout(idx, 100 + f * 64 + i) * amp)
+                   for i in range(64)]
+            pygame.draw.lines(surf, t.color("track"), False, pts, 1)
+        f = int(round(pos * (frames - 1)))
+        u = 1 - (min(range(len(shown)), key=lambda j: abs(shown[j] - f)) / max(1, len(shown) - 1)) if shown else 0
+        ox, oy = u * inner.width * 0.18, -u * depth
+        base = inner.top + inner.height * 0.62
+        pts = [(inner.left + 8 + ox + i * (inner.width * 0.78) / 63,
+                base + oy - eng.readout(idx, 100 + f * 64 + i) * inner.height * 0.22) for i in range(64)]
+        pygame.draw.lines(surf, t.color("accent" if loud > 0.05 else "text"), False, pts, 3)
+        name = Path(audio.wavetables.get(slot_key, "")).stem if audio.wavetables.get(slot_key) else "BUILT-IN"
+        paint.label(surf, f"{name.upper()}  {frames} FRAMES  POSITION {f + 1}", (inner.left + 4, inner.bottom - 14,
+                                                                               inner.width, 12), "xs", "muted")
+
+    return Draw(painter, watch=state, height=height)
