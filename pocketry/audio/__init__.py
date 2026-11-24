@@ -41,7 +41,8 @@ from .ui.perform import PunchPads  # noqa: F401
 from .host.presets import Preset, Presets  # noqa: F401
 from .ui.creatures import (ChipFace, CritterView, FrogsView, GooseView, OrganView, StruckView,  # noqa: F401
                            WaveDrawEditor)
-from .ui.sampler import KitPads, PadKnobs, SamplerView, pick_pad, picked_pad  # noqa: F401
+from .ui.sampler import KitPads, MultiSampleView, PadKnobs, SamplerView, pick_pad, picked_pad  # noqa: F401
+from .host.multisample import Zone, root_from_name  # noqa: F401
 from .ui.sequencing import (MusicStatus, PatternRow, SongList, StepCell, StepComponents, SceneRow, StepGrid, TransposeView, StepLocks, TransportBar,  # noqa: F401
                             bar_beat_step, use_music)
 from .ui.views import (ENV_IDS, AudioStatus, ChannelStrip, EnvelopeView, Fader, LfoView, MiniParam,  # noqa: F401
@@ -58,4 +59,4 @@ __all__ = ["Audio", "Engine", "NativeError", "ParamStore", "Mixer", "Strip", "fa
            "SongEntry", "Pitch", "Tuner", "detect", "Tape", "TAPE_STYLES",
            "PLAYERS", "Arpeggio", "Endless", "Finger", "Hold", "Sketch", "Tombola",
            "TapeDeck", "TapeKnobs", "TapeView", "PlayerKnobs", "PlayerView", "SketchPad", "TunerView", "MooView", "VoiceHead",
-           "GooseView", "FrogsView", "ChipFace", "CritterView", "OrganView", "StruckView", "WaveDrawEditor", "PresetBrowser", "Preset", "Presets", "PunchPads"]
+           "GooseView", "FrogsView", "ChipFace", "CritterView", "OrganView", "StruckView", "WaveDrawEditor", "PresetBrowser", "Preset", "Presets", "PunchPads", "MultiSampleView", "Zone", "root_from_name"]

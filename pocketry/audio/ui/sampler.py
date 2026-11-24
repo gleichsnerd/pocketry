@@ -136,3 +136,44 @@ def PadKnobs(slot_key: str, cols: int = 4):
     picked = use_watch(lambda: picked_pad(audio, slot_key))
     ids = [pad_id(slot_key, picked, f) for f in FIELDS]
     return Grid(*[ParamKnob(i, key=f) for i, f in zip(ids, FIELDS)], cols=cols)
+
+
+@component
+def MultiSampleView(slot_key: str, height: int = 120, low: int = 21, high: int = 108):
+    """A multi slot's zones over the keys: a band for each key range (velocity
+    layers stacked in it, softest at the bottom), its root marked, the zone
+    the last key played lit."""
+    audio, t = use_audio(), use_theme()
+    idx = audio.engine.slot(slot_key).index
+
+    def state():
+        zones = tuple((z.root, z.lo, z.hi, z.vlo, z.vhi) for z in audio.multisamples.get(slot_key, ()))
+        return zones, int(audio.engine.readout(idx, 1))
+
+    def painter(surf, rect, states) -> None:
+        zones, lit = state()
+        pygame.draw.rect(surf, t.color("surface"), rect, border_radius=t.radius("lg"))
+        inner = pygame.Rect(rect).inflate(-2 * t.dim("sm"), -2 * t.dim("sm"))
+        keys = pygame.Rect(inner.left, inner.bottom - 14, inner.width, 14)
+        span = high - low + 1
+        kx = lambda n: inner.left + (n - low) * inner.width / span  # noqa: E731
+        for n in range(low, high + 1):                      # a little keyboard along the bottom
+            black = n % 12 in (1, 3, 6, 8, 10)
+            pygame.draw.rect(surf, t.color("track" if black else "muted"),
+                             (int(kx(n)), keys.top + (0 if black else 4), max(1, int(inner.width / span) - 1),
+                              keys.height - (6 if black else 4)))
+        if not zones:
+            paint.label(surf, "no zones: audio.load_multisample()", (inner.x, inner.y, inner.width, keys.top - inner.y),
+                        "sm", "muted", align="center")
+            return
+        area = pygame.Rect(inner.left, inner.top, inner.width, keys.top - inner.top - 3)
+        for k, (root, lo, hi, vlo, vhi) in enumerate(zones):
+            x0, x1 = kx(max(lo, low)), kx(min(hi, high) + 1)
+            y0 = area.bottom - vhi * area.height
+            y1 = area.bottom - vlo * area.height
+            box = pygame.Rect(int(x0) + 1, int(y0) + 1, max(2, int(x1 - x0) - 2), max(2, int(y1 - y0) - 2))
+            pygame.draw.rect(surf, t.color("accent" if k == lit else "track"), box, border_radius=3)
+            rx = int(kx(root) + inner.width / span / 2)
+            pygame.draw.line(surf, t.color("text"), (rx, box.top + 2), (rx, box.bottom - 2), 2)
+
+    return Draw(painter, watch=state, height=height)

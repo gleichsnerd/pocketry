@@ -82,6 +82,7 @@ class Audio:
         self.tuner = None         # a Tuner while start_tuner listens
         self.tape = None          # the Tape, once add_tape made one
         self.wave_drawings: dict = {}  # wavedraw slot -> Drawings
+        self.multisamples: dict = {}   # multi slot -> its zones (host/multisample.py)
         from .presets import Presets
         self.presets = Presets(self)   # one engine's sound by name: see host/presets.py
         self.told: dict = {}      # voice slot -> what it was last told to say (for views)
@@ -100,6 +101,7 @@ class Audio:
         app.provide("audio", self)
         app.project_part("parameters", self.params.to_dict, self._load_params)
         app.project_part("samples", self._dump_samples, self._load_samples)
+        app.project_part("multisamples", self._dump_multisamples, self._load_multisamples)
         app.add_menu(self._menu_items)
         if status is not None:
             app.add_status(AudioStatus if status == "default" else status)
@@ -225,6 +227,57 @@ class Audio:
         from .tape import Tape
         self.tape = Tape(self, channel, minutes, key)
         return self.tape
+
+    # -- multisamples ---------------------------------------------------------------
+    def load_multisample(self, slot_key: str, files, roots: dict | None = None) -> list:
+        """Map recordings across the keys of a "multi" slot (see
+        host/multisample.py): `files` is a list of paths or a folder;
+        `roots` can name a file's root note where its name doesn't."""
+        from . import multisample as ms
+        from .pitch import detect
+        paths = ms.files_in(files) if isinstance(files, (str, Path)) and Path(files).is_dir() else list(files)
+        if not paths:
+            raise ValueError("no sounds to map")
+        if len(paths) > ms.MAX_ZONES:
+            raise ValueError(f"at most {ms.MAX_ZONES} sounds in a multisample")
+        zones = []
+        for p in paths:
+            sample = load_sample(p)
+            root = (roots or {}).get(str(p))
+            if root is None:
+                root = ms.root_from_name(str(p))
+            if root is None:
+                found = detect(sample)
+                root = found.nearest if found is not None else 60
+            zones.append(ms.Zone(str(p), int(root), sample=sample))
+        return self.set_multisample(slot_key, ms.map_zones(zones))
+
+    def set_multisample(self, slot_key: str, zones: list) -> list:
+        """Send zones (as load_multisample made them, perhaps changed) to the slot."""
+        from . import multisample as ms
+        buf, n = ms.pack(zones)
+        slot = self.engine.slot(slot_key)
+        self.engine.load_sample(slot.index, buf, n, float(self.engine.sample_rate))
+        self.multisamples[slot_key] = list(zones)
+        return list(zones)
+
+    def _dump_multisamples(self) -> dict:
+        return {key: [{**z.to_dict(), "path": self.app.relative(z.path)} for z in zones]
+                for key, zones in self.multisamples.items()}
+
+    def _load_multisamples(self, stored) -> None:
+        from . import multisample as ms
+        for key, zs in (stored or {}).items():
+            try:
+                zones = []
+                for d in zs:
+                    path = str(self.app.resolve(d["path"]))
+                    zones.append(ms.Zone(path, int(d["root"]), int(d["lo"]), int(d["hi"]), float(d["vlo"]),
+                                         float(d["vhi"]), sample=load_sample(path)))
+                self.set_multisample(key, zones)
+            except (OSError, ValueError, KeyError, EOFError) as exc:
+                self.app.toast(f"Missing multisample for {key}")
+                log.warning("multisample %s: %s", key, exc)
 
     def add_punch_in(self, key: str = "punch_in") -> str:
         """Performance effects held for a moment, last on the master chain
