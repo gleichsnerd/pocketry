@@ -14,18 +14,19 @@ const env = new Function('localStorage', script.replace('song = load();', '') + 
 const {demo, TRACKS, GROOVES} = env({getItem: () => null, setItem() {}});
 const s = demo();
 const msg = {t: 'song', song: {len: s.len, bpm: s.bpm, grooveRatio: GROOVES[s.groove][1], levels: TRACKS.map(t => t[2]),
-  tracks: s.tracks.map(t => ({def: t.def, rows: t.rows.slice(0, s.len)}))}};
+  tracks: s.tracks.map(t => ({def: t.def, chain: t.chain, pats: t.pats.map(p => p.slice(0, s.len))}))}};
 c.on(msg); c.on({t: 'play', v: true});
 const L = new Float32Array(128), R = new Float32Array(128);
-let peak = 0, sum = 0, n = 0, rows = new Set(), mixPeak = [0, 0, 0, 0];
-for (let i = 0; i < sr * 4 / 128; i++) {
+let peak = 0, sum = 0, n = 0, rows = new Set(), mixPeak = [0, 0, 0, 0], links = new Set();
+for (let i = 0; i < sr * 16 / 128; i++) {
   const m = c.render(L, R);
   for (let j = 0; j < 128; j++) { peak = Math.max(peak, Math.abs(L[j])); sum += L[j] * L[j]; n++; if (!isFinite(L[j])) throw new Error('not finite'); }
-  if (m) { rows.add(m.pos); m.pk.forEach((p, k) => mixPeak[k] = Math.max(mixPeak[k], p)); }
+  if (m) { rows.add(m.pos); links.add(m.link.join('')); m.pk.forEach((p, k) => mixPeak[k] = Math.max(mixPeak[k], p)); }
 }
 const rms = Math.sqrt(sum / n);
 console.log('peak', peak.toFixed(3), 'rms', rms.toFixed(4), 'rows seen', rows.size, 'track peaks', mixPeak.map(p => p.toFixed(3)).join(' '));
-if (peak < 0.05 || rows.size < 10 || mixPeak.some(p => p < 0.01)) { console.log('FAIL'); process.exit(1); }
+console.log('chain positions seen', [...links].join(' '));
+if (peak < 0.05 || rows.size < 10 || mixPeak.some(p => p < 0.01) || links.size < 3) { console.log('FAIL'); process.exit(1); }
 // hearing a note while stopped
 c.on({t: 'play', v: false}); for (let i = 0; i < 200; i++) c.render(L, R);
 c.on({t: 'hear', k: 2, n: 72, i: -1}); let hp = 0; for (let i = 0; i < 40; i++) { c.render(L, R); for (const v of L) hp = Math.max(hp, Math.abs(v)); }

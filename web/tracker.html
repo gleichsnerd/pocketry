@@ -33,6 +33,7 @@ button.play{min-width:84px;font-family:"Chakra Petch",sans-serif;font-size:16px}
 .grid{font:500 clamp(11px,2.9vw,14px)/1 "IBM Plex Mono",monospace;display:grid;grid-template-columns:auto repeat(4,minmax(0,1fr));column-gap:0;min-width:330px}
 .h{padding:4px 4px 7px;color:var(--mute);font:600 clamp(10px,2.6vw,12px) Inter,sans-serif;letter-spacing:.06em;text-transform:uppercase;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:1px solid #23262d}
 .h.sel{color:var(--amber)}
+.h .pl{color:var(--ink);font-family:"IBM Plex Mono",monospace}
 .h .m{display:block;height:3px;margin-top:5px;background:#23262d;border-radius:2px;overflow:hidden}
 .h .m i{display:block;height:100%;width:0;background:var(--teal)}
 .n{padding:4px 6px 4px 2px;color:var(--dim);text-align:right}
@@ -77,6 +78,7 @@ button.play{min-width:84px;font-family:"Chakra Petch",sans-serif;font-size:16px}
       <div class="screen"><div class="grid" id="grid"></div></div>
       <div class="panel">
         <div class="box"><div class="what" id="what">—</div><div class="why" id="why"></div></div>
+        <div class="box" id="pat"></div>
         <div class="box" id="ed"></div>
         <div class="hint">Keyboard: arrows move · <kbd>Z</kbd>…<kbd>M</kbd> write notes (<kbd>S</kbd> <kbd>D</kbd> <kbd>G</kbd> <kbd>H</kbd> <kbd>J</kbd> sharps) · <kbd>−</kbd> <kbd>=</kbd> octave · <kbd>Del</kbd> clears · <kbd>Space</kbd> plays. A row written moves the cursor down.</div>
       </div>
@@ -105,10 +107,14 @@ const GROOVES = [['STRAIGHT',[1,1]],['SHUFFLE',[1.34,0.66]],['LILT',[1.2,0.8]]];
 // ---- the song: 4 tracks of rows {n: note|null|-1 (off), i: preset|-1, v: 0..15, f: fx index|-1, x: value}
 function emptyRow() { return {n: null, i: -1, v: 12, f: -1, x: 0}; }
 let song = null;
-function blank(len) { return {len, bpm: 132, groove: 0, tracks: TRACKS.map(([name, def]) => ({name, def: pid(def), rows: Array.from({length: 64}, emptyRow)}))}; }
+const PATS = 4, PNAMES = 'ABCD';
+const emptyPat = () => Array.from({length: 64}, emptyRow);
+function blank(len) { return {len, bpm: 132, groove: 0, tracks: TRACKS.map(([name, def]) => ({name, def: pid(def), pats: Array.from({length: PATS}, emptyPat), edit: 0, chain: [0]}))}; }
+const rowsOf = t => t.pats[t.edit];
 function demo() {
   const s = blank(16);
-  const put = (t, r, n, o = {}) => Object.assign(s.tracks[t].rows[r], {n}, o);
+  let P = 0;
+  const put = (t, r, n, o = {}) => Object.assign(s.tracks[t].pats[P][r], {n}, o);
   const K = 36, SN = pid('Tracker snare'), HT = pid('Tracker hat');
   for (const r of [0, 8, 10]) put(0, r, K, {v: r === 10 ? 10 : 15});
   for (const r of [4, 12]) put(0, r, 50, {i: SN, v: 13});
@@ -119,9 +125,28 @@ function demo() {
   put(2, 0, 76, {v: 13, f: 1, x: 4}); put(2, 3, 74, {v: 11}); put(2, 4, -1);
   put(2, 6, 72, {v: 12}); put(2, 8, 77, {v: 13, f: 1, x: 6}); put(2, 11, 76, {v: 11}); put(2, 12, 72, {v: 12, f: 2, x: 2}); put(2, 14, 69, {v: 11, f: 4, x: 3});
   put(3, 0, 57, {v: 12, f: 0, x: 3}); put(3, 8, 53, {v: 12, f: 0, x: 2});
+  P = 1;   // B: the answer — the bass climbs, the lead goes up, the chords move on
+  for (const [r, n, v] of [[0, 29, 15], [3, 29, 10], [6, 41, 13], [8, 31, 15], [11, 31, 10], [14, 35, 13]]) put(1, r, n, {v, f: 7, x: 5});
+  put(2, 0, 81, {v: 13, f: 1, x: 5}); put(2, 3, 79, {v: 11}); put(2, 6, 77, {v: 12}); put(2, 8, 76, {v: 13, f: 2, x: -2});
+  put(2, 12, 74, {v: 12}); put(2, 14, 71, {v: 11, f: 1, x: 3});
+  put(3, 0, 53, {v: 12, f: 0, x: 2}); put(3, 8, 55, {v: 12, f: 0, x: 2});
+  for (const r of [0, 8, 10]) put(0, r, K, {v: r === 10 ? 10 : 15});
+  for (const r of [4, 12]) put(0, r, 50, {i: SN, v: 13});
+  for (const r of [2, 3, 6, 10, 14, 15]) put(0, r, 84, {i: HT, v: r % 2 ? 7 : 9});
+  put(0, 13, 50, {i: SN, v: 9, f: 3, x: 2});
+  s.tracks[0].chain = [0, 0, 0, 1]; s.tracks[1].chain = [0, 1]; s.tracks[2].chain = [0, 1]; s.tracks[3].chain = [0, 1];
   return s;
 }
-function load() { try { const s = JSON.parse(localStorage.getItem('pk-tracker') || 'null'); if (s && s.tracks && s.tracks.length === 4) return s; } catch (e) {} return demo(); }
+function load() {
+  try {
+    const s = JSON.parse(localStorage.getItem('pk-tracker') || 'null');
+    if (s && s.tracks && s.tracks.length === 4) {
+      for (const t of s.tracks) if (!t.pats) { t.pats = [t.rows, emptyPat(), emptyPat(), emptyPat()]; delete t.rows; t.edit = 0; t.chain = [0]; }   // from before patterns
+      return s;
+    }
+  } catch (e) {}
+  return demo();
+}
 function keep() { try { localStorage.setItem('pk-tracker', JSON.stringify(song)); } catch (e) {} }
 song = load();
 
@@ -138,6 +163,7 @@ class PKCore {
     this.h = [0, 1, 2, 3].map(() => x.make(chip));
     this.song = null; this.play = false; this.pos = -1; this.left = 0; this.now = 0; this.n = 0;
     this.q = []; this.held = [null, null, null, null]; this.applied = [-2, -2, -2, -2]; this.vib = []; this.vibAt = 0;
+    this.link = [0, 0, 0, 0]; this.started = false;
   }
   preset(k, i) {
     if (i < 0 || !this.P[i]) return;
@@ -151,9 +177,11 @@ class PKCore {
   step() {
     const s = this.song, x = this.x;
     this.pos = (this.pos + 1) % s.len;
+    if (this.pos === 0 && this.started) for (let k = 0; k < 4; k++) this.link[k] = (this.link[k] + 1) % s.tracks[k].chain.length;
+    this.started = true;
     const len = this.stepFrames(this.pos), t = this.now;
     for (let k = 0; k < 4; k++) {
-      const r = s.tracks[k].rows[this.pos];
+      const tk = s.tracks[k], r = tk.pats[tk.chain[this.link[k] % tk.chain.length]][this.pos];
       if (!r || r.n === null) continue;
       if (r.n === -1) { this.off(k, t); continue; }
       if (r.f === 5 && Math.random() * 10 >= r.x) continue;
@@ -188,7 +216,7 @@ class PKCore {
       this.song = d.song;
       for (let k = 0; k < 4; k++) { x.set_mix(k, this.h[k], d.song.levels[k]); if (this.applied[k] === -2) this.preset(k, d.song.tracks[k].def); }
     } else if (d.t === 'play') {
-      this.play = d.v; this.pos = -1; this.left = 0; this.q = []; this.vib = [];
+      this.play = d.v; this.pos = -1; this.left = 0; this.q = []; this.vib = []; this.link = [0, 0, 0, 0]; this.started = false;
       for (let k = 0; k < 4; k++) { x.event(this.h[k], 3, 0, 0); this.held[k] = null; }
     } else if (d.t === 'hear') {
       const k = d.k, hd = this.h[k], want = d.i >= 0 ? d.i : this.song.tracks[k].def;
@@ -216,7 +244,7 @@ class PKCore {
     }
     if ((this.n += n) < 1600) return null;
     this.n = 0;
-    return {pos: this.play ? this.pos : -1, pk: [0, 1, 2, 3].map(k => x.mix_peak_of(k))};
+    return {pos: this.play ? this.pos : -1, pk: [0, 1, 2, 3].map(k => x.mix_peak_of(k)), link: this.link.slice()};
   }
 }`;
 const WORKLET = CORE + `
@@ -229,7 +257,7 @@ registerProcessor('pk', PK);`;
 const bytes = Uint8Array.from(atob(WASM_B64), c => c.charCodeAt(0)).buffer;
 let ctx = null, node = null, last = {pos: -1, pk: [0, 0, 0, 0]}, playing = false;
 function send(d) { if (node) node.port.postMessage(d); }
-function songMsg() { return {t: 'song', song: {len: song.len, bpm: song.bpm, grooveRatio: GROOVES[song.groove][1], levels: TRACKS.map(t => t[2]), tracks: song.tracks.map(t => ({def: t.def, rows: t.rows.slice(0, song.len)}))}}; }
+function songMsg() { return {t: 'song', song: {len: song.len, bpm: song.bpm, grooveRatio: GROOVES[song.groove][1], levels: TRACKS.map(t => t[2]), tracks: song.tracks.map(t => ({def: t.def, chain: t.chain.length ? t.chain : [t.edit], pats: t.pats.map(p => p.slice(0, song.len))}))}}; }
 function changed() { keep(); send(songMsg()); paint(); }
 async function power() {
   if (ctx) return true;
@@ -269,7 +297,7 @@ function build() {
   grid.appendChild(document.createElement('div'));
   song.tracks.forEach((t, k) => {
     const h = document.createElement('div'); h.className = 'h'; h.dataset.k = k;
-    h.innerHTML = `${t.name} <span style="color:var(--teal)">${(PRESETS[t.def] || {name: '?'}).name.replace('Tracker ', '').slice(0, 10)}</span><span class="m"><i></i></span>`;
+    h.innerHTML = `${t.name} <b class="pl">${PNAMES[t.edit]}</b> <span style="color:var(--teal)">${(PRESETS[t.def] || {name: '?'}).name.replace('Tracker ', '').slice(0, 10)}</span><span class="m"><i></i></span>`;
     h.onclick = () => { cur.k = k; cur.f = 1; cur.r = cur.r; paint(); };
     grid.appendChild(h);
   });
@@ -291,7 +319,7 @@ function build() {
 function paint() {
   const cells = grid.querySelectorAll('.c');
   cells.forEach(c => {
-    const r = +c.dataset.r, k = +c.dataset.k, row = song.tracks[k].rows[r], sp = c.children;
+    const r = +c.dataset.r, k = +c.dataset.k, row = rowsOf(song.tracks[k])[r], sp = c.children;
     const txt = [noteText(row), row.n === null || row.n === -1 ? '.' : (row.i >= 0 ? row.i.toString(16).toUpperCase() : '.'),
                  row.n === null || row.n === -1 ? '.' : row.v.toString(16).toUpperCase(), fxText(row)];
     for (let f = 0; f < 4; f++) {
@@ -304,11 +332,32 @@ function paint() {
   });
   grid.querySelectorAll('.h').forEach(h => h.classList.toggle('sel', +h.dataset.k === cur.k));
   editor();
+  patPanel();
 }
 function moveRow(d) { cur.r = (cur.r + d + song.len) % song.len; paint(); scrollToCur(); }
 function scrollToCur() { const el = grid.querySelector(`.c[data-r="${cur.r}"][data-k="${cur.k}"]`); if (el) el.scrollIntoView({block: 'nearest', inline: 'nearest'}); }
-function row() { return song.tracks[cur.k].rows[cur.r]; }
+function row() { return rowsOf(song.tracks[cur.k])[cur.r]; }
 async function hear(k, n, i) { if (!playing && await power()) send({t: 'hear', k, n, i}); }
+
+// ---- the track's patterns: which one is edited, the chain it plays, copy and paste
+let clip = null;
+function patPanel() {
+  const t = song.tracks[cur.k], box = $('pat'); box.innerHTML = '';
+  const mk = (label, fn, on = false, title = '') => { const b = document.createElement('button'); b.textContent = label; if (on) b.classList.add('on'); if (title) b.title = title; b.onclick = fn; return b; };
+  const lab = txt => { const s = document.createElement('span'); s.className = 'lab'; s.textContent = txt; return s; };
+  const line1 = document.createElement('div'); line1.className = 'row2';
+  line1.appendChild(lab(`${t.name} · EDIT`));
+  for (let p = 0; p < PATS; p++) line1.appendChild(mk(PNAMES[p], () => { t.edit = p; build(); keep(); }, t.edit === p));
+  line1.appendChild(mk('COPY', () => { clip = JSON.parse(JSON.stringify(t.pats[t.edit])); patPanel(); }));
+  line1.appendChild(mk(clip ? 'PASTE' : 'PASTE', () => { if (clip) { t.pats[t.edit] = JSON.parse(JSON.stringify(clip)); changed(); } }));
+  box.appendChild(line1);
+  const line2 = document.createElement('div'); line2.className = 'row2'; line2.style.marginTop = '8px';
+  line2.appendChild(lab('CHAIN'));
+  t.chain.forEach((p, i) => line2.appendChild(mk(PNAMES[p], () => { t.chain[i] = (p + 1) % PATS; patPanel(); changed(); }, last.link && last.pos >= 0 && last.link[cur.k] === i, 'tap: the next pattern')));
+  line2.appendChild(mk('+', () => { if (t.chain.length < 16) t.chain.push(t.chain[t.chain.length - 1] ?? t.edit); patPanel(); changed(); }));
+  line2.appendChild(mk('−', () => { if (t.chain.length > 1) t.chain.pop(); patPanel(); changed(); }));
+  box.appendChild(line2);
+}
 
 // ---- the panel: what the field is, and what can be done to it
 const ed = $('ed');
@@ -335,7 +384,7 @@ function editor() {
     why = "Which sound this row plays: one of the chip's presets for this row only, or the track's own ('.'). Tap the track's name to change its own.";
     const chips = document.createElement('div'); chips.className = 'chips';
     chips.appendChild(btn(". track's own", () => { r.i = -1; changed(); }, r.i < 0));
-    PRESETS.forEach((p, i) => chips.appendChild(btn(`${i.toString(16).toUpperCase()} ${p.name.replace('Tracker ', '')}`, () => { r.i = i; if (r.n === null) r.n = t.rows.find(x => x.n > 0)?.n ?? 48; changed(); hear(cur.k, r.n, i); }, r.i === i)));
+    PRESETS.forEach((p, i) => chips.appendChild(btn(`${i.toString(16).toUpperCase()} ${p.name.replace('Tracker ', '')}`, () => { r.i = i; if (r.n === null) r.n = rowsOf(t).find(x => x.n > 0)?.n ?? 48; changed(); hear(cur.k, r.n, i); }, r.i === i)));
     ed.appendChild(chips);
     const own = document.createElement('div'); own.className = 'chips'; own.style.marginTop = '8px';
     PRESETS.forEach((p, i) => own.appendChild(btn(p.name.replace('Tracker ', ''), () => { t.def = i; build(); changed(); }, t.def === i)));
@@ -371,7 +420,7 @@ const setBpm = v => { song.bpm = Math.max(60, Math.min(220, v)); $('bpm').textCo
 $('bdown').onclick = () => setBpm(song.bpm - 2); $('bup').onclick = () => setBpm(song.bpm + 2);
 $('groove').onclick = () => { song.groove = (song.groove + 1) % GROOVES.length; $('groove').textContent = GROOVES[song.groove][0]; changed(); };
 $('len').onclick = () => { song.len = song.len === 16 ? 32 : song.len === 32 ? 64 : 16; $('len').textContent = song.len; cur.r = Math.min(cur.r, song.len - 1); build(); changed(); };
-$('clear').onclick = () => { song.tracks[cur.k].rows = Array.from({length: 64}, emptyRow); changed(); };
+$('clear').onclick = () => { const t = song.tracks[cur.k]; t.pats[t.edit] = emptyPat(); changed(); };
 $('demo').onclick = () => { song = demo(); syncBar(); build(); changed(); };
 // ---- a MIDI file of the song (type 1, a track per track; notes held to the next, as played)
 function midiFile(loops = 1) {
@@ -389,12 +438,13 @@ function midiFile(loops = 1) {
   };
   const tempo = Math.round(60000000 / song.bpm);
   const tracks = [trackBytes([[0, 0, [255, 81, 3, tempo >> 16 & 255, tempo >> 8 & 255, tempo & 255]]], 'tempo')];
-  const total = start(song.len) * loops;
+  const longest = Math.max(...song.tracks.map(t => t.chain.length || 1));
+  const total = start(song.len) * loops * longest;
   song.tracks.forEach((t, k) => {
-    const ch = k === 0 ? 9 : k, evs = [];
+    const ch = k === 0 ? 9 : k, evs = [], chain = t.chain.length ? t.chain : [t.edit];
     let held = null;
-    for (let loop = 0; loop < loops; loop++) for (let r = 0; r < song.len; r++) {
-      const x = t.rows[r], at = loop * start(song.len) + start(r);
+    for (let loop = 0; loop < loops * longest; loop++) for (let r = 0; r < song.len; r++) {
+      const x = t.pats[chain[loop % chain.length]][r], at = loop * start(song.len) + start(r);
       if (x.n === null) continue;
       if (held !== null) { evs.push([at, 0, [128 | ch, held, 0]]); held = null; }
       if (x.n === -1) continue;
@@ -446,6 +496,7 @@ function frame() {
     grid.querySelectorAll('.c.now').forEach(c => c.classList.remove('now'));
     if (last.pos >= 0) grid.querySelectorAll(`.c[data-r="${last.pos}"]`).forEach(c => c.classList.add('now'));
     shownPos = last.pos;
+    if (last.pos === 0) patPanel();
   }
   grid.querySelectorAll('.h .m i').forEach((m, k) => { m.style.width = Math.min(100, (last.pk?.[k] || 0) * 160) + '%'; });
   requestAnimationFrame(frame);
