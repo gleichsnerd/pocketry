@@ -1,3 +1,6 @@
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L /* clock_gettime */
+#endif
 /* engine.c -- module host: parameter queue, smoothing, mixing, output stage. */
 #include "pocketry.h"
 
@@ -9,9 +12,22 @@
 #ifdef _WIN32
 #include <windows.h>
 #define pk_yield() Sleep(0)
+static double pk_seconds(void) {
+    static LARGE_INTEGER freq;
+    LARGE_INTEGER now;
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&now);
+    return (double)now.QuadPart / (double)freq.QuadPart;
+}
 #else
 #include <sched.h>
+#include <time.h>
 #define pk_yield() sched_yield()
+static double pk_seconds(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
 #endif
 
 #define PK_MAX_SLOTS 32
@@ -56,6 +72,8 @@ typedef struct {
     /* audio thread, for the mod matrix: what the notes sent to this slot were */
     float m_vel, m_key, m_pressure, m_rand, m_slide;
     _Atomic float live[PK_MAX_PARAMS];
+    double busy;           /* audio thread: seconds in process() this block */
+    _Atomic float load;    /* its share of real time, smoothed (pk_engine_load) */
     float tune[128];       /* pk_engine_set_tuning: handed over as TUNE events */
     _Atomic int tune_dirty;
 } pk_slot;
@@ -106,6 +124,7 @@ struct pk_engine {
     float gain_cur, gain_target, gain_shadow;
 
     _Atomic float peak[2];
+    _Atomic float load, load_peak; /* the whole render's share of real time: smoothed, worst lately */
     atomic_uint dropped;
 
     pk_lfo lfo[PK_MAX_LFOS];
@@ -1011,7 +1030,11 @@ static void run_chain(pk_engine *e, int where, int strip, float *io, int n) {
         pk_slot *s = &e->slots[si];
         if (s->where != where || si == strip) continue;
         if (atomic_load_explicit(&s->loading, memory_order_acquire)) continue;
-        if (!atomic_load_explicit(&s->bypass, memory_order_relaxed)) s->desc->process(s->self, io, n);
+        if (!atomic_load_explicit(&s->bypass, memory_order_relaxed)) {
+            double t0 = pk_seconds();
+            s->desc->process(s->self, io, n);
+            s->busy += pk_seconds() - t0;
+        }
         float pk = 0.f;
         for (int i = 0; i < 2 * n; i++) pk = fmaxf(pk, fabsf(io[i]));
         s->level = pk;
@@ -1109,6 +1132,25 @@ static void apply_tunings(pk_engine *e) {
     }
 }
 
+/* How much of the time a block lasts went into making it: each slot's
+ * process() and the whole render, smoothed over about half a second; the
+ * worst whole block falls back over about two seconds. */
+static void measure_load(pk_engine *e, double took, int frames) {
+    if (frames <= 0) return;
+    const double real = (double)frames / (double)e->ctx.sample_rate;
+    const float k = 1.f - expf(-(float)real / 0.5f), fall = expf(-(float)real / 2.f);
+    const float whole = (float)(took / real);
+    float l = atomic_load_explicit(&e->load, memory_order_relaxed);
+    atomic_store_explicit(&e->load, l + (whole - l) * k, memory_order_relaxed);
+    float pk = atomic_load_explicit(&e->load_peak, memory_order_relaxed) * fall;
+    atomic_store_explicit(&e->load_peak, whole > pk ? whole : pk, memory_order_relaxed);
+    for (int si = 0; si < e->num_slots; si++) {
+        pk_slot *s = &e->slots[si];
+        float sl = atomic_load_explicit(&s->load, memory_order_relaxed);
+        atomic_store_explicit(&s->load, sl + ((float)(s->busy / real) - sl) * k, memory_order_relaxed);
+    }
+}
+
 /* Render `frames` (<= max_block) frames of `nch` interleaved channels,
  * with `in` (in_ch channels, or NULL) as the device input for those frames. */
 static void render_block(pk_engine *e, float *out, int frames, int nch, const float *in, int in_ch) {
@@ -1117,6 +1159,8 @@ static void render_block(pk_engine *e, float *out, int frames, int nch, const fl
         atomic_fetch_add(&e->dropped, 1);
         return;
     }
+    const double t_start = pk_seconds();
+    for (int si = 0; si < e->num_slots; si++) e->slots[si].busy = 0.0;
     drain(e);
     apply_tunings(e);
     drain_events(e);
@@ -1195,6 +1239,7 @@ static void render_block(pk_engine *e, float *out, int frames, int nch, const fl
     }
     atomic_store(&e->peak[0], pk[0]);
     atomic_store(&e->peak[1], pk[1]);
+    measure_load(e, pk_seconds() - t_start, frames);
     atomic_store_explicit(&e->frames, e->pos, memory_order_relaxed);
     atomic_store_explicit(&e->beat_now, beat_at(e, e->pos), memory_order_relaxed);
     unlock(e);
@@ -1239,6 +1284,14 @@ unsigned pk_engine_dropped(pk_engine *e) { return e ? atomic_load(&e->dropped) :
 void pk_engine_set_control(pk_engine *e, int control, float value) {
     if (!e || control < 0 || control >= PK_CONTROLS) return;
     atomic_store_explicit(&e->controls[control], clampf(value, 0.f, 1.f), memory_order_relaxed);
+}
+
+float pk_engine_load(pk_engine *e, int slot) {
+    if (!e) return 0.f;
+    if (slot == PK_LOAD_PEAK) return atomic_load_explicit(&e->load_peak, memory_order_relaxed);
+    if (slot < 0) return atomic_load_explicit(&e->load, memory_order_relaxed);
+    if (slot >= e->num_slots) return 0.f;
+    return atomic_load_explicit(&e->slots[slot].load, memory_order_relaxed);
 }
 
 int pk_engine_set_tuning(pk_engine *e, int slot, const float *offsets) {

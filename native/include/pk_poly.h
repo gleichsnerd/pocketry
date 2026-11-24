@@ -39,6 +39,7 @@ typedef struct pk_poly {
     float bend, last_note, sr;
     float vbend[PK_POLY_VOICES]; /* NOTE_BEND: each voice's own bend (MPE) */
     float tune[128];             /* TUNE: each key's offset from equal temperament */
+    int limit;                   /* POLYPHONY: voices it may use; 0 = all */
     int held[PK_POLY_HELD]; /* MONO and LEGATO: keys down, oldest first */
     float held_vel[PK_POLY_HELD];
     int nheld;
@@ -53,9 +54,11 @@ static inline void pk_poly_init(pk_poly *p, float sr) {
 /* Silence everything; the tuning stays. */
 static inline void pk_poly_reset(pk_poly *p) {
     float tune[128];
+    int limit = p->limit;
     memcpy(tune, p->tune, sizeof(tune));
     pk_poly_init(p, p->sr);
     memcpy(p->tune, tune, sizeof(tune));
+    p->limit = limit;
 }
 
 /* The events every mode handles the same way: tuning and per-note bend. */
@@ -63,6 +66,12 @@ static inline int pk_poly_expression(pk_poly *p, const pk_event *ev) {
     if (ev->type == PK_EV_TUNE) {
         if (ev->note < 0) memset(p->tune, 0, sizeof(p->tune));
         else if (ev->note < 128) p->tune[ev->note] = ev->value;
+        return 1;
+    }
+    if (ev->type == PK_EV_POLYPHONY) {
+        p->limit = ev->value > 0.f ? (int)(ev->value + 0.5f) : 0;
+        for (int i = pk_voices_allowed(p->limit, PK_POLY_VOICES); i < PK_POLY_VOICES; i++)
+            pk_voice_release(&p->v[i]);
         return 1;
     }
     if (ev->type == PK_EV_NOTE_BEND) {
@@ -131,7 +140,7 @@ static inline int pk_poly_event_mode(pk_poly *p, const pk_event *ev, float glide
     int i;
     switch (ev->type) {
     case PK_EV_NOTE_ON:
-        i = pk_voice_on(p->v, PK_POLY_VOICES, &p->clock, ev->note, ev->value, fresh);
+        i = pk_voice_on(p->v, pk_voices_allowed(p->limit, PK_POLY_VOICES), &p->clock, ev->note, ev->value, fresh);
         p->vbend[i] = 0.f;
         pk_glide_start(&p->glide[i], p->last_note, ev->note, glide_ms);
         p->last_note = (float)ev->note;

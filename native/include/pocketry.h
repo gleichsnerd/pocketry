@@ -57,8 +57,10 @@ enum {
                           * (MPE): on top of BEND; a new note starts at 0 */
     PK_EV_TUNE = 7,      /* value = how far `note` sits from equal temperament,
                           * in semitones (a tuning); note < 0 puts every key back */
-    PK_EV_SLIDE = 8      /* value = 0..1, the third MPE dimension (CC74) for
+    PK_EV_SLIDE = 8,     /* value = 0..1, the third MPE dimension (CC74) for
                           * `note`; modules may ignore it, the mod matrix reads it */
+    PK_EV_POLYPHONY = 9  /* value = how many voices a module may use (0: all
+                          * it has); voices past it are let go */
 };
 
 typedef struct pk_event {
@@ -179,6 +181,13 @@ enum { PK_MOD_OFF, PK_MOD_VELOCITY, PK_MOD_KEY, PK_MOD_PRESSURE, PK_MOD_RANDOM, 
        PK_MOD_CONTROL2, PK_MOD_CONTROL3, PK_MOD_CONTROL4, PK_MOD_SLIDE, PK_MOD_SOURCES };
 PK_EXPORT void pk_engine_set_control(pk_engine *e, int control, float value); /* 0..1 */
 PK_EXPORT float pk_engine_mod_source(pk_engine *e, int slot, int source);    /* what a route reads now */
+/* CPU: the share of real time spent making sound, smoothed over about half
+ * a second (1.0 = all of it: the audio would break up). A slot's own
+ * process(), or with PK_LOAD_ALL the whole render, or PK_LOAD_PEAK the
+ * worst whole block of the last few seconds. */
+#define PK_LOAD_ALL (-1)
+#define PK_LOAD_PEAK (-2)
+PK_EXPORT float pk_engine_load(pk_engine *e, int slot);
 /* A tuning for a slot: 128 offsets from equal temperament in semitones,
  * one per key (NULL: back to equal temperament). It reaches the module as
  * PK_EV_TUNE events at the start of the next block. Control thread. */

@@ -94,7 +94,7 @@ static inline float pk_voice_adsr(pk_voice *v, const pk_adsr *a) {
  * and finally the oldest held voice. `fresh` (may be NULL) is set to 1 when
  * the voice was idle, so the caller can reset its phase without a click. */
 static inline int pk_voice_on(pk_voice *v, int n, uint32_t *clock, int note, float vel, int *fresh) {
-    int pick = -1, idle = -1, released = -1, oldest = 0;
+    int pick = -1, idle = -1, released = -1, oldest = -1, lo = -1, hi = -1, held = 0;
     for (int i = 0; i < n; i++) {
         if (v[i].note == note && !pk_voice_idle(&v[i])) {
             pick = i;
@@ -104,11 +104,22 @@ static inline int pk_voice_on(pk_voice *v, int n, uint32_t *clock, int note, flo
             if (idle < 0) idle = i;
         } else if (!v[i].gate) {
             if (released < 0 || v[i].env < v[released].env) released = i;
+        } else {
+            held++;
+            if (lo < 0 || v[i].note < v[lo].note) lo = i;
+            if (hi < 0 || v[i].note > v[hi].note) hi = i;
         }
-        if (v[i].born < v[oldest].born) oldest = i;
+    }
+    if (pick < 0 && idle < 0 && released < 0) {
+        /* every voice held: take the oldest, sparing the lowest and highest
+         * notes (the bass and the tune) when there are others to take */
+        for (int i = 0; i < n; i++) {
+            if (held > 2 && (i == lo || i == hi)) continue;
+            if (oldest < 0 || v[i].born < v[oldest].born) oldest = i;
+        }
     }
     if (fresh) *fresh = pick < 0 && idle >= 0;
-    if (pick < 0) pick = idle >= 0 ? idle : (released >= 0 ? released : oldest);
+    if (pick < 0) pick = idle >= 0 ? idle : (released >= 0 ? released : (oldest >= 0 ? oldest : 0));
     v[pick].note = note;
     v[pick].gate = 1;
     v[pick].stage = PK_ENV_ATTACK;
@@ -141,9 +152,18 @@ static inline void pk_voice_all_off(pk_voice *v, int n) {
 typedef struct pk_expr {
     float tune[128];
     float vbend[PK_EXPR_VOICES];
+    int limit; /* POLYPHONY; 0 = every voice */
 } pk_expr;
 
-static inline int pk_expr_event(pk_expr *x, const pk_voice *v, int n, const pk_event *ev) {
+/* How many of an engine's n voices it may use now. */
+static inline int pk_voices_allowed(int limit, int n) { return limit > 0 && limit < n ? limit : n; }
+
+static inline int pk_expr_event(pk_expr *x, pk_voice *v, int n, const pk_event *ev) {
+    if (ev->type == PK_EV_POLYPHONY) {
+        x->limit = ev->value > 0.f ? (int)(ev->value + 0.5f) : 0;
+        for (int i = pk_voices_allowed(x->limit, n); i < n; i++) pk_voice_release(&v[i]);
+        return 1;
+    }
     if (ev->type == PK_EV_TUNE) {
         if (ev->note < 0) memset(x->tune, 0, sizeof(x->tune));
         else if (ev->note < 128) x->tune[ev->note] = ev->value;

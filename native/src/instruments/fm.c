@@ -141,7 +141,7 @@ static void fm_event(void *self, const pk_event *ev) {
     if (pk_expr_event(&m->x, m->v, FM_VOICES, ev)) return;
     switch (ev->type) {
     case PK_EV_NOTE_ON:
-        i = pk_voice_on(m->v, FM_VOICES, &m->clock, ev->note, ev->value, &fresh);
+        i = pk_voice_on(m->v, pk_voices_allowed(m->x.limit, FM_VOICES), &m->clock, ev->note, ev->value, &fresh);
         pk_expr_start(&m->x, i);
         if (fresh) memset(&m->ops[i], 0, sizeof(m->ops[i])); /* start in phase: a clean attack */
         m->ops[i].fade = 1.f;

@@ -206,6 +206,7 @@ struct Voice {
     bend: f32,
     scratch: Vec<f32>,
     level_now: f32,
+    sleep: Sleep,
 }
 
 fn vowel_patch(ipa: &str, body: BodyMix) -> ArticPatch {
@@ -232,6 +233,7 @@ impl Voice {
             vowels,
             keys: Vec::with_capacity(128),
             bend: 0.0,
+            sleep: Sleep::default(),
             scratch: vec![0.0; max_block.max(128)],
             level_now: 0.0,
         };
@@ -294,6 +296,7 @@ impl Voice {
     }
 
     fn event(&mut self, ev: &PkEvent) {
+        self.sleep.wake();
         match ev.kind {
             PK_EV_NOTE_ON => {
                 self.keys.retain(|k| k.0 != ev.note);
@@ -346,6 +349,15 @@ impl Voice {
         self.apply();
         self.exchange(io.len() / 2);
         let frames = io.len() / 2;
+        let busy = !self.keys.is_empty() || self.engine.voice().clock < self.speaking_until;
+        if busy {
+            self.sleep.wake();
+        }
+        if self.sleep.asleep {
+            self.loud = 0.0;
+            return;
+        }
+        let mut peak = 0f32;
         let vel = self.keys.last().map_or(1.0, |k| k.1);
         let target = self.p[P::Level as usize] * (0.5 + 0.5 * vel);
         let mut done = 0;
@@ -358,11 +370,13 @@ impl Voice {
                 self.loud += (a - self.loud) * if a > self.loud { 0.01 } else { 0.0005 };
                 self.level_now += (target - self.level_now) * 0.002;
                 let y = x * self.level_now;
+                peak = peak.max(y.abs());
                 io[2 * (done + i)] += y;
                 io[2 * (done + i) + 1] += y;
             }
             done += n;
         }
+        self.sleep.after(peak, frames, !busy, self.engine.sample_rate);
     }
 }
 
@@ -379,6 +393,7 @@ unsafe extern "C" fn destroy(s: *mut c_void) {
 unsafe extern "C" fn reset(s: *mut c_void) {
     let v = unsafe { &mut *(s as *mut Voice) };
     v.keys.clear();
+    v.sleep.wake();
     v.engine.stop_speech();
     v.engine.set_gate(0.0);
     v.level_now = v.p[P::Level as usize];
@@ -425,6 +440,35 @@ static DESC: PkModuleDesc = PkModuleDesc {
     event: Some(event),
 };
 
+// ---- sleeping while silent -----------------------------------------------------------------
+/// A vocal tract costs the same silent as sounding, and most of a set is silence: after half a
+/// second of output below -100 dB with nothing held or due, a module stops rendering (adds
+/// nothing, costs nothing) until an event or a request wakes it.
+#[derive(Default)]
+struct Sleep {
+    quiet: usize,
+    asleep: bool,
+}
+
+impl Sleep {
+    const FLOOR: f32 = 1e-5;
+    fn wake(&mut self) {
+        self.quiet = 0;
+        self.asleep = false;
+    }
+    /// After a block: `peak` of what was rendered, `may` whether anything still wants sound.
+    fn after(&mut self, peak: f32, frames: usize, may: bool, sample_rate: f64) {
+        if peak > Self::FLOOR || !may {
+            self.quiet = 0;
+            return;
+        }
+        self.quiet += frames;
+        if self.quiet as f64 > sample_rate * 0.5 {
+            self.asleep = true;
+        }
+    }
+}
+
 // ---- "critter": CHIMERA's creatures --------------------------------------------------------
 /// The creatures in CHIMERA's order of ours: seal, elephant, alligator, songbird.
 const CRITTERS: [&str; 4] = ["seal", "elephant", "alligator", "songbird"];
@@ -447,6 +491,7 @@ struct Critter {
     loud: f32,
     level_now: f32,
     last_call: f32,
+    sleep: Sleep,
 }
 
 unsafe extern "C" fn critter_create(ctx: *const PkCtx) -> *mut c_void {
@@ -464,7 +509,7 @@ unsafe extern "C" fn critter_create(ctx: *const PkCtx) -> *mut c_void {
         engines.push(e);
     }
     let c = Critter { engines, calls, p: [0.0, 0.0, 0.8], species: 0, scratch: vec![0.0; ctx.max_block.max(128) as usize],
-                      loud: 0.0, level_now: 0.8, last_call: 0.0 };
+                      loud: 0.0, level_now: 0.8, last_call: 0.0, sleep: Sleep::default() };
     Box::into_raw(Box::new(c)) as *mut c_void
 }
 unsafe extern "C" fn critter_destroy(s: *mut c_void) {
@@ -477,6 +522,7 @@ unsafe extern "C" fn critter_reset(s: *mut c_void) {
         e.set_gate(0.0);
     }
     c.loud = 0.0;
+    c.sleep.wake();
 }
 unsafe extern "C" fn critter_set_param(s: *mut c_void, i: c_int, x: f32) {
     let c = unsafe { &mut *(s as *mut Critter) };
@@ -498,6 +544,7 @@ unsafe extern "C" fn critter_event(s: *mut c_void, ev: *const PkEvent) {
     let c = unsafe { &mut *(s as *mut Critter) };
     let ev = unsafe { &*ev };
     critter_switch(c);
+    c.sleep.wake();
     if ev.kind == PK_EV_NOTE_ON {
         let sp = c.species;
         let call = (c.p[1].round() as usize).min(c.calls[sp] - 1);
@@ -512,6 +559,11 @@ unsafe extern "C" fn critter_process(s: *mut c_void, io: *mut f32, frames: c_int
     let io = unsafe { std::slice::from_raw_parts_mut(io, 2 * frames.max(0) as usize) };
     critter_switch(c);
     let n = io.len() / 2;
+    if c.sleep.asleep {
+        c.loud = 0.0;
+        return;
+    }
+    let mut peak = 0f32;
     let mut done = 0;
     while done < n {
         let k = (n - done).min(c.scratch.len());
@@ -522,11 +574,14 @@ unsafe extern "C" fn critter_process(s: *mut c_void, io: *mut f32, frames: c_int
             c.loud += (a - c.loud) * if a > c.loud { 0.01 } else { 0.0004 };
             c.level_now += (c.p[2] - c.level_now) * 0.002;
             let y = x * c.level_now * CRITTER_GAIN[c.species];
+            peak = peak.max(y.abs());
             io[2 * (done + i)] += y;
             io[2 * (done + i) + 1] += y;
         }
         done += k;
     }
+    let sr = c.engines[c.species].sample_rate;
+    c.sleep.after(peak, n, true, sr);
 }
 unsafe extern "C" fn critter_readout(s: *mut c_void, what: c_int) -> f32 {
     let c = unsafe { &*(s as *mut Critter) };
@@ -585,6 +640,7 @@ struct Mouth {
     since_show: usize,
     loud: f32,
     level_now: f32,
+    sleep: Sleep,
 }
 unsafe extern "C" fn mouth_create(ctx: *const PkCtx) -> *mut c_void {
     let ctx = unsafe { &*ctx };
@@ -593,7 +649,7 @@ unsafe extern "C" fn mouth_create(ctx: *const PkCtx) -> *mut c_void {
     let mut quiet = vec![0f32; (ctx.sample_rate * 0.25) as usize];
     engine.render(&mut quiet);
     let m = Mouth { engine, id, shared, p: [0.8, 47.0], scratch: vec![0.0; ctx.max_block.max(128) as usize],
-                    since_show: 0, loud: 0.0, level_now: 0.8 };
+                    since_show: 0, loud: 0.0, level_now: 0.8, sleep: Sleep::default() };
     Box::into_raw(Box::new(m)) as *mut c_void
 }
 unsafe extern "C" fn mouth_destroy(s: *mut c_void) {
@@ -605,6 +661,7 @@ unsafe extern "C" fn mouth_reset(s: *mut c_void) {
     let m = unsafe { &mut *(s as *mut Mouth) };
     m.engine.stop_speech();
     m.loud = 0.0;
+    m.sleep.wake();
 }
 unsafe extern "C" fn mouth_set_param(s: *mut c_void, i: c_int, x: f32) {
     let m = unsafe { &mut *(s as *mut Mouth) };
@@ -618,6 +675,7 @@ unsafe extern "C" fn mouth_event(s: *mut c_void, ev: *const PkEvent) {
     if ev.kind != PK_EV_NOTE_ON {
         return;
     }
+    m.sleep.wake();
     let hum_from = m.p[1].round() as i32;
     let mut step = if ev.note >= hum_from {
         let mut st = BeatStep::new("m");
@@ -641,6 +699,11 @@ unsafe extern "C" fn mouth_process(s: *mut c_void, io: *mut f32, frames: c_int) 
             sh.info = [m.engine.voice().source.f0 as f32, m.loud.min(1.0), 0.0, 0.0, 0.0];
         }
     }
+    if m.sleep.asleep {
+        m.loud = 0.0;
+        return;
+    }
+    let mut peak = 0f32;
     let mut done = 0;
     while done < n {
         let k = (n - done).min(m.scratch.len());
@@ -651,11 +714,14 @@ unsafe extern "C" fn mouth_process(s: *mut c_void, io: *mut f32, frames: c_int) 
             m.loud += (a - m.loud) * if a > m.loud { 0.02 } else { 0.0008 };
             m.level_now += (m.p[0] - m.level_now) * 0.002;
             let y = x * m.level_now * 3.0; // mouth drums are quiet next to a sung voice
+            peak = peak.max(y.abs());
             io[2 * (done + i)] += y;
             io[2 * (done + i) + 1] += y;
         }
         done += k;
     }
+    let sr = m.engine.sample_rate;
+    m.sleep.after(peak, n, true, sr);
 }
 unsafe extern "C" fn mouth_readout(s: *mut c_void, what: c_int) -> f32 {
     let m = unsafe { &*(s as *mut Mouth) };

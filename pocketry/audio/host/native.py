@@ -57,7 +57,7 @@ def lfo_slot(i: int) -> int:
 
 SLOT_ALL = -2  # events: every module that takes them
 EV_NOTE_ON, EV_NOTE_OFF, EV_ALL_OFF, EV_BEND, EV_PRESSURE = 1, 2, 3, 4, 5
-EV_NOTE_BEND, EV_TUNE, EV_SLIDE = 6, 7, 8
+EV_NOTE_BEND, EV_TUNE, EV_SLIDE, EV_POLYPHONY = 6, 7, 8, 9
 PARAM_LOG, PARAM_STEPPED, PARAM_TOGGLE = 1, 2, 4
 
 
@@ -193,6 +193,7 @@ def _load_core() -> C.CDLL:
         "pk_engine_set_control": (None, [vp, C.c_int, C.c_float]),
         "pk_engine_mod_source": (C.c_float, [vp, C.c_int, C.c_int]),
         "pk_engine_set_tuning": (C.c_int, [vp, C.c_int, C.POINTER(C.c_float)]),
+        "pk_engine_load": (C.c_float, [vp, C.c_int]),
         "pk_engine_lfo_phase": (C.c_float, [vp, C.c_int]),
         "pk_engine_set_tempo": (C.c_int, [vp, C.c_float, C.c_uint64, C.c_double]),
         "pk_engine_beat": (C.c_double, [vp]),
@@ -452,6 +453,19 @@ class Engine:
     def slide(self, note: int, value: float, **where) -> bool:
         """The third MPE dimension (CC74), 0..1; the mod matrix's SLIDE."""
         return self.send_event(EV_SLIDE, note, value, **where)
+
+    def load(self, slot_index: int | None = None) -> float:
+        """CPU: the share of real time spent making sound, smoothed (1.0 =
+        all of it). One slot's own work, or with None the whole render."""
+        return self.lib.pk_engine_load(self._h, -1 if slot_index is None else int(slot_index))
+
+    def load_peak(self) -> float:
+        """The worst whole block of the last few seconds, as a share of its time."""
+        return self.lib.pk_engine_load(self._h, -2)
+
+    def set_polyphony(self, slot_index: int, voices: int) -> bool:
+        """How many voices a slot may use (0: all it has); the rest let go."""
+        return self.send_event(EV_POLYPHONY, 0, float(max(0, int(voices))), slot=int(slot_index))
 
     def set_tuning(self, slot_index: int, offsets=None) -> bool:
         """128 offsets from equal temperament in semitones, one per key, or

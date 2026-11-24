@@ -74,6 +74,7 @@ class Audio:
         self.scale_lock = None    # (key, scale, mode) while keys are held to a scale: see set_scale_lock
         self._locked: dict = {}   # key pressed -> note it played, so its release lets go of the same
         self.tunings: dict = {}   # slot key -> (Tuning, root): see set_tuning
+        self.polyphony: dict = {}  # slot key -> voices it may use: see set_polyphony
         app.settings.define("midi.mpe", False)  # see the mpe property
         self.mpe_bend_range = 48.0  # semitones at full travel on a note's own channel (the MPE default)
         self._mpe_note: dict = {}  # MIDI channel -> the note it plays
@@ -115,6 +116,7 @@ class Audio:
         app.project_part("modmatrix", lambda: self.mod.to_dict(), lambda d: self.mod.load(d))
         app.project_part("wavetables", self._dump_wavetables, self._load_wavetables)
         app.project_part("tunings", self._dump_tunings, self._load_tunings)
+        app.project_part("polyphony", lambda: dict(self.polyphony), self._load_polyphony)
         app.project_part("scale_lock", lambda: list(self.scale_lock) if self.scale_lock else None,
                          lambda d: self.set_scale_lock(*d) if d else self.set_scale_lock(None))
         app.add_menu(self._menu_items)
@@ -138,7 +140,47 @@ class Audio:
         if slot.key in self.tunings:  # the same key again: it keeps its tuning
             t, root = self.tunings[slot.key]
             self.engine.set_tuning(slot.index, t.offsets(root) if t else None)
+        if slot.key in self.polyphony:
+            self.engine.set_polyphony(slot.index, self.polyphony[slot.key])
         return slot
+
+    # -- CPU -----------------------------------------------------------------
+    def cpu(self) -> dict:
+        """Where the audio thread's time goes, as shares of real time (1.0
+        = all of it, and the sound breaks up): "total" for the whole render,
+        "peak" the worst block of the last few seconds, "slots" each slot's
+        own work, "dropped" blocks that came out silent so far."""
+        e = self.engine
+        return {"total": e.load(), "peak": e.load_peak(), "dropped": e.dropped,
+                "slots": {s.key: e.load(s.index) for s in e.slots}}
+
+    def set_polyphony(self, slot_key: str, voices: int) -> None:
+        """Cap how many voices a slot plays at once (0: all it has), to
+        spend less CPU; notes past the cap take the oldest voice, sparing
+        the lowest and highest held. One undo step; kept in projects."""
+        slot = self.engine.slot(slot_key)
+        before, after = self.polyphony.get(slot_key, 0), max(0, int(voices))
+
+        def put(v):
+            if v:
+                self.polyphony[slot_key] = v
+            else:
+                self.polyphony.pop(slot_key, None)
+            self.engine.set_polyphony(slot.index, v)
+
+        put(after)
+        self.app.history.record(f"voices {slot_key}", lambda: put(before), lambda: put(after),
+                                merge=f"voices {slot_key}")
+
+    def _load_polyphony(self, stored) -> None:
+        for key in list(self.polyphony):
+            if key not in (stored or {}) and self.engine.has_slot(key):
+                self.engine.set_polyphony(self.engine.slot(key).index, 0)
+        self.polyphony = {}
+        for key, v in (stored or {}).items():
+            if self.engine.has_slot(key):
+                self.polyphony[key] = int(v)
+                self.engine.set_polyphony(self.engine.slot(key).index, int(v))
 
     # -- tunings -------------------------------------------------------------
     def set_tuning(self, slot_key: str, tuning, root: int = 60) -> None:

@@ -8,7 +8,7 @@ audio.add_punch_in() first. Built from public pieces only.
 """
 from __future__ import annotations
 
-from ...core.ui import Box, Column, Grid, Text, component, use_watch
+from ...core.ui import Box, Column, Grid, Row, Text, component, use_watch
 from .views import ParamKnob, use_audio
 
 
@@ -117,4 +117,48 @@ def TuningView(slot: str):
                        cols=3), height=78),
                   Text(ruler, style="note"),
                   Column(NotePads(list(range(root, root + 16)), cols=8, key=f"{name}{root}"), flex=1),
+                  gap="sm", flex=1)
+
+
+@component
+def CpuView(every: float = 0.5):
+    """Where the audio thread's time goes: the whole render and its worst
+    block lately, then each slot, busiest first, as a share of real time.
+    On a slot that plays notes, LEFT and RIGHT set how many voices it may
+    use (ALL, or 1-8): fewer voices, less CPU."""
+    from ...core.ui import Bar, use_tick
+    audio = use_audio()
+    use_tick(every)  # the figures move on their own: read them a couple of times a second
+    caps = use_watch(lambda: dict(audio.polyphony))
+    cpu = audio.cpu()
+
+    def pct(x: float) -> str:
+        return f"{round(100 * x)}%"
+
+    def row(slot):
+        load = cpu["slots"].get(slot.key, 0.0)
+        cap = caps.get(slot.key, 0)
+        notes = slot.module.accepts_notes
+
+        def on_button(ev) -> bool:
+            if ev.kind != "press" or ev.button not in ("LEFT", "RIGHT") or not notes:
+                return False
+            step = 1 if ev.button == "RIGHT" else -1
+            audio.set_polyphony(slot.key, (cap + step) % 9)   # ALL, 1 .. 8, round again
+            return True
+
+        voices = ("ALL" if cap == 0 else str(cap)) if notes else ""
+        return Row(Text(slot.key.upper(), style="caption", width=96),
+                   Bar(min(1.0, load), height=8, flex=1),
+                   Text(pct(load), style="caption", width=44),
+                   Text(voices, style="caption", width=36),
+                   gap="sm", focusable=notes, focus_id=f"cpu:{slot.key}", on_button=on_button, key=slot.key)
+
+    slots = sorted(audio.engine.slots, key=lambda s: -cpu["slots"].get(s.key, 0.0))
+    dropped = f"  ·  {cpu['dropped']} silent blocks" if cpu["dropped"] else ""
+    return Column(Row(Text("CPU", style="caption"), Text(pct(cpu["total"])),
+                      Text(f"worst {pct(cpu['peak'])}{dropped}", style="note"), gap="sm"),
+                  Bar(min(1.0, cpu["total"]), height=10),
+                  Text("SLOT · LOAD · VOICES (LEFT/RIGHT)", style="caption"),
+                  *[row(s) for s in slots[:12]],
                   gap="sm", flex=1)

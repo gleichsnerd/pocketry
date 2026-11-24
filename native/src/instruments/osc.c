@@ -60,7 +60,7 @@ static void osc_event(void *self, const pk_event *ev) {
     if (pk_expr_event(&m->x, m->v, OSC_VOICES, ev)) return;
     switch (ev->type) {
     case PK_EV_NOTE_ON:
-        i = pk_voice_on(m->v, OSC_VOICES, &m->clock, ev->note, ev->value, &fresh);
+        i = pk_voice_on(m->v, pk_voices_allowed(m->x.limit, OSC_VOICES), &m->clock, ev->note, ev->value, &fresh);
         pk_expr_start(&m->x, i);
         if (fresh) m->ph[i][0] = m->ph[i][1] = 0.f;
         pk_glide_start(&m->glide[i], m->last_note, ev->note, m->p[OP_GLIDE]);

@@ -228,14 +228,14 @@ static void string_set_param(void *self, int i, float v) {
 static void string_event(void *self, const pk_event *ev) {
     string_mod *m = (string_mod *)self;
     if (pk_expr_event(&m->x, m->v, ST_VOICES, ev)) {
-        if (ev->type == PK_EV_NOTE_BEND) retune_all(m);
+        if (ev->type == PK_EV_NOTE_BEND || ev->type == PK_EV_POLYPHONY) retune_all(m);
         return;
     }
     switch (ev->type) {
     case PK_EV_NOTE_ON: {
         int before[ST_VOICES];
         for (int i = 0; i < ST_VOICES; i++) before[i] = pk_voice_idle(&m->v[i]) ? -1 : m->v[i].note;
-        int vi = pk_voice_on(m->v, ST_VOICES, &m->clock, ev->note, ev->value, NULL);
+        int vi = pk_voice_on(m->v, pk_voices_allowed(m->x.limit, ST_VOICES), &m->clock, ev->note, ev->value, NULL);
         pk_expr_start(&m->x, vi);
         if (before[vi] != ev->note) { /* idle or taken from another note: start clean */
             st_clear(&m->str[vi][0]);
