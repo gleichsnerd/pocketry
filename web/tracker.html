@@ -409,8 +409,15 @@ function midiFile(loops = 1) {
   const head = chunk('MThd', [0, 1, 0, tracks.length, 0, PPQ]);
   return new Uint8Array([...head, ...tracks.flat()]);
 }
-$('mid').onclick = () => {
-  const blob = new Blob([midiFile(1)], {type: 'audio/midi'});
+let saver = null;   // inside Claude's artifact viewer, files go through its downloads capability
+if (window.claude && window.claude.use) window.claude.use('downloads').then(d => { saver = d; }).catch(() => {});
+$('mid').onclick = async () => {
+  const data = midiFile(1);
+  if (saver) {
+    try { await saver.save({filename: 'pocketry-tracker.mid', data}); } catch (e) { $('why').textContent = 'Not saved: ' + (e.message || e); }
+    return;
+  }
+  const blob = new Blob([data], {type: 'audio/midi'});
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'pocketry-tracker.mid'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 };

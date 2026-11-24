@@ -33,7 +33,7 @@ console.log('audition peak', hp.toFixed(3)); if (hp < 0.01) { console.log('FAIL'
 console.log('ok');
 // the MIDI file of the demo song: read back by Pocketry's own reader in the Python tests
 const page = html.slice(html.indexOf('<script>') + 8, html.lastIndexOf('</script>'));
-const fns = page.slice(page.indexOf('// ---- a MIDI file of the song'), page.indexOf("$('mid').onclick"));
+const fns = page.slice(page.indexOf('// ---- a MIDI file of the song'), page.indexOf('let saver = null;'));
 const make = new Function('song', 'GROOVES', fns + '; return midiFile(1);');
 const bytes2 = make(s, GROOVES);
 fs.writeFileSync(new URL('./build/demo.mid', import.meta.url), bytes2);
