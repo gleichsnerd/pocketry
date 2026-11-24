@@ -396,6 +396,71 @@ class Music:
             self.set_bpm(float(song["bpm"]))
         return made
 
+    def export_tracker_song(self, path=None, tracks=None) -> Path:
+        """The first four tracks (or `tracks`) as a song the browser tracker
+        opens (LOAD SONG): their engines, patterns A-D, chains, notes,
+        velocities, step presets as instruments and one effect per row (a
+        step's vibrato, repeat, octave, sweep, arp, chance, offset, or a gate
+        shorter than the gap to the next note as LENGTH or a note-off). The
+        path defaults to a new name among the bounces."""
+        import json as _json
+        from .sequencer import GROOVES
+        chosen = list(tracks or self.sequencer.tracks)[:4]
+        if not chosen:
+            raise ValueError("no tracks to export")
+        length = max(min(64, t.pattern_length(p)) for t in chosen for p in range(4))
+        groove = next((n for n, g in GROOVES.items() if g == chosen[0].groove), "STRAIGHT")
+        out = {"format": "pocketry-tracker", "version": 1, "bpm": round(self.sequencer.transport.bpm, 2),
+               "groove": groove if groove in ("STRAIGHT", "SHUFFLE", "LILT") else "STRAIGHT", "len": length,
+               "tracks": []}
+        for t in chosen:
+            engine = self.audio.engine.slot(t.slot).module.id if t.slot else "chip"
+            pats = [self._song_rows(t.pattern_steps(p)[:t.pattern_length(p)], length) for p in range(4)]
+            chain = [p for p in (t.chain or [t.pattern]) if p < 4] or [0]
+            out["tracks"].append({"name": t.name.upper()[:10], "engine": engine, "sound": None,
+                                  "chain": ["ABCD"[p] for p in chain], "patterns": pats})
+        while len(out["tracks"]) < 4:   # the page always has four
+            out["tracks"].append({"name": f"TRACK {len(out['tracks']) + 1}", "engine": "chip", "sound": None,
+                                  "chain": ["A"], "patterns": [[{"n": None} for _ in range(length)] for _p in range(4)]})
+        if path is None:
+            path = self.app.files.unique(self.audio.bounces_dir, time.strftime("SONG %Y%m%d %H%M%S"), ".json")
+        Path(path).write_text(_json.dumps(out, indent=1))
+        return Path(path)
+
+    @staticmethod
+    def _song_rows(steps, length: int) -> list:
+        rows = [{"n": None, "i": None, "v": 12, "f": None, "x": 0} for _ in range(length)]
+        ons = [i for i, st in enumerate(steps) if st.on and st.notes and i < length]
+        for j, i in enumerate(ons):
+            st = steps[i]
+            row = rows[i]
+            row.update(n=int(st.notes[0]), v=max(0, min(15, round(st.velocity * 16) - 1)), i=st.preset or None)
+            c = st.comps
+            nxt = ons[j + 1] if j + 1 < len(ons) else length
+            effect = None
+            for name, tag, scale in (("vibrato", "VIBRATO", 10), ("repeat", "REPEAT", 1), ("octave", "OCTAVE", 1),
+                                     ("sweep", "SWEEP", 1)):
+                if name in c:
+                    effect = (tag, int(round(c[name] * scale)))
+                    break
+            if effect is None and "arp" in c:
+                effect = ("ARP", 2 if len(st.notes) < 3 else 2)
+            if effect is None and st.chance < 1.0:
+                effect = ("CHANCE", max(1, min(9, round(st.chance * 10))))
+            if effect is None and st.offset > 0:
+                effect = ("DELAY", max(1, min(7, round(st.offset * 8))))
+            short = st.gate < (nxt - i) * 0.9
+            whole = abs(st.gate - round(st.gate)) < 0.1 and round(st.gate) >= 1
+            if effect is None and short and not whole:   # a part of a row: LENGTH says it exactly
+                effect = ("LENGTH", max(1, min(16, round(st.gate * 8))))
+                short = False
+            if effect:
+                row.update(f=effect[0], x=effect[1])
+            end = i + max(1, round(st.gate) if whole else int(-(-st.gate // 1)))
+            if short and end < nxt and end < length:   # the note stops before the next: a note-off
+                rows[end].update(n=-1)
+        return rows
+
     def _tracker_rows(self, t, rows, engine: str, key: str, sound) -> None:
         events = [i for i, r in enumerate(rows) if r.get("n") is not None]
         step_ms = 60000.0 / self.sequencer.transport.bpm / 4
@@ -975,6 +1040,17 @@ class Music:
             items.append(("Export MIDI file", export_midi))
         items.append(("Import MIDI file", import_midi))
         items.append(("Import browser tracker song", import_song))
+
+        def export_song():
+            try:
+                path = self.export_tracker_song()
+            except (OSError, ValueError) as exc:
+                app.toast(f"Cannot export: {exc}", 4.0)
+            else:
+                app.toast(f"Wrote {path.name} to bounces/: LOAD SONG in the browser tracker", 4.0)
+            return True
+        if self.sequencer.tracks:
+            items.append(("Export song for the browser tracker", export_song))
 
         armed = self.armed
         if armed is not None:

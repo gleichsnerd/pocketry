@@ -59,6 +59,24 @@ class WebSong(AppCase):
         self.music.play()
         self.music.sequencer.advance(self.audio.engine.frames + 48000)
 
+    def test_round_trip(self):
+        tracks = self.music.import_tracker_song(SONG)
+        lead = tracks[2]
+        lead.edit(6, merge=False, gate=0.5)                                   # shorter than the gap
+        path = self.music.export_tracker_song(self.dir / "out.json")
+        doc = json.loads(path.read_text())
+        self.assertEqual(doc["format"], "pocketry-tracker")
+        self.assertEqual([t["engine"] for t in doc["tracks"]], ["chip"] * 4)
+        self.assertEqual(doc["tracks"][0]["chain"], ["A", "A", "A", "B"])
+        rows = doc["tracks"][2]["patterns"][0]
+        self.assertEqual((rows[0]["n"], rows[0]["f"], rows[0]["x"]), (76, "VIBRATO", 4))
+        self.assertEqual(rows[4]["n"], -1)
+        self.assertEqual((rows[6]["f"], rows[6]["x"]), ("LENGTH", 4))         # half a row: said exactly
+        self.assertEqual((rows[14]["f"], rows[14]["x"]), ("DELAY", 3))
+        self.assertEqual(doc["tracks"][0]["patterns"][0][4]["i"], "Tracker snare")
+        again = self.music.import_tracker_song(doc)                         # and back in
+        self.assertEqual(again[2].steps[0].notes, [76])
+
     def test_refusals(self):
         with self.assertRaises(ValueError):
             self.music.import_tracker_song({"format": "something else"})

@@ -74,6 +74,7 @@ button.play{min-width:84px;font-family:"Chakra Petch",sans-serif;font-size:16px}
       <button id="demo">DEMO SONG</button>
       <button id="mid">SAVE .MID</button>
       <button id="json">SAVE SONG</button>
+      <button id="open">LOAD SONG</button><input id="file" type="file" accept=".json,application/json" hidden>
     </div>
     <div class="layout">
       <div class="screen"><div class="grid" id="grid"></div></div>
@@ -519,6 +520,39 @@ $('json').onclick = () => offer('pocketry-tracker.json', new TextEncoder().encod
       v: r.v, f: r.f >= 0 ? FX[r.f][1] : null, x: r.x}))),
   })),
 }, null, 1)), 'application/json');
+// a song file (SAVE SONG here, or Pocketry's "Export song for the browser tracker")
+function fromFile(d) {
+  if (!d || d.format !== 'pocketry-tracker' || !Array.isArray(d.tracks)) throw new Error('not a tracker song');
+  const s = blank(Math.max(1, Math.min(64, d.len | 0 || 16)));
+  s.len = [16, 32, 64].find(n => n >= s.len) || 64;
+  s.bpm = Math.max(60, Math.min(220, Math.round(d.bpm || 132)));
+  s.groove = Math.max(0, GROOVES.findIndex(g => g[0] === d.groove));
+  d.tracks.slice(0, 4).forEach((td, k) => {
+    const t = s.tracks[k];
+    t.name = String(td.name || t.name).toUpperCase().slice(0, 10);
+    t.engine = ENGINES.includes(td.engine) ? td.engine : 'chip';
+    const list = PRESETS[t.engine] || [];
+    t.def = td.sound ? list.findIndex(p => p.name === td.sound) : (list.length ? 0 : -1);
+    t.chain = (td.chain || ['A']).map(c => PNAMES.indexOf(c)).filter(i => i >= 0).slice(0, 16);
+    if (!t.chain.length) t.chain = [0];
+    (td.patterns || []).slice(0, PATS).forEach((rows, p) => rows.slice(0, 64).forEach((r, i) => {
+      const row = t.pats[p][i];
+      row.n = r.n === null || r.n === undefined ? null : Math.max(-1, Math.min(127, r.n | 0));
+      row.v = Math.max(0, Math.min(15, (r.v ?? 12) | 0));
+      row.i = r.i ? list.findIndex(x => x.name === r.i) : -1;
+      row.f = r.f ? FX.findIndex(f => f[1] === r.f) : -1;
+      row.x = row.f >= 0 ? Math.max(FX[row.f][2], Math.min(FX[row.f][3], r.x | 0)) : 0;
+    }));
+  });
+  return s;
+}
+$('open').onclick = () => $('file').click();
+$('file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try { song = fromFile(JSON.parse(await f.text())); cur = {r: 0, k: 0, f: 0}; syncBar(); build(); changed(); $('why').textContent = `Loaded ${f.name}.`; }
+  catch (err) { $('why').textContent = 'Could not load it: ' + err.message; }
+  e.target.value = '';
+};
 $('mid').onclick = async () => {
   const data = midiFile(1);
   if (saver) {

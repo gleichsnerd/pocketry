@@ -356,7 +356,8 @@ column of presets, patterns A-D and a chain per track, any of 13 engines
 per track, grooves, 16/32/64 rows, saved in the browser. SAVE .MID writes a
 MIDI file; SAVE SONG writes the whole song for `music.import_tracker_song`,
 which brings it into Pocketry with its engines, sounds, patterns, chains
-and effects (also in the menu). It builds with (clang with the wasm32 target and a WASI libc; with Rust's
+and effects (also in the menu). The other way: `music.export_tracker_song()`
+("Export song for the browser tracker") writes four tracks for LOAD SONG. It builds with (clang with the wasm32 target and a WASI libc; with Rust's
 `wasm32-wasip1` target CHIMERA is linked in too), and `node web/smoke.mjs`
 checks every module sounds. CI builds it with CHIMERA and attaches it to
 releases.
@@ -1290,7 +1291,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 717 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 718 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
