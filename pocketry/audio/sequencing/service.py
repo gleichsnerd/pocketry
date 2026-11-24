@@ -95,6 +95,8 @@ class Music:
         latency = getattr(audio.backend, "period", 0) or 0
         self.transport = Transport(audio.engine, bpm, latency=2 * latency)
         self.sequencer = Sequencer(audio.engine, audio.params, self.transport, lookahead)
+        self._preset_cache: dict = {}
+        self.sequencer.preset_values = self._preset_values
         self.note_out = MidiNoteOut(audio.midi, audio.engine) if audio.midi else None
         self.sequencer.midi_out = self.note_out
         self.armed = None           # the track recording and the on-screen keys play
@@ -232,6 +234,29 @@ class Music:
 
     def add_scene_to_song(self, index: int, repeats: int = 1) -> None:
         self._song_edit("add scene to song", lambda: self.sequencer.add_scene_to_song(index, repeats))
+
+    # -- a preset on a step ----------------------------------------------------------
+    def _preset_values(self, slot_key: str, name: str):
+        """A preset's values as full parameter ids, for the sequencer (cached
+        until a preset is saved or deleted). None if there is no such preset."""
+        store = self.audio.presets
+        key = (slot_key, name.lower(), store.version)
+        if key not in self._preset_cache:
+            if len(self._preset_cache) > 64:
+                self._preset_cache.clear()
+            try:
+                module = self.audio.engine.slot(slot_key).module.id
+                found = store.find(module, name)
+                doc = found.read() if found else None
+            except (KeyError, OSError, ValueError):
+                doc = None
+            self._preset_cache[key] = ({f"{slot_key}.{k}": float(v) for k, v in doc.get("values", {}).items()}
+                                       if doc else None)
+        return self._preset_cache[key]
+
+    def set_step_preset(self, track, index: int, name: str) -> None:
+        """Give a step a preset of its track's engine ("" takes it away): one undo step."""
+        track.edit(index, merge=False, preset=str(name))
 
     # -- the transposer --------------------------------------------------------------
     def set_transpose(self, **fields) -> None:

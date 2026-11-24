@@ -62,6 +62,7 @@ class Step:
     locks: dict = field(default_factory=dict)  # param id -> value for this step
     offset: float = 0.0                        # played early (<0) or late (>0), in steps, -0.5..0.5
     comps: dict = field(default_factory=dict)  # component name -> value (see COMPONENTS)
+    preset: str = ""                           # a preset of the track's engine, for this step only
 
     def to_dict(self) -> dict:
         d = {"on": self.on, "notes": list(self.notes), "velocity": round(self.velocity, 4),
@@ -70,6 +71,8 @@ class Step:
             d["offset"] = round(self.offset, 4)
         if self.comps:
             d["comps"] = {k: round(v, 4) for k, v in self.comps.items()}
+        if self.preset:
+            d["preset"] = self.preset
         return d
 
     @classmethod
@@ -79,11 +82,11 @@ class Step:
                    {str(k): float(v) for k, v in d.get("locks", {}).items()},
                    max(-MAX_OFFSET, min(MAX_OFFSET, float(d.get("offset", 0.0)))),
                    {str(k): clamp_component(str(k), float(v)) for k, v in d.get("comps", {}).items()
-                    if str(k) in COMPONENTS})
+                    if str(k) in COMPONENTS}, str(d.get("preset", "")))
 
     @property
     def empty(self) -> bool:
-        return not self.on and not self.notes and not self.locks and not self.comps
+        return not self.on and not self.notes and not self.locks and not self.comps and not self.preset
 
 
 def clamp_component(name: str, value: float) -> float:
@@ -346,6 +349,8 @@ class Sequencer:
         self.scenes: list = [None] * SCENES   # Scene or None
         self.scene = None             # the scene last recalled (None after an edit by hand)
         self.transposer = Transposer()  # moves the following tracks' notes in key: see transpose.py
+        # fn(slot key, preset name) -> {param id: value} or None: how a step's preset is found (Music sets it)
+        self.preset_values = None
         self.midi_out = None          # fn(kind, channel 1-16, note, velocity 0-1, frame): see Music
         self.player = None            # a players.Player turning held keys into notes, or None
         self.click_slot = None        # the metronome's slot index while it is on (a "click" module)
@@ -593,8 +598,14 @@ class Sequencer:
         step = track.pattern_steps(p)[index]
         if index == 0 and n > 0:
             track._rounds += 1
+        locks = step.locks
+        if step.preset and self.preset_values is not None and track.slot:   # the step's own sound, then its locks
+            found = self.preset_values(track.slot, step.preset)
+            if found and self.params is not None:   # only what differs from the knobs: fewer events
+                locks = {**{k: v for k, v in found.items() if k in self.params and self.params[k].value != v},
+                         **step.locks}
         if self.params is not None:
-            for pid, value in step.locks.items():
+            for pid, value in locks.items():
                 if pid not in self.params:
                     continue
                 p = self.params[pid]

@@ -34,7 +34,7 @@ def StepCell(track, index: int):
     pending = use_ref(lambda: [False, False])  # [A went down and nothing was adjusted yet, A is down]
     app = use_app()
     on, notes, gate, locked, comps, now = use_watch(
-        lambda: (step.on, tuple(step.notes), round(step.gate, 3), bool(step.locks), bool(step.comps),
+        lambda: (step.on, tuple(step.notes), round(step.gate, 3), bool(step.locks or step.preset), bool(step.comps),
                  seq.current_step(track) == index))
 
     def on_button(ev) -> bool:
@@ -48,7 +48,8 @@ def StepCell(track, index: int):
                     track.toggle(index)
             return True
         if ev.button == "Y" and ev.kind == "press" and not pending.current[1]:  # Y alone, not the fine key
-            app.push(Screen(Column(StepComponents(track, index, pattern=track.pattern),
+            app.push(Screen(Column(StepPreset(track, index, pattern=track.pattern),
+                                   StepComponents(track, index, pattern=track.pattern),
                                    StepLocks(track, index, pattern=track.pattern), gap="md"),
                             title=f"{track.name.upper()} STEP {index + 1}",
                             hints="d-pad left/right value   X remove   B back"))
@@ -252,6 +253,41 @@ def StepLocks(track, index: int, pattern: int | None = None):
                 focusable=True, focus_id="lock:add", on_button=lambda ev: (
                     ev.kind == "press" and ev.button == "A" and (add() or True)), key="add")
     return Column(*[lock_row(pid, v) for pid, v in shown], adder, gap="sm")
+
+
+@component
+def StepPreset(track, index: int, pattern: int | None = None):
+    """A step's own sound: A chooses a preset of the track's engine for the
+    step (played like locks, back after the step), X takes it away."""
+    audio, app = use_audio(), use_app()
+    p = track.pattern if pattern is None else pattern
+    step = track.pattern_steps(p)[index]
+    name = use_watch(lambda: step.preset)
+    if not track.slot:
+        return None
+
+    def choose():
+        module = audio.engine.slot(track.slot).module.id
+        found = audio.presets.list(module)
+
+        def put(n):
+            return lambda: track.edit(index, merge=False, pattern=p, preset=n)
+        app.push(Menu("Sound for this step", [(pr.name, put(pr.name)) for pr in found] or
+                      [("(no presets for this engine)", lambda: None)], dismiss="before"))
+
+    def on_button(ev) -> bool:
+        if ev.kind != "press":
+            return False
+        if ev.button == "A":
+            choose()
+            return True
+        if ev.button == "X" and name:
+            track.edit(index, merge=False, pattern=p, preset="")
+            return True
+        return False
+
+    return Box(Text(f"SOUND  {name or 'as the knobs are'}", style="item.label"), style="item", focusable=True,
+               focus_id="step:preset", on_button=on_button)
 
 
 @component

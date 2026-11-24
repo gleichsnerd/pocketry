@@ -195,7 +195,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;',
 const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const noteName = n => NAMES[((n % 12) + 12) % 12] + (Math.floor(n / 12) - 1);
 const FX_LIST = ['filter', 'delay', 'reverb', 'comp', 'drive', 'looper', 'harmonizer', 'shimmer', 'graindelay', 'cwo', 'fazer', 'grid', 'mother', 'nitro', 'phone', 'punch', 'spring', 'terminal', 'transient'];
-const ORDER = ['chip', 'organ', 'struck', 'tube', 'bowed', 'wavedraw', 'goose', 'frogs', 'moo', 'grain', 'sampler', 'vocoder', 'voice', 'critter', 'mouth', 'string', 'fm', 'osc', 'cluster', 'digital', 'dimension', 'dna', 'drwave', 'phase', 'pulse', 'voltage', 'dsynth', 'dbox'];
+const ORDER = ['chip', 'organ', 'struck', 'wavetable', 'tube', 'bowed', 'wavedraw', 'goose', 'frogs', 'moo', 'grain', 'sampler', 'vocoder', 'voice', 'critter', 'mouth', 'string', 'fm', 'osc', 'cluster', 'digital', 'dimension', 'dna', 'drwave', 'phase', 'pulse', 'voltage', 'dsynth', 'dbox'];
 const SAMPLED = ['grain', 'sampler', 'vocoder'];
 
 let meta = [], node = null, ctx = null, cur = null, octave = 0, latch = false, last = {s: new Float32Array(512), r: [], lvl: 0};
