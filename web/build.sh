@@ -36,7 +36,7 @@ if command -v rustup >/dev/null && rustup target list --installed 2>/dev/null | 
   if [ -f "$SC/libc.a" ]; then LIBDIR="$SC -L$LIBDIR"; fi
   # and Rust's own linker, which knows the symbols that libc expects of it
   LLD="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/host: //p')/bin/gcc-ld/wasm-ld"
-  if [ -x "$LLD" ]; then LDFLAG="--ld-path=$LLD"; fi
+  if [ -x "$LLD" ]; then LDFLAG="-B$(dirname "$LLD")"; fi   # clang finds "wasm-ld" there first
 else
   echo "CHIMERA: left out (rustup target add wasm32-wasip1 to include it)"
 fi

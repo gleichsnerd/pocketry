@@ -89,6 +89,8 @@ jobs:
           python tools/package_port.py examples/scrapbook --name "Scrapbook" --no-build --out dist
       - name: Render the demos
         run: |
+          python tools/build_native.py
+
           python examples/strings/main.py --render dist/strings-demo.wav
           python examples/fm/main.py --render dist/fm-demo.wav
           python examples/pocketbox/main.py --render dist/pocketbox-demo.wav
