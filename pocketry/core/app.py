@@ -86,6 +86,11 @@ class App:
         self._frame_hooks: list = []
         self._shutdown_hooks: list = []
 
+        from .autosave import Autosave, battery
+        self.autosave = Autosave(self)   # unsaved work kept every 45 s: see core/autosave.py
+        if battery() is not None:        # a handheld: its charge in the header
+            self.status_items.append(lambda: ui.BatteryStatus())
+
         self.screens: list[ui.Tree] = []  # one mounted tree per open screen
         self.running = True
         self._toast = ("", 0.0)
@@ -216,6 +221,7 @@ class App:
         doc = self._doc()
         path = self.projects_dir / f"{self.project_name}.json"
         write_json_atomic(path, doc)
+        self.autosave.clear()
         self.settings["last_project"] = self.relative(path)
         self.toast(f"Saved {self.project_name}")
         return path
@@ -230,6 +236,7 @@ class App:
                 if key in doc:  # a part that is missing from an older file is simply left alone
                     load(doc[key])
         self.history.clear()
+        self.autosave.dirty = False   # just loaded: nothing to keep yet
         self.project_name = Path(path).stem
         self.settings["last_project"] = self.relative(path)
         self.toast(f"Loaded {self.project_name}")
@@ -239,7 +246,15 @@ class App:
         does this at start unless the app was made with reopen_last=False."""
         last = self.settings.get("last_project")
         if last and self._project_parts and self.resolve(last).is_file():
-            self._load_guarded(self.resolve(last))
+            path = self.resolve(last)
+            self._load_guarded(path)
+            auto = self.autosave.newer_than(path)
+            if auto is not None:
+                try:
+                    self.autosave.recover(auto)
+                    self.toast(f"Recovered unsaved changes to {self.project_name}", 4.0)
+                except (OSError, ValueError) as exc:
+                    log.warning("autosave of %s: %s", path.name, exc)
             return True
         return False
 
@@ -286,6 +301,8 @@ class App:
                 ("Load project", lambda: self.push(ui.FileBrowser(
                     "Load project", self.projects_dir, {".json"}, self._load_guarded)) or True),
                 ("Export bundle", lambda: self._guarded(self.export_bundle) and None),
+                *([("Recover autosave", lambda: (self.autosave.recover() and self.toast("Recovered")) and None)]
+                  if self.autosave.path().is_file() else []),
                 ("Import bundle", lambda: self.push(ui.FileBrowser(
                     "Import bundle", self.projects_dir, {".zip"},
                     lambda p: self._guarded(lambda: self.import_bundle(p)))) or True),
@@ -348,6 +365,7 @@ class App:
                 for fn in self._frame_hooks:
                     fn()
                 self.settings.tick(now)
+                self.autosave.tick()
                 self._draw(now)
                 frame += 1
                 if max_frames and frame >= max_frames:

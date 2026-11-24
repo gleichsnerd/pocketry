@@ -218,3 +218,16 @@ def Screen(*children, title: str = "", hints: str = "", on_button=None, **body_s
     Classes: screen, body, footer."""
     return Column(Header(title), Column(*children, style="body", **body_style),
                   Text(hints, style="footer"), style="screen", width=W, height=H, on_button=on_button)
+
+
+@component
+def BatteryStatus(every: float = 20.0):
+    """The battery's charge in the header ("+" while charging), read every
+    `every` seconds; red below 15%."""
+    from ..autosave import battery
+    use_tick(every)
+    found = battery()
+    if found is None:
+        return None
+    pct, charging = found
+    return Text(f"{pct}%{'+' if charging else ''}", style="header.load" if pct >= 15 or charging else "seq.rec")

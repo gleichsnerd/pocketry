@@ -1063,6 +1063,15 @@ pattern or mute in a part, copy, move and remove parts, their repeats
 (`music.set_entry_pattern`, `set_entry_mute`, `duplicate_entry`,
 `move_entry`, each one undo step).
 
+### Autosave and the battery
+
+Every 45 seconds, if anything undoable changed, the project is written to
+`user/autosave/` (`app.autosave.every` to change it, 0 to stop). A real save
+clears it. Reopening a project whose autosave is newer loads the unsaved
+work over it and says so; "Recover autosave" in the menu does it by hand. On
+a handheld the header shows the battery's charge (from Linux's power-supply
+class), red below 15%.
+
 ### Project bundles
 
 `app.export_bundle()` writes the project and every file it names (samples,
@@ -1237,7 +1246,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 700 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 703 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
