@@ -55,7 +55,7 @@ typedef struct {
     gy_string mel[PK_POLY_VOICES];
     gy_string drone[3]; /* bourdon, mouche, trompette */
     float wheel_env;    /* the drones' wheel: follows the loudest voice */
-    float coup_ph, coup_env, rattle_hp, rattle_lp;
+    float coup_ph, coup_env, coup_late, rattle_hp, rattle_lp;
     pk_svf body[3];
     pk_svf hiss, clack;
     float turn_ph, click; /* the wheel's rotation; the last key's clack */
@@ -67,7 +67,7 @@ static void gy_clear(gy_string *s) { memset(s, 0, sizeof(*s)); }
 static void gurdy_init(gurdy *m) {
     for (int i = 0; i < PK_POLY_VOICES; i++) gy_clear(&m->mel[i]);
     for (int i = 0; i < 3; i++) gy_clear(&m->drone[i]);
-    m->wheel_env = m->coup_ph = m->coup_env = m->rattle_hp = m->rattle_lp = 0.f;
+    m->wheel_env = m->coup_ph = m->coup_env = m->coup_late = m->rattle_hp = m->rattle_lp = 0.f;
     memset(m->body, 0, sizeof(m->body));
     memset(&m->hiss, 0, sizeof(m->hiss));
     memset(&m->clack, 0, sizeof(m->clack));
@@ -157,9 +157,13 @@ static void gurdy_process(void *self, float *io, int frames) {
             float coup_kick = 0.f;
             if (coup_inc > 0.f && m->wheel_env > 0.05f) {
                 m->coup_ph += coup_inc;
-                if (m->coup_ph >= 1.f) {
-                    m->coup_ph -= floorf(m->coup_ph);
-                    m->coup_env = 1.f;
+                if (m->coup_ph >= 1.f + m->coup_late) {
+                    /* the wrist is never even: each coup a little harder or softer, a hair early or
+                       late (around the beat: the phase itself stays on the grid) */
+                    m->coup_ph -= 1.f;
+                    if (m->coup_ph >= 1.f) m->coup_ph -= floorf(m->coup_ph);
+                    m->coup_late = 0.03f * pk_noise(&m->rng);
+                    m->coup_env = 0.7f + 0.3f * (0.5f + 0.5f * pk_noise(&m->rng));
                 }
                 coup_kick = m->coup_env;
                 m->coup_env = m->coup_env > 1e-5f ? m->coup_env * coup_fall : 0.f;
