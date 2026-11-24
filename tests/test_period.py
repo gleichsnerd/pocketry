@@ -35,7 +35,7 @@ ENGINES = {
     "brass": ["pitches", "key", "lips", "blat", "mute"],
     "field": ["drum", "tension", "snares", "muffle", "roll", "flam", "action"],
     "harp": ["tone", "decay", "body", "shimmer", "run", "action"],
-    "carnyx": ["growl", "rattle", "head", "blare"],
+    "carnyx": ["growl", "rattle", "head", "blare", "tongue"],
     "forge": ["strike", "metal", "weight", "damp"],
     "positive": ["stops", "chiff", "wind", "tremulant", "action"],
 }
@@ -43,7 +43,7 @@ ENGINES = {
 LIVELY = {"brass": {"pitches": 1}, "gurdy": {"buzz": 0.8}}
 HELD = {"field": {"drum": 0}, "forge": {"strike": 0}}
 # over in a moment, so measured on their own below: the pipes' gracenote, the bugle's blat
-MOMENTARY = {("shawm", "tongue"), ("harp", "action"), ("gurdy", "action"), ("field", "action"), ("positive", "action"), ("pipes", "grace"), ("brass", "blat"), ("harp", "run"), ("positive", "chiff"),
+MOMENTARY = {("carnyx", "tongue"), ("shawm", "tongue"), ("harp", "action"), ("gurdy", "action"), ("field", "action"), ("positive", "action"), ("pipes", "grace"), ("brass", "blat"), ("harp", "run"), ("positive", "chiff"),
              ("positive", "tremulant")}  # a shake over time, measured below
 
 
@@ -513,8 +513,10 @@ class HarpAction(unittest.TestCase):
 class Tonguing(unittest.TestCase):
     """TONGUE: a shawm's note begins with a push and a spit; a slurred one does not."""
 
+    module, quiet = "shawm", {"breath": 0.0}
+
     def onset(self, tongue, mode=0, second=None):
-        s = Synth("shawm", tongue=tongue, breath=0.0, play_mode=mode)
+        s = Synth(self.module, tongue=tongue, play_mode=mode, **self.quiet)
         self.addCleanup(s.close)
         s.e.note_on(62, 1.0)
         x = s.left(1200)
@@ -530,3 +532,8 @@ class Tonguing(unittest.TestCase):
         self.assertGreater(self.onset(1.0, mode=1, second=1.0), 1.1 * self.onset(1.0, mode=1, second=0.0))
         slurred, still = self.onset(1.0, mode=2, second=1.0), self.onset(1.0, mode=2, second=0.0)
         self.assertLess(abs(slurred - still), 0.02 * still + 1e-6)
+
+
+class CarnyxTonguing(Tonguing):
+    """The carnyx's blasts are tongued the same way."""
+    module, quiet = "carnyx", {}

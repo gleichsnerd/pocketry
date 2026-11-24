@@ -14,6 +14,9 @@
  * growl is every other cycle of the lips opening wider than the one before
  * (period doubling), so the octave below comes and goes with the player.
  *
+ * TONGUE starts each blast with the tongue: a harder first push and a
+ * burst of air and spit (a slurred LEGATO note is not tongued).
+ *
  * readouts: 0 the loudest voice's brightness (0..1), 1 its level.
  */
 #include "pocketry.h"
@@ -21,13 +24,14 @@
 #include "pk_poly.h"
 #include "pk_wave.h"
 
-enum { carnyx_GROWL, carnyx_RATTLE, carnyx_HEAD, carnyx_BLARE, carnyx_LEVEL, carnyx_A, carnyx_D, carnyx_S,
+enum { carnyx_GROWL, carnyx_RATTLE, carnyx_HEAD, carnyx_BLARE, carnyx_TONGUE, carnyx_LEVEL, carnyx_A, carnyx_D, carnyx_S,
        carnyx_R, carnyx_GLIDE, carnyx_MODE, carnyx_COUNT };
 static const pk_param_info carnyx_params[carnyx_COUNT] = {
     {"growl", "GROWL", "", 0.f, 1.f, 0.35f, 0},
     {"rattle", "RATTLE", "", 0.f, 1.f, 0.3f, 0},
     {"head", "HEAD", "", 0.f, 1.f, 0.5f, 0},
     {"blare", "BLARE", "", 0.f, 1.f, 0.5f, 0},
+    {"tongue", "TONGUE", "", 0.f, 1.f, 0.4f, 0},
     {"level", "LEVEL", "", 0.f, 1.f, 0.7f, 0},
     PK_ENV_PARAMS(90.f, 400.f, 0.85f, 350.f),
     PK_GLIDE_PARAM,
@@ -43,6 +47,8 @@ typedef struct {
     pk_onepole loss[PK_POLY_VOICES];
     pk_drift drift[PK_POLY_VOICES];
     float hp[PK_POLY_VOICES], tongue_hp, tongue_lp;
+    float attack[PK_POLY_VOICES]; /* the player's tongue starting a blast, decaying */
+    pk_onepole spit[PK_POLY_VOICES];
     uint32_t rng;
     float show[2];
 } carnyx;
@@ -57,6 +63,8 @@ static void carnyx_init(carnyx *m) {
     memset(m->loss, 0, sizeof(m->loss));
     memset(m->drift, 0, sizeof(m->drift));
     m->tongue_hp = m->tongue_lp = 0.f;
+    memset(m->attack, 0, sizeof(m->attack));
+    memset(m->spit, 0, sizeof(m->spit));
     m->rng = 0xCA21u;
     m->show[0] = m->show[1] = 0.f;
 }
@@ -69,6 +77,8 @@ static void carnyx_start(carnyx *m, int i, int fresh) {
         m->loss[i].y = 0.f;
     }
     pk_drift_start(&m->drift[i], 0xCA21u * (uint32_t)(i + 5));
+    /* a blast begins on the tongue; a slurred one (LEGATO) does not */
+    if (fresh || (int)(m->p[carnyx_MODE] + 0.5f) != 2) m->attack[i] = 0.6f + 0.4f * m->poly.v[i].vel;
 }
 static void carnyx_process(void *self, float *io, int frames) {
     carnyx *m = (carnyx *)self;
@@ -85,6 +95,9 @@ static void carnyx_process(void *self, float *io, int frames) {
     const float tongue_lp = 1.f - expf(-2.f * (float)M_PI * 4200.f / m->sr);
     float loud = 0.f, glare = 0.f;
     float tongue_in[64];
+    const float tongue = m->p[carnyx_TONGUE];
+    const float attack_fall = expf(-1.f / (0.03f * m->sr));
+    const float spit_k = 1.f - expf(-2.f * (float)M_PI * 2200.f / m->sr);
     for (int done = 0; done < frames; done += 64) {
         const int n = frames - done < 64 ? frames - done : 64;
         memset(tongue_in, 0, sizeof(tongue_in));
@@ -98,6 +111,10 @@ static void carnyx_process(void *self, float *io, int frames) {
             const float loss_k = 1.f - expf(-2.f * (float)M_PI * (2600.f - 1200.f * head) / m->sr);
             for (int i = 0; i < n; i++) {
                 float e = pk_voice_adsr(v, &env) * (0.3f + 0.7f * v->vel);
+                float tg = m->attack[vi] * tongue;
+                if (m->attack[vi] > 1e-4f) m->attack[vi] *= attack_fall;
+                else m->attack[vi] = 0.f;
+                e *= 1.f + 0.7f * tg; /* the blast's first push */
                 /* the lips not locking: a slow random weight on every other cycle */
                 m->wander[vi] += (0.5f + 0.5f * pk_noise(&m->rng) - m->wander[vi]) * wander_k;
                 float sub = growl * (0.25f + 0.75f * m->wander[vi]);
@@ -111,6 +128,7 @@ static void carnyx_process(void *self, float *io, int frames) {
                 for (float q = 1.f; q < sharp; q *= 2.f) x *= x;
                 x = (x - 0.3f / sharp) * (ph < 0.5f ? 1.f + 1.6f * sub : 1.f - 0.8f * sub);
                 x *= e;
+                x += tg * 0.5f * pk_onepole_run(&m->spit[vi], pk_noise(&m->rng), spit_k); /* air and spit */
                 float b = e * e * (0.3f + 1.4f * blare);
                 /* the long tube rings and blooms */
                 float back = pk_onepole_run(&m->loss[vi], pk_wline_out(&m->bore[vi], tube), loss_k);
