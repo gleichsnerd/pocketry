@@ -575,6 +575,7 @@ little from stroke to stroke.
 | `forge` | `pk_forge` | STRIKE (ANVIL, HAMMER, CHAIN, QUENCH, BELLOWS, KIT), METAL, WEIGHT, DAMP. The smithy as a kit: an anvil's inharmonic clang tuned by the keys, a sledge on stone, a dropped chain's links, a quench's hiss and crackle, the bellows' breath |
 | `positive` | `pk_positive` | STOPS (FLUTE, PRINCIPAL, REGAL, PLENUM), CHIFF, WIND, TREMULANT. A carried chamber organ: flue pipes that spit as they speak (their upper harmonics first), bellows that hiss and sag under many notes, every pipe tuned a hair from its neighbours |
 | `gramophone` | `pk_gramophone` | MEDIUM (CYLINDER, DISC, WIRELESS), WEAR, WOW, HORN, MIX. An acoustic recording: the narrow band, mono, the horn's honk, hiss, crackle and the scratch once a turn, the motor wavering; WIRELESS fades and whistles |
+| `stage` | `pk_stage` | DISTANCE, SIDE, WALLS. Where a player stands in the hall, on a channel after its instrument: further back is quieter, duller and narrower, with the first echoes off floor and walls arriving sooner and nearly as loud; SIDE places by the arrival time and level at each ear; the direct sound is never delayed, so players at different distances stay in time |
 
 Factory presets: Village dance and Lament (gurdy), Highland and Lament at
 dawn (pipes), Town wait, Crumhorn consort and Great bass (shawm),
@@ -1147,7 +1148,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 664 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 668 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

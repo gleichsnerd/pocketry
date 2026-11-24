@@ -361,3 +361,69 @@ class Gramophone(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Stage(unittest.TestCase):
+    """Where a player stands: duller, quieter and narrower further back, with
+    the first echoes arriving sooner; SIDE by the time and level at each ear;
+    the direct sound never late."""
+
+    def run_through(self, xs, **params):
+        e = Engine(SR, 1024)
+        self.addCleanup(e.close)
+        e.load_plugin("pk_stage")
+        p = ParamStore(e)
+        p.register_slot(e.add_input(0, "in"))
+        p.register_slot(e.add("stage", "fx", 0))
+        for k, v in params.items():
+            p.set(f"fx.{k}", v)
+        e.reset()
+        out = array.array("f")
+        for at in range(0, len(xs), 1024):
+            chunk = xs[at:at + 1024]
+            buf = (C.c_float * (2 * len(chunk)))()
+            e.render_duplex(buf, len(chunk), 2, (C.c_float * len(chunk))(*chunk), 1)
+            out.extend(array.array("f", bytes(buf)))
+        return out
+
+    def click(self):
+        xs = [0.0] * (SR // 10)
+        xs[100] = 0.5
+        return xs
+
+    def test_far_is_quieter_and_duller(self):
+        tones = [0.2 * (math.sin(2 * math.pi * 300 * i / SR) + math.sin(2 * math.pi * 8000 * i / SR))
+                 for i in range(SR // 2)]
+        near = self.run_through(tones, distance=0.0, walls=0.0)[0::2][SR // 8:]
+        far = self.run_through(tones, distance=1.0, walls=0.0)[0::2][SR // 8:]
+        self.assertLess(magnitude(far, 300), magnitude(near, 300))
+        self.assertLess(magnitude(far, 8000) / magnitude(far, 300), 0.5 * magnitude(near, 8000) / magnitude(near, 300))
+
+    def test_direct_never_late_and_echoes_sooner_further_back(self):
+        def first_echo(y):  # the first arrival after the direct sound's few samples
+            left = [abs(v) for v in y[0::2]]
+            peak = max(left[150:])
+            return next(i for i in range(150, len(left)) if left[i] > 0.3 * peak)
+        for dist in (0.0, 1.0):
+            y = self.run_through(self.click(), distance=dist)
+            left = [abs(v) for v in y[0::2]]
+            self.assertEqual(max(range(90, 140), key=lambda i: left[i]), 100)
+        self.assertLess(first_echo(self.run_through(self.click(), distance=1.0)),
+                        first_echo(self.run_through(self.click(), distance=0.0)))
+
+    def test_side_by_the_ears(self):
+        y = self.run_through(self.click(), side=1.0, distance=0.0, walls=0.0)
+        left, right = [abs(v) for v in y[0::2]], [abs(v) for v in y[1::2]]
+        first_r = max(range(90, 140), key=lambda i: right[i])
+        first_l = max(range(90, 140), key=lambda i: left[i])
+        self.assertEqual(first_r, 100)
+        self.assertGreater(first_l, first_r + 20)  # about 0.6 ms later
+        self.assertGreater(right[first_r], 2 * left[first_l])
+
+    def test_bounded(self):
+        noise = [0.6 * math.sin(i * 0.37) * math.sin(i * 0.0011) for i in range(SR)]
+        for d in (0.0, 1.0):
+            for side in (-1.0, 1.0):
+                y = self.run_through(noise, distance=d, side=side, walls=1.0)
+                self.assertTrue(all(math.isfinite(v) for v in y))
+                self.assertLess(max(abs(v) for v in y), 1.5)
