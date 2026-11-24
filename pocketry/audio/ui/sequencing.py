@@ -6,14 +6,14 @@ A step cell:
     hold A + up/down  change its note (hold Y too: by octaves)
     hold A + l/r      change how long it holds
     X                 clear the step (notes and locks)
-    Y                 its parameter locks (StepLocks)
+    Y                 its components and parameter locks (StepComponents, StepLocks)
 """
 from __future__ import annotations
 
 from .views import note_name, use_audio
 from ...core.ui import (Box, Column, Dot, Grid, List, Menu, Row, Screen, Text, ValueRow, component, use_app, use_ref,
                         use_state, use_watch)
-from ..sequencing.sequencer import PATTERN_NAMES, PATTERNS
+from ..sequencing.sequencer import COMPONENTS, PATTERN_NAMES, PATTERNS
 
 PAGE = 32  # steps on screen at once
 
@@ -32,8 +32,8 @@ def StepCell(track, index: int):
     step = track.steps[index]
     pending = use_ref(lambda: [False, False])  # [A went down and nothing was adjusted yet, A is down]
     app = use_app()
-    on, notes, gate, locked, now = use_watch(
-        lambda: (step.on, tuple(step.notes), round(step.gate, 3), bool(step.locks),
+    on, notes, gate, locked, comps, now = use_watch(
+        lambda: (step.on, tuple(step.notes), round(step.gate, 3), bool(step.locks), bool(step.comps),
                  seq.current_step(track) == index))
 
     def on_button(ev) -> bool:
@@ -47,7 +47,9 @@ def StepCell(track, index: int):
                     track.toggle(index)
             return True
         if ev.button == "Y" and ev.kind == "press" and not pending.current[1]:  # Y alone, not the fine key
-            app.push(Screen(StepLocks(track, index, pattern=track.pattern), title=f"{track.name.upper()} STEP {index + 1}",
+            app.push(Screen(Column(StepComponents(track, index, pattern=track.pattern),
+                                   StepLocks(track, index, pattern=track.pattern), gap="md"),
+                            title=f"{track.name.upper()} STEP {index + 1}",
                             hints="d-pad left/right value   X remove   B back"))
             return True
         if ev.button == "X" and ev.kind == "press":
@@ -74,7 +76,7 @@ def StepCell(track, index: int):
     style = "step step.now" if now else "step"
     return Box(Text(label, style="step.label"),
                Row(Box(style="step.gate", width=max(2, int(30 * gate))) if on else None,
-                   locked and Dot("accent", 2), style="step.marks"),
+                   locked and Dot("accent", 2), comps and Dot("accent_alt", 2), style="step.marks"),
                style=style, active=on, focusable=True, focus_id=f"step:{track.name}:{index}",
                adjust="hold", on_adjust=on_adjust, on_button=on_button)
 
@@ -249,3 +251,50 @@ def StepLocks(track, index: int, pattern: int | None = None):
                 focusable=True, focus_id="lock:add", on_button=lambda ev: (
                     ev.kind == "press" and ev.button == "A" and (add() or True)), key="add")
     return Column(*[lock_row(pid, v) for pid, v in shown], adder, gap="sm")
+
+
+@component
+def StepComponents(track, index: int, pattern: int | None = None):
+    """A step's components, one row each: left/right change the value, X
+    takes it off; the last row puts another on. Each says what it does."""
+    app = use_app()
+    p = track.pattern if pattern is None else pattern
+    step = track.pattern_steps(p)[index]
+    comps = use_watch(lambda: tuple(sorted(step.comps.items())))
+
+    def row(name, value):
+        lo, hi, _d, whole, what = COMPONENTS[name]
+
+        def on_adjust(steps: int, fine: bool) -> None:
+            move = (1 if steps > 0 else -1) if whole else steps * (0.01 if fine else 0.05)
+            track.set_component(index, name, value + move, pattern=p)
+
+        def on_button(ev) -> bool:
+            if ev.kind == "press" and ev.button == "X":
+                track.remove_component(index, name, pattern=p)
+                return True
+            return False
+
+        text = str(int(value)) if whole else f"{value:+.2f}" if lo < 0 else f"{value:.2f}"
+        if name == "jump":
+            text = f"STEP {int(value)}"
+        elif name == "pick":
+            text = "ONE NOTE"
+        return Column(ValueRow(name.upper(), (value - lo) / (hi - lo) if hi > lo else 1.0, text,
+                               focusable=True, focus_id=f"comp:{name}", adjust="x", on_adjust=on_adjust,
+                               on_button=on_button),
+                      Text(what, style="caption"), key=name)
+
+    def add():
+        have = set(track.pattern_steps(p)[index].comps)
+
+        def put(name):
+            return lambda: track.set_component(index, name, pattern=p, merge=False)
+        app.push(Menu("Add a step component", [(f"{n.upper()}  {COMPONENTS[n][4]}", put(n))
+                                               for n in COMPONENTS if n not in have], dismiss="before"))
+
+    adder = Box(Text("+  add a component", style="item.label item.label.folder"), style="item",
+                focusable=True, focus_id="comp:add", on_button=lambda ev: (
+                    ev.kind == "press" and ev.button == "A" and (add() or True)), key="add")
+    return Column(*[row(n, v) for n, v in comps], adder, gap="sm")
+

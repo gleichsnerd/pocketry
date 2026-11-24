@@ -9,7 +9,11 @@
 
 Every step becomes events at exact frames: note-ons, note-offs, and
 parameter locks (a step's own value for a control, put back when the step
-ends). `advance()` schedules everything due before a horizon a little
+ends). A step can also carry components, small rules that change how it
+plays (see COMPONENTS):
+
+    bass.set_component(4, "repeat", 3)             # step 5 plays three times in its length
+    bass.set_component(12, "fill", 4)              # step 13 only on every fourth time round `advance()` schedules everything due before a horizon a little
 ahead of the engine; it can run late without the music running late, as
 long as it runs before the horizon is rendered.
 """
@@ -29,6 +33,22 @@ PATTERN_NAMES = "ABCDEFGH"
 MAX_OFFSET = 0.49  # a step may be nudged up to just under half a step either way
 RATES = {"1/4": 1.0, "1/8": 0.5, "1/16": 0.25, "1/32": 0.125}  # beats per step
 
+# Step components: name -> (min, max, default, whole numbers?, what it does). Any number can be
+# on one step; they apply in this order.
+COMPONENTS = {
+    "every": (2, 8, 2, True, "plays on the first of every N times round the pattern"),
+    "fill": (2, 8, 4, True, "plays only on the last of every N times round (a fill)"),
+    "octave": (-2, 2, 1, True, "moves the notes by octaves"),
+    "wander": (1, 12, 3, True, "moves the notes by a random amount up to this many semitones, either way"),
+    "pick": (1, 1, 1, True, "plays one note of the chord, chosen at random each time"),
+    "strum": (-1.0, 1.0, 0.3, False, "spreads a chord over this share of the step (negative: top note first)"),
+    "loose": (0.0, 1.0, 0.4, False, "nudges the time (up to a quarter step) and the velocity at random"),
+    "repeat": (2, 8, 2, True, "plays the step this many times, evenly, in its own length"),
+    "fade": (0.0, 1.0, 0.5, False, "with repeat: each repeat this much quieter than the one before"),
+    "bend": (-12, 12, -2, True, "slides into the note from this many semitones away over the step"),
+    "jump": (1, 64, 1, True, "after this step, carries on from step N (outside song mode)"),
+}
+
 
 @dataclass
 class Step:
@@ -39,12 +59,15 @@ class Step:
     chance: float = 1.0                        # probability the step plays, 0..1
     locks: dict = field(default_factory=dict)  # param id -> value for this step
     offset: float = 0.0                        # played early (<0) or late (>0), in steps, -0.5..0.5
+    comps: dict = field(default_factory=dict)  # component name -> value (see COMPONENTS)
 
     def to_dict(self) -> dict:
         d = {"on": self.on, "notes": list(self.notes), "velocity": round(self.velocity, 4),
              "gate": round(self.gate, 4), "chance": round(self.chance, 4), "locks": dict(self.locks)}
         if self.offset:
             d["offset"] = round(self.offset, 4)
+        if self.comps:
+            d["comps"] = {k: round(v, 4) for k, v in self.comps.items()}
         return d
 
     @classmethod
@@ -52,11 +75,19 @@ class Step:
         return cls(bool(d.get("on")), [int(n) for n in d.get("notes", [])], float(d.get("velocity", 0.8)),
                    float(d.get("gate", 0.5)), float(d.get("chance", 1.0)),
                    {str(k): float(v) for k, v in d.get("locks", {}).items()},
-                   max(-MAX_OFFSET, min(MAX_OFFSET, float(d.get("offset", 0.0)))))
+                   max(-MAX_OFFSET, min(MAX_OFFSET, float(d.get("offset", 0.0)))),
+                   {str(k): clamp_component(str(k), float(v)) for k, v in d.get("comps", {}).items()
+                    if str(k) in COMPONENTS})
 
     @property
     def empty(self) -> bool:
-        return not self.on and not self.notes and not self.locks
+        return not self.on and not self.notes and not self.locks and not self.comps
+
+
+def clamp_component(name: str, value: float) -> float:
+    lo, hi, _d, whole, _w = COMPONENTS[name]
+    value = max(lo, min(hi, float(value)))
+    return float(round(value)) if whole else value
 
 
 @dataclass
@@ -94,6 +125,7 @@ class Track:
         self._next = 0            # the next step number (counting from play) to schedule
         self._skip = set()        # step numbers already played by hand while recording
         self._origin = 0          # the step number the playing pattern started at
+        self._rounds = 0          # times the playing pattern has come back to its first step
 
     # -- patterns ------------------------------------------------------------------
     @property
@@ -174,8 +206,8 @@ class Track:
 
     def edit(self, index: int, merge: bool = True, pattern: int | None = None, **fields) -> Step:
         """Change some of a step's fields (on, notes, velocity, gate, chance,
-        locks, offset), in the shown pattern or `pattern`. Quick runs of
-        edits to one step are one undo."""
+        locks, offset, comps), in the shown pattern or `pattern`. Quick runs
+        of edits to one step are one undo."""
         steps = self._patterns[self.pattern if pattern is None else pattern]
 
         def change():
@@ -183,10 +215,27 @@ class Track:
             for name, value in fields.items():
                 if not hasattr(step, name):
                     raise AttributeError(f"a step has no '{name}'")
-                setattr(step, name, list(value) if name == "notes" else dict(value) if name == "locks" else value)
+                setattr(step, name, list(value) if name == "notes" else dict(value) if name in ("locks", "comps")
+                        else value)
             return step
         return self._edit(f"{self.name} step {index + 1}", [index], change,
                           merge=("step", self.name, index) if merge else None, pattern=pattern)
+
+    def set_component(self, index: int, name: str, value: float | None = None, pattern: int | None = None,
+                      merge: bool = True) -> Step:
+        """Put a component on a step, at `value` or its default (see
+        COMPONENTS); setting one already there changes its value."""
+        if name not in COMPONENTS:
+            raise KeyError(f"no step component '{name}' (there are: {', '.join(COMPONENTS)})")
+        p = self.pattern if pattern is None else pattern
+        v = COMPONENTS[name][2] if value is None else value
+        comps = {**self._patterns[p][index].comps, name: clamp_component(name, v)}
+        return self.edit(index, merge=merge, pattern=p, comps=comps)
+
+    def remove_component(self, index: int, name: str, pattern: int | None = None) -> Step:
+        p = self.pattern if pattern is None else pattern
+        comps = {k: v for k, v in self._patterns[p][index].comps.items() if k != name}
+        return self.edit(index, merge=False, pattern=p, comps=comps)
 
     def toggle(self, index: int) -> Step:
         def change():
@@ -374,6 +423,7 @@ class Sequencer:
             for t in self.tracks:
                 t._next = 0
                 t._origin = 0
+                t._rounds = 0
                 t._skip.clear()
             if self.player is not None:
                 self.player.stop(self)
@@ -463,6 +513,8 @@ class Sequencer:
             self.late += 1
         p, index = self.locate(track, n)
         step = track.pattern_steps(p)[index]
+        if index == 0 and n > 0:
+            track._rounds += 1
         if self.params is not None:
             for pid, value in step.locks.items():
                 if pid not in self.params:
@@ -473,20 +525,68 @@ class Sequencer:
                 # step lands just after this, at the same frame, and wins
                 self._send(self.engine.set_param_at(p.slot.index, p.spec.index, p.value, frame + length))
                 self._held_locks[pid] = frame + length
+        c = step.comps
+        if step.on and "jump" in c and not self.song_mode:   # carry on from another step next
+            track._origin = n + 1 - (int(c["jump"]) - 1) % track.length
         if not step.on or track.mute or n in track._skip:
             return
+        if c:
+            times_round = self.times_round(track, n)
+            if "every" in c and times_round % int(c["every"]) != 0:
+                return
+            if "fill" in c and times_round % int(c["fill"]) != int(c["fill"]) - 1:
+                return
         if step.chance < 1.0 and self._rng.random() >= step.chance:
             return
         slot = self._slot_index(track)
         at = frame + nudge  # the notes move with the step's offset; its locks stay on the grid
-        off = at + max(1, int(length * step.gate))
-        for note in step.notes:
-            if track.local:
-                self._send(self.engine.note_on(note, step.velocity, slot=slot, when=at))
-                self._send(self.engine.note_off(note, slot=slot, when=off))
-            if track.midi_channel and self.midi_out:
-                self.midi_out("on", track.midi_channel, note, step.velocity, at)
-                self.midi_out("off", track.midi_channel, note, 0.0, off)
+        notes, velocity = list(step.notes), step.velocity
+        if c:
+            rng = self._rng
+            if "octave" in c:
+                notes = [n_ + 12 * int(c["octave"]) for n_ in notes]
+            if "wander" in c:
+                w = int(c["wander"])
+                notes = [n_ + rng.randint(-w, w) for n_ in notes]
+            if "pick" in c and notes:
+                notes = [rng.choice(notes)]
+            if "loose" in c:
+                at += int((rng.random() * 2 - 1) * 0.25 * c["loose"] * length)
+                velocity *= 1.0 + (rng.random() - 0.5) * 0.5 * c["loose"]
+        notes = [max(0, min(127, n_)) for n_ in notes]
+        velocity = max(0.05, min(1.0, velocity))
+        repeats = int(c.get("repeat", 1))
+        each = max(1, length // repeats)
+        hold = max(1, int((each if repeats > 1 else length) * min(step.gate, 0.95 if repeats > 1 else step.gate)))
+        order = sorted(notes, reverse=c.get("strum", 0) < 0)
+        spread = abs(c.get("strum", 0.0)) * (each if repeats > 1 else length)
+        if "bend" in c and track.local:   # slide in: from the bend down (or up) to the note over the step
+            span = min(length, hold)
+            for k in range(9):
+                self._send(self.engine.bend(c["bend"] * (1 - k / 8), slot=slot, when=at + span * k // 8))
+            self._send(self.engine.bend(0.0, slot=slot, when=at + span + 1))
+        for r in range(repeats):
+            v = velocity * (1.0 - c.get("fade", 0.0)) ** r
+            for j, note in enumerate(order):
+                start = at + r * each + (int(spread * j / (len(order) - 1)) if len(order) > 1 else 0)
+                off = start + hold
+                if track.local:
+                    self._send(self.engine.note_on(note, v, slot=slot, when=start))
+                    self._send(self.engine.note_off(note, slot=slot, when=off))
+                if track.midi_channel and self.midi_out:
+                    self.midi_out("on", track.midi_channel, note, v, start)
+                    self.midi_out("off", track.midi_channel, note, 0.0, off)
+
+    def times_round(self, track: Track, n: int) -> int:
+        """How many times the pattern had come round before step number `n`
+        (0 the first time): what EVERY and FILL count."""
+        if self.song_mode and self.song:
+            found = self.entry_at(n * track.rate)
+            if found:
+                _i, entry, local = found
+                p = entry.patterns.get(track.name, track.pattern)
+                return int(local // (track.pattern_length(p) * track.rate))
+        return track._rounds
 
     # -- recording ------------------------------------------------------------------
     def record_note(self, track: Track, note: int, velocity: float) -> int | None:
