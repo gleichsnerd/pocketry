@@ -46,8 +46,8 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | Mixer | `native/src/host/engine.c`, `audio/host/mixer.py` | 8 channels and 2 send buses with strips (level, pan, mute, solo, sends, output), a master chain, and separate outputs for an external mixer |
 | Control surfaces | `audio/host/surface.py` | MIDI controllers drive the strips, with feedback to motor faders and lights: a generic 8-fader layout and Mackie Control |
 | Module ABI | `native/include/pocketry.h`, `pk_voice.h` | One C struct per module; any library exporting `pk_module_entry` plugs in. Notes arrive as timed events; `pk_voice.h` helps with voices and envelopes |
-| Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `string` (`pk_string`, 8-voice plucked-string model: TENSION, DECAY, DETUNE, IMPULSE), `fm` (`pk_fm`, 8-voice four-operator FM: AMOUNT, FREQUENCY, six TOPOLOGY wirings, DETUNE, FEEDBACK, FADE), `sampler` (`pk_sampler`, 8 voices: a sample across the keys with loops, or a kit of 16 pads), and nineteen more, listed under [More engines](#more-engines) |
-| Effects | `native/src/effects/` | `pk_fx`: `filter`, `delay`, `reverb`, `comp` (compressor), `drive` (SOFT, HARD, FOLD), `transient` (drum envelope: attack, gain, release, timing), `amp` (for an input), `master_out` (drive with release), `click` (the metronome), `limiter` (lookahead, for the master chain). `pk_fxbox`: nine character effects, listed under [More engines](#more-engines). `pk_tape`: the four-track tape. `pk_fxtime`: looper, harmonizer, shimmer, grain delay |
+| Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `string` (`pk_string`, 8-voice plucked-string model: TENSION, DECAY, DETUNE, IMPULSE), `fm` (`pk_fm`, 8-voice four-operator FM: AMOUNT, FREQUENCY, six TOPOLOGY wirings, DETUNE, FEEDBACK, FADE), `sampler` (`pk_sampler`, 8 voices: a sample across the keys with loops, or a kit of 16 pads), `multi` (`pk_multi`, the multisampler: many recordings across the keys and velocities), and nineteen more, listed under [More engines](#more-engines) |
+| Effects | `native/src/effects/` | `pk_fx`: `filter`, `delay`, `reverb`, `comp` (compressor), `drive` (SOFT, HARD, FOLD), `transient` (drum envelope: attack, gain, release, timing), `amp` (for an input), `master_out` (drive with release), `click` (the metronome), `limiter` (lookahead, for the master chain). `pk_fxbox`: nine character effects, listed under [More engines](#more-engines). `pk_tape`: the four-track tape. `pk_fxtime`: looper, harmonizer, shimmer, grain delay, and the punch-in effects |
 | Modulation | `native/include/pk_voice.h`, `native/src/host/engine.c` | A shared ADSR envelope for every note engine, and four engine LFOs that can move any control of any module, or a note engine's pitch |
 | Audio in and out | `native/src/host/audio.c`, `audio/host/device.py` | The sound card's callback runs the engine in C (ALSA, PulseAudio, CoreAudio, WASAPI), with the input in the same callback. Python fallbacks, recording the output or the input |
 | Tape and tuner | `audio/host/tape.py`, `audio/host/pitch.py` | The four-track tape's memory, editing and export; the tuner on the input |
@@ -898,6 +898,66 @@ change its note (hold Y too for octaves), left or right to change its
 length; X clears it. Pocketbox's SEQ page adds START to play, SELECT to
 record and L2/R2 to change track.
 
+### Step components, scenes, the transposer
+
+**Step components** are small rules a step carries, any number at once,
+scheduled at exact frames, saved with the step and undoable. On a step
+screen (Y on a step) they are listed above its locks.
+
+| Component | What it does |
+|---|---|
+| EVERY N | plays on the first of every N times round the pattern |
+| FILL N | plays only on the last of every N times round |
+| OCTAVE | moves the notes by octaves |
+| WANDER N | moves the notes by up to N semitones either way, at random |
+| PICK | plays one note of the chord, chosen each time |
+| STRUM | spreads a chord over a share of the step (negative: top note first) |
+| LOOSE | nudges the timing (up to a quarter step) and velocity at random |
+| REPEAT N, FADE | plays the step N times in its own length, each FADE quieter |
+| BEND | slides into the note from up to an octave away |
+| JUMP N | after this step, carries on from step N |
+
+    bass.set_component(4, "repeat", 3)
+    bass.set_component(12, "fill", 4)
+
+**Scenes**: sixteen stored arrangements, each track's pattern and mute.
+`music.store_scene(i)`, `music.recall_scene(i)` (at once when stopped; each
+track on its next bar while playing), `music.add_scene_to_song(i)` (song
+parts now carry mutes too). `SceneRow()`: A recall, Y store, X clear, SELECT
+add to the song.
+
+**The transposer** moves every following track together, in key: KEY,
+SCALE (major, minor, dorian, mixolydian, harmonic minor, two pentatonics,
+chromatic), SHIFT in steps of the scale, and a progression of up to eight
+parts, BARS long each, following the transport. Notes move within the
+scale, so a shifted phrase never lands off it. Set `track.follow = False`
+for drums. `music.transpose_to(note)` shifts by hand; `TransposeView()`.
+
+**Punch-in effects** are held for a moment: `audio.add_punch_in()` puts the
+`punchin` module last on the master chain, and `audio.punch("REPEAT")` ...
+`audio.punch("OFF")` (or `PunchPads()`, held with A) plays REPEAT (the last
+DIVISION looped), ROLL (the loop halving every beat), STOP (the tape
+slowing to a halt over a beat), LOW and HIGH (filters sweeping over a bar),
+REVERSE, GATE, SLOW (an octave down) or THROW (the input cut, its echo left
+ringing), with AMOUNT against the dry sound. None of it goes into undo.
+
+**Presets** keep one engine's sound: `audio.presets.save("lead", "Glass
+bell")` writes user/presets/<module>/Glass bell.json, `audio.presets.load(slot,
+name)` puts it into any slot of that module as one undo step, `list(module)`
+gives the factory ones (23, for ten engines) then yours. `PresetBrowser(slot)`:
+A load, SELECT save, X delete one of yours. Wavedraw presets keep the drawings.
+
+**The multisampler**: `audio.load_multisample("piano", folder_or_files)`
+maps recordings across the keys of a `multi` slot. Each root note comes
+from the file name ("Piano C#3", "pad_60") or its pitch; keys are shared
+half way between roots; files with the same root become velocity layers
+(by pp ... ff, soft/hard or v1, v2 in the name, otherwise name order).
+Kept with the project. `MultiSampleView(slot)` shows the zones and lights
+the one playing.
+
+Pocketbox has pages for all of these: SCENE, PUNCH, KEY, and Z.PRE for the
+ZOO engine's presets.
+
 ### Writing your own views
 
 The library's views use only what an app can use, and a test holds them to
@@ -1013,7 +1073,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 573 automated tests:
+Tested here (desktop Linux, x86_64, no sound card), 615 automated tests:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -1110,6 +1170,25 @@ Tested here (desktop Linux, x86_64, no sound card), 573 automated tests:
   hummed note. Every new face still while silent, moving while it plays and
   equal to a full redraw; the wave editor drawing, carrying, reshaping and
   saving, and the drawing being what sounds.
+- Step components against the exact schedule: REPEAT and FADE timing and
+  velocities, EVERY and FILL counting rounds, OCTAVE, PICK and WANDER,
+  STRUM both ways, LOOSE within a quarter step, BEND sliding in, JUMP
+  shortening the loop; saved, clamped, unknown ones dropped, undone; the
+  step screen by buttons. Scenes: recalled at once when stopped and on the
+  bar while playing (patterns and mutes together), unnamed tracks left
+  alone, as song parts with their mutes heard, saved, undone, by buttons.
+  The transposer: every scale moved a step, an octave of steps and down,
+  shift plus progression over the bars, a non-following track left alone,
+  saved, by buttons with undo. Punch-in effects measured at 120 BPM:
+  untouched when none is held, REPEAT and REVERSE holding the past, ROLL,
+  STOP silent within a beat, LOW and HIGH sweeping, GATE chopping, SLOW an
+  octave down, THROW leaving the echo, letting go coming back, pads with
+  nothing in undo. Presets: all 23 factory ones loading exactly, saving,
+  ordering, loading by name into another slot as one undo step, mismatches
+  refused, drawings kept, deleting. The multisampler: roots from names and
+  pitch, key and velocity mapping, every key in tune within 5 cents from
+  its nearest zone, velocity choosing the layer, a bad buffer refused,
+  kept with the project, the view.
 - Pocketbox's ZOO track by buttons: ENGINE switching the track's engine
   round the list and the page showing its knobs, Z.ENV following it, the
   chosen engine sounding and the shimmer ringing on after it, and a project
