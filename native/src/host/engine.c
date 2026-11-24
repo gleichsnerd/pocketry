@@ -1170,7 +1170,42 @@ static void measure_load(pk_engine *e, double took, int frames) {
 
 /* Render `frames` (<= max_block) frames of `nch` interleaved channels,
  * with `in` (in_ch channels, or NULL) as the device input for those frames. */
+/* Flush denormals to zero while rendering: a decaying value that drifts into the subnormal range
+ * costs tens of times more per operation on most processors, and a module that forgets to flush
+ * one (a mallet's push, a feedback tail) would otherwise cost the whole set its headroom. The
+ * caller's floating-point mode is put back afterwards. */
+#if defined(__x86_64__) || defined(_M_X64) || defined(__SSE__)
+#include <xmmintrin.h>
+typedef unsigned pk_fpmode;
+static pk_fpmode fp_flush(void) {
+    pk_fpmode old = _mm_getcsr();
+    _mm_setcsr(old | 0x8040u); /* FTZ | DAZ */
+    return old;
+}
+static void fp_restore(pk_fpmode old) { _mm_setcsr(old); }
+#elif defined(__aarch64__) && !defined(_MSC_VER)
+typedef unsigned long long pk_fpmode;
+static pk_fpmode fp_flush(void) {
+    pk_fpmode old;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(old));
+    __asm__ volatile("msr fpcr, %0" ::"r"(old | (1ull << 24))); /* FZ */
+    return old;
+}
+static void fp_restore(pk_fpmode old) { __asm__ volatile("msr fpcr, %0" ::"r"(old)); }
+#else
+typedef int pk_fpmode;
+static pk_fpmode fp_flush(void) { return 0; }
+static void fp_restore(pk_fpmode old) { (void)old; }
+#endif
+
+static void render_block_now(pk_engine *e, float *out, int frames, int nch, const float *in, int in_ch);
 static void render_block(pk_engine *e, float *out, int frames, int nch, const float *in, int in_ch) {
+    pk_fpmode mode = fp_flush();
+    render_block_now(e, out, frames, nch, in, in_ch);
+    fp_restore(mode);
+}
+
+static void render_block_now(pk_engine *e, float *out, int frames, int nch, const float *in, int in_ch) {
     if (!lock_try(e)) {
         memset(out, 0, sizeof(float) * (size_t)nch * (size_t)frames);
         atomic_fetch_add(&e->dropped, 1);

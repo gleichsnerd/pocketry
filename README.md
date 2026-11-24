@@ -808,7 +808,11 @@ engine once it is done, notes played meanwhile are dropped, so editing
 while it renders never changes the file.
 
 The output's soft clipper leaves everything below -6 dBFS untouched, so
-mixes that are not driven into it sum exactly.
+mixes that are not driven into it sum exactly. While it renders, the engine
+flushes denormal numbers to zero (SSE's FTZ/DAZ, ARM's FZ), then puts the
+caller's mode back: a decaying value drifting into the subnormal range costs
+tens of times more per operation, and one module forgetting to flush cost
+the struck engine 20x and the organ 2x here.
 
 **Effect MIX.** Delay and reverb share one law (`pk_dry_gain` in
 `pocketry.h`, for your own effects too): the effect rises with MIX while
@@ -1305,7 +1309,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 721 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 722 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

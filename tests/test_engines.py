@@ -147,6 +147,17 @@ class EveryEngine(unittest.TestCase):
                 self.assertLess(max(abs(v) for v in x), 1.5, f"{module} {end}")
 
 
+class Denormals(unittest.TestCase):
+    def test_flushed_while_rendering_and_the_callers_mode_kept(self):
+        tiny = 5e-324                                    # the smallest subnormal double
+        s = Synth("pulse")
+        self.addCleanup(s.close)
+        s.e.note_on(60, 0.8)
+        s.render(2048)
+        self.assertEqual(tiny * 1.0, tiny)               # Python's arithmetic is as it was
+        self.assertGreater(tiny * 2.0, 0.0)
+
+
 class WhatEachIsFor(unittest.TestCase):
     def synth(self, module, **params):
         s = Synth(module, env_sustain=1.0, **params)
