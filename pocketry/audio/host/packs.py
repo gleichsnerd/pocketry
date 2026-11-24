@@ -66,7 +66,7 @@ SHARP_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
 
 _BPM_MARKED = re.compile(r"(?<![\d.])(\d{2,3}(?:\.\d+)?)\s*-?\s*bpm\b", re.I)
 _BPM_BARE = re.compile(r"(?<![\d.#a-z])(\d{2,3})(?![\d.]|\s*(?:hz|k|%|st|ms|s\b))", re.I)
-_KEY = re.compile(r"(?<![a-z0-9])([a-g])\s*(#|♯|b|♭|sharp|flat)?\s*"
+_KEY = re.compile(r"(?<![a-z0-9])([a-g])\s*((?-i:#|♯|b|♭)|sharp|flat)?\s*"  # a flat is a small "b": "DB" is a label
                   r"(major|minor|maj|min|m(?![a-z])|(?=[\s_\-.()\[\]]|$))(?![a-z])", re.I)
 
 

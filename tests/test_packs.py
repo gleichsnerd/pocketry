@@ -67,6 +67,8 @@ class Names(unittest.TestCase):
         self.assertEqual(parse_key("Bbminor 128 BPM"), "A#m")
         self.assertEqual(parse_key("Ebmaj7 pad"), "D#")
         self.assertEqual(parse_key("Chords C 85"), "C")
+        self.assertEqual(parse_key("DB Bass Loop Am 90bpm"), "Am")                  # a label's "DB" isn't D flat
+        self.assertEqual(parse_key("Db pad"), "C#")
         for words in ("Dark Bass", "a quiet night", "Keys OneShot C3", "Brass Ensemble"):
             self.assertIsNone(parse_key(words), words)
         self.assertIsNone(parse_bpm("Pad 300Hz sweep", loose=True))

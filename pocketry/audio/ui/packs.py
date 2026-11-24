@@ -51,6 +51,10 @@ def _new_slot(audio, module: str, base: str) -> str:
     return key
 
 
+def _tracks(made) -> str:
+    return f"{len(made)} track{'s' if len(made) != 1 else ''} made"
+
+
 def _name(item) -> str:
     return (item.role or item.kind or "loop").replace(" ", "")
 
@@ -213,14 +217,14 @@ def PackBrowser(folder):
         stop_preview()
         if kind == "starter":
             name, parts = rows_src[i]
-            choices = [("Make the song from it", lambda: done(f"{len(use_starter(music, parts))} tracks", music))]
+            choices = [("Make the song from it", lambda: done(_tracks(use_starter(music, parts)), music))]
         else:
             it = rows_src[i]
             choices = []
             if it.kind in ("loop", "starter"):
-                choices.append(("Onto a new track", lambda: done(f"{len(use_loop(music, it))} tracks", music)))
+                choices.append(("Onto a new track", lambda: done(_tracks(use_loop(music, it)), music)))
             if it.kind == "midi":
-                choices.append(("Onto a track", lambda: done(f"{len(use_midi(music, it.path))} tracks", music)))
+                choices.append(("Onto a track", lambda: done(_tracks(use_midi(music, it.path)), music)))
             if it.kind in ("oneshot", "texture", "loop", "starter"):
                 choices.append(("Across the keys", lambda: done(f"in {use_oneshot(audio, it)}")))
                 choices += [(f"Into the drone (sample {k})", lambda k=k: done(f"in {use_in_drone(audio, it, which=k)}"))
