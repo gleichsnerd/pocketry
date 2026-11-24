@@ -370,10 +370,17 @@ class MidiTests(unittest.TestCase):
                 self.assertAlmostEqual(store["filter.cutoff"].value, 40.0, places=2)
                 self.assertEqual([m.kind for m in hub.poll()], ["cc", "cc"])
 
-                for _ in range(25):  # 120 BPM = 48 clock ticks per second
-                    hub.handle(MidiMessage("clock"))
-                    time.sleep(1 / 48)
-                self.assertAlmostEqual(hub.bpm, 120.0, delta=8.0)
+                from pocketry.audio.host import midi as midi_mod
+                real, fake = midi_mod.time, [1000.0]
+                midi_mod.time = type("T", (), {"perf_counter": staticmethod(lambda: fake[0]),
+                                               "monotonic": staticmethod(real.monotonic)})
+                try:  # 120 BPM = 48 clock ticks per second, on a clock the test controls (no sleeping)
+                    for _ in range(25):
+                        hub.handle(MidiMessage("clock"))
+                        fake[0] += 1 / 48
+                finally:
+                    midi_mod.time = real
+                self.assertAlmostEqual(hub.bpm, 120.0, delta=0.5)
 
                 os.close(w)  # unplug
                 deadline = time.time() + 2

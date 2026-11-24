@@ -1274,7 +1274,8 @@ float pk_yin(const float *x, int n, float sr, float lo, float hi, float *aperiod
 void pk_gain_ramp(float *x, int n, float g0, float g1) {
     if (!x || n < 1) return;
     const float k = n > 1 ? (g1 - g0) / (float)(n - 1) : 0.f;
-    for (int i = 0; i < n; i++) x[i] *= g0 + k * (float)i;
+    for (int i = 0; i < n - 1; i++) x[i] *= g0 + k * (float)i;
+    x[n - 1] *= n > 1 ? g1 : g0; /* the ends exactly, whatever the rounding (a fade really reaches 0) */
 }
 
 /* In place: back to front. */

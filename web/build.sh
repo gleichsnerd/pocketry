@@ -34,11 +34,14 @@ if command -v rustup >/dev/null && rustup target list --installed 2>/dev/null | 
   # Rust's std wants a newer WASI libc than the distro's (pthread keys): link the one Rust ships
   SC="$(rustc --print sysroot)/lib/rustlib/wasm32-wasip1/lib/self-contained"
   if [ -f "$SC/libc.a" ]; then LIBDIR="$SC -L$LIBDIR"; fi
+  # and Rust's own linker, which knows the symbols that libc expects of it
+  LLD="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/host: //p')/bin/gcc-ld/wasm-ld"
+  if [ -x "$LLD" ]; then LDFLAG="--ld-path=$LLD"; fi
 else
   echo "CHIMERA: left out (rustup target add wasm32-wasip1 to include it)"
 fi
 $CC -Ibuild -c host.c -o build/obj/host.o
-clang --target=wasm32-wasi -mexec-model=reactor -O2 -L$LIBDIR -nodefaultlibs -Wl,--strip-all \
+clang --target=wasm32-wasi -mexec-model=reactor -O2 ${LDFLAG:-} -L$LIBDIR -nodefaultlibs -Wl,--strip-all \
   -Wl,--gc-sections -o build/pk.wasm build/obj/*.o $RUST -lc -lm \
   "$(clang -print-resource-dir)/lib/wasi/libclang_rt.builtins-wasm32.a"
 python3 -c "import base64;p=open('page.html').read();b=base64.b64encode(open('build/pk.wasm','rb').read()).decode();open('build/pocketry-playground.html','w').write(p.replace('%%WASM%%',b))"
