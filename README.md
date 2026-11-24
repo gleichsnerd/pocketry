@@ -46,9 +46,9 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | Mixer | `native/src/host/engine.c`, `audio/host/mixer.py` | 8 channels and 2 send buses with strips (level, pan, mute, solo, sends, output), a master chain, and separate outputs for an external mixer |
 | Control surfaces | `audio/host/surface.py` | MIDI controllers drive the strips, with feedback to motor faders and lights: a generic 8-fader layout and Mackie Control |
 | Module ABI | `native/include/pocketry.h`, `pk_voice.h` | One C struct per module; any library exporting `pk_module_entry` plugs in. Notes arrive as timed events; `pk_voice.h` helps with voices and envelopes |
-| Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `string` (`pk_string`, 8-voice plucked-string model: TENSION, DECAY, DETUNE, IMPULSE), `fm` (`pk_fm`, 8-voice four-operator FM: AMOUNT, FREQUENCY, six TOPOLOGY wirings, DETUNE, FEEDBACK, FADE), `sampler` (`pk_sampler`, 8 voices: a sample across the keys with loops, or a kit of 16 pads), `multi` (`pk_multi`, the multisampler: many recordings across the keys and velocities), and nineteen more, listed under [More engines](#more-engines) |
-| Effects | `native/src/effects/` | `pk_fx`: `filter`, `delay`, `reverb`, `comp` (compressor), `drive` (SOFT, HARD, FOLD), `transient` (drum envelope: attack, gain, release, timing), `amp` (for an input), `master_out` (drive with release), `click` (the metronome), `limiter` (lookahead, for the master chain). `pk_fxbox`: nine character effects, listed under [More engines](#more-engines). `pk_tape`: the four-track tape. `pk_fxtime`: looper, harmonizer, shimmer, grain delay, and the punch-in effects |
-| Modulation | `native/include/pk_voice.h`, `native/src/host/engine.c` | A shared ADSR envelope for every note engine, and four engine LFOs that can move any control of any module, or a note engine's pitch |
+| Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `string` (`pk_string`, 8-voice plucked-string model: TENSION, DECAY, DETUNE, IMPULSE), `fm` (`pk_fm`, 8-voice four-operator FM: AMOUNT, FREQUENCY, six TOPOLOGY wirings, DETUNE, FEEDBACK, FADE), `sampler` (`pk_sampler`, 8 voices: a sample across the keys with loops, or a kit of 16 pads), `multi` (`pk_multi`, the multisampler: many recordings across the keys and velocities), `wavetable` (`pk_wavetable`: wavetable WAVs, band-limited per octave, unison), and nineteen more, listed under [More engines](#more-engines) |
+| Effects | `native/src/effects/` | `pk_fx`: `filter`, `delay`, `reverb`, `comp` (compressor), `drive` (SOFT, HARD, FOLD), `chorus`, `transient` (drum envelope: attack, gain, release, timing), `amp` (for an input), `master_out` (drive with release), `click` (the metronome), `limiter` (lookahead, for the master chain). `pk_fxbox`: nine character effects, listed under [More engines](#more-engines). `pk_tape`: the four-track tape. `pk_fxtime`: looper, harmonizer, shimmer, grain delay, and the punch-in effects |
+| Modulation | `native/include/pk_voice.h`, `native/src/host/engine.c`, `audio/host/modmatrix.py` | A shared ADSR envelope for every note engine, four engine LFOs that can move any control of any module or a note engine's pitch, and a 16-route mod matrix (velocity, key, pressure, random, bend, mod wheel, LFOs ... to any control) |
 | Audio in and out | `native/src/host/audio.c`, `audio/host/device.py` | The sound card's callback runs the engine in C (ALSA, PulseAudio, CoreAudio, WASAPI), with the input in the same callback. Python fallbacks, recording the output or the input |
 | Tape and tuner | `audio/host/tape.py`, `audio/host/pitch.py` | The four-track tape's memory, editing and export; the tuner on the input |
 | Samples | `audio/host/samples.py` | WAV, FLAC and MP3, mixed down to mono in C, loaded in the background without interrupting the rest |
@@ -958,6 +958,49 @@ the one playing.
 Pocketbox has pages for all of these: SCENE, PUNCH, KEY, and Z.PRE for the
 ZOO engine's presets.
 
+### The mod matrix, wavetables, pattern makers and gear
+
+**The mod matrix**: sixteen routes, each moving any control (or a slot's
+pitch) by a source times AMOUNT, on top of its knob and the LFOs.
+VELOCITY, KEY, PRESSURE, RANDOM (new on each note) and BEND follow the notes
+the target's slot was sent; WHEEL (MIDI CC 1) and CONTROL2-4
+(`audio.mod.set_control`), LFO1-4, NOTES, INPUT and MIX are shared.
+
+    audio.mod.add("VELOCITY", "lead.cutoff", 0.5)
+    audio.mod.add("WHEEL", "lead.pitch", 0.08)
+
+Undoable, kept with the project; `ModMatrixView()` shows each source moving.
+A route moves the whole slot (all its voices), not each voice on its own.
+
+**Wavetables**: the `wavetable` engine plays up to 256 frames, POSITION
+blending between them, each frame kept per octave with only the harmonics
+that octave can carry. WARP, UNISON (1-7, spread by DETUNE across the
+stereo field), FILTER. `audio.load_wavetable(slot, "Formant")` loads a
+factory table (Formant, Harmonics, Bell) or any wavetable WAV (frame size
+from its "clm " chunk, else 2048). `WavetableView(slot)`.
+
+**Pattern makers**: `fill_euclid(track, 5, rotate=2)` spreads hits by
+Bjorklund's algorithm; `dice_notes` (new notes in the transposer's key and
+scale, chord shapes kept), `dice_velocity`, `dice_rhythm`; each one undo
+step, seedable. `GenerateView(track)`.
+
+**A preset on a step**: `music.set_step_preset(track, i, "Glass bell")`
+plays that step with the preset's sound (as locks, back after the step; the
+step's own locks win). On the step screen: the SOUND row.
+
+**External gear**: a track with a MIDI channel keeps controller values
+(`music.set_cc(track, 74, 0.6)`) and a program (`music.set_program`), sent
+on play before its first note; a step can lock a controller (`"cc:74"` in
+its locks), the track's value coming back after it. `MidiTrackView(track)`.
+
+**Chorus**: `chorus` in `pk_fx`: RATE, DEPTH, VOICES (1-3 a side), MIX.
+
+**Scale-locked keys**: `audio.set_scale_lock(9, "MINOR PENT", "FOLD")`
+holds keys played by hand to a scale: SNAP plays the nearest scale note,
+FOLD makes every key a scale step from middle C. `ScaleLockView()`.
+
+Pocketbox: MOD, MAKE, GEAR and SCALE pages, and the wavetable on ZOO.
+
 ### Writing your own views
 
 The library's views use only what an app can use, and a test holds them to
@@ -1073,7 +1116,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 615 automated tests:
+Tested here (desktop Linux, x86_64, no sound card), 643 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -1189,6 +1232,20 @@ Tested here (desktop Linux, x86_64, no sound card), 615 automated tests:
   pitch, key and velocity mapping, every key in tune within 5 cents from
   its nearest zone, velocity choosing the layer, a bad buffer refused,
   kept with the project, the view.
+- The mod matrix: each source moving a control by AMOUNT (velocity and key
+  per slot, random new each note, pressure, bend, the wheel from MIDI and
+  set_control, an LFO, notes held), a negative amount, pitch as a target
+  in tune, letting go, sixteen and no more, undo, the project, the view.
+  The wavetable engine: in tune, the built-in table's sine, triangle, saw
+  and square measured by their harmonics, nothing aliasing below G7's
+  fundamental, unison width, warp, the factory tables and their frame
+  size, a bad buffer refused, the project. Euclidean spreads (3 in 8, 5 in
+  8, 5 in 16), rotation, filling with notes kept and one undo; dice in key
+  with chord shapes kept, velocity bounds, rhythm flips, seeds. A preset on
+  a step heard and put back, its locks winning. MIDI tracks: program and
+  controllers on play, CC locks and their return, the out queue's order.
+  The chorus: dry untouched, wide, still at depth 0, spread by depth,
+  bounded. Scale lock: snap, fold, releases, MIDI, off, the view.
 - Pocketbox's ZOO track by buttons: ENGINE switching the track's engine
   round the list and the page showing its knobs, Z.ENV following it, the
   chosen engine sounding and the shimmer ringing on after it, and a project
