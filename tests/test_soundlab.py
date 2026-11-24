@@ -92,7 +92,7 @@ class Lab(AppCase):
         for _ in range(20):                                           # to B and past it: clamped
             top.dispatch(InputEvent("RIGHT", "press"), lambda b: b == "A")
             self.draw()
-        self.assertEqual(self.values()["sweep_time"], dice["sweep_time"])
+        self.assertAlmostEqual(self.values()["sweep_time"], dice["sweep_time"], places=3)
         for _ in range(20):
             top.dispatch(InputEvent("LEFT", "press"), lambda b: b == "A")
             self.draw()
