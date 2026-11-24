@@ -118,6 +118,16 @@ class Arrange(AppCase):
         self.assertAlmostEqual(self.a.steps[4].locks["lead.filter"], locks[0], places=3)
         self.app.history.undo()
         self.assertNotIn("lead.filter", self.a.steps[4].locks)
+        self.a.edit(4, locks={"lead.filter": locks[0]}, merge=False)
+        top.focus("lane:drums")
+        top.dispatch(InputEvent("A", "press"), lambda x: False)               # a ramp drawn fast, between frames
+        for _ in range(4):
+            top.dispatch(InputEvent("RIGHT", "press"), lambda x: x == "A")
+            top.dispatch(InputEvent("UP", "press"), lambda x: x == "A")
+        top.dispatch(InputEvent("A", "release"), lambda x: False)
+        self.draw()
+        ramp = [p["lead.filter"].norm_of(self.a.steps[i].locks["lead.filter"]) for i in range(4, 9)]
+        self.assertEqual([round(b - a, 3) for a, b in zip(ramp, ramp[1:])], [0.05] * 4)
         self.music.play()
         self.draw()
 

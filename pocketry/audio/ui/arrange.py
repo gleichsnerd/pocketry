@@ -179,6 +179,11 @@ def LockLane(track, pid: str, height: int = 120):
     def bump():
         set_n(lambda n: n + 1)
 
+    def live(i: int):
+        """A step's lock now (not as last drawn: several presses can come between frames)."""
+        lk = track.steps[i].locks
+        return param.norm_of(lk[pid]) if pid in lk else None
+
     def put(i: int, n: float | None) -> None:
         steps = track.steps
         locks = {k: v for k, v in steps[i].locks.items() if k != pid}
@@ -190,14 +195,14 @@ def LockLane(track, pid: str, height: int = 120):
     def on_button(ev) -> bool:
         c = cur.current
         b, kind = ev.button, ev.kind
-        i = max(0, min(length - 1, c["i"]))
+        i = max(0, min(track.length - 1, c["i"]))
         if b == "A":
             if kind == "press":
                 c["a"], c["moved"] = True, False
             elif kind == "release":
                 c["a"] = False
-                if not c["moved"] and vals[i] is None:
-                    put(i, c["last"] if c["last"] is not None else knob)
+                if not c["moved"] and live(i) is None:
+                    put(i, c["last"] if c["last"] is not None else param.norm())
             bump()
             return True
         if b == "Y":
@@ -207,13 +212,15 @@ def LockLane(track, pid: str, height: int = 120):
             return b in ("UP", "DOWN", "LEFT", "RIGHT", "X")
         if b in ("UP", "DOWN") and c["a"]:
             c["moved"] = True
-            base = vals[i] if vals[i] is not None else knob
+            now = live(i)
+            base = now if now is not None else param.norm()
             put(i, max(0.0, min(1.0, base + (1 if b == "UP" else -1) * (0.01 if c["y"] else 0.05))))
         elif b in ("LEFT", "RIGHT"):
-            to = max(0, min(length - 1, i + (1 if b == "RIGHT" else -1)))
+            to = max(0, min(track.length - 1, i + (1 if b == "RIGHT" else -1)))
             if c["a"]:   # carry the value along
                 c["moved"] = True
-                put(to, vals[i] if vals[i] is not None else knob)
+                now = live(i)
+                put(to, now if now is not None else param.norm())
             c["i"] = to
         elif b == "X":
             put(i, None)

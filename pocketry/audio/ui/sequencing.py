@@ -557,4 +557,4 @@ def ChainRow(track):
     cells = [cell(i) for i in range(len(chain))] + ([cell(len(chain))] if len(chain) < CHAIN_MAX else [])
     return Column(Text(f"{track.name.upper()} CHAIN" + ("" if chain else ": just the pattern shown"),
                        style="caption"),
-                  Grid(*cells, cols=8), gap="xs")
+                  Column(Grid(*cells, cols=8), height=44 * ((len(cells) + 7) // 8)), gap="xs")
