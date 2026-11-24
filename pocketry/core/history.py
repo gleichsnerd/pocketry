@@ -59,7 +59,7 @@ class History:
             return
         top = self._done[-1] if self._done else None
         if (merge is not None and top is not None and top.merge == merge and not self._undone
-                and now - top.at <= self.merge_window):
+                and now - top.at < self.merge_window):
             top.redo = [redo]  # the first undo stays: it goes back to before the run began
             top.at = now
         else:
