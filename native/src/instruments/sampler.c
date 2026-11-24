@@ -101,12 +101,14 @@ typedef struct {
     int has_next;  /* a note waiting for this voice to finish fading */
     int next_note;
     float next_vel;
+    pk_reader rd[4]; /* a streamed sample: the read, the second grain or loop fade, and align's look */
 } sm_voice;
 
 typedef struct {
     const pk_ctx *ctx; /* for the tempo */
     float sr, p[SP_COUNT];
-    float *buf;
+    float *buf;    /* the sample in memory, or NULL and ... */
+    int stream;    /* ... a stream of the host's (pk_host), or -1 */
     int len;
     float buf_sr;
     pk_voice v[SM_VOICES];
@@ -125,6 +127,7 @@ static void *sampler_create(const pk_ctx *ctx) {
     for (int i = 0; i < SP_COUNT; i++) m->p[i] = sampler_params[i].def;
     m->fast_mul = expf(-6.9078f / pk_frames(2.f, m->sr));
     m->last_note = -1.f;
+    m->stream = -1;
     return m;
 }
 static void sampler_destroy(void *self) {
@@ -143,11 +146,24 @@ static void sampler_set_param(void *self, int i, float v) {
 }
 static int sampler_load_sample(void *self, const float *mono, int frames, float sr) {
     sampler_mod *m = (sampler_mod *)self;
+    if (frames == 6 && mono[0] == 7300.f && mono[4] == PK_STREAM_MARK) { /* a stream: [3] its rate, [5] which */
+        int stream = (int)mono[5];
+        int n = m->ctx->host && stream >= 0 ? m->ctx->host->frames(m->ctx->host->self, stream) : 0;
+        if (n < 4) return -1;
+        free(m->buf);
+        m->buf = NULL;
+        m->stream = stream;
+        m->len = n;
+        m->buf_sr = mono[3] > 0.f ? mono[3] : sr;
+        sampler_reset(m);
+        return 0;
+    }
     float *nb = (float *)malloc(sizeof(float) * (size_t)frames);
     if (!nb) return -1;
     memcpy(nb, mono, sizeof(float) * (size_t)frames);
     free(m->buf);
     m->buf = nb;
+    m->stream = -1;
     m->len = frames;
     m->buf_sr = sr;
     sampler_reset(m); /* nothing may keep reading the old buffer */
@@ -169,13 +185,18 @@ static void region(const sampler_mod *m, int pad, double *a, double *b) {
     if (*b - *a < 2.0) *b = *a + 2.0; /* never empty */
 }
 
-static inline float at(const sampler_mod *m, int i) { return i >= 0 && i < m->len ? m->buf[i] : 0.f; }
+static inline float at(const sampler_mod *m, pk_reader *r, int i) {
+    if (i < 0 || i >= m->len) return 0.f;
+    if (m->buf) return m->buf[i];
+    r->stream = m->stream; /* streamed: a block at a time, silence if it isn't in yet */
+    return pk_reader_at(r, m->ctx, i);
+}
 
 /* 4-point, 3rd-order Hermite: smooth and cheap. */
-static inline float read_frame(const sampler_mod *m, double f) {
+static inline float read_frame(const sampler_mod *m, pk_reader *r, double f) {
     int i = (int)floor(f);
     float t = (float)(f - i);
-    float xm = at(m, i - 1), x0 = at(m, i), x1 = at(m, i + 1), x2 = at(m, i + 2);
+    float xm = at(m, r, i - 1), x0 = at(m, r, i), x1 = at(m, r, i + 1), x2 = at(m, r, i + 2);
     float c1 = 0.5f * (x1 - xm), c2 = xm - 2.5f * x0 + 2.f * x1 - 0.5f * x2, c3 = 0.5f * (x2 - xm) + 1.5f * (x0 - x1);
     return ((c3 * t + c2) * t + c1) * t + x0;
 }
@@ -185,21 +206,22 @@ static inline float read_frame(const sampler_mod *m, double f) {
  * within 6 ms either way, whose next few milliseconds best match what the
  * other grain is about to play. Without this, grains meet out of phase and
  * the pitch wobbles at the grain rate. Positions are in playing order. */
-static double align(const sampler_mod *m, double u, double other, double r, double a, double b, int rev, double len) {
+static double align(const sampler_mod *m, pk_reader *rd, double u, double other, double r, double a, double b, int rev,
+                    double len) {
     const int n = 96;
     double span = 0.006 * m->buf_sr, best = u, best_score = -1e30;
     double stride = span / 40.0 < 1.0 ? 1.0 : span / 40.0;
     float ref[96];
     for (int j = 0; j < n; j++) {
         double q = other + j * r;
-        ref[j] = q < len ? read_frame(m, rev ? b - q : a + q) : 0.f;
+        ref[j] = q < len ? read_frame(m, rd, rev ? b - q : a + q) : 0.f;
     }
     for (double c = u - span; c <= u + span; c += stride) {
         if (c < 0.0) continue;
         double dot = 0.0, energy = 1e-9;
         for (int j = 0; j < n; j++) {
             double q = c + j * r;
-            float x = q < len ? read_frame(m, rev ? b - q : a + q) : 0.f;
+            float x = q < len ? read_frame(m, rd, rev ? b - q : a + q) : 0.f;
             dot += (double)x * ref[j];
             energy += (double)x * x;
         }
@@ -249,7 +271,7 @@ static void start_voice(sampler_mod *m, int i, int note, float vel) {
 
 static void note_on(sampler_mod *m, int note, float vel) {
     int pad = pad_of(m, note);
-    if (!m->buf || pad == -2) return;
+    if ((!m->buf && m->stream < 0) || pad == -2) return;
     if (pad >= 0 && fabsf(m->p[PADP(pad, PD_END)] - m->p[PADP(pad, PD_START)]) < 1e-6f) return; /* an empty pad */
     int oneshot = m->p[SP_ONESHOT] > 0.5f;
     if (!oneshot) /* the same key again: the old note lets go and a new one starts */
@@ -310,7 +332,9 @@ static void stop(sampler_mod *m, int i) {
 
 static void sampler_process(void *self, float *io, int frames) {
     sampler_mod *m = (sampler_mod *)self;
-    if (!m->buf) return;
+    if (!m->buf && m->stream < 0) return;
+    for (int vi = 0; vi < SM_VOICES; vi++) /* a streamed block is good for one call only */
+        for (int k = 0; k < 4; k++) pk_reader_begin(&m->s[vi].rd[k]);
     pk_adsr env;
     pk_adsr_set(&env, m->p[SP_ATTACK], m->p[SP_DECAY], m->p[SP_SUSTAIN], m->p[SP_RELEASE], m->sr);
     const int oneshot = m->p[SP_ONESHOT] > 0.5f;
@@ -376,23 +400,23 @@ static void sampler_process(void *self, float *io, int frames) {
                     if (loop == LOOP_FORWARD && L > 0.0)
                         while (q >= len) q -= L;
                     float w = sinf(3.14159265f * ph);
-                    if (q < len) x += read_frame(m, rev ? b - q : a + q) * w * w;
+                    if (q < len) x += read_frame(m, &s->rd[k], rev ? b - q : a + q) * w * w;
                 }
                 s->gph += (float)(1.0 / gdur);
                 const double rp = rate * pitch, half = 0.5 * gdur * rp;
                 if (s->gph >= 1.f) { /* tap 0 starts a new grain where the part has got to, lined up with tap 1 */
                     s->gph -= 1.f;
-                    s->tap[0] = align(m, u, s->tap[1] + half, rp, a, b, rev, len);
+                    s->tap[0] = align(m, &s->rd[2], u, s->tap[1] + half, rp, a, b, rev, len);
                 }
                 if (s->gph >= 0.5f && s->gph - (float)(1.0 / gdur) < 0.5f)
-                    s->tap[1] = align(m, u, s->tap[0] + half, rp, a, b, rev, len);
+                    s->tap[1] = align(m, &s->rd[2], u, s->tap[0] + half, rp, a, b, rev, len);
             } else {
-                x = read_frame(m, rev ? b - u : a + u);
+                x = read_frame(m, &s->rd[0], rev ? b - u : a + u);
             }
             if (!stretch && loop == LOOP_FORWARD && X > 0.0 && u > len - X) {
                 float t = (float)((u - (len - X)) / X); /* towards the loop start, which comes next */
                 double u2 = u - L;
-                x += (read_frame(m, rev ? b - u2 : a + u2) - x) * t;
+                x += (read_frame(m, &s->rd[1], rev ? b - u2 : a + u2) - x) * t;
             }
             float g = pk_voice_adsr(v, &env) * gain;
             if (!loop && u > len - tail) g *= (float)((len - u) / tail);
@@ -431,7 +455,7 @@ static void sampler_process(void *self, float *io, int frames) {
 static float sampler_readout(void *self, int what) {
     sampler_mod *m = (sampler_mod *)self;
     if (what >= 0 && what < SM_VOICES) {
-        if (pk_voice_idle(&m->v[what]) || !m->buf || m->len < 2) return -1.f;
+        if (pk_voice_idle(&m->v[what]) || (!m->buf && m->stream < 0) || m->len < 2) return -1.f;
         sm_voice *s = &m->s[what];
         double a, b;
         region(m, s->pad, &a, &b);

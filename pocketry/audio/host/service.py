@@ -103,6 +103,7 @@ class Audio:
         self.wavetables: dict = {}     # wavetable slot -> the table's path
         self.drone_samples: dict = {}  # "<drone slot>:<n>" -> (path, root)
         self._drone_streams: dict = {}  # "<drone slot>:<n>" -> the stream it plays
+        self._sample_streams: dict = {}  # slot -> the stream its sampler or multisample plays
         self._streams = None
         from .presets import Presets
         from .modmatrix import ModMatrix
@@ -389,8 +390,9 @@ class Audio:
         if len(paths) > ms.MAX_ZONES:
             raise ValueError(f"at most {ms.MAX_ZONES} sounds in a multisample")
         zones = []
+        big = sum(Path(p).stat().st_size for p in paths) > self.MULTI_STREAM_BYTES
         for p in paths:
-            sample = load_sample(p)
+            sample = self.streams.sample(p) if big else load_sample(p)
             root = (roots or {}).get(str(p))
             if root is None:
                 root = ms.root_from_name(str(p))
@@ -400,12 +402,45 @@ class Audio:
             zones.append(ms.Zone(str(p), int(root), sample=sample))
         return self.set_multisample(slot_key, ms.map_zones(zones))
 
+    MULTI_STREAM_BYTES = 16 << 20  # multisamples whose files add up to more stream from disk
+
     def set_multisample(self, slot_key: str, zones: list) -> list:
-        """Send zones (as load_multisample made them, perhaps changed) to the slot."""
+        """Send zones (as load_multisample made them, perhaps changed) to the
+        slot. Zones of StreamedSamples go as one stream, every zone's first
+        half second kept in memory so each key speaks at once."""
+        import ctypes as C
         from . import multisample as ms
-        buf, n = ms.pack(zones)
         slot = self.engine.slot(slot_key)
-        self.engine.load_sample(slot.index, buf, n, float(self.engine.sample_rate))
+        old = self._sample_streams.pop(slot_key, None)
+        if zones and all(getattr(z.sample, "streamed", False) for z in zones):
+            raw, frames = self.streams.joined([z.sample for z in zones])
+            sid = self.streams.add_raw(raw, frames, int(self.engine.sample_rate), pinned_seconds=0.0)
+            at = 0
+            for z in zones:  # each zone's start, pinned
+                self.engine.stream_pin(sid, at, int(0.5 * z.sample.sample_rate))
+                at += z.sample.frames
+            n = 2 + 8 * len(zones)
+            buf = (C.c_float * (n + 2))()  # the zones' records, then the stream instead of their sound
+            buf[0], buf[1] = ms.MAGIC, float(len(zones))
+            at = 0
+            for k, z in enumerate(zones):
+                buf[2 + 8 * k:2 + 8 * (k + 1)] = [float(z.root), float(z.lo), float(z.hi), float(z.vlo), float(z.vhi),
+                                                  float(at), float(z.sample.frames), float(z.sample.sample_rate)]
+                at += z.sample.frames
+            buf[n], buf[n + 1] = -7301.0, float(sid)
+            try:
+                self.engine.load_sample(slot.index, buf, n + 2, float(self.engine.sample_rate))
+            except Exception:
+                self.streams.close(sid)
+                raise
+            self._sample_streams[slot_key] = sid
+        else:
+            zones = [z if not getattr(z.sample, "streamed", False) else
+                     ms.Zone(z.path, z.root, z.lo, z.hi, z.vlo, z.vhi, sample=load_sample(z.path)) for z in zones]
+            buf, n = ms.pack(zones)
+            self.engine.load_sample(slot.index, buf, n, float(self.engine.sample_rate))
+        if old is not None:
+            self.streams.close(old)
         self.multisamples[slot_key] = list(zones)
         return list(zones)
 
@@ -436,7 +471,10 @@ class Audio:
                 for d in zs:
                     path = str(self.app.resolve(d["path"]))
                     zones.append(ms.Zone(path, int(d["root"]), int(d["lo"]), int(d["hi"]), float(d["vlo"]),
-                                         float(d["vhi"]), sample=load_sample(path)))
+                                         float(d["vhi"]), sample=None))
+                big = sum(Path(z.path).stat().st_size for z in zones) > self.MULTI_STREAM_BYTES
+                for z in zones:
+                    z.sample = self.streams.sample(z.path) if big else load_sample(z.path)
                 self.set_multisample(key, zones)
             except (OSError, ValueError, KeyError, EOFError) as exc:
                 self.app.toast(f"Missing multisample for {key}")
@@ -671,16 +709,38 @@ class Audio:
         self.set_pads(slot_key, regions)
         return len(regions)
 
-    def load_sample(self, slot_key: str, path, background: bool = False, done=None) -> None:
+    def load_sample(self, slot_key: str, path, background: bool = False, done=None, stream: bool | None = None) -> None:
         """Load a WAV, FLAC or MP3 into a module that plays samples. Only that
         module goes quiet while it takes the new sample; the rest plays on.
         With `background`, the file is read on a thread and `done(sample or
-        error)` is called when it is in (or failed)."""
+        error)` is called when it is in (or failed).
+
+        Into a "sampler", a sound longer than STREAM_SECONDS (or any, with
+        `stream`) plays from disk through the stream pool and may be hours
+        long; samples[slot_key] is then a StreamedSample (host/streams.py)."""
         slot = self.engine.slot(slot_key)
 
         def load():
-            sample = load_sample(path)
-            self.engine.load_sample(slot.index, sample.data, sample.frames, sample.sample_rate)
+            import ctypes as C
+            go = stream
+            if go is None:
+                go = slot.module.id == "sampler" and load_sample(path, self.STREAM_SECONDS + 0.5).truncated
+            old = self._sample_streams.pop(slot_key, None)
+            if go:
+                sample = self.streams.sample(path)
+                sid = self.streams.add_raw(sample.raw_path, sample.frames, sample.sample_rate)
+                buf = (C.c_float * 6)(7300.0, 0.0, 0.0, float(sample.sample_rate), -7301.0, float(sid))
+                try:
+                    self.engine.load_sample(slot.index, buf, 6, float(sample.sample_rate))
+                except Exception:
+                    self.streams.close(sid)
+                    raise
+                self._sample_streams[slot_key] = sid
+            else:
+                sample = load_sample(path)
+                self.engine.load_sample(slot.index, sample.data, sample.frames, sample.sample_rate)
+            if old is not None:  # the module has let go of it: load_sample returned
+                self.streams.close(old)
             self.samples[slot_key] = sample
             self.library.mark_used(path)
             log.info("loaded %s into %s (%.1fs%s)", path, slot_key, sample.seconds,
@@ -1450,3 +1510,4 @@ class Audio:
         self.engine.close()
         if self.tape is not None:
             self.tape.close()     # after the engine: the module pointed into it
+

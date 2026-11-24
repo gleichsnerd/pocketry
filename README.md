@@ -774,7 +774,7 @@ records it and "Stop sampling" loads the take into the current sampler.
 GAIN (dB) and SOURCE (MONO, LEFT, RIGHT, STEREO), to monitor it, effect it
 and route it like anything else.
 
-**Samples.** WAV, FLAC and MP3, up to five minutes, stereo mixed down in C.
+**Samples.** WAV, FLAC and MP3, stereo mixed down in C; up to five minutes held in memory, longer ones streamed (below).
 `audio.load_sample("grain", path, background=True, done=...)` reads the file
 on a thread; only that module goes quiet while it takes the new sample, the
 rest keeps playing.
@@ -788,9 +788,15 @@ thread as the audio thread asks, two blocks (0.7 s) ahead of every reader.
 Memory is the pool, 32 MB by default whatever the sounds' lengths (an hour
 is fine), plus the pinned starts; `audio.streams.stats()` says how full it
 is, how many reads came too late (they play as silence: never a click of
-garbage) and how many blocks were read. The drone streams any sound longer
-than eight seconds by itself (`load_drone_sample(..., stream=True)` forces
-it), and a project remembers which.
+garbage) and how many blocks were read. The drone and the sampler stream
+any sound longer than eight seconds by themselves (`stream=True` on
+`load_drone_sample` or `load_sample` forces it), so neither has a length
+limit; the sampler's `samples[slot]` is then a `StreamedSample`, whose
+`data` is a memory map of the cached file (overviews and chops read it
+from disk through the page cache). A multisample whose files add up to
+more than 16 MB goes as one stream, every zone's first half second kept
+in memory so each key speaks at once (`pk_engine_stream_pin`). Projects
+remember which.
 
 **The sample library** (`audio.library`) indexes every WAV, FLAC and MP3
 in the factory, samples, recordings and bounces folders, subfolders
@@ -1393,7 +1399,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 763 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 766 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -1533,7 +1539,11 @@ Tested here (desktop Linux, x86_64, no sound card), 763 automated tests; CI runs
   pinned start and back once read; removed while playing; grains reading
   anywhere within the pool; the loader thread keeping up at four times
   real time; decoding a piece at a time with the sides mixed; long sounds
-  streamed and short ones not, the old stream let go, the project.
+  streamed and short ones not, the old stream let go, the project; the
+  sampler streamed matching it from memory, its overview read from disk,
+  STRETCH's grains on a stream; a multisample streamed matching it from
+  memory, every zone's start there with no reading at all, and again
+  from the project.
   Pocketry Check: a quick headless run with every check reporting and
   none broken, the profile written and merged, a broken check written
   down with its traceback, apps taking the profile as defaults (their own

@@ -210,3 +210,89 @@ class AppStreams(AppCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SamplerStreams(AppCase):
+    """The sampler and the multisampler streaming long sounds."""
+
+    def setUp(self):
+        super().setUp()
+        self.audio.backend.stop()          # render by hand: each run the same
+        for lib in ("pk_sampler", "pk_multi"):
+            self.audio.load_plugin(lib)
+        self.tmpd = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpd.cleanup)
+        self.d = Path(self.tmpd.name)
+
+    def wav(self, name, seconds, hz):
+        path = self.d / name
+        pcm = array.array("h", (int(12000 * (0.5 + 0.5 * ((i // 20000) % 3) / 2) * math.sin(2 * math.pi * hz * i / SR))
+                                for i in range(int(seconds * SR))))
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(1), w.setsampwidth(2), w.setframerate(SR), w.writeframes(pcm.tobytes())
+        return path
+
+    def play(self, slot, note, seconds, service=True):
+        self.audio.engine.note_on(note, 0.9, slot=self.audio.engine.slot(slot).index)
+        out = array.array("f")
+        buf = (C.c_float * 2048)()
+        for _ in range(int(seconds * SR) // 1024):
+            self.audio.engine.render_multi(buf, 1024, 2)
+            out.extend(array.array("f", bytes(buf)))
+            if service:
+                self.audio.streams.service(64)
+        return out
+
+    def test_sampler(self):
+        from pocketry.audio.host.streams import StreamedSample
+        long = self.wav("long.wav", 14.0, 220.0)
+        self.audio.add("sampler", "s")
+        self.audio.params.set("s.root", 57)
+        self.audio.load_sample("s", long, stream=False)
+        self.assertNotIsInstance(self.audio.samples["s"], StreamedSample)
+        a = self.play("s", 57, 10)
+        self.audio.engine.note_off(57, slot=self.audio.engine.slot("s").index)
+        self.play("s", 57, 0.5)
+        self.audio.engine.reset()
+        self.audio.load_sample("s", long)                                   # long: streamed by itself
+        sample = self.audio.samples["s"]
+        self.assertIsInstance(sample, StreamedSample)
+        self.assertEqual(sample.frames, 14 * SR)
+        self.assertEqual(len(sample.peaks(32)), 32)                         # the overview reads it from disk
+        b = self.play("s", 57, 10)
+        self.assertLess(max(abs(x - y) for x, y in zip(a, b)), 1e-6)
+        self.assertEqual(self.audio.engine.stream_stats()["misses"], 0)
+        sid = self.audio._sample_streams["s"]
+        self.audio.load_sample("s", self.wav("short.wav", 1.0, 330.0))      # short: in memory, the stream let go
+        self.assertNotIn("s", self.audio._sample_streams)
+        self.assertNotIn(sid, self.audio.streams.open_streams)
+
+    def test_sampler_stretch_streamed(self):
+        self.audio.add("sampler", "s")
+        self.audio.load_sample("s", self.wav("long.wav", 12.0, 220.0))
+        self.audio.params.set("s.play", 1)                                  # STRETCH: two grains, aligned
+        x = self.play("s", 64, 3)
+        self.assertTrue(all(math.isfinite(v) for v in x))
+        self.assertGreater(rms(x[SR:]), 0.02)
+
+    def test_multisample(self):
+        files = [self.wav(f"{n} {name}.wav", 8.0, hz) for n, (name, hz) in
+                 enumerate((("C3", 130.81), ("C4", 261.63), ("C5", 523.25)))]
+        self.audio.add("multi", "m")
+        mem = self.audio.load_multisample("m", files)
+        self.assertFalse(any(getattr(z.sample, "streamed", False) for z in mem))
+        a = self.play("m", 72, 4)
+        self.audio.engine.reset()
+        self.audio.MULTI_STREAM_BYTES = 1 << 20                              # these three, streamed
+        zones = self.audio.load_multisample("m", files)
+        self.assertTrue(all(z.sample.streamed for z in zones))
+        self.assertIn("m", self.audio._sample_streams)
+        b = self.play("m", 72, 4)
+        self.assertLess(max(abs(x - y) for x, y in zip(a, b)), 1e-6)
+        self.audio.engine.reset()
+        c = self.play("m", 60, 0.3, service=False)                          # every zone's start is in memory
+        self.assertGreater(rms(c), 0.01)
+        dumped = self.audio._dump_multisamples()
+        self.audio._load_multisamples(dumped)                               # the project: streamed again
+        self.assertIn("m", self.audio._sample_streams)
+        self.assertEqual(len(self.audio.streams.open_streams), 1)

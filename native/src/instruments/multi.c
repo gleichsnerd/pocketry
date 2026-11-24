@@ -16,6 +16,9 @@
  *   the audio that follows), how many frames, its sample rate
  *   then the audio of every zone, one after another.
  *
+ * Or, for long recordings, the records followed by just PK_STREAM_MARK and a
+ * stream of the host's holding that audio (see pk_host in pocketry.h).
+ *
  * readouts: 0 zones loaded, 1 the zone the last key played (-1 none),
  * 2 the loudest voice's level.
  */
@@ -49,6 +52,8 @@ typedef struct {
     double pos[PK_POLY_VOICES];
     pk_svf f[PK_POLY_VOICES];
     float show[3];
+    int stream;                    /* the audio streamed from the host (pk_host), or -1 */
+    pk_reader rd[PK_POLY_VOICES];
 } multi;
 
 static void multi_init(multi *m) {
@@ -99,14 +104,17 @@ static void multi_process(void *self, float *io, int frames) {
         pk_voice *v = &m->poly.v[vi];
         if (pk_voice_idle(v)) continue;
         const int k = m->zone[vi];
-        if (k < 0 || k >= m->nz || !m->audio) {
+        if (k < 0 || k >= m->nz || (!m->audio && m->stream < 0)) {
             for (int i = 0; i < frames; i++) pk_voice_adsr(v, &env); /* let it run out */
             continue;
         }
         const multi_zone *z = &m->z[k];
         const float note = pk_poly_note(&m->poly, vi, PK_POLY_GLIDE(multi, m), frames);
         const double rate = pow(2.0, (note - z->root + m->p[multi_TUNE]) / 12.0) * z->sr / m->sr;
-        const float *a = m->audio + z->start;
+        const float *a = m->audio ? m->audio + z->start : NULL;
+        pk_reader *rd = &m->rd[vi];
+        pk_reader_begin(rd); /* a streamed block is good for one call only */
+        rd->stream = m->stream;
         const float gain = amp * ((1.f - vs) + vs * v->vel);
         for (int i = 0; i < frames; i++) {
             float e = pk_voice_adsr(v, &env);
@@ -115,7 +123,14 @@ static void multi_process(void *self, float *io, int frames) {
             if (p < (double)(z->len - 1)) {
                 int i0 = (int)p;
                 float fr = (float)(p - i0);
-                x = a[i0] + (a[i0 + 1] - a[i0]) * fr;
+                float x0, x1;
+                if (a) {
+                    x0 = a[i0], x1 = a[i0 + 1];
+                } else { /* streamed: silence where a block isn't in yet */
+                    x0 = pk_reader_at(rd, m->ctx, z->start + i0);
+                    x1 = pk_reader_at(rd, m->ctx, z->start + i0 + 1);
+                }
+                x = x0 + (x1 - x0) * fr;
                 m->pos[vi] = p + rate;
             }
             if (filtered) x = pk_svf_run(&m->f[vi], x, g, kq, NULL, NULL);
@@ -136,7 +151,12 @@ static int multi_load(void *self, const float *data, int frames, float sr) {
     if (n < 0 || n > MULTI_ZONES) return -1;
     int head = 2 + n * MULTI_REC;
     if (frames < head) return -1;
-    int audio_frames = frames - head;
+    int audio_frames = frames - head, stream = -1;
+    if (audio_frames == 2 && data[head] == PK_STREAM_MARK) { /* the audio is a stream of the host's */
+        stream = (int)data[head + 1];
+        audio_frames = m->ctx->host && stream >= 0 ? m->ctx->host->frames(m->ctx->host->self, stream) : 0;
+        if (audio_frames < 2) return -1;
+    }
     multi_zone z[MULTI_ZONES];
     for (int k = 0; k < n; k++) {
         const float *r = data + 2 + k * MULTI_REC;
@@ -144,13 +164,14 @@ static int multi_load(void *self, const float *data, int frames, float sr) {
         if (z[k].start < 0 || z[k].len < 2 || z[k].start + z[k].len > audio_frames) return -1;
     }
     float *copy = NULL;
-    if (audio_frames > 0) {
+    if (stream < 0 && audio_frames > 0) {
         copy = (float *)malloc(sizeof(float) * (size_t)audio_frames);
         if (!copy) return -1;
         memcpy(copy, data + head, sizeof(float) * (size_t)audio_frames);
     }
     free(m->audio);
     m->audio = copy;
+    m->stream = stream;
     m->frames = audio_frames;
     m->nz = n;
     memcpy(m->z, z, sizeof(multi_zone) * (size_t)n);

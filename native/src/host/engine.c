@@ -552,6 +552,45 @@ int pk_engine_stream_add(pk_engine *e, const char *path, int frames, int pinned)
     return id;
 }
 
+/* pin block b of stream id (it is read now if it isn't in); the caller holds the lock */
+static int st_pin_block(pk_engine *e, st_pool *p, int id, int b) {
+    st_stream *s = &p->s[id];
+    int slot = atomic_load(&s->slot_of[b]);
+    if (slot >= 0) {
+        if (!p->pinned[slot]) p->pinned[slot] = 1, s->pinned++;
+        return 1;
+    }
+    int pinned_now = 0;
+    for (int i = 0; i < p->nslots; i++) pinned_now += p->pinned[i];
+    if (pinned_now >= p->nslots * 3 / 4) return 0; /* a quarter of the pool stays for reading */
+    uint64_t now = atomic_load(&e->frames), grace = (uint64_t)(e->ctx.sample_rate * 0.25f);
+    slot = st_victim(p, now, grace);
+    if (slot < 0) return 0;
+    st_settle(e);
+    if (st_fill(p, id, b, slot, now) != 0) return 0;
+    p->pinned[slot] = 1;
+    s->pinned++;
+    return 1;
+}
+
+int pk_engine_stream_pin(pk_engine *e, int stream, int first, int frames) {
+    st_pool *p = e ? atomic_load(&e->streams) : NULL;
+    if (!p || stream < 0 || stream >= ST_MAX || frames < 1) return 0;
+    st_lock(p);
+    st_stream *s = &p->s[stream];
+    int done = 0;
+    if (s->file) {
+        int b0 = first < 0 ? 0 : first / ST_BLOCK, b1 = (first + frames - 1) / ST_BLOCK;
+        if (b1 >= s->nblocks) b1 = s->nblocks - 1;
+        for (int b = b0; b <= b1; b++) {
+            if (!st_pin_block(e, p, stream, b)) break;
+            done++;
+        }
+    }
+    st_unlock(p);
+    return done;
+}
+
 void pk_engine_stream_remove(pk_engine *e, int stream) {
     st_pool *p = e ? atomic_load(&e->streams) : NULL;
     if (!p || stream < 0 || stream >= ST_MAX) return;
