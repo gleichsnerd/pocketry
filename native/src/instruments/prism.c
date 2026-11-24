@@ -29,7 +29,8 @@
  *
  * readouts: 0 A's POSITION as heard, 1 the loudest voice's level, 2 and 3
  * A's and B's frame counts, 4 B's POSITION as heard, 10 + n: LFO n's value
- * (the newest voice's, -1..1), 20 + n: ENV n's level (n = 1..3).
+ * (the newest voice's, -1..1), 20 + n: ENV n's level (n = 1..3), 100 + 64 f + i: point i
+ * of 64 along A's frame f, 20100 + 64 f + i the same for B.
  */
 #include "pocketry.h"
 #include "pk_dsp.h"
@@ -518,6 +519,10 @@ static float prism_readout(void *self, int what) {
     if (what == 2 || what == 3) return (float)m->frames[what - 2];
     if (what >= 10 && what < 10 + NLFO) return m->show_lfo[what - 10];
     if (what >= 21 && what <= 23) return m->show_env[what - 21];
+    if (what >= 100 && what < 100 + 2 * 20000) { /* 64 points of each frame: A from 100, B from 20100 */
+        int w = what >= 20100, k = what - (w ? 20100 : 100), f = k / 64, i = k % 64;
+        if (m->mip[w] && f < m->frames[w]) return m->mip[w][(size_t)f * 2 * WT_N + i * (WT_N / 64)];
+    }
     return 0.f;
 }
 static void prism_destroy(void *self) {

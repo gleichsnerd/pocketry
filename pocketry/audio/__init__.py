@@ -39,6 +39,7 @@ from .ui.players import PlayerKnobs, PlayerView, SketchPad, TunerView  # noqa: F
 from .ui.faces import MooView, VoiceHead  # noqa: F401
 from .ui.presets import PresetBrowser, SoundLab  # noqa: F401
 from .ui.tracker import TrackerView  # noqa: F401
+from .ui.deep import DroneFace, DronePages, PrismFace, PrismPages, RouteList, drone_pages, prism_pages  # noqa: F401
 from .ui.arrange import LockLane, SessionGrid, SongTimeline  # noqa: F401
 from .ui.perform import CpuView, KeysView, PunchPads, ScaleLockView, TuningView  # noqa: F401
 from .host.tuning import Mapping, Tuning  # noqa: F401

@@ -1058,6 +1058,17 @@ everything on, four keys held: about 10% of a desktop core. Eight factory
 presets: Cathedral, Hurdy drone, Moorland pipes, Frozen choir, Warped
 horror, Glass fields, Night storm, Monastery.
 
+Their screens: `DronePages(slot)` puts a face over every page (the four
+sources as tiles filled to their level, what each is and how it plays, a
+freeze filling, both LFOs swinging, the beds that are up) and lays the
+112 controls out as SOURCES and VOICES (a column a source), GRAIN, LFO,
+BEDS, BED TONE, SPACE, SAMPLES (A picks a sound from the library for
+SAMPLE 1-4) and AMP. `PrismPages(slot)` draws both oscillators' tables
+with the frame each reads, then OSC A, OSC B, SUB+NOISE, FILTERS,
+ENVELOPES, LFO, MACROS, the sixteen routes as rows of source, destination
+and amount (hold A and up or down on a cell; X clears a row) and AMP.
+`drone_pages(slot)` and `prism_pages(slot)` give the page lists alone.
+
 **Pattern makers**: `fill_euclid(track, 5, rotate=2)` spreads hits by
 Bjorklund's algorithm; `dice_notes` (new notes in the transposer's key and
 scale, chord shapes kept), `dice_velocity`, `dice_rhythm`; each one undo
@@ -1382,7 +1393,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 756 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 763 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -1527,7 +1538,10 @@ Tested here (desktop Linux, x86_64, no sound card), 756 automated tests; CI runs
   none broken, the profile written and merged, a broken check written
   down with its traceback, apps taking the profile as defaults (their own
   settings winning), and the screens from welcome through the buttons and
-  the screen test to the report.
+  the screen test to the report. Drone and Prism screens: every page
+  drawing (and repainting exactly as a full redraw), every drone control
+  on a page, the face following, a sample picked from the library, routes
+  edited in place and cleared, B's table readable.
   Euclidean spreads (3 in 8, 5 in
   8, 5 in 16), rotation, filling with notes kept and one undo; dice in key
   with chord shapes kept, velocity bounds, rhythm flips, seeds. A preset on
