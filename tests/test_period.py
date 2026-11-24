@@ -29,7 +29,7 @@ from test_string import cents, magnitude, peak_hz, rms  # noqa: E402
 
 SR = 48000
 ENGINES = {
-    "gurdy": ["wheel", "rosin", "drones", "drone_note", "buzz", "coup"],
+    "gurdy": ["wheel", "rosin", "drones", "drone_note", "buzz", "coup", "action"],
     "pipes": ["chanter", "drones", "drone_note", "grace", "bag"],
     "shawm": ["bore", "bite", "size", "breath"],
     "brass": ["pitches", "key", "lips", "blat", "mute"],
@@ -43,7 +43,7 @@ ENGINES = {
 LIVELY = {"brass": {"pitches": 1}, "gurdy": {"buzz": 0.8}}
 HELD = {"field": {"drum": 0}, "forge": {"strike": 0}}
 # over in a moment, so measured on their own below: the pipes' gracenote, the bugle's blat
-MOMENTARY = {("pipes", "grace"), ("brass", "blat"), ("harp", "run"), ("positive", "chiff"),
+MOMENTARY = {("gurdy", "action"), ("pipes", "grace"), ("brass", "blat"), ("harp", "run"), ("positive", "chiff"),
              ("positive", "tremulant")}  # a shake over time, measured below
 
 
@@ -151,6 +151,20 @@ class WhatEachIsFor(unittest.TestCase):
             return abs(sum(e * math.cos(2 * math.pi * k / period) for k, e in enumerate(env))) + \
                 abs(sum(e * math.sin(2 * math.pi * k / period) for k, e in enumerate(env)))
         self.assertGreater(power(50), 2 * power(37))  # 0.5 s, against an unrelated period
+
+    def test_gurdy_action_hiss_and_clack(self):
+        """ACTION: rosin noise between the harmonics while the wheel turns, a clack as the key goes down."""
+        got = {}
+        for action in (0.0, 1.0):
+            s = self.synth("gurdy", action=action, buzz=0.0, drones=0.0, env_sustain=1.0)
+            s.e.note_on(57, 1.0)
+            x = s.left(SR)
+            onset = sum(abs(x[i] - x[i - 1]) for i in range(1, 240))
+            steady = x[SR // 2:]
+            between = sum(magnitude(steady, 220.0 * (k + 0.5)) for k in range(12, 22))
+            got[action] = (onset, between)
+        self.assertGreater(got[1.0][0], 5 * got[0.0][0] + 1e-6)
+        self.assertGreater(got[1.0][1], 10 * got[0.0][1] + 1e-6)
 
     def test_pipes_gracenote_and_drones(self):
         s = self.synth("pipes", grace=60.0, drones=0.0, drone_note=45)

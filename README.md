@@ -565,7 +565,7 @@ little from stroke to stroke.
 
 | Module | Library | Controls |
 |---|---|---|
-| `gurdy` | `pk_gurdy` | WHEEL, ROSIN, DRONES, DRONE NOTE, BUZZ, COUP. A hurdy-gurdy: friction strings on a wheel (the bowed engine's stick and slip), a bourdon and mouche droning while any key is held, and the trompette's buzzing bridge, jerked in time (COUP follows the tempo) |
+| `gurdy` | `pk_gurdy` | WHEEL, ROSIN, DRONES, DRONE NOTE, BUZZ, COUP, ACTION. A hurdy-gurdy: friction strings on a wheel (the bowed engine's stick and slip), a bourdon and mouche droning while any key is held, and the trompette's buzzing bridge, jerked in time (COUP follows the tempo), and the machine itself: rosin hiss under a not-quite-round wheel and the tangents clacking onto the string (ACTION) |
 | `pipes` | `pk_pipes` | CHANTER, DRONES, DRONE NOTE, GRACE, BAG. War pipes: a double-reed chanter over three cylinder drones (two tenors beating slowly), a high-G gracenote cutting each new note, the bag's wavering pressure and the drones groaning up into tune. LEGATO by default |
 | `shawm` | `pk_shawm` | BORE (SHAWM, CRUMHORN), BITE, SIZE, BREATH. The double reeds: an open cone (every harmonic, loud) or a capped cylinder (odd harmonics, a soft buzz), brighter as they're played harder |
 | `brass` | `pk_brass` | PITCHES (BUGLE, VALVES), KEY, LIPS, BLAT, MUTE. A lip reed. BUGLE holds every key to the natural harmonics of KEY, as nature tunes them (the 7th well flat); louder is much brighter; BLAT scoops up into the note with a splat of air |
@@ -1147,7 +1147,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 663 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 664 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

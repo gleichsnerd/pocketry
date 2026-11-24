@@ -13,6 +13,11 @@
  * slip at the wheel), so the wheel's WHEEL speed and ROSIN grip behave as a
  * bow's would: slow and light whistles, fast and heavy scratches.
  *
+ * ACTION is the machine itself: rosin hissing under the wheel (swelling a
+ * little once a turn, as no wheel is quite round, which also wavers the drones'
+ * bow speed) and the wooden tangents clacking onto the melody string as each
+ * key goes down.
+ *
  * readouts: 0 the wheel's speed (0..1), 1 the chien's rattle (0..1).
  */
 #include "pocketry.h"
@@ -20,7 +25,7 @@
 #include "pk_poly.h"
 
 #define GY_LEN 4096
-enum { gurdy_WHEEL, gurdy_ROSIN, gurdy_DRONES, gurdy_DNOTE, gurdy_BUZZ, gurdy_COUP, gurdy_LEVEL, gurdy_A, gurdy_D,
+enum { gurdy_WHEEL, gurdy_ROSIN, gurdy_DRONES, gurdy_DNOTE, gurdy_BUZZ, gurdy_COUP, gurdy_ACTION, gurdy_LEVEL, gurdy_A, gurdy_D,
        gurdy_S, gurdy_R, gurdy_GLIDE, gurdy_MODE, gurdy_COUNT };
 static const pk_param_info gurdy_params[gurdy_COUNT] = {
     {"wheel", "WHEEL", "", 0.f, 1.f, 0.6f, 0},
@@ -29,6 +34,7 @@ static const pk_param_info gurdy_params[gurdy_COUNT] = {
     {"drone_note", "DRONE NOTE", "note", 31.f, 60.f, 43.f, PK_PARAM_STEPPED},
     {"buzz", "BUZZ", "", 0.f, 1.f, 0.4f, 0},
     {"coup", "COUP", PK_DIVISIONS, 0.f, PK_DIVISION_COUNT - 1, 6.f, PK_PARAM_STEPPED},
+    {"action", "ACTION", "", 0.f, 1.f, 0.35f, 0},
     {"level", "LEVEL", "", 0.f, 1.f, 0.7f, 0},
     PK_ENV_PARAMS(60.f, 200.f, 1.f, 140.f),
     PK_GLIDE_PARAM,
@@ -51,6 +57,8 @@ typedef struct {
     float wheel_env;    /* the drones' wheel: follows the loudest voice */
     float coup_ph, coup_env, rattle_hp, rattle_lp;
     pk_svf body[3];
+    pk_svf hiss, clack;
+    float turn_ph, click; /* the wheel's rotation; the last key's clack */
     uint32_t rng;
     float show[2];
 } gurdy;
@@ -61,11 +69,17 @@ static void gurdy_init(gurdy *m) {
     for (int i = 0; i < 3; i++) gy_clear(&m->drone[i]);
     m->wheel_env = m->coup_ph = m->coup_env = m->rattle_hp = m->rattle_lp = 0.f;
     memset(m->body, 0, sizeof(m->body));
+    memset(&m->hiss, 0, sizeof(m->hiss));
+    memset(&m->clack, 0, sizeof(m->clack));
+    m->turn_ph = m->click = 0.f;
     m->rng = 0x6E7D1u;
     m->show[0] = m->show[1] = 0.f;
 }
 static void gurdy_start(gurdy *m, int i, int fresh) {
     if (fresh) gy_clear(&m->mel[i]);
+    /* a tangent strikes the string: harder for a harder key */
+    float c = 0.5f + 0.5f * m->poly.v[i].vel;
+    if (c > m->click) m->click = c;
 }
 static inline float gy_tap(const float *b, int w, float d) {
     float rp = (float)w - d;
@@ -113,6 +127,11 @@ static void gurdy_process(void *self, float *io, int frames) {
     float bg[3];
     for (int k = 0; k < 3; k++) bg[k] = pk_svf_g(body_hz[k], m->sr);
     const float bk = pk_svf_k(0.7f);
+    const float action = m->p[gurdy_ACTION];
+    const float turn_inc = (0.8f + 2.6f * m->p[gurdy_WHEEL]) / m->sr; /* turns a second */
+    const float hiss_g = pk_svf_g(2400.f + 2600.f * m->p[gurdy_ROSIN], m->sr), hiss_k = pk_svf_k(0.35f);
+    const float clack_g = pk_svf_g(1700.f, m->sr), clack_k = pk_svf_k(0.8f);
+    const float click_fall = expf(-1.f / (0.006f * m->sr));
     float mix[64];
     float rattle_show = 0.f, wheel_show = 0.f;
     for (int done = 0; done < frames; done += 64) {
@@ -147,7 +166,23 @@ static void gurdy_process(void *self, float *io, int frames) {
             } else if (coup_inc <= 0.f) {
                 coup_kick = 0.6f; /* no coups: the chien rattles steadily */
             }
-            float wv = speed * m->wheel_env;
+            /* the wheel: a little out of round, so the grip and the hiss swell once a turn */
+            m->turn_ph += turn_inc;
+            if (m->turn_ph >= 1.f) m->turn_ph -= 1.f;
+            float round = sinf(2.f * (float)M_PI * m->turn_ph);
+            float wv = speed * m->wheel_env * (1.f + 0.03f * action * round);
+            float hb;
+            pk_svf_run(&m->hiss, pk_noise(&m->rng), hiss_g, hiss_k, &hb, NULL);
+            mix[i] += hb * action * m->wheel_env * (0.015f + 0.04f * m->p[gurdy_ROSIN]) * (1.f + 0.45f * round) *
+                      (0.4f + m->p[gurdy_WHEEL]);
+            if (m->click > 1e-4f) {
+                float cb;
+                pk_svf_run(&m->clack, pk_noise(&m->rng) * m->click, clack_g, clack_k, &cb, NULL);
+                mix[i] += cb * action * 1.2f;
+                m->click *= click_fall;
+            } else {
+                m->click = 0.f;
+            }
             float d = 0.f;
             if (m->wheel_env > 1e-4f) {
                 d += gy_step(&m->drone[0], dlen[0], wv, slope) * 0.8f;
