@@ -12,7 +12,7 @@ playing row is lit; under the grid, the field under the cursor in words.
 
     UP / DOWN            move between rows (L2 / R2: a page)
     LEFT / RIGHT         move between fields and tracks
-    A                    on an empty note: write the last note used
+    A                    on an empty note: write the last note used (heard, when stopped)
     hold A + UP / DOWN   note a semitone (with Y: an octave), instrument, volume, effect value
     hold A + LEFT/RIGHT  note an octave; on the effect, the next command
     X                    clear the field (a note: the step goes off)
@@ -145,6 +145,16 @@ def TrackerView(tracks=None, visible: int = 3):
         c["row"] = max(0, min(c["row"], tr.length - 1))
         return tr, c["row"], FIELDS[c["col"] % NF]
 
+    def audition(tr, notes) -> None:
+        """Play what was just written, briefly, unless the sequence is playing it anyway."""
+        if music.playing or not tr.slot or not notes:
+            return
+        eng = audio.engine
+        idx = eng.slot(tr.slot).index
+        for n in notes:
+            eng.note_on(n, 0.8, slot=idx)
+            eng.note_off(n, slot=idx, when=eng.frames + eng.sample_rate // 5)
+
     def adjust(dx: int, dy: int) -> None:
         tr, i, field = current()
         if tr is None:
@@ -157,6 +167,7 @@ def TrackerView(tracks=None, visible: int = 3):
             notes = [max(0, min(127, n + shift)) for n in notes]
             tr.edit(i, on=True, notes=notes)
             tr.note = notes[0]
+            audition(tr, notes)
         elif field == "inst":
             names = presets_of(tr)
             if step.on and names:
@@ -240,6 +251,7 @@ def TrackerView(tracks=None, visible: int = 3):
                     tr, i, field = current()
                     if tr is not None and field == "note" and not tr.steps[i].on:
                         tr.edit(i, on=True, notes=[tr.note], velocity=0.8, merge=False)
+                        audition(tr, [tr.note])
                     elif tr is not None and field == "fx" and tr.steps[i].on and effect_of(tr.steps[i])[0] is None:
                         adjust(0, 0)
             bump()
