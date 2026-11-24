@@ -154,6 +154,26 @@ enum { PK_STRIP_LEVEL, PK_STRIP_PAN, PK_STRIP_MUTE, PK_STRIP_SOLO, PK_STRIP_SEND
  * the user set. Depth is in the parameter's own terms: a share of its range,
  * measured logarithmically for PK_PARAM_LOG parameters, so a filter sweep
  * sounds even. For pitch, depth 1 is an octave either way. */
+/* ---- the mod matrix --------------------------------------------------
+ * PK_MAX_ROUTES routes, each moving one parameter (or a slot's pitch) by
+ * a source times AMOUNT, on top of the LFOs, in the same terms as an LFO's
+ * depth. Set like parameters on slot PK_SLOT_ROUTE(i). Sources per slot
+ * (VELOCITY, KEY, PRESSURE, RANDOM, BEND: of the notes that slot was sent)
+ * or the whole engine (WHEEL and the controls, the LFOs, NOTES, INPUT, MIX).
+ * VELOCITY, PRESSURE, WHEEL, NOTES, INPUT, MIX and the controls go 0..1;
+ * KEY, RANDOM, BEND and the LFOs -1..1 (KEY: -1 at C0, 0 at C4, 1 at C8;
+ * BEND: a full 2 semitones either way). pk_engine_set_control sets the
+ * controls (0: the mod wheel) from MIDI or the screen. */
+#define PK_MAX_ROUTES 16
+#define PK_SLOT_ROUTE(i) (-30 - (i))
+#define PK_CONTROLS 8
+enum { PK_ROUTE_SOURCE, PK_ROUTE_SLOT, PK_ROUTE_PARAM, PK_ROUTE_AMOUNT, PK_ROUTE_FIELDS };
+enum { PK_MOD_OFF, PK_MOD_VELOCITY, PK_MOD_KEY, PK_MOD_PRESSURE, PK_MOD_RANDOM, PK_MOD_BEND, PK_MOD_WHEEL,
+       PK_MOD_LFO1, PK_MOD_LFO2, PK_MOD_LFO3, PK_MOD_LFO4, PK_MOD_NOTES, PK_MOD_INPUT, PK_MOD_MIX,
+       PK_MOD_CONTROL2, PK_MOD_CONTROL3, PK_MOD_CONTROL4, PK_MOD_SOURCES };
+PK_EXPORT void pk_engine_set_control(pk_engine *e, int control, float value); /* 0..1 */
+PK_EXPORT float pk_engine_mod_source(pk_engine *e, int slot, int source);    /* what a route reads now */
+
 #define PK_MAX_LFOS 4
 #define PK_SLOT_LFO(i) (-10 - (i))
 #define PK_TARGET_PITCH (-1) /* as the target parameter: the slot's pitch */

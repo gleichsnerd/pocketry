@@ -40,6 +40,16 @@ def where(place) -> int:
     raise ValueError(f"no such place: {place!r} (a channel 0-{CHANNELS - 1}, 'a', 'b' or 'master')")
 
 
+MAX_ROUTES = 16
+ROUTE_SOURCE, ROUTE_SLOT, ROUTE_PARAM, ROUTE_AMOUNT = range(4)
+MOD_SOURCES = ("OFF", "VELOCITY", "KEY", "PRESSURE", "RANDOM", "BEND", "WHEEL", "LFO1", "LFO2", "LFO3", "LFO4",
+               "NOTES", "INPUT", "MIX", "CONTROL2", "CONTROL3", "CONTROL4")
+
+
+def route_slot(i: int) -> int:
+    return -30 - i
+
+
 def lfo_slot(i: int) -> int:
     """The engine slot number LFO i is set through."""
     return -10 - i
@@ -179,6 +189,8 @@ def _load_core() -> C.CDLL:
         "pk_engine_set_param_at": (C.c_int, [vp, C.c_int, C.c_int, C.c_float, C.c_uint64, C.c_int]),
         "pk_engine_clear_events": (C.c_int, [vp, C.c_int]),
         "pk_engine_lfo_value": (C.c_float, [vp, C.c_int]),
+        "pk_engine_set_control": (None, [vp, C.c_int, C.c_float]),
+        "pk_engine_mod_source": (C.c_float, [vp, C.c_int, C.c_int]),
         "pk_engine_lfo_phase": (C.c_float, [vp, C.c_int]),
         "pk_engine_set_tempo": (C.c_int, [vp, C.c_float, C.c_uint64, C.c_double]),
         "pk_engine_beat": (C.c_double, [vp]),
@@ -413,6 +425,20 @@ class Engine:
     def set_lfo(self, lfo: int, field: int, value: float) -> bool:
         """Set one field of an LFO (LFO_SHAPE ... LFO_RETRIG)."""
         return self.set_param(lfo_slot(lfo), field, value)
+
+    def set_route(self, route: int, field: int, value: float) -> bool:
+        """Set one field of a mod matrix route (ROUTE_SOURCE ... ROUTE_AMOUNT)."""
+        return self.set_param(route_slot(route), field, value)
+
+    def set_control(self, control: int, value: float) -> None:
+        """A control the mod matrix reads, 0..1 (0 is the mod wheel)."""
+        self.lib.pk_engine_set_control(self._h, int(control), float(value))
+
+    def mod_source(self, slot: int, source: int) -> float:
+        return self.lib.pk_engine_mod_source(self._h, int(slot), int(source))
+
+    def pressure(self, value: float, note: int = -1, **where) -> bool:
+        return self.send_event(EV_PRESSURE, note, value, **where)
 
     def lfo_value(self, lfo: int) -> float:
         """The LFO's latest output, -1..1."""

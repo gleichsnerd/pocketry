@@ -53,6 +53,8 @@ typedef struct {
     int where;              /* channel, PK_WHERE_BUS(i) or PK_WHERE_MASTER */
     unsigned char pitch_modded, pitch_was;
     float level; /* audio thread: the peak of its place's sound just after it ran, for ENVELOPE LFOs */
+    /* audio thread, for the mod matrix: what the notes sent to this slot were */
+    float m_vel, m_key, m_pressure, m_rand;
     _Atomic float live[PK_MAX_PARAMS];
 } pk_slot;
 
@@ -107,6 +109,11 @@ struct pk_engine {
     pk_lfo lfo[PK_MAX_LFOS];
     float in_level, mix_level, last_vel; /* for the LFO sources: this chunk's input, the last chunk's main */
     int notes_held;
+    float route[PK_MAX_ROUTES][PK_ROUTE_FIELDS];        /* audio thread */
+    float route_shadow[PK_MAX_ROUTES][PK_ROUTE_FIELDS]; /* control thread */
+    float route_now[PK_MAX_ROUTES];                     /* audio thread: each source, smoothed */
+    _Atomic float controls[PK_CONTROLS];
+    uint32_t mod_rng;
     float lfo_shadow[PK_MAX_LFOS][PK_LFO_FIELDS]; /* control thread */
     _Atomic float lfo_out[PK_MAX_LFOS], lfo_phase[PK_MAX_LFOS];
 
@@ -383,6 +390,10 @@ static int where_index(int where) { /* channel or bus -> 0..PK_CHANNELS+PK_BUSES
 
 static inline float lfo_rand(pk_lfo *l);
 
+static inline int route_index(int slot) {
+    int i = PK_SLOT_ROUTE(0) - slot;
+    return i >= 0 && i < PK_MAX_ROUTES ? i : -1;
+}
 static inline int lfo_index(int slot) {
     int i = PK_SLOT_LFO(0) - slot;
     return i >= 0 && i < PK_MAX_LFOS ? i : -1;
@@ -559,8 +570,14 @@ void pk_engine_reset(pk_engine *e) {
 
 int pk_engine_set_param(pk_engine *e, int slot, int param, float value) {
     if (!e) return -1;
-    int li = lfo_index(slot);
-    if (slot == PK_SLOT_MASTER) {
+    int li = lfo_index(slot), ri = route_index(slot);
+    if (ri >= 0) {
+        if (param < 0 || param >= PK_ROUTE_FIELDS) return -1;
+        if (param == PK_ROUTE_AMOUNT) value = clampf(value, -1.f, 1.f);
+        else if (param == PK_ROUTE_SOURCE) value = clampf(floorf(value + 0.5f), 0.f, (float)(PK_MOD_SOURCES - 1));
+        else value = floorf(value + 0.5f);
+        e->route_shadow[ri][param] = value;
+    } else if (slot == PK_SLOT_MASTER) {
         if (param != 0) return -1;
         value = clampf(value, 0.f, 4.f);
         e->gain_shadow = value;
@@ -645,6 +662,8 @@ int pk_engine_clear_events(pk_engine *e, int slot) {
 float pk_engine_get_param(pk_engine *e, int slot, int param) {
     if (!e) return 0.f;
     if (slot == PK_SLOT_MASTER) return e->gain_shadow;
+    int ri = route_index(slot);
+    if (ri >= 0) return param >= 0 && param < PK_ROUTE_FIELDS ? e->route_shadow[ri][param] : 0.f;
     int li = lfo_index(slot);
     if (li >= 0) return param >= 0 && param < PK_LFO_FIELDS ? e->lfo_shadow[li][param] : 0.f;
     if (slot < 0 || slot >= e->num_slots) return 0.f;
@@ -662,8 +681,10 @@ static void drain(pk_engine *e) {
     unsigned h = atomic_load_explicit(&e->head, memory_order_acquire);
     while (t != h) {
         pk_msg m = e->ring[t & (PK_RING - 1)];
-        int li = lfo_index(m.slot);
-        if (m.slot == PK_SLOT_MASTER)
+        int li = lfo_index(m.slot), ri = route_index(m.slot);
+        if (ri >= 0) {
+            e->route[ri][m.param] = m.value;
+        } else if (m.slot == PK_SLOT_MASTER)
             e->gain_target = m.value;
         else if (li >= 0)
             e->lfo[li].f[m.param] = m.value;
@@ -731,6 +752,18 @@ static void deliver(pk_engine *e, const pk_timed *t) {
         pk_slot *s = &e->slots[si];
         if (!((t->slot == PK_SLOT_ALL || t->slot == si) && s->desc->event)) continue;
         if (atomic_load_explicit(&s->loading, memory_order_acquire)) continue;
+        if (t->ev.type == PK_EV_NOTE_ON) { /* what the mod matrix reads */
+            s->m_vel = t->ev.value;
+            s->m_key = ((float)t->ev.note - 60.f) / 48.f;
+            uint32_t x = e->mod_rng ? e->mod_rng : 0x9e3779b9u;
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            e->mod_rng = x;
+            s->m_rand = (float)(x >> 8) * (2.f / 16777216.f) - 1.f;
+        } else if (t->ev.type == PK_EV_PRESSURE) {
+            s->m_pressure = t->ev.value;
+        }
         if (t->ev.type == PK_EV_BEND) { /* the wheel; LFO pitch rides on top of it */
             s->wheel = t->ev.value;
             pk_event ev = t->ev;
@@ -823,6 +856,27 @@ static void lfo_apply(pk_engine *e, int ts, int tp, float amount) {
     }
 }
 
+/* What a mod matrix source reads for a slot now (see pocketry.h). */
+static float mod_source(pk_engine *e, int slot, int src) {
+    const pk_slot *s = slot >= 0 && slot < e->num_slots ? &e->slots[slot] : NULL;
+    switch (src) {
+    case PK_MOD_VELOCITY: return s ? s->m_vel : e->last_vel;
+    case PK_MOD_KEY: return s ? s->m_key : 0.f;
+    case PK_MOD_PRESSURE: return s ? s->m_pressure : 0.f;
+    case PK_MOD_RANDOM: return s ? s->m_rand : 0.f;
+    case PK_MOD_BEND: return s ? clampf(s->wheel / 2.f, -1.f, 1.f) : 0.f;
+    case PK_MOD_WHEEL: return atomic_load_explicit(&e->controls[0], memory_order_relaxed);
+    case PK_MOD_LFO1: case PK_MOD_LFO2: case PK_MOD_LFO3: case PK_MOD_LFO4:
+        return atomic_load_explicit(&e->lfo_out[src - PK_MOD_LFO1], memory_order_relaxed);
+    case PK_MOD_NOTES: return e->notes_held > 0 ? 1.f : 0.f;
+    case PK_MOD_INPUT: return fminf(1.f, e->in_level);
+    case PK_MOD_MIX: return fminf(1.f, e->mix_level);
+    case PK_MOD_CONTROL2: case PK_MOD_CONTROL3: case PK_MOD_CONTROL4:
+        return atomic_load_explicit(&e->controls[1 + src - PK_MOD_CONTROL2], memory_order_relaxed);
+    default: return 0.f;
+    }
+}
+
 /* Run the LFOs for one chunk and gather what they add to each target. */
 static void run_lfos(pk_engine *e, int n) {
     for (int si = 0; si < e->num_slots; si++) {
@@ -855,6 +909,19 @@ static void run_lfos(pk_engine *e, int n) {
         atomic_store_explicit(&e->lfo_phase[i], (float)l->phase, memory_order_relaxed);
         lfo_apply(e, (int)l->f[PK_LFO_TARGET_SLOT], (int)l->f[PK_LFO_TARGET_PARAM], l->depth * v);
         lfo_apply(e, (int)l->f[PK_LFO_TARGET2_SLOT], (int)l->f[PK_LFO_TARGET2_PARAM], l->depth2 * v);
+    }
+    /* the mod matrix: each route's source, smoothed a little so steps don't click */
+    const float k = 1.f - expf(-(float)n / (0.004f * e->ctx.sample_rate));
+    for (int r = 0; r < PK_MAX_ROUTES; r++) {
+        const float *f = e->route[r];
+        int src = (int)f[PK_ROUTE_SOURCE];
+        if (src == PK_MOD_OFF || f[PK_ROUTE_AMOUNT] == 0.f) {
+            e->route_now[r] = 0.f;
+            continue;
+        }
+        float x = mod_source(e, (int)f[PK_ROUTE_SLOT], src);
+        e->route_now[r] += (x - e->route_now[r]) * k;
+        lfo_apply(e, (int)f[PK_ROUTE_SLOT], (int)f[PK_ROUTE_PARAM], f[PK_ROUTE_AMOUNT] * e->route_now[r]);
     }
 }
 
@@ -1148,6 +1215,16 @@ float pk_engine_peak(pk_engine *e, int ch) {
 }
 
 unsigned pk_engine_dropped(pk_engine *e) { return e ? atomic_load(&e->dropped) : 0; }
+void pk_engine_set_control(pk_engine *e, int control, float value) {
+    if (!e || control < 0 || control >= PK_CONTROLS) return;
+    atomic_store_explicit(&e->controls[control], clampf(value, 0.f, 1.f), memory_order_relaxed);
+}
+
+float pk_engine_mod_source(pk_engine *e, int slot, int source) {
+    if (!e) return 0.f;
+    return mod_source(e, slot, source); /* a read across threads of plain floats: fine for a meter */
+}
+
 float pk_engine_lfo_value(pk_engine *e, int lfo) {
     if (!e || lfo < 0 || lfo >= PK_MAX_LFOS) return 0.f;
     return atomic_load_explicit(&e->lfo_out[lfo], memory_order_relaxed);

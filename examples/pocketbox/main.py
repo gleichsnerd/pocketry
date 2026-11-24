@@ -36,7 +36,7 @@ from pocketry.core.ui import Column, Grid, KnobCard, Row, Text, component, use_w
 from pocketry.audio import RATES, Music, PatternRow, SceneRow, SongList, StepGrid, TransportBar, TransposeView, use_music  # noqa: E402
 from pocketry.audio import PlayerKnobs, PlayerView, SketchPad, TapeDeck, TapeKnobs  # noqa: E402
 from pocketry.audio import (ChipFace, CritterView, FrogsView, GooseView, OrganView, StruckView,  # noqa: E402
-                            PresetBrowser, PunchPads, VoiceHead, WaveDrawEditor)
+                            PresetBrowser, PunchPads, VoiceHead, WaveDrawEditor, ModMatrixView)
 
 KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
 
@@ -324,6 +324,7 @@ def main() -> None:
         ("MIX", MixView(), "A+d-pad adjust   A mute/solo   X reset"),
         ("FX", ["delay.time", "delay.sync", "delay.feedback", "reverb.size", "reverb.damp"], "knobs"),
         lfo_page("lfo1", "LFO"),
+        ("MOD", ModMatrixView(), "A+d-pad amount   A source   X remove"),
         ("KEYS", NotePads([36, 38, 41, 43, 46, 48, 55, 58, 60, 62, 65, 67]), "A play"),
         ("PLAY", Column(PlayerView(), PlayerKnobs(), gap="sm", flex=1), "A+d-pad adjust   X let go of held notes"),
         ("SKETCH", SketchPad(), "d-pad cursor   A draw (+R longer)   X erase"),

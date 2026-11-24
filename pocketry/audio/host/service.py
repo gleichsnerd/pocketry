@@ -84,7 +84,9 @@ class Audio:
         self.wave_drawings: dict = {}  # wavedraw slot -> Drawings
         self.multisamples: dict = {}   # multi slot -> its zones (host/multisample.py)
         from .presets import Presets
+        from .modmatrix import ModMatrix
         self.presets = Presets(self)   # one engine's sound by name: see host/presets.py
+        self.mod = ModMatrix(self)     # sources moving controls: see host/modmatrix.py
         self.told: dict = {}      # voice slot -> what it was last told to say (for views)
         self.loading: set = set()  # slot keys with a sample loading in the background
         if outputs > 2 and getattr(self.backend, "channels", 2) < outputs:
@@ -102,6 +104,7 @@ class Audio:
         app.project_part("parameters", self.params.to_dict, self._load_params)
         app.project_part("samples", self._dump_samples, self._load_samples)
         app.project_part("multisamples", self._dump_multisamples, self._load_multisamples)
+        app.project_part("modmatrix", lambda: self.mod.to_dict(), lambda d: self.mod.load(d))
         app.add_menu(self._menu_items)
         if status is not None:
             app.add_status(AudioStatus if status == "default" else status)
@@ -713,6 +716,10 @@ class Audio:
             self.engine.bend(((msg.a | (msg.b << 7)) - 8192) / 8192.0 * self.bend_range, **self._where())
         elif msg.kind == "cc" and msg.a == 64:
             self.sustain(msg.b >= 64)
+        elif msg.kind == "cc" and msg.a == 1:          # the mod wheel, for the mod matrix
+            self.engine.set_control(0, msg.b / 127.0)
+        elif msg.kind == "chan_at":                     # pressure, for the mod matrix and engines that want it
+            self.engine.pressure(msg.a / 127.0, -1, **self._where())
         elif msg.kind == "cc" and msg.a in (120, 123):
             self.all_notes_off()
 

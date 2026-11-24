@@ -38,6 +38,9 @@ from .ui.players import PlayerKnobs, PlayerView, SketchPad, TunerView  # noqa: F
 from .ui.faces import MooView, VoiceHead  # noqa: F401
 from .ui.presets import PresetBrowser  # noqa: F401
 from .ui.perform import PunchPads  # noqa: F401
+from .ui.modmatrix import ModMatrixView  # noqa: F401
+from .host.modmatrix import ModMatrix, Route  # noqa: F401
+from .host.native import MOD_SOURCES  # noqa: F401
 from .host.presets import Preset, Presets  # noqa: F401
 from .ui.creatures import (ChipFace, CritterView, FrogsView, GooseView, OrganView, StruckView,  # noqa: F401
                            WaveDrawEditor)
@@ -59,4 +62,5 @@ __all__ = ["Audio", "Engine", "NativeError", "ParamStore", "Mixer", "Strip", "fa
            "SongEntry", "Pitch", "Tuner", "detect", "Tape", "TAPE_STYLES",
            "PLAYERS", "Arpeggio", "Endless", "Finger", "Hold", "Sketch", "Tombola",
            "TapeDeck", "TapeKnobs", "TapeView", "PlayerKnobs", "PlayerView", "SketchPad", "TunerView", "MooView", "VoiceHead",
-           "GooseView", "FrogsView", "ChipFace", "CritterView", "OrganView", "StruckView", "WaveDrawEditor", "PresetBrowser", "Preset", "Presets", "PunchPads", "MultiSampleView", "Zone", "root_from_name"]
+           "GooseView", "FrogsView", "ChipFace", "CritterView", "OrganView", "StruckView", "WaveDrawEditor", "PresetBrowser", "Preset", "Presets", "PunchPads", "MultiSampleView", "Zone", "root_from_name",
+           "ModMatrixView", "ModMatrix", "Route", "MOD_SOURCES"]
