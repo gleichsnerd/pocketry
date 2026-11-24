@@ -15,9 +15,7 @@ import os
 import platform
 import random
 import shutil
-import sys
 import tempfile
-import threading
 import time
 import traceback
 from dataclasses import dataclass, field
@@ -289,7 +287,7 @@ def check_engines(run: Run) -> Result:
             e = Engine(SR, 1024)
             e.load_plugin(lib)
             try:
-                slot = e.add(kind)
+                e.add(kind)
                 run.say(f"Engines: {kind}")
                 e.note_on(60, 0.8)
                 one = _cost(e, run.secs(0.5, 0.05))

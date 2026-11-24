@@ -34,8 +34,19 @@ import checks  # noqa: E402
 # ---- the screens -----------------------------------------------------------------------------
 def build(app, run: checks.Run):
     from pocketry.core.input import BUTTONS
-    from pocketry.core.ui import ButtonMapper, Column, List, Screen, Text, component, use_app, use_frame, use_ref, \
-        use_state, use_tick, use_watch
+    from pocketry.core.ui import (
+        ButtonMapper,
+        Column,
+        List,
+        Screen,
+        Text,
+        component,
+        use_app,
+        use_frame,
+        use_ref,
+        use_tick,
+        use_watch,
+    )
 
     extra: list = []          # the interactive checks' results
     state = {"phase": "welcome", "now": "", "report": None, "version": 0}
