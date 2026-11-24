@@ -149,7 +149,7 @@ def CpuView(every: float = 0.5):
 
         voices = ("ALL" if cap == 0 else str(cap)) if notes else ""
         return Row(Text(slot.key.upper(), style="caption", width=96),
-                   Bar(min(1.0, load), height=8, flex=1),
+                   Row(Bar(min(1.0, load), flex=1), height=8, flex=1),
                    Text(pct(load), style="caption", width=44),
                    Text(voices, style="caption", width=36),
                    gap="sm", focusable=notes, focus_id=f"cpu:{slot.key}", on_button=on_button, key=slot.key)
@@ -158,7 +158,7 @@ def CpuView(every: float = 0.5):
     dropped = f"  ·  {cpu['dropped']} silent blocks" if cpu["dropped"] else ""
     return Column(Row(Text("CPU", style="caption"), Text(pct(cpu["total"])),
                       Text(f"worst {pct(cpu['peak'])}{dropped}", style="note"), gap="sm"),
-                  Bar(min(1.0, cpu["total"]), height=10),
+                  Row(Bar(min(1.0, cpu["total"]), flex=1), height=10),
                   Text("SLOT · LOAD · VOICES (LEFT/RIGHT)", style="caption"),
                   *[row(s) for s in slots[:12]],
                   gap="sm", flex=1)
