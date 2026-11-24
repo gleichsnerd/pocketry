@@ -193,9 +193,35 @@ def bench_ui(frames: int) -> dict:
            run("adjusting a parameter", lambda i: tree.dispatch(InputEvent("RIGHT" if i % 2 == 0 else "LEFT", "repeat"))),
            run("moving focus", lambda i: tree.dispatch(InputEvent("DOWN", "repeat"))),
            run("switching page", lambda i: tree.dispatch(InputEvent("R1", "press")))]
+    out += _bench_tracker(app, audio, frames, run)
     size = app.display.get_size()
     app.close()
     return {"display": list(size), "driver": pygame.display.get_driver(), "results": out}
+
+
+def _bench_tracker(app, audio, frames: int, run) -> list:
+    """The tracker with four 64-step tracks playing: the busiest page there is."""
+    from .audio import Music, TrackerView
+    from .core.ui import Screen
+    audio.load_plugin("pk_chip")
+    audio.add("chip", "bench_chip")
+    music = Music(app, bpm=140.0)
+    for k in range(4):
+        t = music.add_track(f"t{k}", slot="bench_chip", length=64)
+        for i in range(0, 64, 3):
+            t.set(i, 48 + i % 24)
+    app.push(Screen(TrackerView()))
+    app._draw(0)
+    music.play()
+    buf = (C.c_float * 2048)()
+
+    def step(i):
+        music.sequencer.advance(audio.engine.frames + 4096)
+        audio.engine.render_f32(buf, 800)
+    result = [run("tracker, four tracks playing", step)]
+    music.stop()
+    app.pop()
+    return result
 
 
 def report(data: dict) -> str:
