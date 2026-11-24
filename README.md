@@ -46,7 +46,7 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | Mixer | `native/src/host/engine.c`, `audio/host/mixer.py` | 8 channels and 2 send buses with strips (level, pan, mute, solo, sends, output), a master chain, and separate outputs for an external mixer |
 | Control surfaces | `audio/host/surface.py` | MIDI controllers drive the strips, with feedback to motor faders and lights: a generic 8-fader layout and Mackie Control |
 | Module ABI | `native/include/pocketry.h`, `pk_voice.h` | One C struct per module; any library exporting `pk_module_entry` plugs in. Notes arrive as timed events; `pk_voice.h` helps with voices and envelopes |
-| Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `string` (`pk_string`, 8-voice plucked-string model: TENSION, DECAY, DETUNE, IMPULSE), `fm` (`pk_fm`, 8-voice four-operator FM: AMOUNT, FREQUENCY, six TOPOLOGY wirings, DETUNE, FEEDBACK, FADE), `sampler` (`pk_sampler`, 8 voices: a sample across the keys with loops, or a kit of 16 pads), `multi` (`pk_multi`, the multisampler: many recordings across the keys and velocities), `wavetable` (`pk_wavetable`: wavetable WAVs, band-limited per octave, unison), `prism` (`pk_prism`: two of those, sub, noise, two filters, envelopes, LFOs, macros and a per-voice mod matrix), and nineteen more, listed under [More engines](#more-engines) |
+| Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `string` (`pk_string`, 8-voice plucked-string model: TENSION, DECAY, DETUNE, IMPULSE), `fm` (`pk_fm`, 8-voice four-operator FM: AMOUNT, FREQUENCY, six TOPOLOGY wirings, DETUNE, FEEDBACK, FADE), `sampler` (`pk_sampler`, 8 voices: a sample across the keys with loops, or a kit of 16 pads), `multi` (`pk_multi`, the multisampler: many recordings across the keys and velocities), `wavetable` (`pk_wavetable`: wavetable WAVs, band-limited per octave, unison), `prism` (`pk_prism`: two of those, sub, noise, two filters, envelopes, LFOs, macros and a per-voice mod matrix), `drone` (`pk_drone`: four sources a key, grains and freeze, sixteen ambience beds, its own reverb), and nineteen more, listed under [More engines](#more-engines) |
 | Effects | `native/src/effects/` | `pk_fx`: `filter`, `delay`, `reverb`, `comp` (compressor), `drive` (SOFT, HARD, FOLD), `chorus`, `transient` (drum envelope: attack, gain, release, timing), `amp` (for an input), `master_out` (drive with release), `click` (the metronome), `limiter` (lookahead, for the master chain). `pk_fxbox`: nine character effects, listed under [More engines](#more-engines). `pk_tape`: the four-track tape. `pk_fxtime`: looper, harmonizer, shimmer, grain delay, and the punch-in effects |
 | Modulation | `native/include/pk_voice.h`, `native/src/host/engine.c`, `audio/host/modmatrix.py` | A shared ADSR envelope for every note engine, four engine LFOs that can move any control of any module or a note engine's pitch, and a 16-route mod matrix (velocity, key, pressure, random, bend, mod wheel, LFOs ... to any control) |
 | Audio in and out | `native/src/host/audio.c`, `audio/host/device.py` | The sound card's callback runs the engine in C (ALSA, PulseAudio, CoreAudio, WASAPI), with the input in the same callback. Python fallbacks, recording the output or the input |
@@ -1007,6 +1007,26 @@ driven. `audio.load_wavetable(slot, table, osc="b")` fills B; a preset may
 name its tables (`"wavetables": {"a": "Formant", "b": "tables/mine.wav"}`).
 Six factory presets: Wide saws, Glass pad, Reese, Pluck, Wobble, Comb bell.
 
+**Drone** (`pk_drone`) makes drones. Each key held sounds up to four
+sources: built-in voices (CHOIR with a vowel by TONE, ORGAN ranks from 16'
+to 1', REED, BOWED with a wandering bow, GLASS, AIR rung at the pitch) or
+samples (SAMPLE 1-4, `audio.load_drone_sample(slot, path, which)`, root
+note from the name or by ear, kept with the project). Each has LEVEL,
+OCTAVE, INTERVAL, BEAT (three copies a few cents apart), SPREAD and TONE,
+and a MODE: PLAY, GRAIN (grains of its own last 0.7 s: SIZE, DENSITY,
+SCATTER, JITTER to octaves and fifths, REVERSE) or FREEZE (grains of the
+first moment, held for as long as the key is). Then a comb resonator on
+the note, a low-pass, two LFOs each with a depth on PITCH, COMB, SWELL,
+FILTER and grain POSITION. Sixteen beds need no key: wind, rain, rumble,
+hiss, crackle, bells, chant, hum, water, fire, insects, chains, breath,
+shimmer, thunder and void, each with LEVEL and TONE; the pitched ones sit
+on the last key played, the struck ones strike as soon as they're turned
+up. TAPE (DRIVE, WOW), a ping-pong DELAY and an eight-line REVERB (SIZE,
+DECAY up to 40 s, DAMP, SHIMMER an octave up) finish it. 112 controls;
+everything on, four keys held: about 10% of a desktop core. Eight factory
+presets: Cathedral, Hurdy drone, Moorland pipes, Frozen choir, Warped
+horror, Glass fields, Night storm, Monastery.
+
 **Pattern makers**: `fill_euclid(track, 5, rotate=2)` spreads hits by
 Bjorklund's algorithm; `dice_notes` (new notes in the transposer's key and
 scale, chord shapes kept), `dice_velocity`, `dice_rhythm`; each one undo
@@ -1325,7 +1345,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 733 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 744 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -1453,7 +1473,13 @@ Tested here (desktop Linux, x86_64, no sound card), 733 automated tests; CI runs
   the cutoff, an LFO sweeping POSITION as heard, a macro on pitch,
   unison's spread, a table into B, everything on and bounded within twice
   real time, a table per oscillator kept with the project, presets
-  bringing their tables. Euclidean spreads (3 in 8, 5 in
+  bringing their tables. Drone: every source sounding and letting go,
+  in tune with octave and interval, beat and spread making stereo, grains
+  and a freeze that fills and holds, samples at pitch and looping without
+  a gap, grains of a sample, an empty sample silent, comb, filter and a
+  breathing swell, all sixteen beds alone and bounded, delay, reverb and
+  shimmer ringing on then dying away, everything on within real time,
+  a sample's root found by ear and kept with the project. Euclidean spreads (3 in 8, 5 in
   8, 5 in 16), rotation, filling with notes kept and one undo; dice in key
   with chord shapes kept, velocity bounds, rhythm flips, seeds. A preset on
   a step heard and put back, its locks winning. MIDI tracks: program and

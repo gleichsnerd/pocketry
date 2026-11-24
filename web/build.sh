@@ -10,7 +10,7 @@ set -e
 cd "$(dirname "$0")"
 ROOT=..
 MODS="bowed chip cluster dbox digital dimension dna drwave dsynth fm frogs goose grain moo organ osc phase pulse
-      sampler string struck tube vocoder voltage wavedraw wavetable prism fx fxbox fxtime"
+      sampler string struck tube vocoder voltage wavedraw wavetable prism drone fx fxbox fxtime"
 SYSROOT=${WASI_SYSROOT:-/usr}
 INC=${WASI_INCLUDE:-/usr/include/wasm32-wasi}
 LIBDIR=${WASI_LIBDIR:-/usr/lib/wasm32-wasi}
