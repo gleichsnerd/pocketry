@@ -308,6 +308,13 @@ class Service(AppCase):
         self.assertEqual(effect_text(self.lead.steps[0]), "SW-5 ")
         self.lead.edit(0, chance=0.3)
         self.assertEqual(effect_text(self.lead.steps[0]), "SW-5+")
+        self.lead.set(2, 60)
+        for comp, value, shown in (("jump", 9, "HOP9"), ("every", 4, "EVR4"), ("fill", 2, "FIL2"),
+                                   ("nofill", 1, "NOF1"), ("strum", -0.3, "ST-3"), ("wander", 12, "WNDC"),
+                                   ("pick", 1, "PCK1"), ("loose", 0.4, "RND4"), ("fade", 0.5, "FAD5")):
+            self.lead.set_component(2, comp, value)
+            self.assertEqual(effect_text(self.lead.steps[2]).strip(), shown, comp)
+            self.lead.remove_component(2, comp)
 
     def press(self, *buttons, held=()):
         for b in buttons:

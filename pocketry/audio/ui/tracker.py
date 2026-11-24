@@ -26,7 +26,10 @@ playing row is lit; under the grid, the field under the cursor in words.
 
 Effects: ARP VIB SWP (the arp, vibrato and sweep components), RPT, BND, OCT
 (repeat, bend, octave), CHN (chance, in tenths), DLY (played late, in
-twentieths of the step) and LEN (the gate, in eighths). A step with more
+twentieths of the step), LEN (the gate, in eighths), HOP (carry on from row
+N), EVR and FIL (every Nth time round; only the last of N, a fill), NOF
+(rests during a fill), STR (strum, tenths), WND (wander N semitones), PCK
+(one note of the chord), RND (loose, tenths) and FAD (repeats fading, tenths). A step with more
 than one shows the first, marked with "+".
 
 Built from public pieces only.
@@ -52,7 +55,10 @@ NF = len(FIELDS)
 EFFECTS = (
     ("ARP", "arp"), ("VIB", "vibrato"), ("SWP", "sweep"), ("RPT", "repeat"), ("BND", "bend"), ("OCT", "octave"),
     ("CHN", "chance"), ("DLY", "offset"), ("LEN", "gate"),
+    ("HOP", "jump"), ("EVR", "every"), ("FIL", "fill"), ("NOF", "nofill"), ("STR", "strum"), ("WND", "wander"),
+    ("PCK", "pick"), ("RND", "loose"), ("FAD", "fade"),
 )
+TENTHS = ("vibrato", "strum", "loose", "fade")   # shown and stepped in tenths
 
 
 def note_text(step) -> str:
@@ -90,12 +96,12 @@ def effect_text(step) -> str:
         n = round(v * 20)
     elif key == "gate":
         n = round(v * 8)
-    elif key == "vibrato":
+    elif key in TENTHS:
         n = round(v * 10)
     else:
         n = int(v)
     digit = f"{n:X}" if 0 <= n <= 15 else ("+" if n > 15 else f"{abs(n) % 16:X}")
-    if key in ("sweep", "bend", "octave") and n < 0:
+    if key in ("sweep", "bend", "octave", "strum") and n < 0:
         digit = f"{abs(n):X}"[-1]
         tag = tag[:2] + "-"
     return f"{tag}{digit}" + ("+" if count > 1 else " ")
@@ -251,8 +257,8 @@ def TrackerView(tracks=None, visible: int = 3):
             key = EFFECTS[got[0]][1]
             if key in COMPONENTS:
                 lo, hi, _d, whole, _w = COMPONENTS[key]
-                stepv = 1 if whole else (0.1 if key == "vibrato" else 0.05)
-                put(tr, i, key, got[1] + dy * stepv)
+                stepv = 1 if whole else (0.1 if key in TENTHS else 0.05)
+                put(tr, i, key, round(max(lo, min(hi, got[1] + dy * stepv)), 4))
             elif key == "chance":
                 tr.edit(i, chance=max(0.0, min(1.0, step.chance + 0.1 * dy)))
             elif key == "offset":
