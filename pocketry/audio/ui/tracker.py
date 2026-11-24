@@ -19,6 +19,7 @@ playing row is lit; under the grid, the field under the cursor in words.
     hold Y + LEFT/RIGHT  shift the track's pattern a step; hold Y + UP/DOWN: transpose it
     keys (REC on, stopped) step entry: a key played writes its note at the cursor, a row down
     SELECT               the track's groove: STRAIGHT, SHUFFLE, LILT ... (in its heading)
+    hold Y + L2 / R2     the track's humanize, in tenths (its heading shows ±)
     hold Y + SELECT      the track's direction: forward, reverse (<<), ping-pong (<>), random (??)
 
 Effects: ARP VIB SWP (the arp, vibrato and sweep components), RPT, BND, OCT
@@ -151,7 +152,7 @@ def TrackerView(tracks=None, visible: int = 3):
                              effect_text(x.steps[i])) if i < x.length else None
                             for i in range(top, min(rows, top + shown))) for x in cols)
         return (c["row"], c["col"], first, cells, now, tuple(x.name for x in cols),
-                tuple((x.pattern, music.groove_name(x), x.direction) for x in cols), rows, top)
+                tuple((x.pattern, music.groove_name(x), x.direction, round(x.humanize, 2)) for x in cols), rows, top)
 
     st = use_watch(state)
     heard = use_ref(list)   # keys played (any thread), written on the next frame
@@ -334,6 +335,12 @@ def TrackerView(tracks=None, visible: int = 3):
                 current()
             bump()
             return True
+        if b in ("L2", "R2") and kind == "press" and c["y"]:
+            tr, _i, _f = current()
+            if tr is not None:
+                music.set_humanize(tr, round(tr.humanize + (0.1 if b == "R2" else -0.1), 2))
+            bump()
+            return True
         if b in ("L2", "R2") and kind == "press":
             c["touched"] = time.monotonic()
             c["row"] = max(0, c["row"] + (16 if b == "R2" else -16))
@@ -378,9 +385,9 @@ def TrackerView(tracks=None, visible: int = 3):
         col_w = (rect.width - 8 - num_w) // max(1, len(shown))
         for k, name in enumerate(shown):
             cx = x0 + num_w + k * col_w
-            pat, groove, way = patterns[k]
+            pat, groove, way, loose = patterns[k]
             arrow = {"FORWARD": "", "REVERSE": " <<", "PINGPONG": " <>", "RANDOM": " ??"}[way]
-            label = f"{name.upper()[:8]} {'ABCDEFGH'[pat]}{arrow}" + ("" if groove == "STRAIGHT" else f" ~{groove}")
+            label = f"{name.upper()[:8]} {'ABCDEFGH'[pat]}{arrow}" + ("" if groove == "STRAIGHT" else f" ~{groove}") + (f" ±{round(loose * 100)}" if loose else "")
             paint.label(surf, label, (cx + 4, rect.top, col_w - 8, lh), "xs",
                         "accent" if col_c // NF == first + k else "muted")
         for r in range(body_rows):

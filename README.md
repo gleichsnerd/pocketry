@@ -1148,6 +1148,9 @@ Chains: `music.set_chain(track, "AABC")` has a track play its patterns in
 turn outside song mode, each to its own end, so tracks with chains of
 different lengths drift against each other as a tracker's do. `ChainRow`.
 
+Humanize: `music.set_humanize(track, 0.3)` loosens every step of a track
+(time and velocity, as the `loose` component); Y+L2/R2 on the tracker.
+
 Directions: `music.set_direction(track, "PINGPONG")` walks a track's
 steps FORWARD, REVERSE, PINGPONG (there and back, the ends once) or RANDOM
 (the screen showing the step the sound plays); Y+SELECT on the tracker.
@@ -1273,7 +1276,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 711 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 713 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

@@ -183,6 +183,20 @@ class Music:
         if self._clock_out:
             self._clock_out.bpm = self.transport.bpm
 
+    def set_humanize(self, track, amount: float) -> None:
+        """How loose a whole track plays, 0..1: each step moved up to a
+        quarter step and its velocity up to a quarter either way, at random
+        (a step's own "loose" component wins). Successive changes are one undo."""
+        after = max(0.0, min(1.0, float(amount)))
+        before = track.humanize
+
+        def put(v):
+            with self.sequencer._lock:
+                track.humanize = v
+        put(after)
+        self.app.history.record(f"{track.name} humanize", lambda: put(before), lambda: put(after),
+                                merge=("humanize", track.name))
+
     def set_chain(self, track, chain) -> None:
         """A track's chain: patterns it plays in turn outside song mode, each
         to its end ("AABC", or [0, 0, 1, 2]; up to 16; empty: just the pattern

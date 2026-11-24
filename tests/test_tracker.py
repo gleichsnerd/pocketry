@@ -137,6 +137,19 @@ class Schedule(unittest.TestCase):
         self.assertEqual(notes, [96000])                                      # then the first step
         self.assertIsNone(self.seq.click_slot)                                # and the click is gone
 
+    def test_humanize(self):
+        for i in range(4):
+            self.t.set(i, 60, velocity=0.8)
+        self.t.humanize = 1.0
+        self.seq.play(seed=3)
+        self.seq.advance(16 * STEP)
+        ons = [(w, v) for _, _n, v, _s, w in self.e.of("on")]
+        offsets = [w - k * STEP for k, (w, _v) in enumerate(ons)]
+        self.assertTrue(any(o != 0 for o in offsets))
+        self.assertTrue(all(abs(o) <= STEP // 4 for o in offsets))
+        self.assertGreater(len({v for _w, v in ons}), 1)
+        self.assertEqual(self.t.to_dict()["humanize"], 1.0)
+
     def test_directions(self):
         for i in range(4):
             self.t.set(i, 60 + i)
@@ -218,6 +231,12 @@ class Service(AppCase):
         self.app.top.dispatch(InputEvent("A", "release"), lambda b: False)
         self.draw()
         self.assertFalse(self.music.sequencer.filling)
+
+    def test_set_humanize(self):
+        self.music.set_humanize(self.lead, 0.3)
+        self.music.set_humanize(self.lead, 0.5)
+        self.app.history.undo()
+        self.assertEqual(self.lead.humanize, 0.0)
 
     def test_set_chain(self):
         self.music.set_chain(self.lead, "aabx")
@@ -361,6 +380,12 @@ class Service(AppCase):
         top.dispatch(InputEvent("Y", "release"), lambda x: False)
         self.draw()
         self.assertEqual(self.bass.direction, "REVERSE")
+        top.dispatch(InputEvent("Y", "press"), lambda x: False)
+        top.dispatch(InputEvent("R2", "press"), lambda x: x == "Y")
+        top.dispatch(InputEvent("R2", "press"), lambda x: x == "Y")
+        top.dispatch(InputEvent("Y", "release"), lambda x: False)
+        self.draw()
+        self.assertAlmostEqual(self.bass.humanize, 0.2)
         self.music.play()
         self.draw()
 

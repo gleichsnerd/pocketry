@@ -159,6 +159,7 @@ class Track:
         self.groove = None        # step lengths relative to each other (GROOVES), cycling; None: even
         self.direction = "FORWARD"  # DIRECTIONS: the order its steps play in
         self.chain = []           # pattern indices played in turn outside song mode (a tracker's chain)
+        self.humanize = 0.0       # 0..1: every step a little early or late, louder or softer (as "loose")
         self._link = 0            # where in the chain it is
         self.note = int(note)     # what a newly switched-on step plays
         self.mute = False
@@ -394,6 +395,8 @@ class Track:
             d["direction"] = self.direction
         if self.chain:
             d["chain"] = list(self.chain)
+        if self.humanize:
+            d["humanize"] = round(self.humanize, 3)
         if not self.local:
             d["local"] = False
         if not self.follow:
@@ -412,6 +415,7 @@ class Track:
         self.cc_slots = [max(0, min(127, int(v))) for v in d.get("cc_slots", [74, 71, 73, 72, 1, 7, 10, 91])][:8]
         self.direction = d.get("direction", "FORWARD") if d.get("direction") in DIRECTIONS else "FORWARD"
         self.chain = [max(0, min(PATTERNS - 1, int(x))) for x in d.get("chain", [])][:CHAIN_MAX]
+        self.humanize = max(0.0, min(1.0, float(d.get("humanize", 0.0))))
         g = d.get("groove")
         self.groove = [max(0.1, float(x)) for x in g] if g else None
         prog = d.get("program")
@@ -803,6 +807,9 @@ class Sequencer:
             if "loose" in c:
                 at += int((rng.random() * 2 - 1) * 0.25 * c["loose"] * length)
                 velocity *= 1.0 + (rng.random() - 0.5) * 0.5 * c["loose"]
+        if track.humanize > 0 and "loose" not in c:   # the track's own looseness, on every step
+            at += int((self._rng.random() * 2 - 1) * 0.25 * track.humanize * length)
+            velocity *= 1.0 + (self._rng.random() - 0.5) * 0.5 * track.humanize
         notes = [max(0, min(127, n_)) for n_ in notes]
         velocity = max(0.05, min(1.0, velocity))
         repeats = int(c.get("repeat", 1))
