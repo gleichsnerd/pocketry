@@ -12,6 +12,10 @@
  * RUN plays a glissando into every note: the strings below it in a
  * pentatonic sweep, up to eight of them, quick as a hand dragged across.
  *
+ * ACTION is the hands themselves: the finger leaving the string with a soft
+ * snap (a fleshy thud for a round TONE, a nail's click for a bright one),
+ * and the palm landing on a string to stop it when a note is let go.
+ *
  * readouts: 0 the last note plucked, 1 its level.
  */
 #include "pocketry.h"
@@ -21,7 +25,7 @@
 #define HP_LEN 4096
 #define HP_RUN 8
 #define HP_SYM 3
-enum { harp_TONE, harp_DECAY, harp_BODY, harp_SHIMMER, harp_RUN, harp_LEVEL, harp_A, harp_D, harp_S, harp_R,
+enum { harp_TONE, harp_DECAY, harp_BODY, harp_SHIMMER, harp_RUN, harp_ACTION, harp_LEVEL, harp_A, harp_D, harp_S, harp_R,
        harp_GLIDE, harp_MODE, harp_COUNT };
 static const pk_param_info harp_params[harp_COUNT] = {
     {"tone", "TONE", "", 0.f, 1.f, 0.4f, 0},
@@ -29,6 +33,7 @@ static const pk_param_info harp_params[harp_COUNT] = {
     {"body", "BODY", "", 0.f, 1.f, 0.5f, 0},
     {"shimmer", "SHIMMER", "", 0.f, 1.f, 0.3f, 0},
     {"run", "RUN", "", 0.f, 8.f, 0.f, PK_PARAM_STEPPED},
+    {"action", "ACTION", "", 0.f, 1.f, 0.35f, 0},
     PK_POLY_PARAMS(0.5f, 8000.f, 1.f, 2500.f),
 };
 typedef struct {
@@ -49,6 +54,9 @@ typedef struct {
     hp_pending run[PK_POLY_VOICES][HP_RUN + 1]; /* the sweep, then the note itself */
     int nrun[PK_POLY_VOICES];
     pk_svf body[2];
+    float snap, palm;          /* the finger leaving a string; a palm stopping one */
+    pk_svf snap_f, palm_f;
+    int gate_was[PK_POLY_VOICES];
     uint32_t rng;
     float show[2];
 } harp;
@@ -60,6 +68,10 @@ static void harp_init(harp *m) {
     memset(m->run, 0, sizeof(m->run));
     memset(m->nrun, 0, sizeof(m->nrun));
     memset(m->body, 0, sizeof(m->body));
+    m->snap = m->palm = 0.f;
+    memset(&m->snap_f, 0, sizeof(m->snap_f));
+    memset(&m->palm_f, 0, sizeof(m->palm_f));
+    memset(m->gate_was, 0, sizeof(m->gate_was));
     m->rng = 0x4A2Bu;
     m->show[0] = -1.f;
     m->show[1] = 0.f;
@@ -80,6 +92,7 @@ static void hp_pluck(harp *m, hp_string *s, float hz, float vel) {
         int at = (s->w - n + i + HP_LEN) & (HP_LEN - 1);
         s->line[at] += add;
     }
+    m->snap = fmaxf(m->snap, vel);
 }
 static void harp_start(harp *m, int i, int fresh) {
     (void)fresh;
@@ -118,6 +131,16 @@ static void harp_process(void *self, float *io, int frames) {
     const float bright = 0.25f + 0.55f * m->p[harp_TONE];
     const float g1 = pk_svf_g(220.f, m->sr), g2 = pk_svf_g(900.f, m->sr), bk = pk_svf_k(0.55f);
     float loud = 0.f;
+    for (int vi = 0; vi < PK_POLY_VOICES; vi++) { /* a note let go: the palm comes down on it */
+        int g = !pk_voice_idle(&m->poly.v[vi]) && m->poly.v[vi].gate;
+        if (!g && m->gate_was[vi]) m->palm = fmaxf(m->palm, 0.6f);
+        m->gate_was[vi] = g;
+    }
+    const float action = m->p[harp_ACTION];
+    const float snap_g = pk_svf_g(900.f + 2800.f * m->p[harp_TONE], m->sr), snap_k = pk_svf_k(0.5f);
+    const float palm_g = pk_svf_g(260.f, m->sr), palm_k = pk_svf_k(0.4f);
+    const float snap_fall = expf(-1.f / ((0.006f - 0.003f * m->p[harp_TONE]) * m->sr));
+    const float palm_fall = expf(-1.f / (0.012f * m->sr));
     /* the sympathetic strings follow the newest note: its fifth and two octaves */
     int newest = -1;
     uint32_t born = 0;
@@ -178,6 +201,15 @@ static void harp_process(void *self, float *io, int frames) {
                 sy += y;
             }
         float x = mix + sy * shimmer;
+        if (m->snap + m->palm > 1e-5f) { /* the hands */
+            float a, b;
+            pk_svf_run(&m->snap_f, pk_noise(&m->rng) * m->snap, snap_g, snap_k, &a, NULL);
+            pk_svf_run(&m->palm_f, pk_noise(&m->rng) * m->palm, palm_g, palm_k, &b, NULL);
+            x += action * (0.35f * a + 1.2f * b);
+            m->snap *= snap_fall;
+            m->palm *= palm_fall;
+            if (m->snap + m->palm <= 1e-5f) m->snap = m->palm = 0.f;
+        }
         float b1, b2;
         pk_svf_run(&m->body[0], x, g1, bk, &b1, NULL);
         pk_svf_run(&m->body[1], x, g2, bk, &b2, NULL);

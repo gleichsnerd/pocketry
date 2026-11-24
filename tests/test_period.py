@@ -34,7 +34,7 @@ ENGINES = {
     "shawm": ["bore", "bite", "size", "breath"],
     "brass": ["pitches", "key", "lips", "blat", "mute"],
     "field": ["drum", "tension", "snares", "muffle", "roll", "flam", "action"],
-    "harp": ["tone", "decay", "body", "shimmer", "run"],
+    "harp": ["tone", "decay", "body", "shimmer", "run", "action"],
     "carnyx": ["growl", "rattle", "head", "blare"],
     "forge": ["strike", "metal", "weight", "damp"],
     "positive": ["stops", "chiff", "wind", "tremulant", "action"],
@@ -43,7 +43,7 @@ ENGINES = {
 LIVELY = {"brass": {"pitches": 1}, "gurdy": {"buzz": 0.8}}
 HELD = {"field": {"drum": 0}, "forge": {"strike": 0}}
 # over in a moment, so measured on their own below: the pipes' gracenote, the bugle's blat
-MOMENTARY = {("gurdy", "action"), ("field", "action"), ("positive", "action"), ("pipes", "grace"), ("brass", "blat"), ("harp", "run"), ("positive", "chiff"),
+MOMENTARY = {("harp", "action"), ("gurdy", "action"), ("field", "action"), ("positive", "action"), ("pipes", "grace"), ("brass", "blat"), ("harp", "run"), ("positive", "chiff"),
              ("positive", "tremulant")}  # a shake over time, measured below
 
 
@@ -487,3 +487,24 @@ class OrganAction(unittest.TestCase):
         energy = lambda x: sum(abs(x[i] - x[i - 1]) for i in range(1, len(x)))
         self.assertGreater(energy(on_down), 1.2 * energy(off_down))
         self.assertGreater(energy(on_up), 1.2 * energy(off_up))
+
+
+class HarpAction(unittest.TestCase):
+    """The harpist's hands: a snap as the finger leaves, a palm stopping the string."""
+
+    def take(self, action):
+        s = Synth("harp", action=action, shimmer=0.0, decay=0.3, env_release=60.0)
+        self.addCleanup(s.close)
+        s.e.note_on(60, 1.0)
+        down = s.left(480)
+        s.left(SR // 4)
+        s.e.note_off(60)
+        return down, s.left(960)
+
+    def test_snap_and_palm(self):
+        hf = lambda x: sum(abs(x[i] - 2 * x[i - 1] + x[i - 2]) for i in range(2, len(x)))
+        lo = lambda x: sum(abs(v) for v in x)
+        on_d, on_u = self.take(1.0)
+        off_d, off_u = self.take(0.0)
+        self.assertGreater(hf(on_d), 1.2 * hf(off_d))
+        self.assertGreater(lo(on_u), 1.2 * lo(off_u))
