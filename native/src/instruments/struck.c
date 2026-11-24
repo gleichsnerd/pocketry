@@ -52,8 +52,9 @@ static void struck_init(struck *m) {
 }
 static void struck_start(struck *m, int i, int fresh) {
     (void)fresh;
-    m->hit[i] = m->poly.v[i].vel;
-    m->click[i] = m->poly.v[i].vel;
+    float v = m->poly.v[i].vel * (1.f + 0.06f * pk_noise(&m->rng)); /* no two strokes alike */
+    m->hit[i] = v;
+    m->click[i] = v;
 }
 static void struck_process(void *self, float *io, int frames) {
     struck *m = (struck *)self;

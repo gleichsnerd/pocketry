@@ -66,11 +66,12 @@ static void harp_init(harp *m) {
 }
 /* pluck a string at `hz`: a soft pulse whose width follows TONE */
 static void hp_pluck(harp *m, hp_string *s, float hz, float vel) {
+    vel = clampf(vel * (1.f + 0.08f * pk_noise(&m->rng)), 0.02f, 1.f); /* no two fingers alike */
     float len = clampf(m->sr / hz - 0.5f, 4.f, (float)HP_LEN - 4.f);
     s->len = len;
     float decay = m->p[harp_DECAY];
     s->loss = powf(10.f, -3.f / (decay * hz)); /* -60 dB over DECAY at this pitch */
-    float width = 0.5f - 0.42f * m->p[harp_TONE];
+    float width = clampf(0.5f - 0.42f * m->p[harp_TONE] + 0.05f * pk_noise(&m->rng), 0.04f, 0.6f);
     int n = (int)len;
     for (int i = 0; i < n; i++) {
         float x = (float)i / (float)n;
