@@ -208,8 +208,8 @@ def FillPad(height: int = 56):
         elif ev.kind == "release":
             music.set_fill(False)
         return True
-    return Box(Text("FILL", style="step.label"), style="step step.now" if on else "step", active=on, focusable=True,
-               focus_id="fill", on_button=on_button, height=height)
+    return Column(Box(Text("FILL", style="step.label"), style="step step.now" if on else "step", active=on,
+                      focusable=True, focus_id="fill", on_button=on_button, flex=1), height=height)
 
 
 @component
