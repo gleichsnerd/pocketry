@@ -17,6 +17,7 @@ playing row is lit; under the grid, the field under the cursor in words.
     hold A + LEFT/RIGHT  note an octave; on the effect, the next command
     X                    clear the field (a note: the step goes off)
     SELECT               the track's groove: STRAIGHT, SHUFFLE, LILT ... (in its heading)
+    hold Y + SELECT      the track's direction: forward, reverse (<<), ping-pong (<>), random (??)
 
 Effects: ARP VIB SWP (the arp, vibrato and sweep components), RPT, BND, OCT
 (repeat, bend, octave), CHN (chance, in tenths), DLY (played late, in
@@ -31,7 +32,7 @@ import pygame
 
 from ...core import paint
 from ...core.ui import Box, Column, Draw, Text, component, use_ref, use_state, use_theme, use_watch
-from ..sequencing.sequencer import COMPONENTS, GROOVES
+from ..sequencing.sequencer import COMPONENTS, DIRECTIONS, GROOVES
 from .sequencing import use_music
 from .views import use_audio
 
@@ -131,7 +132,7 @@ def TrackerView(tracks=None, visible: int = 3):
                              effect_text(x.steps[i])) if i < x.length else None for i in range(rows)) for x in cols)
         now = tuple(seq.current_step(x) if music.playing else None for x in cols)
         return (c["row"], c["col"], first, cells, now, tuple(x.name for x in cols),
-                tuple((x.pattern, music.groove_name(x)) for x in cols), rows)
+                tuple((x.pattern, music.groove_name(x), x.direction) for x in cols), rows)
 
     st = use_watch(state)
 
@@ -276,6 +277,12 @@ def TrackerView(tracks=None, visible: int = 3):
             current()
             bump()
             return True
+        if b == "SELECT" and kind == "press" and c["y"]:
+            tr, _i, _f = current()
+            if tr is not None:
+                music.set_direction(tr, DIRECTIONS[(DIRECTIONS.index(tr.direction) + 1) % len(DIRECTIONS)])
+            bump()
+            return True
         if b == "SELECT" and kind == "press":
             tr, _i, _f = current()
             if tr is not None:
@@ -312,8 +319,9 @@ def TrackerView(tracks=None, visible: int = 3):
         col_w = (rect.width - 8 - num_w) // max(1, len(shown))
         for k, name in enumerate(shown):
             cx = x0 + num_w + k * col_w
-            pat, groove = patterns[k]
-            label = f"{name.upper()[:8]} {'ABCDEFGH'[pat]}" + ("" if groove == "STRAIGHT" else f" ~{groove}")
+            pat, groove, way = patterns[k]
+            arrow = {"FORWARD": "", "REVERSE": " <<", "PINGPONG": " <>", "RANDOM": " ??"}[way]
+            label = f"{name.upper()[:8]} {'ABCDEFGH'[pat]}{arrow}" + ("" if groove == "STRAIGHT" else f" ~{groove}")
             paint.label(surf, label, (cx + 4, rect.top, col_w - 8, lh), "xs",
                         "accent" if col_c // NF == first + k else "muted")
         for r in range(body_rows):

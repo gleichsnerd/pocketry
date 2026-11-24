@@ -87,6 +87,23 @@ class Schedule(unittest.TestCase):
         self.seq.advance(8 * STEP)
         self.assertEqual([e[1] for e in self.e.of("on")][2:], [60, 62])
 
+    def test_directions(self):
+        for i in range(4):
+            self.t.set(i, 60 + i)
+        order = {}
+        for d in ("FORWARD", "REVERSE", "PINGPONG", "RANDOM"):
+            self.e.log.clear()
+            self.t.direction = d
+            self.seq.play()
+            self.seq.advance(8 * STEP)
+            order[d] = [e[1] - 60 for e in self.e.of("on")]
+        self.assertEqual(order["FORWARD"], [0, 1, 2, 3, 0, 1, 2, 3])
+        self.assertEqual(order["REVERSE"], [3, 2, 1, 0, 3, 2, 1, 0])
+        self.assertEqual(order["PINGPONG"], [0, 1, 2, 3, 2, 1, 0, 1])
+        self.assertEqual(sorted(set(order["RANDOM"])) <= [0, 1, 2, 3], True)
+        self.assertNotEqual(order["RANDOM"], order["FORWARD"])
+        self.assertEqual(self.t.to_dict()["direction"], "RANDOM")
+
     def test_grooves(self):
         other = self.seq.add_track("bass", slot="bass", length=4)
         for tr in (self.t, other):
@@ -151,6 +168,14 @@ class Service(AppCase):
         self.app.top.dispatch(InputEvent("A", "release"), lambda b: False)
         self.draw()
         self.assertFalse(self.music.sequencer.filling)
+
+    def test_set_direction(self):
+        self.music.set_direction(self.lead, "pingpong")
+        self.assertEqual(self.lead.direction, "PINGPONG")
+        self.app.history.undo()
+        self.assertEqual(self.lead.direction, "FORWARD")
+        with self.assertRaises(ValueError):
+            self.music.set_direction(self.lead, "SIDEWAYS")
 
     def test_set_groove(self):
         self.music.set_groove(self.lead, "lilt")
@@ -238,6 +263,13 @@ class Service(AppCase):
         self.assertEqual(self.music.groove_name(self.bass), "SHUFFLE")
         self.press("SELECT")
         self.assertEqual(self.music.groove_name(self.bass), "LILT")
+        top = self.app.top
+        top.dispatch(InputEvent("Y", "press"), lambda x: False)
+        top.dispatch(InputEvent("SELECT", "press"), lambda x: x == "Y")
+        top.dispatch(InputEvent("SELECT", "release"), lambda x: x == "Y")
+        top.dispatch(InputEvent("Y", "release"), lambda x: False)
+        self.draw()
+        self.assertEqual(self.bass.direction, "REVERSE")
         self.music.play()
         self.draw()
 

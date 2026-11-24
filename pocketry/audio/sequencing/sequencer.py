@@ -57,6 +57,7 @@ COMPONENTS = {
                                        "six times a second"),
     "sweep": (-24, 24, 12, True, "slides each note's own pitch this many semitones over the step"),
 }
+DIRECTIONS = ("FORWARD", "REVERSE", "PINGPONG", "RANDOM")   # which way a track walks its steps
 GROOVES = {"STRAIGHT": None, "SHUFFLE": [1.34, 0.66], "LILT": [1.2, 0.8], "LIMP": [1.25, 1.25, 0.75, 0.75],
            "PUSH": [0.85, 1.15], "DRUNK": [1.1, 0.9, 1.05, 0.95, 1.15, 0.85]}
 
@@ -155,6 +156,7 @@ class Track:
         self.cued_mute = None     # and a mute to take on then (from a scene)
         self.rate = float(rate)   # beats per step
         self.groove = None        # step lengths relative to each other (GROOVES), cycling; None: even
+        self.direction = "FORWARD"  # DIRECTIONS: the order its steps play in
         self.note = int(note)     # what a newly switched-on step plays
         self.mute = False
         self.follow = True        # moved by the sequencer's transposer (off for drums)
@@ -326,6 +328,8 @@ class Track:
             d["program"] = self.program
         if self.groove:
             d["groove"] = list(self.groove)
+        if self.direction != "FORWARD":
+            d["direction"] = self.direction
         if not self.local:
             d["local"] = False
         if not self.follow:
@@ -342,6 +346,7 @@ class Track:
         self.local = bool(d.get("local", True))
         self.ccs = {int(k): max(0.0, min(1.0, float(v))) for k, v in d.get("ccs", {}).items() if 0 <= int(k) < 128}
         self.cc_slots = [max(0, min(127, int(v))) for v in d.get("cc_slots", [74, 71, 73, 72, 1, 7, 10, 91])][:8]
+        self.direction = d.get("direction", "FORWARD") if d.get("direction") in DIRECTIONS else "FORWARD"
         g = d.get("groove")
         self.groove = [max(0.1, float(x)) for x in g] if g else None
         prog = d.get("program")
@@ -511,8 +516,24 @@ class Sequencer:
             if found:
                 _i, entry, local = found
                 p = entry.patterns.get(track.name, track.pattern)
-                return p, int(round(local / track.rate)) % track.pattern_length(p)
-        return track.pattern, (n - track._origin) % track.length
+                return p, self._walk(track, int(round(local / track.rate)), track.pattern_length(p), n)
+        return track.pattern, self._walk(track, n - track._origin, track.length, n)
+
+    @staticmethod
+    def _walk(track: Track, k: int, length: int, n: int) -> int:
+        """The step index the k-th step since the pattern began plays, in the
+        track's direction (RANDOM: the same step for the same n every time
+        it is asked, so the screen and the sound agree)."""
+        d = track.direction
+        if length <= 1 or d == "FORWARD":
+            return k % max(1, length)
+        if d == "REVERSE":
+            return length - 1 - k % length
+        if d == "PINGPONG":
+            k %= 2 * length - 2
+            return k if k < length else 2 * length - 2 - k
+        import zlib
+        return zlib.crc32(f"{track.name}:{n}".encode()) % length
 
     @property
     def playing_entry(self) -> int | None:

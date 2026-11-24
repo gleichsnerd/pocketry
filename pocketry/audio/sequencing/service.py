@@ -175,6 +175,21 @@ class Music:
         if self._clock_out:
             self._clock_out.bpm = self.transport.bpm
 
+    def set_direction(self, track, direction: str) -> None:
+        """Which way a track walks its steps: FORWARD, REVERSE, PINGPONG
+        (there and back, the ends once) or RANDOM. One undo step."""
+        from .sequencer import DIRECTIONS
+        direction = str(direction).upper()
+        if direction not in DIRECTIONS:
+            raise ValueError(f"direction one of {', '.join(DIRECTIONS)}")
+        before = track.direction
+
+        def put(v):
+            with self.sequencer._lock:
+                track.direction = v
+        put(direction)
+        self.app.history.record(f"{track.name} direction", lambda: put(before), lambda: put(direction))
+
     def set_fill(self, on: bool) -> None:
         """FILL, held: fill steps play every time round and "nofill" steps
         rest, from the next step scheduled (a performance control: not
