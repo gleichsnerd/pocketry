@@ -38,7 +38,7 @@ from pocketry.audio import (RATES, GenerateView, MidiTrackView, Music, PatternRo
 from pocketry.audio import PlayerKnobs, PlayerView, SketchPad, TapeDeck, TapeKnobs  # noqa: E402
 from pocketry.audio import (ChipFace, CritterView, FrogsView, GooseView, OrganView, StruckView,  # noqa: E402
                             PresetBrowser, PunchPads, ScaleLockView, VoiceHead, WaveDrawEditor, ModMatrixView, MacroKnobs, WavetableView,
-                            TuningView, CpuView, TrackerView, SoundLab, KeysView, SongTimeline, FillPad)
+                            TuningView, CpuView, TrackerView, SoundLab, KeysView, SongTimeline, FillPad, ChainRow)
 
 KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
 
@@ -332,6 +332,8 @@ def main() -> None:
         ("SONG", Column(PatternRow(music.sequencer.track("bass")), PatternRow(music.sequencer.track("lead")),
                         PatternRow(music.sequencer.track("zoo")), SongList(), gap="sm", flex=1),
          "A pattern / add   Y copy here   X remove part   MENU song mode"),
+        ("CHAIN", Column(*[ChainRow(music.sequencer.track(n)) for n in ("bass", "lead", "zoo")], gap="md", flex=1),
+         "A on + adds   A+up/down pattern   X removes"),
         ("ARRANGE", SongTimeline(), "A mute  A+up/down pattern  A+left/right move  Y copy  X remove  L2/R2 repeats"),
         ("MAKE", ArmedGenerate(), "A+d-pad knobs   A on a button: euclid or dice (undo: Y+L1)"),
         ("GEAR", ArmedMidi(), "A+d-pad: channel, local, program, controllers"),

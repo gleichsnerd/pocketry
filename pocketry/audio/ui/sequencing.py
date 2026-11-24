@@ -519,3 +519,42 @@ def MidiTrackView(track):
              cols=3),
         Grid(*[cc_knob(i, cc) for i, cc in enumerate(track.cc_slots)], cols=8),
         gap="sm")
+
+
+@component
+def ChainRow(track):
+    """A track's chain: the patterns it plays in turn outside song mode. A on
+    "+" adds a link (the last one again); hold A + up/down changes a link's
+    pattern; X removes one. The link playing is lit."""
+    music = use_music()
+    chain, link, playing = use_watch(lambda: (tuple(track.chain), track.link, music.playing))
+
+    def cell(i: int):
+        if i == len(chain):
+            def add(ev) -> bool:
+                if ev.button == "A" and ev.kind == "press":
+                    music.set_chain(track, list(chain) + [chain[-1] if chain else track.pattern])
+                    return True
+                return False
+            return Box(Text("+", style="step.label"), style="step", focusable=True, focus_id=f"chain:{track.name}:+",
+                       on_button=add, key="+")
+
+        def on_adjust(steps: int, fine: bool) -> None:
+            c = list(track.chain)
+            c[i] = max(0, min(PATTERNS - 1, c[i] + (1 if steps > 0 else -1)))
+            music.set_chain(track, c)
+
+        def on_button(ev) -> bool:
+            if ev.button == "X" and ev.kind == "press":
+                music.set_chain(track, [p for k, p in enumerate(track.chain) if k != i])
+                return True
+            return False
+        now = playing and i == link
+        return Box(Text(PATTERN_NAMES[chain[i]], style="step.label"), style="step step.now" if now else "step",
+                   active=now, focusable=True, focus_id=f"chain:{track.name}:{i}", adjust="hold",
+                   on_adjust=on_adjust, on_button=on_button, key=i)
+    from ..sequencing.sequencer import CHAIN_MAX
+    cells = [cell(i) for i in range(len(chain))] + ([cell(len(chain))] if len(chain) < CHAIN_MAX else [])
+    return Column(Text(f"{track.name.upper()} CHAIN" + ("" if chain else ": just the pattern shown"),
+                       style="caption"),
+                  Grid(*cells, cols=8), gap="xs")

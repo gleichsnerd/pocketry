@@ -175,6 +175,24 @@ class Music:
         if self._clock_out:
             self._clock_out.bpm = self.transport.bpm
 
+    def set_chain(self, track, chain) -> None:
+        """A track's chain: patterns it plays in turn outside song mode, each
+        to its end ("AABC", or [0, 0, 1, 2]; up to 16; empty: just the pattern
+        shown). Tracks with chains of different lengths drift against each
+        other, as a tracker's do. One undo step."""
+        from .sequencer import CHAIN_MAX, PATTERN_NAMES, PATTERNS
+        if isinstance(chain, str):
+            chain = [PATTERN_NAMES.index(ch) for ch in chain.upper() if ch in PATTERN_NAMES]
+        after = [max(0, min(PATTERNS - 1, int(x))) for x in chain][:CHAIN_MAX]
+        before = list(track.chain)
+
+        def put(v):
+            with self.sequencer._lock:
+                track.chain = list(v)
+                track._link = 0
+        put(after)
+        self.app.history.record(f"{track.name} chain", lambda: put(before), lambda: put(after))
+
     def set_direction(self, track, direction: str) -> None:
         """Which way a track walks its steps: FORWARD, REVERSE, PINGPONG
         (there and back, the ends once) or RANDOM. One undo step."""

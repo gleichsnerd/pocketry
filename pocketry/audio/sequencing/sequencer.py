@@ -57,6 +57,7 @@ COMPONENTS = {
                                        "six times a second"),
     "sweep": (-24, 24, 12, True, "slides each note's own pitch this many semitones over the step"),
 }
+CHAIN_MAX = 16                 # patterns in a track's chain
 DIRECTIONS = ("FORWARD", "REVERSE", "PINGPONG", "RANDOM")   # which way a track walks its steps
 GROOVES = {"STRAIGHT": None, "SHUFFLE": [1.34, 0.66], "LILT": [1.2, 0.8], "LIMP": [1.25, 1.25, 0.75, 0.75],
            "PUSH": [0.85, 1.15], "DRUNK": [1.1, 0.9, 1.05, 0.95, 1.15, 0.85]}
@@ -157,6 +158,8 @@ class Track:
         self.rate = float(rate)   # beats per step
         self.groove = None        # step lengths relative to each other (GROOVES), cycling; None: even
         self.direction = "FORWARD"  # DIRECTIONS: the order its steps play in
+        self.chain = []           # pattern indices played in turn outside song mode (a tracker's chain)
+        self._link = 0            # where in the chain it is
         self.note = int(note)     # what a newly switched-on step plays
         self.mute = False
         self.follow = True        # moved by the sequencer's transposer (off for drums)
@@ -172,6 +175,11 @@ class Track:
         self._rounds = 0          # times the playing pattern has come back to its first step
 
     # -- patterns ------------------------------------------------------------------
+    @property
+    def link(self) -> int:
+        """Where in its chain the track is playing."""
+        return self._link
+
     @property
     def steps(self) -> list:
         """The steps of the pattern being shown and edited."""
@@ -330,6 +338,8 @@ class Track:
             d["groove"] = list(self.groove)
         if self.direction != "FORWARD":
             d["direction"] = self.direction
+        if self.chain:
+            d["chain"] = list(self.chain)
         if not self.local:
             d["local"] = False
         if not self.follow:
@@ -347,6 +357,7 @@ class Track:
         self.ccs = {int(k): max(0.0, min(1.0, float(v))) for k, v in d.get("ccs", {}).items() if 0 <= int(k) < 128}
         self.cc_slots = [max(0, min(127, int(v))) for v in d.get("cc_slots", [74, 71, 73, 72, 1, 7, 10, 91])][:8]
         self.direction = d.get("direction", "FORWARD") if d.get("direction") in DIRECTIONS else "FORWARD"
+        self.chain = [max(0, min(PATTERNS - 1, int(x))) for x in d.get("chain", [])][:CHAIN_MAX]
         g = d.get("groove")
         self.groove = [max(0.1, float(x)) for x in g] if g else None
         prog = d.get("program")
@@ -561,6 +572,9 @@ class Sequencer:
                 t._origin = 0
                 t._rounds = 0
                 t._skip.clear()
+                t._link = 0
+                if t.chain and not self.song_mode:
+                    t.pattern = t.chain[0]
             if self.player is not None:
                 self.player.stop(self)
                 self.player.start(self, start, 0.0)
@@ -634,6 +648,10 @@ class Sequencer:
                         track._rounds = -1 if n > 0 else 0                             # this is round 0
                         if track.cued_mute is not None:
                             track.mute, track.cued_mute = track.cued_mute, None
+                    elif (track.chain and not self.song_mode and n > track._origin
+                          and (n - track._origin) % track.length == 0):   # the next link of its chain
+                        track._link = (track._link + 1) % len(track.chain)
+                        track.pattern, track._origin, track._rounds = track.chain[track._link], n, -1
                     beat = self.step_beat(track, n)
                     frame = self.transport.frame_at(beat)
                     end = self.transport.frame_at(self.step_beat(track, n + 1))  # where the next begins

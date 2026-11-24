@@ -1125,6 +1125,10 @@ Step entry: with REC on and the sequence stopped, a key played (pads,
 keyboard, MIDI) writes its note and velocity at the tracker's cursor and
 moves a row down.
 
+Chains: `music.set_chain(track, "AABC")` has a track play its patterns in
+turn outside song mode, each to its own end, so tracks with chains of
+different lengths drift against each other as a tracker's do. `ChainRow`.
+
 Directions: `music.set_direction(track, "PINGPONG")` walks a track's
 steps FORWARD, REVERSE, PINGPONG (there and back, the ends once) or RANDOM
 (the screen showing the step the sound plays); Y+SELECT on the tracker.
@@ -1250,7 +1254,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 704 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 707 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

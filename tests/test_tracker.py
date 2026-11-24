@@ -87,6 +87,21 @@ class Schedule(unittest.TestCase):
         self.seq.advance(8 * STEP)
         self.assertEqual([e[1] for e in self.e.of("on")][2:], [60, 62])
 
+    def test_chains(self):
+        other = self.seq.add_track("bass", slot="bass", length=4)
+        other.set(0, 40)
+        for p, (length, note) in enumerate(((4, 60), (2, 70), (3, 80))):
+            self.t.select(p)
+            self.t.length = length
+            self.t.set(0, note)
+        self.t.select(0)
+        self.t.chain = [0, 1, 1, 2]
+        self.seq.play()
+        self.seq.advance(4 * STEP * 4)
+        lead = [(n, w // STEP) for _, n, _v, sl, w in self.e.of("on") if sl == self.e.slot("lead").index]
+        self.assertEqual(lead[:6], [(60, 0), (70, 4), (70, 6), (80, 8), (60, 11), (70, 15)])   # A B B C, round again
+        self.assertEqual(self.t.to_dict()["chain"], [0, 1, 1, 2])
+
     def test_directions(self):
         for i in range(4):
             self.t.set(i, 60 + i)
@@ -168,6 +183,34 @@ class Service(AppCase):
         self.app.top.dispatch(InputEvent("A", "release"), lambda b: False)
         self.draw()
         self.assertFalse(self.music.sequencer.filling)
+
+    def test_set_chain(self):
+        self.music.set_chain(self.lead, "aabx")
+        self.assertEqual(self.lead.chain, [0, 0, 1])
+        self.app.history.undo()
+        self.assertEqual(self.lead.chain, [])
+
+    def test_chain_row(self):
+        from pocketry.audio import ChainRow
+        self.app.push(Screen(ChainRow(self.lead)))
+        self.draw()
+        top = self.app.top
+        top.focus(f"chain:lead:+")
+        top.dispatch(InputEvent("A", "press"), lambda b: False)
+        self.draw()
+        top.focus(f"chain:lead:+")
+        top.dispatch(InputEvent("A", "press"), lambda b: False)
+        self.draw()
+        self.assertEqual(self.lead.chain, [0, 0])
+        top.focus("chain:lead:1")
+        top.dispatch(InputEvent("UP", "press"), lambda b: b == "A")
+        self.draw()
+        self.assertEqual(self.lead.chain, [0, 1])
+        top.dispatch(InputEvent("X", "press"), lambda b: False)
+        self.draw()
+        self.assertEqual(self.lead.chain, [0])
+        self.music.play()
+        self.draw()
 
     def test_set_direction(self):
         self.music.set_direction(self.lead, "pingpong")
