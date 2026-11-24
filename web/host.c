@@ -13,19 +13,26 @@
 #define FX_MAX 3
 #define MAX_SLOTS 16
 
+/* entries.h lists each library: ENTRY(name) for a C library compiled with
+ * pk_module_entry renamed to pk_entry_<name>, ENTRY_RAW(symbol) for one
+ * linked as it is (the Rust CHIMERA library keeps pk_module_entry). */
 #define ENTRY(n) extern const pk_module_desc *pk_entry_##n(int);
+#define ENTRY_RAW(f) extern const pk_module_desc *f(int);
 #include "entries.h"
 #undef ENTRY
+#undef ENTRY_RAW
 typedef const pk_module_desc *(*entry_fn)(int);
 static const entry_fn ENTRIES[] = {
 #define ENTRY(n) pk_entry_##n,
+#define ENTRY_RAW(f) f,
 #include "entries.h"
 #undef ENTRY
+#undef ENTRY_RAW
 };
 
 static const pk_module_desc *mods[96];
 static int nmods = 0;
-static const char *SKIP[] = {"grain", "sampler", "vocoder", "tape", "amp", "master_out", "click", "limiter", "input", 0};
+static const char *SKIP[] = {"tape", "amp", "master_out", "click", "limiter", "input", 0};
 
 static void scan(void) {
     if (nmods) return;
@@ -46,6 +53,7 @@ typedef struct {
     float cur[64], target[64];
 } slot;
 static slot slots[MAX_SLOTS];
+static int ok(int h) { return h >= 0 && h < MAX_SLOTS && slots[h].d; }
 static pk_ctx ctx = {48000.f, CHUNK, 120.f};
 static float coef = 0.f;
 static int inst = -1, chain[FX_MAX] = {-1, -1, -1};
@@ -98,11 +106,12 @@ EXPORT(unmake) void unmake(int h) {
     slots[h].d->destroy(slots[h].self);
     slots[h].d = 0;
 }
-EXPORT(set_inst) void set_inst(int h) { inst = h; }
+EXPORT(set_inst) void set_inst(int h) { inst = ok(h) ? h : -1; }
 EXPORT(set_fx) void set_fx(int k, int h) {
-    if (k >= 0 && k < FX_MAX) chain[k] = h;
+    if (k >= 0 && k < FX_MAX) chain[k] = ok(h) ? h : -1;
 }
 EXPORT(set) void set(int h, int p, float v) {
+    if (!ok(h)) return;
     slot *s = &slots[h];
     if (!s->d || p < 0 || p >= s->d->num_params) return;
     const pk_param_info *pi = &s->d->params[p];
@@ -114,12 +123,14 @@ EXPORT(set) void set(int h, int p, float v) {
     }
 }
 EXPORT(event) void event(int h, int type, int note, float value) {
+    if (!ok(h)) return;
     slot *s = &slots[h];
     if (!s->d || !s->d->event) return;
     pk_event ev = {type, note, 0, value};
     s->d->event(s->self, &ev);
 }
 EXPORT(readout) float readout(int h, int what) {
+    if (!ok(h)) return 0.f;
     slot *s = &slots[h];
     return s->d && s->d->readout ? s->d->readout(s->self, what) : 0.f;
 }
@@ -134,6 +145,7 @@ EXPORT(buffer) float *buffer(int n) {
     return b;
 }
 EXPORT(load) int load(int h, int frames) {
+    if (!ok(h)) return -1;
     slot *s = &slots[h];
     if (!s->d || !s->d->load_sample) return -1;
     return s->d->load_sample(s->self, buffer(0), frames, ctx.sample_rate);

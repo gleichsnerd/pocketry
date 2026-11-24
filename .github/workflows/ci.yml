@@ -1,9 +1,13 @@
 # Builds the native libraries and runs the tests on Linux, macOS and Windows,
-# then cross-builds the handheld libraries and packages the example apps.
+# then cross-builds the handheld libraries (CHIMERA included) and packages
+# the example apps, and builds the web playground. A tag (v0.23.0) makes a
+# release with the ports, the libraries for each platform and the page.
 name: ci
 
 on:
   push:
+    tags: ["v*"]
+    branches: ["**"]
   pull_request:
   workflow_dispatch:
 
@@ -33,6 +37,9 @@ jobs:
         run: python -m pip install pygame ziglang
       - name: Build native libraries for this machine
         run: python tools/build_native.py
+      - name: CHIMERA built (the runners have cargo)
+        shell: bash
+        run: ls pocketry/audio/_native/*/ | grep -i pk_chimera
       - name: Run tests
         run: python -m unittest discover -s tests -v
       - name: Benchmark (informational)
@@ -57,6 +64,10 @@ jobs:
         run: |
           python tools/build_native.py --target linux-aarch64
           python tools/build_native.py --target windows-x86_64
+      - name: CHIMERA built for both targets
+        run: |
+          test -f pocketry/audio/_native/linux-aarch64/libpk_chimera.so
+          test -f pocketry/audio/_native/windows-x86_64/libpk_chimera.dll
       - name: Check the handheld libraries need nothing newer than glibc 2.28
         run: |
           for f in pocketry/audio/_native/linux-aarch64/*.so; do
@@ -92,3 +103,58 @@ jobs:
         with:
           name: windows-x86_64-libraries
           path: pocketry/audio/_native/windows-x86_64/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-aarch64-libraries
+          path: pocketry/audio/_native/linux-aarch64/
+
+  web:
+    name: web playground
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install the WebAssembly toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-18 lld-18 wasi-libc libclang-rt-18-dev-wasm32
+          sudo ln -sf /usr/bin/clang-18 /usr/local/bin/clang
+          sudo ln -sf /usr/bin/wasm-ld-18 /usr/local/bin/wasm-ld
+          rustup target add wasm32-wasip1
+      - name: Build the playground (CHIMERA included)
+        run: sh web/build.sh
+      - name: Every module makes sound in WebAssembly
+        env:
+          NEED: voice,critter,mouth,chip,looper
+        run: node web/smoke.mjs web/build/pk.wasm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-playground
+          path: web/build/pocketry-playground.html
+
+  release:
+    name: release
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    needs: [handheld, web]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+      - name: Zip the libraries
+        run: |
+          cd out
+          zip -r ../pocketry-linux-aarch64-libraries.zip linux-aarch64-libraries
+          zip -r ../pocketry-windows-x86_64-libraries.zip windows-x86_64-libraries
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            out/handheld-ports/*.zip
+            out/handheld-ports/*.wav
+            out/web-playground/pocketry-playground.html
+            pocketry-linux-aarch64-libraries.zip
+            pocketry-windows-x86_64-libraries.zip
