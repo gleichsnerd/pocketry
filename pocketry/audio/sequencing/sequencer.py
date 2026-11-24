@@ -299,6 +299,60 @@ class Track:
             return step
         return self._edit(f"{self.name} step {index + 1}", [index], change)
 
+    # -- whole-pattern moves (each one undo step; the shown pattern) ----------------------
+    def shift(self, by: int) -> None:
+        """Every step `by` places later (earlier when negative), wrapping round."""
+        n = self.length
+        idx = list(range(n))
+
+        def change():
+            old = [copy.deepcopy(self.steps[i]) for i in idx]
+            for i in idx:
+                self.steps[(i + by) % n] = old[i]
+        self._edit(f"shift {self.name}", idx, change)
+
+    def reverse(self) -> None:
+        """The pattern back to front."""
+        n = self.length
+        idx = list(range(n))
+
+        def change():
+            old = [copy.deepcopy(self.steps[i]) for i in idx]
+            for i in idx:
+                self.steps[i] = old[n - 1 - i]
+        self._edit(f"reverse {self.name}", idx, change)
+
+    def double(self) -> None:
+        """Twice as long, the second half a copy of the first (up to 64 steps)."""
+        import contextlib
+        n = self.length
+        if 2 * n > MAX_STEPS:
+            raise ValueError(f"{self.name} is already {n} steps: doubling passes {MAX_STEPS}")
+        p = self.pattern
+        h = self.history
+
+        def set_len(v):
+            self._lengths[p] = v
+
+        with h.group(f"double {self.name}") if h is not None else contextlib.nullcontext():
+            def change():
+                for i in range(n):
+                    self.steps[n + i] = copy.deepcopy(self.steps[i])
+            self._edit(f"double {self.name}", list(range(2 * n)), change)
+            set_len(2 * n)
+            if h is not None:
+                h.record(f"double {self.name}", lambda: set_len(n), lambda: set_len(2 * n))
+
+    def transpose(self, semitones: int) -> None:
+        """Every note of the pattern moved by `semitones`."""
+        idx = [i for i in range(self.length) if self.steps[i].notes]
+
+        def change():
+            for i in idx:
+                st = self.steps[i]
+                st.notes = [max(0, min(127, n + int(semitones))) for n in st.notes]
+        self._edit(f"transpose {self.name}", idx, change)
+
     def quantize(self, strength: float = 1.0) -> None:
         """Pull every step towards the grid: 1.0 puts them all on it, 0.5
         halves how early or late each is. One undo step."""

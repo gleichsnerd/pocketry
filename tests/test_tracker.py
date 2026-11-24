@@ -102,6 +102,29 @@ class Schedule(unittest.TestCase):
         self.assertEqual(lead[:6], [(60, 0), (70, 4), (70, 6), (80, 8), (60, 11), (70, 15)])   # A B B C, round again
         self.assertEqual(self.t.to_dict()["chain"], [0, 1, 1, 2])
 
+    def test_pattern_moves(self):
+        from pocketry.core.history import History
+        h = self.t.history = History()
+        for i, n in ((0, 60), (1, 62), (3, 65)):
+            self.t.set(i, n)
+        notes = lambda: [s.notes[0] if s.on else None for s in self.t.steps[:self.t.length]]   # noqa: E731
+        self.t.shift(1)
+        self.assertEqual(notes(), [65, 60, 62, None])
+        self.t.reverse()
+        self.assertEqual(notes(), [None, 62, 60, 65])
+        self.t.transpose(12)
+        self.assertEqual(notes(), [None, 74, 72, 77])
+        self.t.double()
+        self.assertEqual(notes(), [None, 74, 72, 77, None, 74, 72, 77])
+        h.undo()
+        self.assertEqual(notes(), [None, 74, 72, 77])                          # length and copy: one step
+        for _ in range(3):
+            h.undo()
+        self.assertEqual(notes(), [60, 62, None, 65])
+        self.t.length = 64
+        with self.assertRaises(ValueError):
+            self.t.double()
+
     def test_directions(self):
         for i in range(4):
             self.t.set(i, 60 + i)

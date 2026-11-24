@@ -16,6 +16,7 @@ playing row is lit; under the grid, the field under the cursor in words.
     hold A + UP / DOWN   note a semitone (with Y: an octave), instrument, volume, effect value
     hold A + LEFT/RIGHT  note an octave; on the effect, the next command
     X                    clear the field (a note: the step goes off)
+    hold Y + LEFT/RIGHT  shift the track's pattern a step; hold Y + UP/DOWN: transpose it
     keys (REC on, stopped) step entry: a key played writes its note at the cursor, a row down
     SELECT               the track's groove: STRAIGHT, SHUFFLE, LILT ... (in its heading)
     hold Y + SELECT      the track's direction: forward, reverse (<<), ping-pong (<>), random (??)
@@ -292,6 +293,13 @@ def TrackerView(tracks=None, visible: int = 3):
             if c["a"]:
                 c["moved"] = True
                 adjust(dx, dy)
+            elif c["y"]:
+                tr, _i, _f = current()
+                if tr is not None:
+                    if dx:
+                        tr.shift(dx)
+                    else:
+                        tr.transpose(dy)
             else:
                 ts = tracks_now()
                 c["col"] = max(0, min(NF * max(1, len(ts)) - 1, c["col"] + dx))

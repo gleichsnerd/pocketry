@@ -844,6 +844,23 @@ class Music:
             items.append(("Export MIDI file", export_midi))
         items.append(("Import MIDI file", import_midi))
 
+        armed = self.armed
+        if armed is not None:
+            def move(fn, label):
+                def go():
+                    try:
+                        fn()
+                    except ValueError as exc:
+                        app.toast(str(exc))
+                        return True
+                    app.toast(f"{armed.name}: {label}")
+                    return True
+                return go
+            items += [(f"Pattern: reverse ({armed.name})", move(armed.reverse, "reversed")),
+                      (f"Pattern: double ({armed.name})", move(armed.double, f"{armed.length * 2} steps")),
+                      (f"Pattern: octave up ({armed.name})", move(lambda: armed.transpose(12), "an octave up")),
+                      (f"Pattern: octave down ({armed.name})", move(lambda: armed.transpose(-12), "an octave down"))]
+
         def slice_steps(key):
             def go():
                 try:

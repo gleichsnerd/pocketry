@@ -1125,6 +1125,10 @@ Step entry: with REC on and the sequence stopped, a key played (pads,
 keyboard, MIDI) writes its note and velocity at the tracker's cursor and
 moves a row down.
 
+Pattern moves: `track.shift(1)`, `reverse()`, `double()`, `transpose(12)`,
+each one undo step (Y+d-pad on the tracker; reverse, double and octaves in
+the menu for the armed track).
+
 Chains: `music.set_chain(track, "AABC")` has a track play its patterns in
 turn outside song mode, each to its own end, so tracks with chains of
 different lengths drift against each other as a tracker's do. `ChainRow`.
@@ -1254,7 +1258,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 707 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 708 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
