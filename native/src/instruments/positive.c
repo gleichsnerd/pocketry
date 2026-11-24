@@ -13,6 +13,10 @@
  * the wind supply. Every pipe is tuned a hair from its neighbours, as no
  * two are cut the same.
  *
+ * ACTION is the mechanism between the keys and the pipes: each key knocks on
+ * its bed going down and ticks coming back up, and as it opens its pallet
+ * the wind chest gives a small thump before the pipe speaks.
+ *
  * readouts: 0 how much wind is being drawn (0..1), 1 the level.
  */
 #include "pocketry.h"
@@ -20,13 +24,14 @@
 #include "pk_poly.h"
 
 #define PO_PARTIALS 12
-enum { positive_STOPS, positive_CHIFF, positive_WIND, positive_TREM, positive_LEVEL, positive_A, positive_D,
+enum { positive_STOPS, positive_CHIFF, positive_WIND, positive_TREM, positive_ACTION, positive_LEVEL, positive_A, positive_D,
        positive_S, positive_R, positive_GLIDE, positive_MODE, positive_COUNT };
 static const pk_param_info positive_params[positive_COUNT] = {
     {"stops", "STOPS", "FLUTE|PRINCIPAL|REGAL|PLENUM", 0.f, 3.f, 1.f, PK_PARAM_STEPPED},
     {"chiff", "CHIFF", "", 0.f, 1.f, 0.45f, 0},
     {"wind", "WIND", "", 0.f, 1.f, 0.35f, 0},
     {"tremulant", "TREMULANT", "", 0.f, 1.f, 0.f, 0},
+    {"action", "ACTION", "", 0.f, 1.f, 0.35f, 0},
     PK_POLY_PARAMS(18.f, 100.f, 1.f, 140.f),
 };
 /* each rank's harmonics, fundamental first */
@@ -50,12 +55,20 @@ typedef struct {
     pk_poly poly;
     po_voice v[PK_POLY_VOICES];
     float trem_ph, sag, hiss_lp, gust;
+    float knock, tick, thump;  /* the keys and the chest, decaying */
+    pk_svf knock_f, tick_f, thump_f;
+    int gate_was[PK_POLY_VOICES];
     uint32_t rng;
     float show[2];
 } positive;
 static void positive_init(positive *m) {
     memset(m->v, 0, sizeof(m->v));
     m->trem_ph = m->sag = m->hiss_lp = m->gust = 0.f;
+    m->knock = m->tick = m->thump = 0.f;
+    memset(&m->knock_f, 0, sizeof(m->knock_f));
+    memset(&m->tick_f, 0, sizeof(m->tick_f));
+    memset(&m->thump_f, 0, sizeof(m->thump_f));
+    memset(m->gate_was, 0, sizeof(m->gate_was));
     m->rng = 0x9051u;
     m->show[0] = m->show[1] = 0.f;
 }
@@ -73,6 +86,10 @@ static void positive_start(positive *m, int i, int fresh) {
     uint32_t h = 0x9E3779B9u * (uint32_t)(m->poly.v[i].note + 7);
     v->detune = 0.04f * pk_noise(&h);
     v->chiff = 1.f;
+    float hard = 0.5f + 0.5f * m->poly.v[i].vel;
+    m->knock = fmaxf(m->knock, hard * (0.85f + 0.3f * (0.5f + 0.5f * pk_noise(&m->rng))));
+    m->thump = fmaxf(m->thump, hard);
+    m->gate_was[i] = 1;
 }
 static void positive_process(void *self, float *io, int frames) {
     positive *m = (positive *)self;
@@ -94,6 +111,17 @@ static void positive_process(void *self, float *io, int frames) {
     const float sag_k = 1.f - expf(-1.f / (0.12f * m->sr));
     const float hiss_k = 1.f - expf(-2.f * (float)M_PI * 3000.f / m->sr);
     float loud = 0.f;
+    /* a key let go ticks as it comes back up */
+    for (int vi = 0; vi < PK_POLY_VOICES; vi++) {
+        int g = !pk_voice_idle(&m->poly.v[vi]) && m->poly.v[vi].gate;
+        if (m->gate_was[vi] && !g) m->tick = fmaxf(m->tick, 0.7f);
+        m->gate_was[vi] = g;
+    }
+    const float action = m->p[positive_ACTION];
+    const float knock_g = pk_svf_g(1300.f, m->sr), tick_g = pk_svf_g(2600.f, m->sr), thump_g = pk_svf_g(95.f, m->sr);
+    const float kk = pk_svf_k(0.75f), tk = pk_svf_k(0.8f), hk = pk_svf_k(0.6f);
+    const float knock_fall = expf(-1.f / (0.008f * m->sr)), tick_fall = expf(-1.f / (0.004f * m->sr));
+    const float thump_fall = expf(-1.f / (0.03f * m->sr));
     for (int i = 0; i < frames; i++) {
         m->sag += ((float)held * 0.012f * wind - m->sag) * sag_k;
         m->trem_ph += 5.6f / m->sr;
@@ -146,6 +174,17 @@ static void positive_process(void *self, float *io, int frames) {
             }
             y += m->hiss_lp * wind * 0.09f; /* wind through the pipe's mouth */
             out += y * e * pv->vel;
+        }
+        if (m->knock + m->tick + m->thump > 1e-5f) { /* the action */
+            float b1, b2, b3;
+            pk_svf_run(&m->knock_f, pk_noise(&m->rng) * m->knock, knock_g, kk, &b1, NULL);
+            pk_svf_run(&m->tick_f, pk_noise(&m->rng) * m->tick, tick_g, tk, &b2, NULL);
+            pk_svf_run(&m->thump_f, pk_noise(&m->rng) * m->thump, thump_g, hk, &b3, NULL);
+            out += action * (1.6f * b1 + 0.9f * b2 + 2.5f * b3);
+            m->knock *= knock_fall;
+            m->tick *= tick_fall;
+            m->thump *= thump_fall;
+            if (m->knock + m->tick + m->thump <= 1e-5f) m->knock = m->tick = m->thump = 0.f;
         }
         float o = pk_soft(out * amp);
         io[2 * i] += o;

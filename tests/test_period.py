@@ -37,13 +37,13 @@ ENGINES = {
     "harp": ["tone", "decay", "body", "shimmer", "run"],
     "carnyx": ["growl", "rattle", "head", "blare"],
     "forge": ["strike", "metal", "weight", "damp"],
-    "positive": ["stops", "chiff", "wind", "tremulant"],
+    "positive": ["stops", "chiff", "wind", "tremulant", "action"],
 }
 # what a control is measured against: some only show with others set
 LIVELY = {"brass": {"pitches": 1}, "gurdy": {"buzz": 0.8}}
 HELD = {"field": {"drum": 0}, "forge": {"strike": 0}}
 # over in a moment, so measured on their own below: the pipes' gracenote, the bugle's blat
-MOMENTARY = {("gurdy", "action"), ("field", "action"), ("pipes", "grace"), ("brass", "blat"), ("harp", "run"), ("positive", "chiff"),
+MOMENTARY = {("gurdy", "action"), ("field", "action"), ("positive", "action"), ("pipes", "grace"), ("brass", "blat"), ("harp", "run"), ("positive", "chiff"),
              ("positive", "tremulant")}  # a shake over time, measured below
 
 
@@ -466,3 +466,24 @@ class FieldAction(unittest.TestCase):
         on = self.take(drum=2, action=1.0, snares=1.0)[SR // 20:]
         loose = self.take(drum=2, action=1.0, snares=0.0)[SR // 20:]
         self.assertGreater(self.hf(on), 2 * self.hf(loose))
+
+
+class OrganAction(unittest.TestCase):
+    """The organ's ACTION: a knock and a thump as a key goes down, a tick as it comes up."""
+
+    def run_key(self, action):
+        s = Synth("positive", action=action, chiff=0.0, wind=0.0, env_sustain=1.0)
+        self.addCleanup(s.close)
+        s.e.note_on(60, 1.0)
+        down = s.left(480)
+        s.left(SR // 2)
+        s.e.note_off(60)
+        up = s.left(480)
+        return down, up
+
+    def test_knock_and_tick(self):
+        on_down, on_up = self.run_key(1.0)
+        off_down, off_up = self.run_key(0.0)
+        energy = lambda x: sum(abs(x[i] - x[i - 1]) for i in range(1, len(x)))
+        self.assertGreater(energy(on_down), 1.2 * energy(off_down))
+        self.assertGreater(energy(on_up), 1.2 * energy(off_up))
