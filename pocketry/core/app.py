@@ -181,13 +181,39 @@ class App:
     def resolve(self, stored: str) -> Path:
         return Path(stored) if os.path.isabs(stored) else self.app_dir / stored
 
+    def _doc(self) -> dict:
+        doc = {"format": PROJECT_FORMAT, "app": self.name, "name": self.project_name}
+        for key, (dump, _load) in self._project_parts.items():
+            doc[key] = dump()
+        return doc
+
+    def export_bundle(self, path=None) -> Path:
+        """The project and every file it uses in one zip (see core/bundle.py),
+        by default "<name> bundle.zip" among the projects. Returns its path."""
+        from . import bundle
+        if path is None:
+            path = self.files.unique(self.projects_dir, f"{self.project_name} bundle", ".zip")
+        out = bundle.export(self, self._doc(), path)
+        self.toast(f"Bundled {self.project_name}")
+        return out
+
+    def import_bundle(self, path) -> Path:
+        """Unpack a bundle (its files into user/imported/), save its project
+        among the others and load it. Returns the project file."""
+        from . import bundle
+        doc, _folder = bundle.unpack(self, path)
+        name = str(doc.get("name") or Path(path).stem)
+        target = self.files.unique(self.projects_dir, name, ".json")
+        doc["name"] = target.stem
+        write_json_atomic(target, doc)
+        self.load(target)
+        return target
+
     def save(self, name: str | None = None) -> Path:
         """Write the project file and return its path."""
         if name:
             self.project_name = name
-        doc = {"format": PROJECT_FORMAT, "app": self.name, "name": self.project_name}
-        for key, (dump, _load) in self._project_parts.items():
-            doc[key] = dump()
+        doc = self._doc()
         path = self.projects_dir / f"{self.project_name}.json"
         write_json_atomic(path, doc)
         self.settings["last_project"] = self.relative(path)
@@ -259,6 +285,10 @@ class App:
                 ("Save as...", lambda: self.push(ui.TextEntry("Save as", self.project_name, self.save)) or True),
                 ("Load project", lambda: self.push(ui.FileBrowser(
                     "Load project", self.projects_dir, {".json"}, self._load_guarded)) or True),
+                ("Export bundle", lambda: self._guarded(self.export_bundle) and None),
+                ("Import bundle", lambda: self.push(ui.FileBrowser(
+                    "Import bundle", self.projects_dir, {".zip"},
+                    lambda p: self._guarded(lambda: self.import_bundle(p)))) or True),
             ]
         for provider in self._menu_providers:
             items += provider()
@@ -268,6 +298,13 @@ class App:
             ("Quit", self.quit),
         ]
         self.push(ui.Menu(self.name, items))
+
+    def _guarded(self, fn):
+        try:
+            return fn()
+        except (OSError, ValueError, KeyError) as exc:
+            self.toast(f"Failed: {exc}", 4.0)
+            return None
 
     def _load_guarded(self, path) -> None:
         try:

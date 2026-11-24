@@ -181,7 +181,7 @@ class ServiceTests(unittest.TestCase):
 
         app.open_menu()
         app._draw(0)
-        self.assertEqual(self.labels(), ["Save project", "Save as...", "Load project", "Count is 7",
+        self.assertEqual(self.labels(), ["Save project", "Save as...", "Load project", "Export bundle", "Import bundle", "Count is 7",
                                          "Files", "Button setup", "Quit"])
         self.press("A")                                  # Save project
         doc = json.loads((app.projects_dir / "UNTITLED.json").read_text())

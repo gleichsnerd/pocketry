@@ -1044,6 +1044,15 @@ voice, critter and mouth stop rendering after half a second of silence (they
 cost as much silent as sounding). `python3 tools/cpu_budget.py` times every
 engine with 1 and 8 notes on the machine it runs on; run it on the handheld.
 
+### Project bundles
+
+`app.export_bundle()` writes the project and every file it names (samples,
+multisamples, wavetables, kits — wherever they are) into one zip;
+`app.import_bundle(path)` unpacks it into `user/imported/<project>/`, makes
+the paths its own and loads it. For carrying a set between the desktop and
+the handheld. Both are in the main menu. A core feature: it works for any
+app's project parts, audio or not.
+
 ### Splits, layers and chord keys
 
 `audio.set_key_zones([("bass", 0, 59, -12), ("pad", 60, 127)])` splits the
@@ -1205,7 +1214,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 690 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 693 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
