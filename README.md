@@ -1095,6 +1095,10 @@ work over it and says so; "Recover autosave" in the menu does it by hand. On
 a handheld the header shows the battery's charge (from Linux's power-supply
 class), red below 15%.
 
+With more than four pages, `ParamPages` adds "Go to page..." to the menu: a
+list of every page, so a 40-page app is one jump away. Views can add their own
+items the same way: `app.add_menu(provider)` and `app.remove_menu(provider)`.
+
 ### Project bundles
 
 `app.export_bundle()` writes the project and every file it names (samples,
@@ -1291,7 +1295,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 718 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 719 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

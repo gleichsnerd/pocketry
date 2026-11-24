@@ -154,6 +154,33 @@ class Arrange(AppCase):
         tap("UP", "UP", "RIGHT", "RIGHT", "RIGHT", "RIGHT", "A")   # the letter D: every track
         self.assertEqual((self.a.cued, self.b.cued), (3, 3))
 
+    def test_go_to_page(self):
+        from pocketry.audio import ParamPages
+        from pocketry.core.ui import Text
+        pages = [(f"P{i}", Text(f"page {i}"), "") for i in range(6)]
+        self.app.push(ParamPages(pages))
+        self.draw()
+        self.app.open_menu()
+        self.draw()
+        menu = self.app.top
+        labels = [label for p in self.app._menu_providers for label, _cb in p()]
+        self.assertIn("Go to page...", labels)
+        go = [cb for p in self.app._menu_providers for label, cb in p() if label == "Go to page..."][0]
+        go()
+        self.draw()
+        self.assertIsNot(self.app.top, menu)
+        self.app.top.dispatch(InputEvent("DOWN", "press"), lambda b: False)
+        self.app.top.dispatch(InputEvent("DOWN", "press"), lambda b: False)
+        self.app.top.dispatch(InputEvent("DOWN", "press"), lambda b: False)
+        self.app.top.dispatch(InputEvent("A", "press"), lambda b: False)
+        self.draw()
+        self.assertEqual(len(self.app.screens), 1)                              # back on the pages
+        from test_views import texts
+        self.assertIn("page 3", texts(self.app.top.root))
+        self.app.pop()
+        self.draw()
+        self.assertNotIn("Go to page...", [label for p in self.app._menu_providers for label, _cb in p()])
+
 
 if __name__ == "__main__":
     unittest.main()

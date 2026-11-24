@@ -161,6 +161,10 @@ class App:
         """`provider()` returns [(label, callback)] to show in the main menu."""
         self._menu_providers.append(provider)
 
+    def remove_menu(self, provider) -> None:
+        if provider in self._menu_providers:
+            self._menu_providers.remove(provider)
+
     def add_status(self, make) -> None:
         """`make()` returns an element shown at the right of the header."""
         self.status_items.append(make)

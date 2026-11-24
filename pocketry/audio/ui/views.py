@@ -17,7 +17,7 @@ from pathlib import Path
 import pygame
 
 from ...core.ui import (Bar, Box, Column, Dot, Draw, Grid, KnobCard, Meter, Row, Screen, Tabs, Text, ValueRow, Waveform,
-                       component, use_app, use_memo, use_rect, use_ref, use_state, use_theme, use_watch)
+                       component, use_app, use_effect, use_memo, use_rect, use_ref, use_state, use_theme, use_watch)
 
 
 def use_audio():
@@ -149,6 +149,21 @@ def ParamPages(pages, view=None, knob=ParamKnob, row=ParamRow, cols: int = 4):
     kind = pages[page][2] if len(pages[page]) > 2 else None
     knobs = kind == "knobs" or (callable(kind) and kind is not None)
     each = kind if callable(kind) else (knob if knobs else row)
+
+    def pages_menu():   # the main menu's "Go to page": every page by name, for when there are many
+        from ...core.ui import Menu
+
+        def go():
+            app.pop()
+            app.push(Menu("Go to page", [(p[0], lambda i=i: set_page(i)) for i, p in enumerate(pages)],
+                          dismiss="before"))
+            return True
+        return [("Go to page...", go)] if len(pages) > 4 else []
+
+    def register():
+        app.add_menu(pages_menu)
+        return lambda: app.remove_menu(pages_menu)
+    use_effect(register, ())
 
     def on_button(ev) -> bool:
         if ev.kind != "press":
