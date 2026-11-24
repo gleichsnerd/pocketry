@@ -434,7 +434,7 @@ Beyond the guide, more engines of our own design, one library each:
 | Module | Library | Controls |
 |---|---|---|
 | `chip` | `pk_chip` | WAVE (THIN, PULSE, SQUARE, TRI, NOISE, SHORT noise), ARP (OFF, OCT, MAJ, MIN, PWR, 7TH) and ARP SPEED, SWEEP and SWEEP TIME (a pitch slide into each note), CRUNCH (fewer levels, lower rate) |
-| `struck` | `pk_struck` | MATERIAL (wood, metal, glass: eight modes each), HARDNESS of the mallet, SIZE (how long it rings), POSITION (centre to edge changes which modes sound) |
+| `struck` | `pk_struck` | MATERIAL (wood, metal, glass: eight modes each), HARDNESS of the mallet, SIZE (how long it rings), POSITION (centre to edge changes which modes sound). Metal and glass are cast: each note's overtones sit a little off ideal, the same every stroke, and beat slowly like a real bell; no two strokes land on quite the same spot |
 | `tube` | `pk_tube` | MOUTHPIECE (REED, a clarinet-like bore; JET, a flute-like one), BREATH, STIFFNESS, NOISE |
 | `bowed` | `pk_bowed` | BOW PRESSURE, BOW SPEED, POSITION, BODY: a stick-slip string that sustains while held |
 | `wavedraw` | `pk_wavedraw` | four drawn single-cycle waves: MORPH between them, SMOOTH (lines between the 256 points, or down to 8 hard steps), DETUNE, FILTER. Draw them with `WaveDrawEditor` |
@@ -1148,7 +1148,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 668 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 669 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

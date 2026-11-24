@@ -427,3 +427,19 @@ class Stage(unittest.TestCase):
                 y = self.run_through(noise, distance=d, side=side, walls=1.0)
                 self.assertTrue(all(math.isfinite(v) for v in y))
                 self.assertLess(max(abs(v) for v in y), 1.5)
+
+
+class CastBells(unittest.TestCase):
+    """A cast bell's overtones beat (each is a close pair), where cut wood's do not."""
+
+    def wobble(self, material):
+        s = Synth("struck", material=material, size=1.0, hardness=0.6, env_sustain=1.0)
+        self.addCleanup(s.close)
+        s.e.note_on(72, 1.0)
+        x = s.left(SR * 2)[SR // 10:]
+        hop = 960  # 20 ms
+        e = [math.log(sum(v * v for v in x[i:i + hop]) / hop + 1e-12) for i in range(0, len(x) - hop, hop)]
+        return sum(abs(e[i + 1] - 2 * e[i] + e[i - 1]) for i in range(1, len(e) - 1)) / (len(e) - 2)
+
+    def test_bells_beat(self):
+        self.assertGreater(self.wobble(0.5), 2 * self.wobble(0.25))

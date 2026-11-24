@@ -8,6 +8,11 @@
  * how long it rings. POSITION is where it is struck: the middle silences
  * the modes that have a node there, the edge rings them all.
  *
+ * Metal and glass are cast, never perfect: each note's overtones sit a
+ * little off the ideal, the same way every time it is struck (it is the same
+ * bell), and each overtone is really two close ones, so it beats: the slow
+ * warble of a bell left ringing. No two strokes land on quite the same spot.
+ *
  * readouts: 0 the loudest note ringing (-1 none), 1 its level.
  */
 #include "pocketry.h"
@@ -38,6 +43,8 @@ typedef struct {
     float y1[PK_POLY_VOICES][MODES], y2[PK_POLY_VOICES][MODES];
     float hit[PK_POLY_VOICES];   /* the mallet's push, decaying */
     float click[PK_POLY_VOICES];
+    float spot[PK_POLY_VOICES];                     /* this stroke's landing, about POSITION */
+    float wc[PK_POLY_VOICES][MODES], ws[PK_POLY_VOICES][MODES]; /* each overtone's beating, as a turning phasor */
     uint32_t rng;
     float show[2];
 } struck;
@@ -46,6 +53,12 @@ static void struck_init(struck *m) {
     memset(m->y2, 0, sizeof(m->y2));
     memset(m->hit, 0, sizeof(m->hit));
     memset(m->click, 0, sizeof(m->click));
+    memset(m->spot, 0, sizeof(m->spot));
+    for (int i = 0; i < PK_POLY_VOICES; i++)
+        for (int k = 0; k < MODES; k++) {
+            m->wc[i][k] = 1.f;
+            m->ws[i][k] = 0.f;
+        }
     m->rng = 0x57u;
     m->show[0] = -1.f;
     m->show[1] = 0.f;
@@ -55,6 +68,20 @@ static void struck_start(struck *m, int i, int fresh) {
     float v = m->poly.v[i].vel * (1.f + 0.06f * pk_noise(&m->rng)); /* no two strokes alike */
     m->hit[i] = v;
     m->click[i] = v;
+    m->spot[i] = 0.04f * pk_noise(&m->rng);
+    for (int k = 0; k < MODES; k++) { /* the beating starts wherever it starts */
+        float ph = (float)M_PI * pk_noise(&m->rng);
+        m->wc[i][k] = cosf(ph);
+        m->ws[i][k] = sinf(ph);
+    }
+}
+/* a fixed number in -1..1 for each note and overtone: the casting */
+static inline float st_cast(int note, int k) {
+    uint32_t h = (uint32_t)note * 2654435761u ^ (uint32_t)(k + 1) * 40503u;
+    h ^= h >> 15;
+    h *= 2246822519u;
+    h ^= h >> 13;
+    return (float)(h & 0xFFFF) / 32767.5f - 1.f;
 }
 static void struck_process(void *self, float *io, int frames) {
     struck *m = (struck *)self;
@@ -71,10 +98,19 @@ static void struck_process(void *self, float *io, int frames) {
         pk_voice *v = &m->poly.v[vi];
         if (pk_voice_idle(v)) continue;
         const float hz = pk_note_hz(pk_poly_note(&m->poly, vi, PK_POLY_GLIDE(struck, m), frames));
-        float b1[MODES], b2[MODES], g[MODES];
+        float b1[MODES], b2[MODES], g[MODES], rc[MODES], rs[MODES], depth[MODES];
+        const float cast = mat < 0.5f ? 0.f : fminf(1.f, (mat - 0.5f) * 2.f); /* wood is cut, not cast */
+        const float spot = clampf(pos + m->spot[vi], 0.02f, 0.5f);
         int live = 0;
         for (int k = 0; k < MODES; k++) {
             float ratio = ST_RATIO[a][k] + (ST_RATIO[a + 1][k] - ST_RATIO[a][k]) * f;
+            if (k > 0) ratio *= 1.f + 0.006f * cast * st_cast(v->note, k);
+            /* the doublet: two close overtones, heard as one beating 0.3-2.5 times a second */
+            float beat = (0.3f + 1.1f * (0.5f + 0.5f * st_cast(v->note + 64, k))) * (1.f + 0.15f * (float)k);
+            float bw = 2.f * (float)M_PI * beat / m->sr;
+            rc[k] = cosf(bw);
+            rs[k] = sinf(bw);
+            depth[k] = cast * (k == 0 ? 0.12f : 0.35f);
             float dec = (ST_DECAY[a][k] + (ST_DECAY[a + 1][k] - ST_DECAY[a][k]) * f) * size;
             float w = 2.f * (float)M_PI * hz * ratio / m->sr;
             if (w >= (float)M_PI * 0.95f) {
@@ -85,7 +121,7 @@ static void struck_process(void *self, float *io, int frames) {
             b1[k] = 2.f * r * cosf(w);
             b2[k] = -r * r;
             /* where it is struck, and how hard the mallet (soft: the top stays quiet) */
-            g[k] = fabsf(sinf((float)M_PI * (float)(k + 1) * pos)) * powf(0.25f + 0.75f * hard, (float)k * 0.7f)
+            g[k] = fabsf(sinf((float)M_PI * (float)(k + 1) * spot)) * powf(0.25f + 0.75f * hard, (float)k * 0.7f)
                    * (1.f - r) * 4.f;
             live = k + 1;
         }
@@ -97,8 +133,18 @@ static void struck_process(void *self, float *io, int frames) {
                 float o = b1[k] * m->y1[vi][k] + b2[k] * m->y2[vi][k] + g[k] * push;
                 m->y2[vi][k] = m->y1[vi][k];
                 m->y1[vi][k] = o + TINY;
-                y += o;
+                /* turn the beat's phasor one sample */
+                float c0 = m->wc[vi][k], s0 = m->ws[vi][k];
+                m->wc[vi][k] = c0 * rc[k] - s0 * rs[k];
+                m->ws[vi][k] = c0 * rs[k] + s0 * rc[k];
+                y += o * (1.f + depth[k] * c0);
             }
+            if ((i & 255) == 0) /* keep the phasors on the circle */
+                for (int k = 0; k < live; k++) {
+                    float n = 1.5f - 0.5f * (m->wc[vi][k] * m->wc[vi][k] + m->ws[vi][k] * m->ws[vi][k]);
+                    m->wc[vi][k] *= n;
+                    m->ws[vi][k] *= n;
+                }
             float c = m->click[vi] * hard * pk_noise(&m->rng) * 0.3f;
             m->click[vi] *= 0.96f;
             float e = pk_voice_adsr(v, &env);
