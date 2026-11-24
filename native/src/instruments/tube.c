@@ -9,11 +9,15 @@
  * and it overblows into its upper notes and growls. STIFFNESS is the reed's
  * (or the lips') tension; NOISE the breath in the tone.
  *
+ * The player is never quite steady: each note drifts a little, and long
+ * notes grow a gentle vibrato (pk_wave.h's player).
+ *
  * readouts: 0 how hard the loudest voice is blowing (0..1), 1 its level.
  */
 #include "pocketry.h"
 #include "pk_dsp.h"
 #include "pk_poly.h"
+#include "pk_wave.h"
 
 #define TUBE_LEN 4096
 enum { tube_MOUTH, tube_BREATH, tube_STIFF, tube_NOISE, tube_LEVEL, tube_A, tube_D, tube_S, tube_R, tube_GLIDE,
@@ -33,6 +37,7 @@ typedef struct {
     int w[PK_POLY_VOICES];
     float lp[PK_POLY_VOICES], dc[PK_POLY_VOICES][2];
     uint32_t rng;
+    pk_drift drift[PK_POLY_VOICES];
     float show[2];
 } tube;
 static void tube_init(tube *m) {
@@ -45,6 +50,7 @@ static void tube_init(tube *m) {
     m->show[0] = m->show[1] = 0.f;
 }
 static void tube_start(tube *m, int i, int fresh) {
+    pk_drift_start(&m->drift[i], 0x70BEu * (uint32_t)(i + 1));
     if (fresh) {
         memset(m->bore[i], 0, sizeof(m->bore[i]));
         memset(m->jet[i], 0, sizeof(m->jet[i]));
@@ -69,7 +75,9 @@ static void tube_process(void *self, float *io, int frames) {
     for (int vi = 0; vi < PK_POLY_VOICES; vi++) {
         pk_voice *v = &m->poly.v[vi];
         if (pk_voice_idle(v)) continue;
-        const float hz = pk_note_hz(pk_poly_note(&m->poly, vi, PK_POLY_GLIDE(tube, m), frames));
+        float hand = 0.f;
+        for (int k = 0; k < frames; k++) hand = pk_drift_step(&m->drift[vi], m->sr, 0.3f, 0.08f, 5.0f);
+        const float hz = pk_note_hz(pk_poly_note(&m->poly, vi, PK_POLY_GLIDE(tube, m), frames) + hand);
         /* a reed closes one end: the bore sounds an octave below its length, so half as long */
         /* a jet's loop sounds at 3/2 of its length's frequency (the jet's own delay is part of it) */
         float len = clampf(jet ? m->sr / (hz * 0.66667f) * 1.036f - 2.f : m->sr / hz * 0.5f - 0.3f, 2.f, (float)TUBE_LEN - 4.f);
