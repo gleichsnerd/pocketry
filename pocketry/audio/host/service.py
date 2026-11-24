@@ -1507,6 +1507,10 @@ class Audio:
         self.library.close()
         if self._streams is not None:
             self._streams.stop()  # before the engine: its loader reads into the engine's pool
+        held = list(self.samples.values()) + [z.sample for zs in self.multisamples.values() for z in zs]
+        for sample in held:  # streamed samples map their cached files: let them go
+            if hasattr(sample, "close"):
+                sample.close()
         self.engine.close()
         if self.tape is not None:
             self.tape.close()     # after the engine: the module pointed into it

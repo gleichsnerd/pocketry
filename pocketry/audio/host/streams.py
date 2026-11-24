@@ -58,6 +58,16 @@ class StreamedSample:
             self._data = (C.c_float * self.frames).from_buffer(self._map)
         return self._data
 
+    def close(self) -> None:
+        """Let go of the file (Windows won't delete a mapped one)."""
+        self._data = None
+        if self._map is not None:
+            try:
+                self._map.close()
+            except BufferError:  # something still holds the data: the map goes when it does
+                pass
+            self._map = None
+
     def peaks(self, bins: int) -> list[tuple[float, float]]:
         from .native import engine_lib
         out = (C.c_float * (bins * 2))()
