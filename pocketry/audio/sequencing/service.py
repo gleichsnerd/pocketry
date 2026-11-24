@@ -504,7 +504,8 @@ class Music:
 
     # -- slicing ---------------------------------------------------------------------
     def slice_to_track(self, slot: str, track: str | None = None, how: str = "transients", count: int = 16,
-                       sensitivity: float = 0.5, fit_tempo: bool = True, bars: int | None = None):
+                       sensitivity: float = 0.5, fit_tempo: bool = True, bars: int | None = None,
+                       loop_bpm: float | None = None):
         """Chop the loop a sampler holds onto its pads and write a track that
         plays the slices back where they fell, so the loop plays as before but
         now as steps: change the tempo and it follows, move or mute a step,
@@ -512,20 +513,25 @@ class Music:
         snapped to sixteenths), "beats" (one per sixteenth) or "even".
         With `fit_tempo` the tempo becomes the loop's own: `bars` long (1, 2,
         4 or 8; by default whichever gives a tempo nearest the current one
-        between 70 and 180 BPM). The track (named `track`, by default the
-        slot's) is cleared first and stays out of the transposer. One undo
-        step for the steps. Returns the track."""
+        between 70 and 180 BPM). Or, with `loop_bpm` (the tempo the loop was
+        made at, as a pack's file name says), the tempo stays and the slices
+        land on the loop's own grid, so it plays at the song's tempo. The
+        track (named `track`, by default the slot's) is cleared first and
+        stays out of the transposer. One undo step for the steps. Returns
+        the track."""
         audio = self.audio
         sample = audio.samples.get(slot)
         if sample is None or sample.seconds <= 0:
             raise ValueError(f"no sample in {slot}")
         seconds = sample.seconds
+        if loop_bpm:
+            fit_tempo = False
         if fit_tempo:
             now = self.sequencer.transport.bpm
             choices = [bars] if bars else [b for b in (1, 2, 4, 8) if 70 <= b * 240 / seconds <= 180] or [1, 2, 4, 8]
             best = min(choices, key=lambda b: abs(b * 240 / seconds - now))
             self.set_bpm(round(best * 240 / seconds, 2))
-        bpm = self.sequencer.transport.bpm
+        bpm = loop_bpm or self.sequencer.transport.bpm  # the grid the loop was played on
         from ..host.kit import chop
         regions = chop(sample, count, how, sensitivity, bpm, 0.25, how == "transients")
         audio.set_pads(slot, regions)
@@ -1045,6 +1051,9 @@ class Music:
             items.append(("Export MIDI file", export_midi))
         items.append(("Import MIDI file", import_midi))
         items.append(("Import browser tracker song", import_song))
+        from ..ui.packs import open_pack_menu_item, pack_folders  # here: the views import this package
+        if pack_folders(app):
+            items.append(open_pack_menu_item(app))
 
         def export_song():
             try:

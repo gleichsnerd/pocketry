@@ -779,6 +779,24 @@ and route it like anything else.
 on a thread; only that module goes quiet while it takes the new sample, the
 rest keeps playing.
 
+**Packs.** A sample pack unzipped into `packs/` opens from the menu
+("Open a pack..."), or `PackBrowser(folder)`. `Pack.scan(folder)` reads
+what the file names say: the tempo ("90bpm", or a bare number beside a
+key or in a loops folder), the key ("Am", "F#min", "Bbminor"; read in
+sharps), the role (chord, pad, bass, lead, arp, pluck, keys, guitar,
+drums, perc, vocal, fx, texture) and the kind (loop, one-shot, MIDI,
+texture, a song starter's part, a preset for another instrument: listed,
+not played); a loop is paired with the MIDI file of the same name. In the
+browser, L1/R1 pick the kind, L2/R2 the role, Y keeps what fits the song's
+key (the same key or its relative), A plays an item (a loop stretched to
+the song's tempo) and X uses it: a loop onto a new track, sliced on its
+own grid so it follows the song's tempo (`use_loop`, its MIDI onto a
+prism too), a one-shot across the keys (`use_oneshot`), MIDI onto a track
+(`use_midi`), any sound into the drone (`use_in_drone`), a whole song
+starter made into tracks at its tempo (`use_starter`), or the song's tempo
+and key from the name (`set_song_from`). `slice_to_track(...,
+loop_bpm=90)` is the slicing underneath.
+
 **Streams.** A long sound needn't sit in memory. `audio.streams.open(path)`
 decodes it once, a piece at a time, into a raw file in the user folder's
 cache (named for the file's path, size and time: the next load decodes
@@ -1399,7 +1417,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 766 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 773 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -1551,7 +1569,13 @@ Tested here (desktop Linux, x86_64, no sound card), 766 automated tests; CI runs
   the screen test to the report. Drone and Prism screens: every page
   drawing (and repainting exactly as a full redraw), every drone control
   on a page, the face following, a sample picked from the library, routes
-  edited in place and cleared, B's table readable.
+  edited in place and cleared, B's table readable. Packs: what names say
+  (and that words aren't keys), a pack read with loops paired to their
+  MIDI and a song starter grouped, keys that fit, a loop sliced on its own
+  grid at the song's tempo with its MIDI on a prism, a one-shot rooted by
+  its name, a texture into the drone, a song starter made a song, the
+  song's key from a name, the browser's tabs, preview, fits-the-key and
+  menu, and a pack opened from the main menu.
   Euclidean spreads (3 in 8, 5 in
   8, 5 in 16), rotation, filling with notes kept and one undo; dice in key
   with chord shapes kept, velocity bounds, rhythm flips, seeds. A preset on
