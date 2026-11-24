@@ -142,3 +142,113 @@ def SongTimeline():
     return Column(Box(Draw(painter, watch=lambda: st, flex=1), flex=1, focusable=True, focus_id="timeline",
                       on_button=on_button),
                   Text(hint, style="caption"), gap="xs", flex=1)
+
+
+@component
+def LockLane(track, pid: str, height: int = 120):
+    """One control's value on every step of a track's pattern, as bars: a
+    lane to draw a filter sweep or a pan dance by hand. A bar is the step's
+    lock; a step without one shows the knob's value, dimmed.
+
+        LEFT / RIGHT        move between steps (16 shown; the lane scrolls)
+        hold A + UP / DOWN  raise / lower the lock (with Y: finely)
+        A                   lock the step at the knob's value (or the last one drawn)
+        X                   take the lock away
+        hold A + LEFT/RIGHT carry the value along: draw a ramp step by step
+
+    Built from public pieces only."""
+    from .views import use_audio
+    audio = use_audio()
+    music = use_music()
+    t = use_theme()
+    if pid not in audio.params:
+        return Text(f"no control {pid}", style="note")
+    param = audio.params[pid]
+    cur = use_ref(lambda: {"i": 0, "a": False, "y": False, "moved": False, "last": None})
+    _n, set_n = use_state(0)
+
+    def state():
+        steps = track.steps[:track.length]
+        vals = tuple(round(param.norm_of(s.locks[pid]), 3) if pid in s.locks else None for s in steps)
+        now = music.sequencer.current_step(track) if music.playing else None
+        return vals, round(param.norm(), 3), now, cur.current["i"], track.length
+
+    st = use_watch(state)
+    vals, knob, now, at, length = st
+
+    def bump():
+        set_n(lambda n: n + 1)
+
+    def put(i: int, n: float | None) -> None:
+        steps = track.steps
+        locks = {k: v for k, v in steps[i].locks.items() if k != pid}
+        if n is not None:
+            locks[pid] = param.from_norm(n)
+            cur.current["last"] = n
+        track.edit(i, locks=locks, merge=n is not None)
+
+    def on_button(ev) -> bool:
+        c = cur.current
+        b, kind = ev.button, ev.kind
+        i = max(0, min(length - 1, c["i"]))
+        if b == "A":
+            if kind == "press":
+                c["a"], c["moved"] = True, False
+            elif kind == "release":
+                c["a"] = False
+                if not c["moved"] and vals[i] is None:
+                    put(i, c["last"] if c["last"] is not None else knob)
+            bump()
+            return True
+        if b == "Y":
+            c["y"] = kind == "press"
+            return True
+        if kind == "release":
+            return b in ("UP", "DOWN", "LEFT", "RIGHT", "X")
+        if b in ("UP", "DOWN") and c["a"]:
+            c["moved"] = True
+            base = vals[i] if vals[i] is not None else knob
+            put(i, max(0.0, min(1.0, base + (1 if b == "UP" else -1) * (0.01 if c["y"] else 0.05))))
+        elif b in ("LEFT", "RIGHT"):
+            to = max(0, min(length - 1, i + (1 if b == "RIGHT" else -1)))
+            if c["a"]:   # carry the value along
+                c["moved"] = True
+                put(to, vals[i] if vals[i] is not None else knob)
+            c["i"] = to
+        elif b == "X":
+            put(i, None)
+        else:
+            return False
+        bump()
+        return True
+
+    def painter(surf, rect, states) -> None:
+        pygame.draw.rect(surf, t.color("bg"), rect)
+        shown = 16
+        first = max(0, min(at - shown // 2, length - shown)) if length > shown else 0
+        w = rect.width / shown
+        for k in range(min(shown, length - first)):
+            i = first + k
+            x = rect.left + int(k * w)
+            bw = max(2, int(w) - 3)
+            pygame.draw.rect(surf, t.color("surface"), (x, rect.top, bw, rect.height), border_radius=t.radius("sm"))
+            v = vals[i]
+            h = int((v if v is not None else knob) * (rect.height - 4))
+            color = "accent_alt" if v is not None else "track"
+            if i == now:
+                color = "text"
+            pygame.draw.rect(surf, t.color(color), (x, rect.bottom - 2 - h, bw, h), border_radius=t.radius("sm"))
+            if i == at:
+                pygame.draw.rect(surf, t.color("accent"), (x, rect.top, bw, rect.height), 2, border_radius=t.radius("sm"))
+            if i % 4 == 0:
+                paint.label(surf, str(i + 1), (x, rect.top + 2, bw, 14), "xs", "muted", align="center")
+
+    i = max(0, min(length - 1, at))
+    shown_v = vals[i] if i < len(vals) and vals[i] is not None else None
+    text = param.text_of(param.from_norm(shown_v)) if shown_v is not None else f"{param.text_of(param.value)} (the knob)"
+    label = param.spec.label
+    return Column(Text(f"{track.name.upper()} · {pid.split('.')[0].upper()} {label} · STEP {i + 1}: {text}",
+                       style="caption"),
+                  Box(Draw(painter, watch=lambda: st, height=height), focusable=True, focus_id=f"lane:{track.name}",
+                      on_button=on_button),
+                  gap="xs")

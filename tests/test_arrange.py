@@ -85,6 +85,42 @@ class Arrange(AppCase):
         self.music.play()
         self.draw()
 
+    def test_lock_lane(self):
+        from pocketry.audio import LockLane
+        p = self.audio.params
+        p.set("lead.filter", 1000.0)
+        self.app.push(Screen(LockLane(self.a, "lead.filter")))
+        self.draw()
+        top = self.app.top
+        top.focus("lane:drums")
+
+        def tap(b, held=()):
+            top.dispatch(InputEvent(b, "press"), lambda x: x in held)
+            top.dispatch(InputEvent(b, "release"), lambda x: x in held)
+            self.draw()
+
+        knob = p["lead.filter"].norm()
+        top.dispatch(InputEvent("A", "press"), lambda x: False)
+        top.dispatch(InputEvent("UP", "press"), lambda x: x == "A")          # raise step 1's lock
+        for _ in range(3):
+            top.dispatch(InputEvent("RIGHT", "press"), lambda x: x == "A")   # and carry it along
+        top.dispatch(InputEvent("A", "release"), lambda x: False)
+        self.draw()
+        locks = [s.locks.get("lead.filter") for s in self.a.steps[:5]]
+        self.assertIsNotNone(locks[3])
+        self.assertIsNone(locks[4])
+        self.assertAlmostEqual(p["lead.filter"].norm_of(locks[0]), knob + 0.05, places=3)
+        self.assertEqual(len({round(v, 3) for v in locks[:4]}), 1)
+        tap("X")                                                             # step 4's lock away
+        self.assertNotIn("lead.filter", self.a.steps[3].locks)
+        tap("RIGHT")
+        tap("A")                                                             # an empty step: the last value drawn
+        self.assertAlmostEqual(self.a.steps[4].locks["lead.filter"], locks[0], places=3)
+        self.app.history.undo()
+        self.assertNotIn("lead.filter", self.a.steps[4].locks)
+        self.music.play()
+        self.draw()
+
 
 if __name__ == "__main__":
     unittest.main()
