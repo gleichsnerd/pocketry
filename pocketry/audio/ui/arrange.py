@@ -252,3 +252,99 @@ def LockLane(track, pid: str, height: int = 120):
                   Box(Draw(painter, watch=lambda: st, height=height), focusable=True, focus_id=f"lane:{track.name}",
                       on_button=on_button),
                   gap="xs")
+
+
+@component
+def SessionGrid():
+    """Live: a row per track, a column per pattern (A-H). A on a cell plays
+    that pattern from the track's next bar (at once when stopped); A on a
+    track's name mutes or unmutes it; A on a column's letter sends every
+    track to that pattern. Lit: playing; outlined: cued; dim: empty.
+    Built from public pieces only."""
+    music = use_music()
+    seq = music.sequencer
+    t = use_theme()
+    cur = use_ref(lambda: {"r": 0, "c": 0})
+    _n, set_n = use_state(0)
+
+    def state():
+        rows = []
+        for tr in seq.tracks:
+            playing = seq.locate(tr, int(music.transport.position() // tr.rate))[0] if music.playing else tr.pattern
+            rows.append((tr.name, tuple(tr.pattern_used(p) for p in range(len(PATTERN_NAMES))), playing, tr.cued,
+                         tr.mute))
+        c = cur.current
+        c["r"] = max(-1, min(c["r"], len(rows) - 1))
+        c["c"] = max(-1, min(c["c"], len(PATTERN_NAMES) - 1))
+        return tuple(rows), c["r"], c["c"], music.playing
+
+    st = use_watch(state)
+    rows, r_c, c_c, playing = st
+
+    def launch(tr, p):
+        if music.playing and not seq.song_mode:
+            tr.cue(p)
+        else:
+            tr.select(p)
+
+    def on_button(ev) -> bool:
+        c = cur.current
+        if ev.kind != "press":
+            return ev.button in ("A", "UP", "DOWN", "LEFT", "RIGHT")
+        b = ev.button
+        if b in ("UP", "DOWN", "LEFT", "RIGHT"):
+            c["r"] += {"UP": -1, "DOWN": 1}.get(b, 0)
+            c["c"] += {"LEFT": -1, "RIGHT": 1}.get(b, 0)
+        elif b == "A":
+            tracks = seq.tracks
+            if c["r"] < 0 and c["c"] >= 0:            # a column's letter: every track there
+                for tr in tracks:
+                    launch(tr, c["c"])
+            elif c["r"] >= 0 and c["c"] < 0:          # a track's name: mute
+                tracks[c["r"]].mute = not tracks[c["r"]].mute
+            elif c["r"] >= 0:
+                launch(tracks[c["r"]], c["c"])
+        else:
+            return False
+        set_n(lambda n: n + 1)
+        return True
+
+    def painter(surf, rect, states) -> None:
+        pygame.draw.rect(surf, t.color("bg"), rect)
+        if not rows:
+            paint.label(surf, "no tracks", rect, "sm", "muted", align="center")
+            return
+        name_w, head = 70, 22
+        cols = len(PATTERN_NAMES)
+        cw = (rect.width - name_w) / cols
+        rh = max(18, min(42, (rect.height - head) // len(rows)))
+        for p in range(cols):
+            x = rect.left + name_w + int(p * cw)
+            box = pygame.Rect(x + 1, rect.top, int(cw) - 2, head - 2)
+            if r_c < 0 and c_c == p:
+                pygame.draw.rect(surf, t.color("accent"), box, 2, border_radius=t.radius("sm"))
+            paint.label(surf, PATTERN_NAMES[p], box, "xs", "text", align="center")
+        for r, (name, used, now, cued, muted) in enumerate(rows):
+            y = rect.top + head + r * rh
+            nb = pygame.Rect(rect.left, y + 1, name_w - 4, rh - 2)
+            pygame.draw.rect(surf, t.color("track" if muted else "surface"), nb, border_radius=t.radius("sm"))
+            if r == r_c and c_c < 0:
+                pygame.draw.rect(surf, t.color("accent"), nb, 2, border_radius=t.radius("sm"))
+            paint.label(surf, ("M " if muted else "") + name.upper()[:7], nb, "xs", "muted" if muted else "text",
+                        align="center")
+            for p in range(cols):
+                box = pygame.Rect(rect.left + name_w + int(p * cw) + 1, y + 1, int(cw) - 2, rh - 2)
+                lit = p == now
+                color = "accent_alt" if lit else ("track" if used[p] else "bg")
+                pygame.draw.rect(surf, t.color(color), box, border_radius=t.radius("sm"))
+                if not used[p] and not lit:
+                    pygame.draw.rect(surf, t.color("surface"), box, 1, border_radius=t.radius("sm"))
+                if cued == p:
+                    pygame.draw.rect(surf, t.color("accent_alt"), box.inflate(-6, -6), 2, border_radius=t.radius("sm"))
+                if r == r_c and p == c_c:
+                    pygame.draw.rect(surf, t.color("accent"), box, 2, border_radius=t.radius("sm"))
+
+    return Column(Box(Draw(painter, watch=lambda: st, flex=1), flex=1, focusable=True, focus_id="session",
+                      on_button=on_button),
+                  Text("A: play a pattern from the next bar · on a name: mute · on a letter: every track",
+                       style="caption"), gap="xs", flex=1)

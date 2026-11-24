@@ -1048,6 +1048,14 @@ voice, critter and mouth stop rendering after half a second of silence (they
 cost as much silent as sounding). `python3 tools/cpu_budget.py` times every
 engine with 1 and 8 notes on the machine it runs on; run it on the handheld.
 
+### Live: the session grid
+
+`SessionGrid()`: a row per track, a column per pattern. A on a cell plays
+that pattern from the track's next bar (at once when stopped), on a track's
+name mutes it, on a column's letter sends every track there. The playing
+pattern is lit, a cued one outlined, patterns with steps lighter than empty
+ones. Pocketbox's LIVE page, with FILL under it.
+
 ### Lock lanes
 
 `LockLane(track, "lead.filter")`: one control's lock on every step as a
@@ -1276,7 +1284,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 713 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 714 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

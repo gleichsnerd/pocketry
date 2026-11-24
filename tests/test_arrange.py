@@ -121,6 +121,29 @@ class Arrange(AppCase):
         self.music.play()
         self.draw()
 
+    def test_session_grid(self):
+        from pocketry.audio import SessionGrid
+        self.app.push(Screen(SessionGrid()))
+        self.draw()
+        top = self.app.top
+        top.focus("session")
+
+        def tap(*bs):
+            for b in bs:
+                top.dispatch(InputEvent(b, "press"), lambda x: False)
+                top.dispatch(InputEvent(b, "release"), lambda x: False)
+                self.draw()
+
+        tap("RIGHT", "A")                                  # stopped: drums show B at once
+        self.assertEqual(self.a.pattern, 1)
+        self.music.play()
+        tap("DOWN", "RIGHT", "A")                          # playing: bass cued to C
+        self.assertEqual(self.b.cued, 2)
+        tap("LEFT", "LEFT", "LEFT", "A")                   # the name: muted
+        self.assertTrue(self.b.mute)
+        tap("UP", "UP", "RIGHT", "RIGHT", "RIGHT", "RIGHT", "A")   # the letter D: every track
+        self.assertEqual((self.a.cued, self.b.cued), (3, 3))
+
 
 if __name__ == "__main__":
     unittest.main()
