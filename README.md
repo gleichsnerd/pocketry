@@ -1044,6 +1044,24 @@ voice, critter and mouth stop rendering after half a second of silence (they
 cost as much silent as sounding). `python3 tools/cpu_budget.py` times every
 engine with 1 and 8 notes on the machine it runs on; run it on the handheld.
 
+### The tracker
+
+`TrackerView()` shows the tracks as columns of rows, top to bottom, edited
+from the d-pad without leaving the grid: a note, an instrument (a preset of
+the track's engine for that step), a volume digit and an effect per row.
+The same steps the step grid edits, so the two views can be used together.
+Effects are step components and step fields under three-letter names: ARP
+(a chord played one note at a time, or a note and its octave), VIB (each
+note's own vibrato), SWP (each note's own pitch slid over the step), RPT,
+BND, OCT, CHN (chance), DLY (late) and LEN (gate). VIB and SWP move one note
+at a time (per-note bend), so a chord can have one note sliding.
+
+Grooves: `music.set_groove(track, "SHUFFLE")` (or LILT, LIMP, PUSH, DRUNK,
+or a list of relative step lengths) gives a track its own feel, in place of
+swing; SELECT on the tracker cycles it. The chip engine has Tracker lead,
+bass, kick, snare and hat presets, for one chip track to play a whole kit
+through the instrument column.
+
 ### Writing your own views
 
 The library's views use only what an app can use, and a test holds them to
@@ -1159,7 +1177,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 673 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 681 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

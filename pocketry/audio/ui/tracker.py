@@ -1,0 +1,356 @@
+"""TrackerView(): the tracks as columns of rows, edited from the d-pad — the
+same steps the step grid shows, read top to bottom.
+
+    00  C-4 C ARP4 │ --- . ---- │ D#2 F ----
+    01  --- . ---- │ G-3 8 VIB3 │ --- . ----
+
+Each track shows four fields: the note (dashes when the step is off), the
+instrument (a preset of the track's engine for that step only, numbered in
+hex; ".." for the track's own sound), the volume as one hex digit, and an
+effect (a three-letter command and its value). Rows are numbered in hex. The
+playing row is lit; under the grid, the field under the cursor in words.
+
+    UP / DOWN            move between rows (L2 / R2: a page)
+    LEFT / RIGHT         move between fields and tracks
+    A                    on an empty note: write the last note used
+    hold A + UP / DOWN   note a semitone (with Y: an octave), instrument, volume, effect value
+    hold A + LEFT/RIGHT  note an octave; on the effect, the next command
+    X                    clear the field (a note: the step goes off)
+    SELECT               the track's groove: STRAIGHT, SHUFFLE, LILT ... (in its heading)
+
+Effects: ARP VIB SWP (the arp, vibrato and sweep components), RPT, BND, OCT
+(repeat, bend, octave), CHN (chance, in tenths), DLY (played late, in
+twentieths of the step) and LEN (the gate, in eighths). A step with more
+than one shows the first, marked with "+".
+
+Built from public pieces only.
+"""
+from __future__ import annotations
+
+import pygame
+
+from ...core import paint
+from ...core.ui import Box, Column, Draw, Text, component, use_ref, use_state, use_theme, use_watch
+from ..sequencing.sequencer import COMPONENTS, GROOVES
+from .sequencing import use_music
+from .views import use_audio
+
+NAMES = ("C-", "C#", "D-", "D#", "E-", "F-", "F#", "G-", "G#", "A-", "A#", "B-")
+FIELDS = ("note", "inst", "vol", "fx")
+NF = len(FIELDS)
+# (shown, how it is stored, step per press, how it reads as two characters)
+EFFECTS = (
+    ("ARP", "arp"), ("VIB", "vibrato"), ("SWP", "sweep"), ("RPT", "repeat"), ("BND", "bend"), ("OCT", "octave"),
+    ("CHN", "chance"), ("DLY", "offset"), ("LEN", "gate"),
+)
+
+
+def note_text(step) -> str:
+    if not step.on or not step.notes:
+        return "---"
+    n = step.notes[0]
+    return f"{NAMES[n % 12]}{n // 12 - 1}" if 0 <= n // 12 - 1 <= 9 else f"{n:03d}"
+
+
+def effect_of(step):
+    """(index into EFFECTS, value) of the first effect a step has, and how
+    many it has."""
+    found = []
+    for i, (_tag, key) in enumerate(EFFECTS):
+        if key in COMPONENTS and key in step.comps:
+            found.append((i, step.comps[key]))
+        elif key == "chance" and step.chance < 1.0:
+            found.append((i, step.chance))
+        elif key == "offset" and step.offset > 0:
+            found.append((i, step.offset))
+        elif key == "gate" and step.on and abs(step.gate - 0.5) > 1e-6:
+            found.append((i, step.gate))
+    return (found[0] if found else None), len(found)
+
+
+def effect_text(step) -> str:
+    got, count = effect_of(step)
+    if got is None:
+        return "----"
+    i, v = got
+    tag, key = EFFECTS[i]
+    if key == "chance":
+        n = round(v * 10)
+    elif key == "offset":
+        n = round(v * 20)
+    elif key == "gate":
+        n = round(v * 8)
+    elif key == "vibrato":
+        n = round(v * 10)
+    else:
+        n = int(v)
+    digit = f"{n:X}" if 0 <= n <= 15 else ("+" if n > 15 else f"{abs(n) % 16:X}")
+    if key in ("sweep", "bend", "octave") and n < 0:
+        digit = f"{abs(n):X}"[-1]
+        tag = tag[:2] + "-"
+    return f"{tag}{digit}" + ("+" if count > 1 else " ")
+
+
+@component
+def TrackerView(tracks=None, visible: int = 3):
+    """The tracks (default: every track) as columns, `visible` at a time."""
+    music = use_music()
+    audio = use_audio()
+    seq = music.sequencer
+    t = use_theme()
+
+    def presets_of(tr) -> list:
+        if not tr.slot:
+            return []
+        return [p.name for p in audio.presets.list(audio.engine.slot(tr.slot).module.id)]
+
+    def inst_text(tr, step) -> str:
+        if not step.on or not step.preset:
+            return ".."
+        names = presets_of(tr)
+        return f"{names.index(step.preset) + 1:02X}" if step.preset in names else "??"
+    names = tuple(x.name for x in (tracks or seq.tracks))
+    cursor = use_ref(lambda: {"row": 0, "col": 0, "a": False, "y": False, "moved": False, "top": 0})
+    _tick, set_tick = use_state(0)
+
+    def tracks_now():
+        return [x for x in seq.tracks if x.name in names] if tracks is None else list(tracks)
+
+    def bump():
+        set_tick(lambda n: n + 1)
+
+    def state():
+        ts = tracks_now()
+        c = cursor.current
+        first = max(0, min(c["col"] // NF - visible + 1, len(ts) - visible)) if ts else 0
+        first = min(first, c["col"] // NF)
+        cols = ts[first:first + visible]
+        rows = max((x.length for x in cols), default=16)
+        cells = tuple(tuple((note_text(x.steps[i]), inst_text(x, x.steps[i]),
+                             round(x.steps[i].velocity * 15) if x.steps[i].on else -1,
+                             effect_text(x.steps[i])) if i < x.length else None for i in range(rows)) for x in cols)
+        now = tuple(seq.current_step(x) if music.playing else None for x in cols)
+        return (c["row"], c["col"], first, cells, now, tuple(x.name for x in cols),
+                tuple((x.pattern, music.groove_name(x)) for x in cols), rows)
+
+    st = use_watch(state)
+
+    def current():
+        ts = tracks_now()
+        if not ts:
+            return None, 0, "note"
+        c = cursor.current
+        c["col"] = max(0, min(c["col"], NF * len(ts) - 1))
+        tr = ts[c["col"] // NF]
+        c["row"] = max(0, min(c["row"], tr.length - 1))
+        return tr, c["row"], FIELDS[c["col"] % NF]
+
+    def adjust(dx: int, dy: int) -> None:
+        tr, i, field = current()
+        if tr is None:
+            return
+        step = tr.steps[i]
+        big = cursor.current["y"]
+        if field == "note":
+            notes = step.notes or [tr.note]
+            shift = dy * (12 if big else 1) + dx * 12
+            notes = [max(0, min(127, n + shift)) for n in notes]
+            tr.edit(i, on=True, notes=notes)
+            tr.note = notes[0]
+        elif field == "inst":
+            names = presets_of(tr)
+            if step.on and names:
+                k = names.index(step.preset) + 1 if step.preset in names else 0
+                k = (k + (dy or dx)) % (len(names) + 1)
+                music.set_step_preset(tr, i, names[k - 1] if k else "")
+        elif field == "vol":
+            if step.on:
+                tr.edit(i, velocity=max(1 / 15, min(1.0, step.velocity + (dy + 4 * dx) / 15)))
+        else:
+            if not step.on:
+                return
+            got, _n = effect_of(step)
+            if dx or got is None:   # another command (or the first)
+                k = 0 if got is None else (got[0] + (dx or 1)) % len(EFFECTS)
+                if got is not None:
+                    remove(tr, i, EFFECTS[got[0]][1])
+                put(tr, i, EFFECTS[k][1], None)
+                return
+            key = EFFECTS[got[0]][1]
+            if key in COMPONENTS:
+                lo, hi, _d, whole, _w = COMPONENTS[key]
+                stepv = 1 if whole else (0.1 if key == "vibrato" else 0.05)
+                put(tr, i, key, got[1] + dy * stepv)
+            elif key == "chance":
+                tr.edit(i, chance=max(0.0, min(1.0, step.chance + 0.1 * dy)))
+            elif key == "offset":
+                tr.edit(i, offset=max(0.05, min(0.45, step.offset + 0.05 * dy)))
+            elif key == "gate":
+                tr.edit(i, gate=max(0.125, min(8.0, step.gate + 0.125 * dy)))
+
+    def put(tr, i, key, value):
+        if key in COMPONENTS:
+            tr.set_component(i, key, value)
+        elif key == "chance":
+            tr.edit(i, chance=0.5 if value is None else value)
+        elif key == "offset":
+            tr.edit(i, offset=0.25 if value is None else value)
+        elif key == "gate":
+            tr.edit(i, gate=1.0 if value is None else value)
+
+    def remove(tr, i, key):
+        if key in COMPONENTS:
+            tr.remove_component(i, key)
+        elif key == "chance":
+            tr.edit(i, chance=1.0)
+        elif key == "offset":
+            tr.edit(i, offset=0.0)
+        elif key == "gate":
+            tr.edit(i, gate=0.5)
+
+    def clear_field() -> None:
+        tr, i, field = current()
+        if tr is None:
+            return
+        step = tr.steps[i]
+        if field == "note":
+            if step.on:
+                tr.clear(i)
+        elif field == "inst":
+            if step.preset:
+                music.set_step_preset(tr, i, "")
+        elif field == "vol":
+            if step.on:
+                tr.edit(i, velocity=0.8)
+        else:
+            got, _n = effect_of(step)
+            if got is not None:
+                remove(tr, i, EFFECTS[got[0]][1])
+
+    def on_button(ev) -> bool:
+        c = cursor.current
+        b, kind = ev.button, ev.kind
+        if b in ("A", "Y"):
+            if kind == "press":
+                c["a" if b == "A" else "y"] = True
+                c["moved"] = False
+            elif kind == "release":
+                c["a" if b == "A" else "y"] = False
+                if b == "A" and not c["moved"]:
+                    tr, i, field = current()
+                    if tr is not None and field == "note" and not tr.steps[i].on:
+                        tr.edit(i, on=True, notes=[tr.note], velocity=0.8, merge=False)
+                    elif tr is not None and field == "fx" and tr.steps[i].on and effect_of(tr.steps[i])[0] is None:
+                        adjust(0, 0)
+            bump()
+            return True
+        if kind == "release":
+            return b in ("UP", "DOWN", "LEFT", "RIGHT", "X", "L2", "R2")
+        if b in ("UP", "DOWN", "LEFT", "RIGHT"):
+            dx = {"LEFT": -1, "RIGHT": 1}.get(b, 0)
+            dy = {"UP": 1, "DOWN": -1}.get(b, 0)
+            if c["a"]:
+                c["moved"] = True
+                adjust(dx, dy)
+            else:
+                ts = tracks_now()
+                c["col"] = max(0, min(NF * max(1, len(ts)) - 1, c["col"] + dx))
+                c["row"] = max(0, c["row"] - dy)
+                current()
+            bump()
+            return True
+        if b in ("L2", "R2") and kind == "press":
+            c["row"] = max(0, c["row"] + (16 if b == "R2" else -16))
+            current()
+            bump()
+            return True
+        if b == "SELECT" and kind == "press":
+            tr, _i, _f = current()
+            if tr is not None:
+                order = list(GROOVES)
+                now_name = music.groove_name(tr)
+                k = order.index(now_name) + 1 if now_name in order else 0
+                music.set_groove(tr, order[k % len(order)])
+            bump()
+            return True
+        if b == "X" and kind == "press":
+            clear_field()
+            bump()
+            return True
+        return False
+
+    row_c, col_c, first, cells, now, shown, patterns, rows = st
+
+    def painter(surf, rect, states) -> None:
+        font = t.font("xs")
+        lh = font.get_height() + 1
+        cw = font.size("0")[0]
+        x0 = rect.left + 4
+        head = lh + 2
+        pygame.draw.rect(surf, t.color("bg"), rect)
+        body_rows = max(1, (rect.height - head) // lh)
+        top = cursor.current["top"]
+        if row_c < top:
+            top = row_c
+        elif row_c >= top + body_rows:
+            top = row_c - body_rows + 1
+        top = max(0, min(top, max(0, rows - body_rows)))
+        cursor.current["top"] = top
+        num_w = 3 * cw
+        col_w = (rect.width - 8 - num_w) // max(1, len(shown))
+        for k, name in enumerate(shown):
+            cx = x0 + num_w + k * col_w
+            pat, groove = patterns[k]
+            label = f"{name.upper()[:8]} {'ABCDEFGH'[pat]}" + ("" if groove == "STRAIGHT" else f" ~{groove}")
+            paint.label(surf, label, (cx + 4, rect.top, col_w - 8, lh), "xs",
+                        "accent" if col_c // NF == first + k else "muted")
+        for r in range(body_rows):
+            i = top + r
+            if i >= rows:
+                break
+            y = rect.top + head + r * lh
+            playing = any(n == i for n in now)
+            if playing:
+                pygame.draw.rect(surf, t.color("track"), (rect.left, y, rect.width, lh))
+            if i == row_c:
+                pygame.draw.rect(surf, t.color("surface"), (rect.left, y, rect.width, lh))
+                if playing:
+                    pygame.draw.rect(surf, t.color("track"), (rect.left, y, rect.width, lh))
+            num = font.render(f"{i:02X}", t.antialias, t.color("accent" if i % 4 == 0 else "muted"))
+            surf.blit(num, (x0, y))
+            for k, col in enumerate(cells):
+                cx = x0 + num_w + k * col_w
+                pygame.draw.line(surf, t.color("track"), (cx, y), (cx, y + lh - 1))
+                cell = col[i] if i < len(col) else None
+                if cell is None:
+                    continue
+                note, inst, vol, fx = cell
+                parts = (note, inst, "." if vol < 0 else f"{vol:X}", fx)
+                lit = (note != "---", inst != "..", vol >= 0, fx != "----")
+                px = cx + 5
+                for f, text in enumerate(parts):
+                    here = i == row_c and col_c == NF * (first + k) + f
+                    color = "accent_alt" if f == 1 and lit[1] else "text" if lit[f] else "muted"
+                    img = font.render(text, t.antialias, t.color("on_accent" if here else color))
+                    if here:
+                        pygame.draw.rect(surf, t.color("accent"), (px - 2, y, img.get_width() + 4, lh),
+                                         border_radius=t.radius("sm"))
+                    surf.blit(img, (px, y))
+                    px += img.get_width() + cw * 3 // 4
+    tr, i, field = current()
+    hint = "no tracks"
+    if tr:
+        step = tr.steps[i]
+        what = {"note": note_text(step), "inst": step.preset or "the track's own sound",
+                "vol": f"velocity {round(step.velocity * 100)}%" if step.on else "",
+                "fx": ""}[field]
+        if field == "fx":
+            got, _n = effect_of(step)
+            what = COMPONENTS[EFFECTS[got[0]][1]][4] if got and EFFECTS[got[0]][1] in COMPONENTS else \
+                {"chance": "chance it plays", "offset": "played late", "gate": "how long it holds"}.get(
+                    EFFECTS[got[0]][1], "") if got else "no effect: A adds one"
+        hint = f"{tr.name.upper()} {i:02X} {field.upper()}  {what}"
+        hint = hint if len(hint) <= 64 else hint[:63] + "…"
+    return Column(Box(Draw(painter, watch=lambda: st, flex=1), flex=1, focusable=True, focus_id="tracker",
+                      on_button=on_button),
+                  Text(hint, style="caption"), gap="xs", flex=1)

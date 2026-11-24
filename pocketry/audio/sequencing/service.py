@@ -175,6 +175,33 @@ class Music:
         if self._clock_out:
             self._clock_out.bpm = self.transport.bpm
 
+    # -- grooves ----------------------------------------------------------------------
+    def set_groove(self, track, groove) -> None:
+        """A track's feel: a name from GROOVES (SHUFFLE, LILT, LIMP, PUSH,
+        DRUNK; STRAIGHT or None for even steps) or a list of relative step
+        lengths, cycling ([2, 1]: long, short). It replaces swing on that
+        track. One undo step."""
+        from .sequencer import GROOVES
+        if isinstance(groove, str):
+            if groove.upper() not in GROOVES:
+                raise ValueError(f"groove one of {', '.join(GROOVES)}, or a list of lengths")
+            groove = GROOVES[groove.upper()]
+        after = [max(0.1, float(x)) for x in groove] if groove else None
+        before = track.groove
+
+        def put(v):
+            with self.sequencer._lock:
+                track.groove = list(v) if v else None
+        put(after)
+        self.app.history.record(f"groove {track.name}", lambda: put(before), lambda: put(after))
+
+    def groove_name(self, track) -> str:
+        from .sequencer import GROOVES
+        for name, g in GROOVES.items():
+            if g == track.groove:
+                return name
+        return "CUSTOM"
+
     # -- MIDI files ------------------------------------------------------------------
     def export_midi(self, path=None, bars: float | None = None, seed: int = 1) -> Path:
         """Write what the sequence plays (`bars` of it, by default the song

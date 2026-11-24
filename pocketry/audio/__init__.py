@@ -27,7 +27,7 @@ from .sequencing.clock import Transport  # noqa: F401
 from .sequencing.render import render_wav  # noqa: F401
 from .sequencing.transpose import SCALES, Transposer, fold, scale_notes, snap  # noqa: F401
 from .sequencing.generate import dice_notes, dice_rhythm, dice_velocity, euclid, fill_euclid  # noqa: F401
-from .sequencing.sequencer import COMPONENTS, PATTERNS, RATES, SCENES, Scene, Sequencer, SongEntry, Step, Track  # noqa: F401
+from .sequencing.sequencer import COMPONENTS, GROOVES, PATTERNS, RATES, SCENES, Scene, Sequencer, SongEntry, Step, Track  # noqa: F401
 from .sequencing.service import Music  # noqa: F401
 from .sequencing.players import PLAYERS, Arpeggio, Endless, Finger, Hold, Sketch, Tombola  # noqa: F401
 from .host.pitch import Pitch, Tuner, detect  # noqa: F401
@@ -38,6 +38,7 @@ from .ui.tape import TapeDeck, TapeKnobs, TapeView  # noqa: F401
 from .ui.players import PlayerKnobs, PlayerView, SketchPad, TunerView  # noqa: F401
 from .ui.faces import MooView, VoiceHead  # noqa: F401
 from .ui.presets import PresetBrowser  # noqa: F401
+from .ui.tracker import TrackerView  # noqa: F401
 from .ui.perform import CpuView, PunchPads, ScaleLockView, TuningView  # noqa: F401
 from .host.tuning import Mapping, Tuning  # noqa: F401
 from .ui.modmatrix import ModMatrixView  # noqa: F401
@@ -62,10 +63,10 @@ __all__ = ["Audio", "Engine", "NativeError", "ParamStore", "Mixer", "Strip", "fa
            "ParamKnob", "ParamPages", "ParamRow", "SampleView", "ENV_IDS", "lfo_shape", "midi_tag", "note_name",
            "use_audio", "use_param", "ChannelStrip", "Fader", "MiniParam", "Toggle", "build_kit", "chop", "pad_id",
            "KitPads", "PadKnobs", "SamplerView", "pick_pad", "picked_pad", "PatternRow", "SongList", "StepLocks", "StepComponents", "StepPreset", "SceneRow", "Scene", "SCENES", "TransposeView", "Transposer", "SCALES", "GenerateView", "MidiTrackView", "euclid", "fill_euclid", "dice_notes",
-           "dice_velocity", "dice_rhythm", "COMPONENTS", "PATTERNS",
+           "dice_velocity", "dice_rhythm", "COMPONENTS", "GROOVES", "PATTERNS",
            "SongEntry", "Pitch", "Tuner", "detect", "Tape", "TAPE_STYLES",
            "PLAYERS", "Arpeggio", "Endless", "Finger", "Hold", "Sketch", "Tombola",
            "TapeDeck", "TapeKnobs", "TapeView", "PlayerKnobs", "PlayerView", "SketchPad", "TunerView", "MooView", "VoiceHead",
            "GooseView", "FrogsView", "ChipFace", "CritterView", "OrganView", "StruckView", "WaveDrawEditor", "PresetBrowser", "Preset", "Presets", "PunchPads", "MultiSampleView", "Zone", "root_from_name",
            "ModMatrixView", "ModMatrix", "Route", "MOD_SOURCES", "WavetableView", "factory_tables",
-           "ScaleLockView", "TuningView", "CpuView", "Tuning", "Mapping", "snap", "fold", "scale_notes"]
+           "ScaleLockView", "TuningView", "CpuView", "TrackerView", "Tuning", "Mapping", "snap", "fold", "scale_notes"]

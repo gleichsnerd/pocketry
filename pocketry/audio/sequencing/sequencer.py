@@ -20,6 +20,7 @@ long as it runs before the horizon is rendered.
 from __future__ import annotations
 
 import copy
+import math
 import random
 import threading
 from dataclasses import dataclass, field
@@ -49,7 +50,14 @@ COMPONENTS = {
     "fade": (0.0, 1.0, 0.5, False, "with repeat: each repeat this much quieter than the one before"),
     "bend": (-12, 12, -2, True, "slides into the note from this many semitones away over the step"),
     "jump": (1, 64, 1, True, "after this step, carries on from step N (outside song mode)"),
+    "arp": (2, 12, 4, True, "plays the chord one note at a time, cycling, this many notes in the step "
+                            "(a single note alternates with its octave)"),
+    "vibrato": (0.05, 2.0, 0.3, False, "wobbles each note's own pitch by up to this many semitones, "
+                                       "six times a second"),
+    "sweep": (-24, 24, 12, True, "slides each note's own pitch this many semitones over the step"),
 }
+GROOVES = {"STRAIGHT": None, "SHUFFLE": [1.34, 0.66], "LILT": [1.2, 0.8], "LIMP": [1.25, 1.25, 0.75, 0.75],
+           "PUSH": [0.85, 1.15], "DRUNK": [1.1, 0.9, 1.05, 0.95, 1.15, 0.85]}
 
 
 @dataclass
@@ -145,6 +153,7 @@ class Track:
         self.cued = None          # a pattern to switch to when the playing one comes round
         self.cued_mute = None     # and a mute to take on then (from a scene)
         self.rate = float(rate)   # beats per step
+        self.groove = None        # step lengths relative to each other (GROOVES), cycling; None: even
         self.note = int(note)     # what a newly switched-on step plays
         self.mute = False
         self.follow = True        # moved by the sequencer's transposer (off for drums)
@@ -314,6 +323,8 @@ class Track:
             d["cc_slots"] = list(self.cc_slots)
         if self.program is not None:
             d["program"] = self.program
+        if self.groove:
+            d["groove"] = list(self.groove)
         if not self.local:
             d["local"] = False
         if not self.follow:
@@ -330,6 +341,8 @@ class Track:
         self.local = bool(d.get("local", True))
         self.ccs = {int(k): max(0.0, min(1.0, float(v))) for k, v in d.get("ccs", {}).items() if 0 <= int(k) < 128}
         self.cc_slots = [max(0, min(127, int(v))) for v in d.get("cc_slots", [74, 71, 73, 72, 1, 7, 10, 91])][:8]
+        g = d.get("groove")
+        self.groove = [max(0.1, float(x)) for x in g] if g else None
         prog = d.get("program")
         self.program = max(0, min(127, int(prog))) if prog is not None else None
         self.follow = bool(d.get("follow", True))
@@ -392,8 +405,14 @@ class Sequencer:
 
     # -- timing ------------------------------------------------------------------
     def step_beat(self, track: Track, n: int) -> float:
-        """When step number n (counting from play) starts, in beats. Swing
-        delays every second step."""
+        """When step number n (counting from play) starts, in beats. A
+        track's groove sets its steps' lengths (it replaces swing there);
+        otherwise swing delays every second step."""
+        g = track.groove
+        if g:
+            scale = len(g) / sum(g)
+            rounds, k = divmod(n, len(g))
+            return (rounds * len(g) + scale * sum(g[:k])) * track.rate
         beat = n * track.rate
         if n % 2 == 1:
             beat += (self.swing / 50.0 - 1.0) * track.rate
@@ -690,17 +709,43 @@ class Sequencer:
             for k in range(9):
                 self._send(self.engine.bend(c["bend"] * (1 - k / 8), slot=slot, when=at + span * k // 8))
             self._send(self.engine.bend(0.0, slot=slot, when=at + span + 1))
-        for r in range(repeats):
-            v = velocity * (1.0 - c.get("fade", 0.0)) ** r
-            for j, note in enumerate(order):
-                start = at + r * each + (int(spread * j / (len(order) - 1)) if len(order) > 1 else 0)
-                off = start + hold
-                if track.local:
-                    self._send(self.engine.note_on(note, v, slot=slot, when=start))
-                    self._send(self.engine.note_off(note, slot=slot, when=off))
-                if track.midi_channel and self.midi_out:
-                    self.midi_out("on", track.midi_channel, note, v, start)
-                    self.midi_out("off", track.midi_channel, note, 0.0, off)
+        played = []   # (note, start, off): for the pitch components after
+        if "arp" in c and notes:   # one note at a time, cycling through the chord
+            cyc = sorted(notes) if len(notes) > 1 else [notes[0], min(127, notes[0] + 12)]
+            count = int(c["arp"])
+            span = max(1, int(length * max(0.25, step.gate)))   # the arp fills the notes' length
+            each = max(1, span // count)
+            for k in range(count):
+                played.append((cyc[k % len(cyc)], at + k * each, at + k * each + max(1, each - 1), velocity))
+        else:
+            for r in range(repeats):
+                v = velocity * (1.0 - c.get("fade", 0.0)) ** r
+                for j, note in enumerate(order):
+                    start = at + r * each + (int(spread * j / (len(order) - 1)) if len(order) > 1 else 0)
+                    played.append((note, start, start + hold, v))
+        for note, start, off, v in played:
+            if track.local:
+                self._send(self.engine.note_on(note, v, slot=slot, when=start))
+                self._send(self.engine.note_off(note, slot=slot, when=off))
+            if track.midi_channel and self.midi_out:
+                self.midi_out("on", track.midi_channel, note, v, start)
+                self.midi_out("off", track.midi_channel, note, 0.0, off)
+        if track.local and ("vibrato" in c or "sweep" in c):
+            self._pitch_moves(c, played, slot)
+
+    def _pitch_moves(self, c: dict, played: list, slot: int) -> None:
+        """VIBRATO and SWEEP: each note's own pitch moved (PK_EV_NOTE_BEND),
+        about every 20 ms while it sounds, at most 24 moves a note."""
+        sr = self.engine.sample_rate
+        depth, sweep = c.get("vibrato", 0.0), c.get("sweep", 0.0)
+        for note, start, off, _v in played:
+            span = max(1, off - start)
+            moves = max(2, min(24, span * 50 // sr))
+            for k in range(moves + 1):
+                when = start + span * k // moves
+                x = k / moves
+                semis = sweep * x + depth * math.sin(2 * math.pi * 6.0 * (when - start) / sr)
+                self._send(self.engine.note_bend(note, semis, slot=slot, when=when))
 
     def times_round(self, track: Track, n: int) -> int:
         """How many times the pattern had come round before step number `n`

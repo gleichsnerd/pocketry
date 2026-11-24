@@ -38,7 +38,7 @@ from pocketry.audio import (RATES, GenerateView, MidiTrackView, Music, PatternRo
 from pocketry.audio import PlayerKnobs, PlayerView, SketchPad, TapeDeck, TapeKnobs  # noqa: E402
 from pocketry.audio import (ChipFace, CritterView, FrogsView, GooseView, OrganView, StruckView,  # noqa: E402
                             PresetBrowser, PunchPads, ScaleLockView, VoiceHead, WaveDrawEditor, ModMatrixView, WavetableView,
-                            TuningView, CpuView)
+                            TuningView, CpuView, TrackerView)
 
 KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
 
@@ -347,6 +347,7 @@ def main() -> None:
         ("MOD", ModMatrixView(), "A+d-pad amount   A source   X remove"),
         ("KEYS", NotePads([36, 38, 41, 43, 46, 48, 55, 58, 60, 62, 65, 67]), "A play"),
         ("SCALE", ScaleLockView(), "A+d-pad: mode, key, scale   A on a pad plays"),
+        ("TRACK", TrackerView(), "d-pad move  A+d-pad edit  X clear  SELECT groove"),
         ("TUNE", TuningView("string"), "A+d-pad: tuning, root, MPE   A on a pad plays"),
         ("CPU", CpuView(), "LEFT/RIGHT on a slot: how many voices it may use"),
         ("PLAY", Column(PlayerView(), PlayerKnobs(), gap="sm", flex=1), "A+d-pad adjust   X let go of held notes"),
