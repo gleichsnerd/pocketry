@@ -14,6 +14,10 @@
  * unsteadiness and their vibrato. As with a real reed, playing harder
  * (velocity, the envelope) also plays brighter.
  *
+ * TONGUE is how each note is begun: the tongue holds the reed shut and lets
+ * it go with a puff, so the note starts with a push and a little spit
+ * (0: breathed in softly). Slurred notes in LEGATO are not tongued.
+ *
  * The conical bore is STK's Saxofony arrangement (two delay lines either
  * side of the reed), the cylinder STK's Clarinet; the drift and vibrato
  * are pk_wave.h's player.
@@ -25,13 +29,14 @@
 #include "pk_poly.h"
 #include "pk_wave.h"
 
-enum { shawm_BORE, shawm_BITE, shawm_SIZE, shawm_BREATH, shawm_LEVEL, shawm_A, shawm_D, shawm_S, shawm_R,
+enum { shawm_BORE, shawm_BITE, shawm_SIZE, shawm_BREATH, shawm_TONGUE, shawm_LEVEL, shawm_A, shawm_D, shawm_S, shawm_R,
        shawm_GLIDE, shawm_MODE, shawm_COUNT };
 static const pk_param_info shawm_params[shawm_COUNT] = {
     {"bore", "BORE", "SHAWM|CRUMHORN", 0.f, 1.f, 0.f, PK_PARAM_STEPPED},
     {"bite", "BITE", "", 0.f, 1.f, 0.5f, 0},
     {"size", "SIZE", "", 0.f, 1.f, 0.4f, 0},
     {"breath", "BREATH", "", 0.f, 1.f, 0.25f, 0},
+    {"tongue", "TONGUE", "", 0.f, 1.f, 0.4f, 0},
     PK_POLY_PARAMS(40.f, 250.f, 0.85f, 110.f),
 };
 typedef struct {
@@ -40,6 +45,7 @@ typedef struct {
     pk_dcblock dc;
     pk_onepole bell, hp;
     pk_drift drift;
+    float tongue;           /* the tongue's release, decaying */
 } sh_voice;
 typedef struct {
     const pk_ctx *ctx;
@@ -61,6 +67,7 @@ static void shawm_start(shawm *m, int i, int fresh) {
         m->v[i].drift.rng = keep;
     }
     pk_drift_start(&m->v[i].drift, 0x9E37u * (uint32_t)(i + 1));
+    if (fresh || (int)(m->p[shawm_MODE] + 0.5f) != 2) m->v[i].tongue = 0.6f + 0.4f * m->poly.v[i].vel;
 }
 static void shawm_process(void *self, float *io, int frames) {
     shawm *m = (shawm *)self;
@@ -75,6 +82,8 @@ static void shawm_process(void *self, float *io, int frames) {
     const float bell_k = 1.f - expf(-2.f * (float)M_PI * ((6500.f - 5600.f * size) * (0.7f + 0.6f * bite)) / m->sr);
     const float hp_k = 1.f - expf(-2.f * (float)M_PI * (90.f + 60.f * (1.f - size)) / m->sr);
     float loud = 0.f, blow = 0.f;
+    const float tongue = m->p[shawm_TONGUE];
+    const float tongue_fall = expf(-1.f / (0.018f * m->sr));
     for (int vi = 0; vi < PK_POLY_VOICES; vi++) {
         pk_voice *v = &m->poly.v[vi];
         if (pk_voice_idle(v)) continue;
@@ -91,6 +100,13 @@ static void shawm_process(void *self, float *io, int frames) {
             float e = pk_voice_adsr(v, &env);
             float press = (0.5f + 0.32f * v->vel + 0.12f * bite) * e;
             press += press * breath * 0.18f * pk_noise(&m->rng); /* the air in it */
+            float tg = s->tongue * tongue;
+            if (s->tongue > 1e-4f) { /* the tongue lets the reed go: a push of air, and its spit */
+                press += tg * (0.35f + 0.3f * pk_noise(&m->rng)) * (0.3f + e);
+                s->tongue *= tongue_fall;
+            } else {
+                s->tongue = 0.f;
+            }
             float out;
             if (capped) { /* a cylinder closed at the reed: STK Clarinet */
                 float back = pk_wline_out(&s->up, len);
@@ -114,6 +130,7 @@ static void shawm_process(void *self, float *io, int frames) {
             float y = pk_dcblock_run(&s->dc, out);
             y = pk_onepole_run(&s->bell, y, bell_k);
             y -= pk_onepole_run(&s->hp, y, hp_k) * 0.6f;
+            y += tg * 0.05f * pk_noise(&m->rng); /* the "t" itself */
             y = pk_soft(y * 1.6f) * amp;
             io[2 * i] += y;
             io[2 * i + 1] += y;

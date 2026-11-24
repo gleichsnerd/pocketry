@@ -31,7 +31,7 @@ SR = 48000
 ENGINES = {
     "gurdy": ["wheel", "rosin", "drones", "drone_note", "buzz", "coup", "action"],
     "pipes": ["chanter", "drones", "drone_note", "grace", "bag"],
-    "shawm": ["bore", "bite", "size", "breath"],
+    "shawm": ["bore", "bite", "size", "breath", "tongue"],
     "brass": ["pitches", "key", "lips", "blat", "mute"],
     "field": ["drum", "tension", "snares", "muffle", "roll", "flam", "action"],
     "harp": ["tone", "decay", "body", "shimmer", "run", "action"],
@@ -43,7 +43,7 @@ ENGINES = {
 LIVELY = {"brass": {"pitches": 1}, "gurdy": {"buzz": 0.8}}
 HELD = {"field": {"drum": 0}, "forge": {"strike": 0}}
 # over in a moment, so measured on their own below: the pipes' gracenote, the bugle's blat
-MOMENTARY = {("harp", "action"), ("gurdy", "action"), ("field", "action"), ("positive", "action"), ("pipes", "grace"), ("brass", "blat"), ("harp", "run"), ("positive", "chiff"),
+MOMENTARY = {("shawm", "tongue"), ("harp", "action"), ("gurdy", "action"), ("field", "action"), ("positive", "action"), ("pipes", "grace"), ("brass", "blat"), ("harp", "run"), ("positive", "chiff"),
              ("positive", "tremulant")}  # a shake over time, measured below
 
 
@@ -508,3 +508,25 @@ class HarpAction(unittest.TestCase):
         off_d, off_u = self.take(0.0)
         self.assertGreater(hf(on_d), 1.2 * hf(off_d))
         self.assertGreater(lo(on_u), 1.2 * lo(off_u))
+
+
+class Tonguing(unittest.TestCase):
+    """TONGUE: a shawm's note begins with a push and a spit; a slurred one does not."""
+
+    def onset(self, tongue, mode=0, second=None):
+        s = Synth("shawm", tongue=tongue, breath=0.0, play_mode=mode)
+        self.addCleanup(s.close)
+        s.e.note_on(62, 1.0)
+        x = s.left(1200)
+        if second is not None:  # the same first note, then the next with TONGUE at `second`
+            s.left(SR // 4)
+            s.p.set("m.tongue", second)  # without resetting the engine
+            s.e.note_on(64, 1.0)
+            x = s.left(1200)
+        return sum(abs(x[i] - 2 * x[i - 1] + x[i - 2]) for i in range(2, len(x)))
+
+    def test_tongued_and_slurred(self):
+        self.assertGreater(self.onset(1.0), 1.15 * self.onset(0.0))
+        self.assertGreater(self.onset(1.0, mode=1, second=1.0), 1.1 * self.onset(1.0, mode=1, second=0.0))
+        slurred, still = self.onset(1.0, mode=2, second=1.0), self.onset(1.0, mode=2, second=0.0)
+        self.assertLess(abs(slurred - still), 0.02 * still + 1e-6)
