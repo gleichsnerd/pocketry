@@ -9,11 +9,17 @@
  * the head is: small and bright, or a great hollow throat. Louder blows are
  * much brighter, as with every brass.
  *
+ * How: as the bugle (brass.c), lips opening once a cycle in a rounded pulse
+ * that narrows as they're driven, into a tube that rings and blooms. The
+ * growl is every other cycle of the lips opening wider than the one before
+ * (period doubling), so the octave below comes and goes with the player.
+ *
  * readouts: 0 the loudest voice's brightness (0..1), 1 its level.
  */
 #include "pocketry.h"
 #include "pk_dsp.h"
 #include "pk_poly.h"
+#include "pk_wave.h"
 
 enum { carnyx_GROWL, carnyx_RATTLE, carnyx_HEAD, carnyx_BLARE, carnyx_LEVEL, carnyx_A, carnyx_D, carnyx_S,
        carnyx_R, carnyx_GLIDE, carnyx_MODE, carnyx_COUNT };
@@ -33,6 +39,9 @@ typedef struct {
     pk_poly poly;
     float ph[PK_POLY_VOICES], wander[PK_POLY_VOICES], snarl[PK_POLY_VOICES];
     pk_svf lip[PK_POLY_VOICES][2], throat[PK_POLY_VOICES][2];
+    pk_wline bore[PK_POLY_VOICES];
+    pk_onepole loss[PK_POLY_VOICES];
+    pk_drift drift[PK_POLY_VOICES];
     float hp[PK_POLY_VOICES], tongue_hp, tongue_lp;
     uint32_t rng;
     float show[2];
@@ -44,6 +53,9 @@ static void carnyx_init(carnyx *m) {
     memset(m->lip, 0, sizeof(m->lip));
     memset(m->throat, 0, sizeof(m->throat));
     memset(m->hp, 0, sizeof(m->hp));
+    memset(m->bore, 0, sizeof(m->bore));
+    memset(m->loss, 0, sizeof(m->loss));
+    memset(m->drift, 0, sizeof(m->drift));
     m->tongue_hp = m->tongue_lp = 0.f;
     m->rng = 0xCA21u;
     m->show[0] = m->show[1] = 0.f;
@@ -53,7 +65,10 @@ static void carnyx_start(carnyx *m, int i, int fresh) {
         m->ph[i] = m->wander[i] = m->snarl[i] = m->hp[i] = 0.f;
         memset(m->lip[i], 0, sizeof(m->lip[i]));
         memset(m->throat[i], 0, sizeof(m->throat[i]));
+        memset(&m->bore[i], 0, sizeof(m->bore[i]));
+        m->loss[i].y = 0.f;
     }
+    pk_drift_start(&m->drift[i], 0xCA21u * (uint32_t)(i + 5));
 }
 static void carnyx_process(void *self, float *io, int frames) {
     carnyx *m = (carnyx *)self;
@@ -63,7 +78,7 @@ static void carnyx_process(void *self, float *io, int frames) {
     const float amp = PK_POLY_LEVEL(carnyx, m) * 0.32f;
     /* the head's throat: two resonances, lower and closer as it grows */
     const float t1 = pk_svf_g(520.f - 260.f * head, m->sr), t2 = pk_svf_g(1500.f - 600.f * head, m->sr);
-    const float tk = pk_svf_k(0.6f), lk = pk_svf_k(0.05f);
+    const float tk = pk_svf_k(0.6f);
     const float wander_k = 1.f - expf(-1.f / (0.09f * m->sr));
     const float hp_k = 1.f - expf(-2.f * (float)M_PI * 60.f / m->sr);
     const float tongue_hp = 1.f - expf(-2.f * (float)M_PI * 900.f / m->sr);
@@ -77,32 +92,36 @@ static void carnyx_process(void *self, float *io, int frames) {
             pk_voice *v = &m->poly.v[vi];
             if (pk_voice_idle(v)) continue;
             const float note = pk_poly_note(&m->poly, vi, PK_POLY_GLIDE(carnyx, m), n);
-            float g = 0.f, b = 0.f;
-            const float hz = pk_note_hz(note), dt = hz / m->sr;
+            float bend = 0.f;
+            for (int k = 0; k < n; k++) bend = pk_drift_step(&m->drift[vi], m->sr, 0.5f, 0.05f, 4.8f);
+            const float hz = pk_note_hz(note + bend), tube = m->sr / (0.5f * pk_note_hz(note)); /* rings at the octave below too */
+            const float loss_k = 1.f - expf(-2.f * (float)M_PI * (2600.f - 1200.f * head) / m->sr);
             for (int i = 0; i < n; i++) {
                 float e = pk_voice_adsr(v, &env) * (0.3f + 0.7f * v->vel);
-                /* the lips not locking: a slow random weight on the octave below */
+                /* the lips not locking: a slow random weight on every other cycle */
                 m->wander[vi] += (0.5f + 0.5f * pk_noise(&m->rng) - m->wander[vi]) * wander_k;
-                float sub = growl * (0.35f + 0.65f * m->wander[vi]) * e;
-                float ph = m->ph[vi] + dt * 0.5f; /* runs at half the note: the octave below */
+                float sub = growl * (0.25f + 0.75f * m->wander[vi]);
+                float ph = m->ph[vi] + 0.5f * hz / m->sr; /* runs at half the note: which cycle is which */
                 ph -= floorf(ph);
                 m->ph[vi] = ph;
-                float ph2 = ph * 2.f - floorf(ph * 2.f);
-                float x = pk_saw(ph2, dt);
-                /* period doubling: every other cycle pushed and pulled */
-                x += sub * (ph < 0.5f ? 0.8f : -0.8f) * (0.5f + 0.5f * x);
-                if ((i & 7) == 0) {
-                    b = e * e * (0.3f + 1.4f * blare);
-                    g = pk_svf_g(fminf(hz * (1.4f + 14.f * b), 0.45f * m->sr), m->sr);
-                }
-                x = pk_svf_run(&m->lip[vi][0], x, g, lk, NULL, NULL);
-                x = pk_svf_run(&m->lip[vi][1], x, g, lk, NULL, NULL);
+                float cyc = ph * 2.f - floorf(ph * 2.f);
+                float c = 0.5f - 0.5f * cosf(2.f * (float)M_PI * cyc);
+                float sharp = 1.f + (2.f + 10.f * blare) * e * e;
+                float x = c;
+                for (float q = 1.f; q < sharp; q *= 2.f) x *= x;
+                x = (x - 0.3f / sharp) * (ph < 0.5f ? 1.f + 1.6f * sub : 1.f - 0.8f * sub);
+                x *= e;
+                float b = e * e * (0.3f + 1.4f * blare);
+                /* the long tube rings and blooms */
+                float back = pk_onepole_run(&m->loss[vi], pk_wline_out(&m->bore[vi], tube), loss_k);
+                pk_wline_in(&m->bore[vi], x + 0.75f * back);
+                x = x + 0.75f * back;
                 float b1, b2;
                 pk_svf_run(&m->throat[vi][0], x, t1, tk, &b1, NULL);
                 pk_svf_run(&m->throat[vi][1], x, t2, tk, &b2, NULL);
                 float y = x * 0.5f + 1.1f * b1 + 0.6f * b2;
                 m->hp[vi] += (y - m->hp[vi]) * hp_k;
-                y = pk_soft((y - m->hp[vi]) * e * 1.6f) * amp;
+                y = pk_soft((y - m->hp[vi]) * 1.4f) * amp;
                 tongue_in[i] += y * e;
                 io[2 * (done + i)] += y;
                 io[2 * (done + i) + 1] += y;

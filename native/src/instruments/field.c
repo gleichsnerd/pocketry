@@ -147,10 +147,15 @@ static void fd_strike(field_mod *m, int drum, float hz, float vel) {
     h->vel = vel;
     h->hz = hz;
     h->born = ++m->clock;
+    /* no two strokes alike: where the stick lands moves the pitch and the
+     * balance of the modes a little, and the hand is never quite even */
+    hz *= 1.f + 0.012f * pk_noise(&m->rng);
+    vel = clampf(vel * (1.f + 0.06f * pk_noise(&m->rng)), 0.02f, 1.f);
+    h->vel = vel;
     /* tighter heads ring shorter; a cloth on the head shortens everything, the top most */
     float decay = s->decay_s * (1.4f - 0.8f * tension) * (1.f - 0.75f * muffle);
     for (int k = 0; k < FD_MODES; k++) {
-        float f = hz * s->ratio[k];
+        float f = hz * s->ratio[k] * (1.f + 0.006f * pk_noise(&m->rng) * (float)k);
         if (f > 0.45f * m->sr) f = 0.45f * m->sr;
         float w = 2.f * (float)M_PI * f / m->sr;
         h->rot_c[k] = cosf(w);
@@ -161,7 +166,8 @@ static void fd_strike(field_mod *m, int drum, float hz, float vel) {
         float dk = decay / (1.f + (float)k * (0.6f + 1.2f * muffle));
         h->fall[k] = expf(-6.9078f / (dk * m->sr));
         /* a harder hit excites the upper modes more */
-        h->amp[k] = s->gain[k] * (k == 0 ? 1.f : 0.5f + 0.7f * vel) * (1.f - 0.5f * muffle * (k > 0));
+        h->amp[k] = s->gain[k] * (k == 0 ? 1.f : 0.5f + 0.7f * vel) * (1.f - 0.5f * muffle * (k > 0))
+                    * (1.f + 0.25f * pk_noise(&m->rng) * (k > 0));
     }
     h->drop = s->drop * (0.5f + vel);
     h->noise = s->noise_gain * (0.4f + 0.8f * vel) * (1.f - 0.6f * muffle);

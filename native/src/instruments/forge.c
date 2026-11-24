@@ -92,6 +92,8 @@ static void fg_strike(forge_mod *m, int kind, float hz, float vel) {
     memset(h, 0, sizeof(*h));
     h->on = 1;
     h->kind = kind;
+    vel = clampf(vel * (1.f + 0.08f * pk_noise(&m->rng)), 0.02f, 1.f); /* no two blows alike */
+    hz *= 1.f + 0.01f * pk_noise(&m->rng);
     h->vel = vel;
     h->born = ++m->clock;
     const float metal = m->p[FG_METAL], weight = m->p[FG_WEIGHT], damp = m->p[FG_DAMP];

@@ -1,20 +1,29 @@
 /* shawm.c -- shawms and crumhorns (library pk_shawm)
  *
- * The double reeds of town bands and church processions. A reed held in the
- * lips (a shawm) opens into a wide cone: every harmonic, loud enough for an
- * outdoor wedding. A reed under a cap (a crumhorn) sits in a narrow
- * cylinder: odd harmonics only, a soft, comic buzz. BORE picks which. BITE
- * is how hard the reed is pinched (brighter, rasping), SIZE how big the
- * instrument is (its resonances lower and rounder: from a treble to a
- * great bass), BREATH the air in the tone and how unsteadily the reed
- * speaks. As with a real reed, playing louder (velocity, the envelope)
- * also plays brighter.
+ * The double reeds of town bands and church processions, as waveguides: a
+ * reed that opens and shuts with the pressure across it, on a bore that
+ * sends the pressure wave back to it. A reed held in the lips (a shawm)
+ * opens into a wide cone, which sounds every harmonic and is loud enough
+ * for an outdoor wedding. A reed under a cap (a crumhorn) sits on a narrow
+ * cylinder, closed at the reed end, which sounds odd harmonics only: a soft,
+ * comic buzz. BORE picks which.
  *
- * readouts: 0 the loudest voice's reed opening (0..1), 1 its level.
+ * BITE is how hard the reed is pinched (a stiffer reed: brighter, rasping),
+ * SIZE how big the instrument is (its bell rounder and darker: from a
+ * treble to a great bass), BREATH the air in the tone, the player's
+ * unsteadiness and their vibrato. As with a real reed, playing harder
+ * (velocity, the envelope) also plays brighter.
+ *
+ * The conical bore is STK's Saxofony arrangement (two delay lines either
+ * side of the reed), the cylinder STK's Clarinet; the drift and vibrato
+ * are pk_wave.h's player.
+ *
+ * readouts: 0 the loudest voice's breath pressure (0..1), 1 its level.
  */
 #include "pocketry.h"
 #include "pk_dsp.h"
 #include "pk_poly.h"
+#include "pk_wave.h"
 
 enum { shawm_BORE, shawm_BITE, shawm_SIZE, shawm_BREATH, shawm_LEVEL, shawm_A, shawm_D, shawm_S, shawm_R,
        shawm_GLIDE, shawm_MODE, shawm_COUNT };
@@ -23,88 +32,98 @@ static const pk_param_info shawm_params[shawm_COUNT] = {
     {"bite", "BITE", "", 0.f, 1.f, 0.5f, 0},
     {"size", "SIZE", "", 0.f, 1.f, 0.4f, 0},
     {"breath", "BREATH", "", 0.f, 1.f, 0.25f, 0},
-    PK_POLY_PARAMS(30.f, 250.f, 0.85f, 90.f),
+    PK_POLY_PARAMS(40.f, 250.f, 0.85f, 110.f),
 };
+typedef struct {
+    pk_wline up, down;      /* the bore either side of the reed (the cylinder uses `up` only) */
+    float zero;             /* the bore's loss: a one-zero average */
+    pk_dcblock dc;
+    pk_onepole bell, hp;
+    pk_drift drift;
+} sh_voice;
 typedef struct {
     const pk_ctx *ctx;
     float sr, p[shawm_COUNT];
     pk_poly poly;
-    float ph[PK_POLY_VOICES], jit[PK_POLY_VOICES];
-    pk_svf tone[PK_POLY_VOICES], form[PK_POLY_VOICES][3];
-    float hp[PK_POLY_VOICES];
+    sh_voice v[PK_POLY_VOICES];
     uint32_t rng;
     float show[2];
 } shawm;
 static void shawm_init(shawm *m) {
-    memset(m->ph, 0, sizeof(m->ph));
-    memset(m->jit, 0, sizeof(m->jit));
-    memset(m->tone, 0, sizeof(m->tone));
-    memset(m->form, 0, sizeof(m->form));
-    memset(m->hp, 0, sizeof(m->hp));
+    memset(m->v, 0, sizeof(m->v));
     m->rng = 0x5AA7u;
     m->show[0] = m->show[1] = 0.f;
 }
 static void shawm_start(shawm *m, int i, int fresh) {
     if (fresh) {
-        m->ph[i] = m->jit[i] = m->hp[i] = 0.f;
-        memset(&m->tone[i], 0, sizeof(m->tone[i]));
-        memset(m->form[i], 0, sizeof(m->form[i]));
+        uint32_t keep = m->v[i].drift.rng;
+        memset(&m->v[i], 0, sizeof(m->v[i]));
+        m->v[i].drift.rng = keep;
     }
+    pk_drift_start(&m->v[i].drift, 0x9E37u * (uint32_t)(i + 1));
 }
 static void shawm_process(void *self, float *io, int frames) {
     shawm *m = (shawm *)self;
     PK_POLY_ENV(shawm, m, env);
     const int capped = m->p[shawm_BORE] > 0.5f;
     const float bite = m->p[shawm_BITE], size = m->p[shawm_SIZE], breath = m->p[shawm_BREATH];
-    const float amp = PK_POLY_LEVEL(shawm, m) * (capped ? 0.3f : 0.55f);
-    /* the bore's resonances: lower and closer together as the instrument grows */
-    const float sz = powf(2.f, -1.6f * size);
-    const float fhz[3] = {capped ? 750.f * sz + 250.f : 1250.f * sz + 300.f, 2400.f * sz + 500.f, 3800.f * sz + 900.f};
-    const float fgain[3] = {capped ? 0.9f : 1.1f, capped ? 0.35f : 0.75f, 0.3f + 0.4f * bite};
-    float fg[3];
-    for (int k = 0; k < 3; k++) fg[k] = pk_svf_g(fhz[k], m->sr);
-    const float fk = pk_svf_k(0.6f), tk = pk_svf_k(0.15f);
-    const float jit_k = 1.f - expf(-1.f / (0.03f * m->sr));
-    const float hp_k = 1.f - expf(-2.f * (float)M_PI * 90.f / m->sr);
-    float loud = 0.f, open = 0.f;
+    const float amp = PK_POLY_LEVEL(shawm, m) * (capped ? 0.55f : 0.5f);
+    /* the reed: a stiffer pinch shuts it sooner */
+    const float slope = capped ? -(0.28f + 0.12f * bite) : (0.29f + 0.06f * bite); /* inside where a reed speaks */
+    const float offset = 0.7f;
+    const float c = 0.62f - 0.24f * size; /* the bore's losses: a bigger bore is darker */
+    const float bell_k = 1.f - expf(-2.f * (float)M_PI * ((6500.f - 5600.f * size) * (0.7f + 0.6f * bite)) / m->sr);
+    const float hp_k = 1.f - expf(-2.f * (float)M_PI * (90.f + 60.f * (1.f - size)) / m->sr);
+    float loud = 0.f, blow = 0.f;
     for (int vi = 0; vi < PK_POLY_VOICES; vi++) {
         pk_voice *v = &m->poly.v[vi];
         if (pk_voice_idle(v)) continue;
+        sh_voice *s = &m->v[vi];
         const float note = pk_poly_note(&m->poly, vi, PK_POLY_GLIDE(shawm, m), frames);
-        float tg = 0.f, hz = pk_note_hz(note), dt = hz / m->sr;
+        float len = 0.f;
         for (int i = 0; i < frames; i++) {
-            float e = pk_voice_adsr(v, &env) * (0.35f + 0.65f * v->vel);
-            /* a reed wavers: a slow random drift in pitch, more with BREATH */
-            m->jit[vi] += (pk_noise(&m->rng) - m->jit[vi]) * jit_k;
-            if ((i & 7) == 0) { /* the pitch and the reed's filter, every eight samples */
-                hz = pk_note_hz(note + m->jit[vi] * (0.04f + 0.25f * breath));
-                dt = hz / m->sr;
-                float bright = hz * (3.f + 22.f * bite * bite + 10.f * e * e);
-                tg = pk_svf_g(fminf(bright, 0.45f * m->sr), m->sr);
+            if ((i & 15) == 0) { /* the player's pitch, retuned every 16 samples */
+                float bend = 0.f;
+                for (int k = 0; k < 16; k++) bend = pk_drift_step(&s->drift, m->sr, 0.4f + breath, 0.12f * breath, 5.2f);
+                float hz = pk_note_hz(note + bend);
+                len = capped ? 0.5f * m->sr / hz - 0.6f : m->sr / hz - 0.5f; /* the loss filter and reed add a little */
             }
-            m->ph[vi] += dt;
-            m->ph[vi] -= floorf(m->ph[vi]);
-            float x = capped ? pk_pulse(m->ph[vi], dt, 0.5f) : 0.7f * pk_saw(m->ph[vi], dt) + 0.3f * pk_pulse(m->ph[vi], dt, 0.2f);
-            /* louder and harder bitten: the reed closes sharper, the top comes up */
-            x = pk_svf_run(&m->tone[vi], x, tg, tk, NULL, NULL);
-            x += breath * 0.25f * e * pk_noise(&m->rng);
-            float y = 0.35f * x;
-            for (int k = 0; k < 3; k++) {
-                float b;
-                pk_svf_run(&m->form[vi][k], x, fg[k], fk, &b, NULL);
-                y += fgain[k] * b;
+            float e = pk_voice_adsr(v, &env);
+            float press = (0.5f + 0.32f * v->vel + 0.12f * bite) * e;
+            press += press * breath * 0.18f * pk_noise(&m->rng); /* the air in it */
+            float out;
+            if (capped) { /* a cylinder closed at the reed: STK Clarinet */
+                float back = pk_wline_out(&s->up, len);
+                float lp = c * back + (1.f - c) * s->zero;
+                s->zero = back;
+                float diff = -0.95f * lp - press;
+                pk_wline_in(&s->up, press + diff * pk_reed(diff, offset, slope));
+                out = back;
+            } else { /* a cone: the reed between two lengths of bore, STK Saxofony */
+                const float pos = 0.2f;
+                float b0 = pk_wline_out(&s->up, len * (1.f - pos));
+                float lp = c * b0 + (1.f - c) * s->zero;
+                s->zero = b0;
+                float temp = -0.95f * lp;
+                out = temp - pk_wline_out(&s->down, len * pos);
+                float diff = press - out;
+                pk_wline_in(&s->down, temp);
+                pk_wline_in(&s->up, press - diff * pk_reed(diff, offset, slope) - temp);
             }
-            m->hp[vi] += (y - m->hp[vi]) * hp_k; /* a small bore carries little fundamental */
-            y = pk_soft((y - 0.6f * m->hp[vi]) * e * (1.2f + bite)) * amp;
+            /* out of the bell: the breath's push taken away, the bell's size in the tone */
+            float y = pk_dcblock_run(&s->dc, out);
+            y = pk_onepole_run(&s->bell, y, bell_k);
+            y -= pk_onepole_run(&s->hp, y, hp_k) * 0.6f;
+            y = pk_soft(y * 1.6f) * amp;
             io[2 * i] += y;
             io[2 * i + 1] += y;
             if (fabsf(y) > loud) {
                 loud = fabsf(y);
-                open = e;
+                blow = press;
             }
         }
     }
-    m->show[0] = fminf(1.f, open);
+    m->show[0] = fminf(1.f, blow);
     m->show[1] = fminf(1.f, loud * 2.f);
 }
 static float shawm_readout(void *self, int what) {
