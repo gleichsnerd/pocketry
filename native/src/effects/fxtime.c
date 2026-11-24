@@ -9,6 +9,7 @@
  *               SPREAD (them left and right), MIX
  *   shimmer     a large reverb whose tail is shifted up an octave each time
  *               round, so it rises: SIZE, SHIMMER, DAMP, MIX
+ *   punchin     performance effects held for a moment: see its section
  *   graindelay  a delay read in short grains: TIME, SPREAD (how far apart
  *               they read), PITCH, DENSITY, FEEDBACK, MIX
  *
@@ -392,6 +393,193 @@ static void graindelay_process(void *self, float *io, int frames) {
     }
 }
 
+
+/* ====================================================================== */
+/* punchin: performance effects held for a moment                         */
+/* ====================================================================== */
+/* The input is always kept in a ring; holding an effect (EFFECT off OFF)
+ * plays a version of it, and letting go (back to OFF) crossfades home.
+ *   REPEAT   loops the last DIVISION before the press (a stutter)
+ *   ROLL     the same, the loop halving every beat (1/8, 1/16, 1/32 ...)
+ *   STOP     the tape slowing to a halt over one beat
+ *   LOW      a low-pass closing over a bar     HIGH  a high-pass opening over a bar
+ *   REVERSE  the last beat backwards, again and again
+ *   GATE     chopped on and off every DIVISION
+ *   SLOW     half speed (an octave down) from the press
+ *   THROW    the input cut, its echo (a dotted eighth) left ringing
+ * AMOUNT is how much of the effect is heard against the dry sound. */
+#define PI_RING (1 << 18) /* 5.4 s at 48 kHz */
+enum { PI_EFFECT, PI_DIVISION, PI_AMOUNT, PI_COUNT };
+enum { PI_OFF, PI_REPEAT, PI_ROLL, PI_STOP, PI_LOW, PI_HIGH, PI_REVERSE, PI_GATE, PI_SLOW, PI_THROW };
+static const pk_param_info punchin_params[PI_COUNT] = {
+    {"effect", "EFFECT", "OFF|REPEAT|ROLL|STOP|LOW|HIGH|REVERSE|GATE|SLOW|THROW", 0.f, 9.f, 0.f, PK_PARAM_STEPPED},
+    {"division", "DIVISION", "1/4|1/8|1/16|1/32", 0.f, 3.f, 1.f, PK_PARAM_STEPPED},
+    {"amount", "AMOUNT", "", 0.f, 1.f, 1.f, 0},
+};
+typedef struct {
+    const pk_ctx *ctx;
+    float sr, p[PI_COUNT];
+    float *ring, *echo;
+    unsigned w;
+    int effect, fading_from; /* the effect held, and the one fading out */
+    double e;                /* frames since the press */
+    unsigned t0;             /* where the ring was at the press */
+    double rp, speed;        /* a moving read head (STOP, SLOW) */
+    float mix, mix_target;   /* 0 dry .. 1 effect */
+    pk_svf f[2];
+    float last[2];
+} punchin;
+static void *punchin_create(const pk_ctx *ctx) {
+    punchin *m = (punchin *)calloc(1, sizeof(*m));
+    if (!m) return NULL;
+    m->ctx = ctx;
+    m->sr = ctx->sample_rate;
+    for (int i = 0; i < PI_COUNT; i++) m->p[i] = punchin_params[i].def;
+    m->ring = (float *)calloc((size_t)PI_RING * 2, sizeof(float));
+    m->echo = (float *)calloc((size_t)PI_RING * 2, sizeof(float));
+    if (!m->ring || !m->echo) {
+        free(m->ring);
+        free(m->echo);
+        free(m);
+        return NULL;
+    }
+    return m;
+}
+static void punchin_destroy(void *self) {
+    punchin *m = (punchin *)self;
+    free(m->ring);
+    free(m->echo);
+    free(m);
+}
+static void punchin_reset(void *self) {
+    punchin *m = (punchin *)self;
+    memset(m->ring, 0, sizeof(float) * (size_t)PI_RING * 2);
+    memset(m->echo, 0, sizeof(float) * (size_t)PI_RING * 2);
+    m->effect = m->fading_from = PI_OFF;
+    m->mix = m->mix_target = 0.f;
+    memset(m->f, 0, sizeof(m->f));
+}
+static void punchin_set_param(void *self, int i, float v) {
+    punchin *m = (punchin *)self;
+    if (i < 0 || i >= PI_COUNT) return;
+    m->p[i] = v;
+    if (i != PI_EFFECT) return;
+    int fx = (int)(v + 0.5f);
+    if (fx == m->effect) return;
+    if (fx == PI_OFF) { /* let go: fade the held one out */
+        m->mix_target = 0.f;
+        return;
+    }
+    m->effect = fx; /* a new press */
+    m->e = 0.0;
+    m->t0 = m->w;
+    m->rp = (double)m->w;
+    m->speed = 1.0;
+    m->mix_target = 1.f;
+    memset(m->f, 0, sizeof(m->f));
+}
+static inline float pi_read(const punchin *m, double pos, int ch) {
+    double p = fmod(pos, (double)PI_RING);
+    if (p < 0) p += PI_RING;
+    unsigned i0 = (unsigned)p, i1 = (i0 + 1) & (PI_RING - 1);
+    float fr = (float)(p - i0);
+    return m->ring[2 * i0 + ch] * (1.f - fr) + m->ring[2 * i1 + ch] * fr;
+}
+/* a loop of `len` frames ending at `end`, read at `t` frames in, with a short fade at its seam */
+static inline float pi_loop(const punchin *m, double end, double len, double t, int ch) {
+    double at = fmod(t, len);
+    float y = pi_read(m, end - len + at, ch);
+    const double fade = fmin(96.0, len * 0.25);
+    if (at > len - fade) { /* blend into the loop's start */
+        float u = (float)((at - (len - fade)) / fade);
+        y = y * (1.f - u) + pi_read(m, end - len + (at - (len - fade)) - fade, ch) * u;
+    }
+    return y;
+}
+static void punchin_process(void *self, float *io, int frames) {
+    punchin *m = (punchin *)self;
+    const float bpm = m->ctx->bpm > 0.f ? m->ctx->bpm : 120.f;
+    const double beat = 60.0 / bpm * m->sr;
+    const int dv = (int)(m->p[PI_DIVISION] + 0.5f);
+    const double div = beat * (dv == 0 ? 1.0 : dv == 1 ? 0.5 : dv == 2 ? 0.25 : 0.125);
+    const float amount = m->p[PI_AMOUNT];
+    const float step = 1.f / (0.006f * m->sr);  /* 6 ms in and out */
+    const unsigned echo_d = (unsigned)fmin((double)PI_RING - 1.0, beat * 0.75);
+    for (int i = 0; i < frames; i++) {
+        float in[2] = {io[2 * i], io[2 * i + 1]};
+        m->ring[2 * m->w] = in[0];
+        m->ring[2 * m->w + 1] = in[1];
+        /* the echo is always fed until a THROW is held, which cuts its input */
+        const int throwing = m->effect == PI_THROW && m->mix_target > 0.f;
+        const unsigned er = (m->w - echo_d) & (PI_RING - 1);
+        const float fb = throwing ? 0.55f + 0.35f * amount : 0.f;
+        for (int c = 0; c < 2; c++) m->echo[2 * m->w + c] = (throwing ? 0.f : in[c]) + m->echo[2 * er + c] * fb;
+        m->mix += m->mix_target > m->mix ? fminf(step, m->mix_target - m->mix) : -fminf(step, m->mix - m->mix_target);
+        if (m->mix <= 0.f && m->mix_target <= 0.f) m->effect = PI_OFF;
+        float y[2] = {in[0], in[1]};
+        const double e = m->e;
+        switch (m->effect) {
+        case PI_REPEAT:
+            for (int c = 0; c < 2; c++) y[c] = pi_loop(m, (double)m->t0, div, e, c);
+            break;
+        case PI_ROLL: {
+            int halvings = (int)(e / beat);
+            double len = beat * 0.5 / (double)(1 << (halvings < 5 ? halvings : 5));
+            double t = e - (double)halvings * beat;
+            for (int c = 0; c < 2; c++) y[c] = pi_loop(m, (double)m->t0, len, t, c);
+            break;
+        }
+        case PI_STOP:
+            m->speed = fmax(0.0, 1.0 - e / beat);
+            m->rp += m->speed * m->speed; /* eases out, like a platter */
+            for (int c = 0; c < 2; c++) y[c] = m->speed > 0.0 ? pi_read(m, m->rp, c) * (float)fmin(1.0, m->speed * 8.0) : 0.f;
+            break;
+        case PI_LOW:
+        case PI_HIGH: {
+            double u = fmin(1.0, e / (4.0 * beat));
+            float hz = m->effect == PI_LOW ? 18000.f * powf(0.012f + 0.02f * (1.f - amount), (float)u)
+                                           : 20.f * powf(300.f, (float)u);
+            float g = pk_svf_g(hz, m->sr), k = pk_svf_k(0.55f);
+            for (int c = 0; c < 2; c++) {
+                float hi;
+                float lo = pk_svf_run(&m->f[c], in[c], g, k, NULL, &hi);
+                y[c] = m->effect == PI_LOW ? lo : hi;
+            }
+            break;
+        }
+        case PI_REVERSE:
+            for (int c = 0; c < 2; c++) y[c] = pi_read(m, (double)m->t0 - 1.0 - fmod(e, beat), c);
+            break;
+        case PI_GATE: {
+            double ph = fmod(e, div) / div; /* open for the first half, with 2 ms edges */
+            float g = ph < 0.5 ? (float)fmin(1.0, fmin(ph, 0.5 - ph) * div / 96.0) : 0.f;
+            for (int c = 0; c < 2; c++) y[c] = in[c] * g;
+            break;
+        }
+        case PI_SLOW:
+            if ((double)m->w - (m->t0 + e * 0.5) > PI_RING - 4096) m->e = 0.0, m->t0 = m->w; /* about to lose it: start again */
+            for (int c = 0; c < 2; c++) y[c] = pi_read(m, (double)m->t0 + m->e * 0.5, c);
+            break;
+        case PI_THROW:
+            for (int c = 0; c < 2; c++) y[c] = m->echo[2 * m->w + c];
+            break;
+        default:
+            break;
+        }
+        const float wet = m->effect == PI_OFF ? 0.f : m->mix * amount;
+        io[2 * i] = in[0] * (1.f - wet) + y[0] * wet;
+        io[2 * i + 1] = in[1] * (1.f - wet) + y[1] * wet;
+        m->w = (m->w + 1) & (PI_RING - 1);
+        m->e += 1.0;
+    }
+}
+static float punchin_readout(void *self, int what) {
+    punchin *m = (punchin *)self;
+    if (what == 0) return m->mix_target > 0.f ? (float)m->effect : 0.f; /* the effect held */
+    if (what == 1) return m->mix;                                        /* how far in */
+    return 0.f;
+}
+
 static const pk_module_desc modules[] = {
     {PK_ABI_VERSION, "looper", "Looper", PK_EFFECT, LP_COUNT, looper_params, looper_create, looper_destroy,
      looper_reset, looper_set_param, looper_process, NULL, looper_readout, NULL},
@@ -399,6 +587,8 @@ static const pk_module_desc modules[] = {
      harm_reset, harm_set_param, harm_process, NULL, NULL, NULL},
     {PK_ABI_VERSION, "shimmer", "Shimmer", PK_EFFECT, SH_COUNT, shimmer_params, shimmer_create, shimmer_destroy,
      shimmer_reset, shimmer_set_param, shimmer_process, NULL, NULL, NULL},
+    {PK_ABI_VERSION, "punchin", "Punch-in", PK_EFFECT, PI_COUNT, punchin_params, punchin_create, punchin_destroy,
+     punchin_reset, punchin_set_param, punchin_process, NULL, punchin_readout, NULL},
     {PK_ABI_VERSION, "graindelay", "Grain delay", PK_EFFECT, GD_COUNT, graindelay_params, graindelay_create,
      graindelay_destroy, graindelay_reset, graindelay_set_param, graindelay_process, NULL, NULL, NULL},
 };

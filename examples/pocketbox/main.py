@@ -36,7 +36,7 @@ from pocketry.core.ui import Column, Grid, KnobCard, Row, Text, component, use_w
 from pocketry.audio import RATES, Music, PatternRow, SceneRow, SongList, StepGrid, TransportBar, use_music  # noqa: E402
 from pocketry.audio import PlayerKnobs, PlayerView, SketchPad, TapeDeck, TapeKnobs  # noqa: E402
 from pocketry.audio import (ChipFace, CritterView, FrogsView, GooseView, OrganView, StruckView,  # noqa: E402
-                            PresetBrowser, VoiceHead, WaveDrawEditor)
+                            PresetBrowser, PunchPads, VoiceHead, WaveDrawEditor)
 
 KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
 
@@ -307,6 +307,7 @@ def main() -> None:
     tracks(music)
     write_pattern(music.sequencer)
     audio.add_lfo(target="string.tension", shape="DRIFT", rate=0.3)
+    audio.add_punch_in()   # before the tape, so the tape hears them
     tape = audio.add_tape("master", minutes=float(os.environ.get("PK_TAPE_MINUTES", "3")))
     pages = [
         sequencer_page(),
@@ -314,6 +315,7 @@ def main() -> None:
                         PatternRow(music.sequencer.track("zoo")), SongList(), gap="sm", flex=1),
          "A pattern / add   Y copy here   X remove part   MENU song mode"),
         ("SCENE", SceneRow(), "A recall   Y store   X clear   SELECT add to song"),
+        ("PUNCH", PunchPads(), "hold A on a pad   let go to come back"),
         tempo_page(),
         ("BASS", ["fm.amount", "fm.frequency", "fm.feedback", "fm.fade"], "knobs"),
         ("LEAD", ["string.tension", "string.decay", "string.impulse", "string.detune"], "knobs"),

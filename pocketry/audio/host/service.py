@@ -226,6 +226,24 @@ class Audio:
         self.tape = Tape(self, channel, minutes, key)
         return self.tape
 
+    def add_punch_in(self, key: str = "punch_in") -> str:
+        """Performance effects held for a moment, last on the master chain
+        (the pk_fxtime "punchin" module): hold one with PunchPads, or set
+        `<key>.effect` and back to 0. Returns the slot key."""
+        if "punchin" not in self.engine.modules:
+            self.load_plugin("pk_fxtime")
+        self.add("punchin", key, "master")
+        return key
+
+    def punch(self, effect, key: str = "punch_in") -> None:
+        """Hold a punch-in effect (its name or number; "OFF" or 0 lets go).
+        Not an edit: nothing goes into undo."""
+        p = self.params[f"{key}.effect"]
+        names = p.spec.choices or ()
+        i = names.index(str(effect).upper()) if isinstance(effect, str) else int(effect)
+        with self.app.history.paused():
+            self.params.set(f"{key}.effect", i)
+
     def drawings(self, slot_key: str):
         """The wavedraw slot's four drawings (see host/drawings.py), made on
         first use and sent to the engine."""
