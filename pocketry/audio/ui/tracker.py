@@ -19,6 +19,8 @@ playing row is lit; under the grid, the field under the cursor in words.
     hold Y + LEFT/RIGHT  shift the track's pattern a step; hold Y + UP/DOWN: transpose it
     keys (REC on, stopped) step entry: a key played writes its note at the cursor, a row down
     SELECT               the track's groove: STRAIGHT, SHUFFLE, LILT ... (in its heading)
+    hold Y + A           mark a block: the first row, then the last (copied)
+    hold Y + X           paste the block at the cursor (on the cursor's track)
     hold Y + L2 / R2     the track's humanize, in tenths (its heading shows ±)
     hold Y + SELECT      the track's direction: forward, reverse (<<), ping-pong (<>), random (??)
 
@@ -31,6 +33,7 @@ Built from public pieces only.
 """
 from __future__ import annotations
 
+import copy
 import time
 
 import pygame
@@ -151,8 +154,10 @@ def TrackerView(tracks=None, visible: int = 3):
                              round(x.steps[i].velocity * 15) if x.steps[i].on else -1,
                              effect_text(x.steps[i])) if i < x.length else None
                             for i in range(top, min(rows, top + shown))) for x in cols)
+        mark = c.get("mark")
         return (c["row"], c["col"], first, cells, now, tuple(x.name for x in cols),
-                tuple((x.pattern, music.groove_name(x), x.direction, round(x.humanize, 2)) for x in cols), rows, top)
+                tuple((x.pattern, music.groove_name(x), x.direction, round(x.humanize, 2)) for x in cols), rows, top,
+                mark, len(c.get("clip") or []))
 
     st = use_watch(state)
     heard = use_ref(list)   # keys played (any thread), written on the next frame
@@ -297,6 +302,26 @@ def TrackerView(tracks=None, visible: int = 3):
     def on_button(ev) -> bool:
         c = cursor.current
         b, kind = ev.button, ev.kind
+        if b == "A" and kind == "press" and c["y"]:   # a block: its first row, then its last
+            tr, i, _f = current()
+            if tr is not None:
+                mark = c.get("mark")
+                if mark is None or mark[0] != tr.name:
+                    c["mark"] = (tr.name, i)
+                else:
+                    lo, hi = sorted((mark[1], i))
+                    c["clip"] = [copy.deepcopy(tr.steps[k]) for k in range(lo, hi + 1)]
+                    c["mark"] = None
+            c["a"], c["moved"] = True, True
+            bump()
+            return True
+        if b == "X" and kind == "press" and c["y"]:
+            tr, i, _f = current()
+            clip = c.get("clip")
+            if tr is not None and clip:
+                tr.paste(i, clip)
+            bump()
+            return True
         if b in ("A", "Y"):
             if kind == "press":
                 c["a" if b == "A" else "y"] = True
@@ -368,7 +393,7 @@ def TrackerView(tracks=None, visible: int = 3):
             return True
         return False
 
-    row_c, col_c, first, cells, now, shown, patterns, rows, top = st
+    row_c, col_c, first, cells, now, shown, patterns, rows, top, mark, clip_len = st
 
     def painter(surf, rect, states) -> None:
         font = t.font("xs")
@@ -402,6 +427,11 @@ def TrackerView(tracks=None, visible: int = 3):
                 pygame.draw.rect(surf, t.color("surface"), (rect.left, y, rect.width, lh))
                 if playing:
                     pygame.draw.rect(surf, t.color("track"), (rect.left, y, rect.width, lh))
+            if mark is not None and mark[0] in shown:   # the block being marked: from its first row to the cursor
+                lo, hi = sorted((mark[1], row_c))
+                if lo <= i <= hi:
+                    k = shown.index(mark[0])
+                    pygame.draw.rect(surf, t.color("accent_alt"), (x0 + num_w + k * col_w, y, 3, lh))
             num = text_img(font, f"{i:02X}", "accent" if i % 4 == 0 else "muted")
             surf.blit(num, (x0, y))
             for k, col in enumerate(cells):
@@ -436,6 +466,10 @@ def TrackerView(tracks=None, visible: int = 3):
                 {"chance": "chance it plays", "offset": "played late", "gate": "how long it holds"}.get(
                     EFFECTS[got[0]][1], "") if got else "no effect: A adds one"
         hint = f"{tr.name.upper()} {i:02X} {field.upper()}  {what}"
+        if mark is not None:
+            hint = f"BLOCK from {mark[1]:02X}: Y+A on its last row"
+        elif clip_len:
+            hint += f"   [{clip_len} rows: Y+X pastes]"
         hint = hint if len(hint) <= 64 else hint[:63] + "…"
     return Column(Box(Draw(painter, watch=lambda: st, flex=1), flex=1, focusable=True, focus_id="tracker",
                       on_button=on_button),

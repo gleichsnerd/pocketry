@@ -411,6 +411,39 @@ class Service(AppCase):
         self.audio.note_on(50, 0.9)                                       # the tracker gone: it no longer listens
         self.assertFalse(self.lead.steps[4].on)
 
+    def test_block_copy_paste(self):
+        for i, n in ((0, 60), (1, 62), (2, 64)):
+            self.lead.set(i, n)
+        self.app.push(Screen(TrackerView([self.lead, self.bass])))
+        self.draw()
+        top = self.app.top
+
+        def y_and(b):
+            top.dispatch(InputEvent("Y", "press"), lambda x: False)
+            top.dispatch(InputEvent(b, "press"), lambda x: x == "Y")
+            top.dispatch(InputEvent(b, "release"), lambda x: x == "Y")
+            top.dispatch(InputEvent("Y", "release"), lambda x: False)
+            self.draw()
+
+        def press(*bs):
+            for b in bs:
+                top.dispatch(InputEvent(b, "press"), lambda x: False)
+                top.dispatch(InputEvent(b, "release"), lambda x: False)
+                self.draw()
+
+        y_and("A")                                                        # row 0 ...
+        press("DOWN", "DOWN")
+        y_and("A")                                                        # ... to row 2: copied
+        self.assertEqual(self.lead.steps[0].notes, [60])                  # (marking writes nothing)
+        press("DOWN", "DOWN", "DOWN", "DOWN", "DOWN", "DOWN")
+        y_and("X")                                                        # pasted at row 8
+        self.assertEqual([s.notes for s in self.lead.steps[8:11]], [[60], [62], [64]])
+        self.app.history.undo()
+        self.assertFalse(self.lead.steps[8].on)
+        press("RIGHT", "RIGHT", "RIGHT", "RIGHT")                         # onto the bass: the same block
+        y_and("X")
+        self.assertEqual(self.bass.steps[8].notes, [60])
+
     def test_instrument_column(self):
         self.audio.load_plugin("pk_chip")
         self.audio.add("chip", "chip")

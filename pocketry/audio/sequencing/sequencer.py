@@ -344,6 +344,16 @@ class Track:
             if h is not None:
                 h.record(f"double {self.name}", lambda: set_len(n), lambda: set_len(2 * n))
 
+    def paste(self, at: int, steps) -> None:
+        """Copies of `steps` written from step `at` on (as far as the pattern
+        goes), one undo step."""
+        idx = [at + k for k in range(len(steps)) if at + k < self.length]
+
+        def change():
+            for k, i in enumerate(idx):
+                self.steps[i] = copy.deepcopy(steps[k])
+        self._edit(f"paste {self.name}", idx, change)
+
     def transpose(self, semitones: int) -> None:
         """Every note of the pattern moved by `semitones`."""
         idx = [i for i in range(self.length) if self.steps[i].notes]

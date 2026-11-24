@@ -1140,6 +1140,9 @@ note's own vibrato), SWP (each note's own pitch slid over the step), RPT,
 BND, OCT, CHN (chance), DLY (late) and LEN (gate). VIB and SWP move one note
 at a time (per-note bend), so a chord can have one note sliding.
 
+Blocks: Y+A on a row and again on another copies the rows between; Y+X
+pastes them at the cursor, on any track (`track.paste(at, steps)`).
+
 Step entry: with REC on and the sequence stopped, a key played (pads,
 keyboard, MIDI) writes its note and velocity at the tracker's cursor and
 moves a row down.
@@ -1284,7 +1287,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 714 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 715 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
