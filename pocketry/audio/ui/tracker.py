@@ -30,6 +30,8 @@ Built from public pieces only.
 """
 from __future__ import annotations
 
+import time
+
 import pygame
 
 from ...core import paint
@@ -114,7 +116,8 @@ def TrackerView(tracks=None, visible: int = 3):
         names = presets_of(tr)
         return f"{names.index(step.preset) + 1:02X}" if step.preset in names else "??"
     names = tuple(x.name for x in (tracks or seq.tracks))
-    cursor = use_ref(lambda: {"row": 0, "col": 0, "a": False, "y": False, "moved": False, "top": 0})
+    cursor = use_ref(lambda: {"row": 0, "col": 0, "a": False, "y": False, "moved": False, "top": 0,
+                              "shown": 16, "touched": -1e9})
     _tick, set_tick = use_state(0)
 
     def tracks_now():
@@ -130,15 +133,38 @@ def TrackerView(tracks=None, visible: int = 3):
         first = min(first, c["col"] // NF)
         cols = ts[first:first + visible]
         rows = max((x.length for x in cols), default=16)
+        now = tuple(seq.current_step(x) if music.playing else None for x in cols)
+        shown = c["shown"]
+        top = c["top"]
+        follow = music.playing and time.monotonic() - c["touched"] > 2.0 and now and now[0] is not None
+        if follow:   # playing and left alone: the rows follow the playhead
+            top = now[0] - shown // 4
+        elif c["row"] < top:
+            top = c["row"]
+        elif c["row"] >= top + shown:
+            top = c["row"] - shown + 1
+        top = max(0, min(top, max(0, rows - shown)))
+        c["top"] = top
+        # only the rows on screen: a 64-step pattern of four tracks is not read every frame
         cells = tuple(tuple((note_text(x.steps[i]), inst_text(x, x.steps[i]),
                              round(x.steps[i].velocity * 15) if x.steps[i].on else -1,
-                             effect_text(x.steps[i])) if i < x.length else None for i in range(rows)) for x in cols)
-        now = tuple(seq.current_step(x) if music.playing else None for x in cols)
+                             effect_text(x.steps[i])) if i < x.length else None
+                            for i in range(top, min(rows, top + shown))) for x in cols)
         return (c["row"], c["col"], first, cells, now, tuple(x.name for x in cols),
-                tuple((x.pattern, music.groove_name(x), x.direction) for x in cols), rows)
+                tuple((x.pattern, music.groove_name(x), x.direction) for x in cols), rows, top)
 
     st = use_watch(state)
     heard = use_ref(list)   # keys played (any thread), written on the next frame
+    glyphs = use_ref(dict)  # (text, colour) -> rendered: the same few dozen texts, every frame
+
+    def text_img(font, text, color):
+        key = (text, t.color(color), id(font))   # by the colour itself: a new theme gets new images
+        img = glyphs.current.get(key)
+        if img is None:
+            if len(glyphs.current) > 2000:
+                glyphs.current.clear()
+            img = glyphs.current[key] = font.render(text, t.antialias, t.color(color))
+        return img
 
     def listen():
         def took(note, velocity):
@@ -302,12 +328,14 @@ def TrackerView(tracks=None, visible: int = 3):
                         tr.transpose(dy)
             else:
                 ts = tracks_now()
+                c["touched"] = time.monotonic()
                 c["col"] = max(0, min(NF * max(1, len(ts)) - 1, c["col"] + dx))
                 c["row"] = max(0, c["row"] - dy)
                 current()
             bump()
             return True
         if b in ("L2", "R2") and kind == "press":
+            c["touched"] = time.monotonic()
             c["row"] = max(0, c["row"] + (16 if b == "R2" else -16))
             current()
             bump()
@@ -333,7 +361,7 @@ def TrackerView(tracks=None, visible: int = 3):
             return True
         return False
 
-    row_c, col_c, first, cells, now, shown, patterns, rows = st
+    row_c, col_c, first, cells, now, shown, patterns, rows, top = st
 
     def painter(surf, rect, states) -> None:
         font = t.font("xs")
@@ -343,13 +371,9 @@ def TrackerView(tracks=None, visible: int = 3):
         head = lh + 2
         pygame.draw.rect(surf, t.color("bg"), rect)
         body_rows = max(1, (rect.height - head) // lh)
-        top = cursor.current["top"]
-        if row_c < top:
-            top = row_c
-        elif row_c >= top + body_rows:
-            top = row_c - body_rows + 1
-        top = max(0, min(top, max(0, rows - body_rows)))
-        cursor.current["top"] = top
+        if cursor.current["shown"] != body_rows:   # the first frame learns how many fit: read again next one
+            cursor.current["shown"] = body_rows
+            bump()
         num_w = 3 * cw
         col_w = (rect.width - 8 - num_w) // max(1, len(shown))
         for k, name in enumerate(shown):
@@ -371,12 +395,12 @@ def TrackerView(tracks=None, visible: int = 3):
                 pygame.draw.rect(surf, t.color("surface"), (rect.left, y, rect.width, lh))
                 if playing:
                     pygame.draw.rect(surf, t.color("track"), (rect.left, y, rect.width, lh))
-            num = font.render(f"{i:02X}", t.antialias, t.color("accent" if i % 4 == 0 else "muted"))
+            num = text_img(font, f"{i:02X}", "accent" if i % 4 == 0 else "muted")
             surf.blit(num, (x0, y))
             for k, col in enumerate(cells):
                 cx = x0 + num_w + k * col_w
                 pygame.draw.line(surf, t.color("track"), (cx, y), (cx, y + lh - 1))
-                cell = col[i] if i < len(col) else None
+                cell = col[i - top] if 0 <= i - top < len(col) else None
                 if cell is None:
                     continue
                 note, inst, vol, fx = cell
@@ -386,7 +410,7 @@ def TrackerView(tracks=None, visible: int = 3):
                 for f, text in enumerate(parts):
                     here = i == row_c and col_c == NF * (first + k) + f
                     color = "accent_alt" if f == 1 and lit[1] else "text" if lit[f] else "muted"
-                    img = font.render(text, t.antialias, t.color("on_accent" if here else color))
+                    img = text_img(font, text, "on_accent" if here else color)
                     if here:
                         pygame.draw.rect(surf, t.color("accent"), (px - 2, y, img.get_width() + 4, lh),
                                          border_radius=t.radius("sm"))
