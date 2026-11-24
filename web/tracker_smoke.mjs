@@ -31,3 +31,11 @@ c.on({t: 'play', v: false}); for (let i = 0; i < 200; i++) c.render(L, R);
 c.on({t: 'hear', k: 2, n: 72, i: -1}); let hp = 0; for (let i = 0; i < 40; i++) { c.render(L, R); for (const v of L) hp = Math.max(hp, Math.abs(v)); }
 console.log('audition peak', hp.toFixed(3)); if (hp < 0.01) { console.log('FAIL'); process.exit(1); }
 console.log('ok');
+// the MIDI file of the demo song: read back by Pocketry's own reader in the Python tests
+const page = html.slice(html.indexOf('<script>') + 8, html.lastIndexOf('</script>'));
+const fns = page.slice(page.indexOf('// ---- a MIDI file of the song'), page.indexOf("$('mid').onclick"));
+const make = new Function('song', 'GROOVES', fns + '; return midiFile(1);');
+const bytes2 = make(s, GROOVES);
+fs.writeFileSync(new URL('./build/demo.mid', import.meta.url), bytes2);
+if (String.fromCharCode(...bytes2.slice(0, 4)) !== 'MThd') { console.log('FAIL midi'); process.exit(1); }
+console.log('midi', bytes2.length, 'bytes');

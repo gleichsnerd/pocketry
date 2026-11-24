@@ -71,6 +71,7 @@ button.play{min-width:84px;font-family:"Chakra Petch",sans-serif;font-size:16px}
       <span class="lab">ROWS</span><button id="len">16</button>
       <button id="clear">CLEAR TRACK</button>
       <button id="demo">DEMO SONG</button>
+      <button id="mid">SAVE .MID</button>
     </div>
     <div class="layout">
       <div class="screen"><div class="grid" id="grid"></div></div>
@@ -372,6 +373,47 @@ $('groove').onclick = () => { song.groove = (song.groove + 1) % GROOVES.length; 
 $('len').onclick = () => { song.len = song.len === 16 ? 32 : song.len === 32 ? 64 : 16; $('len').textContent = song.len; cur.r = Math.min(cur.r, song.len - 1); build(); changed(); };
 $('clear').onclick = () => { song.tracks[cur.k].rows = Array.from({length: 64}, emptyRow); changed(); };
 $('demo').onclick = () => { song = demo(); syncBar(); build(); changed(); };
+// ---- a MIDI file of the song (type 1, a track per track; notes held to the next, as played)
+function midiFile(loops = 1) {
+  const PPQ = 96, row = PPQ / 4, g = GROOVES[song.groove][1], mean = (g[0] + g[1]) / 2;
+  const start = r => { let t = 0; for (let i = 0; i < r; i++) t += row * g[i % 2] / mean; return Math.round(t); };
+  const vlq = n => { const b = [n & 127]; while ((n >>= 7)) b.unshift((n & 127) | 128); return b; };
+  const chunk = (id, bytes) => [...id].map(c => c.charCodeAt(0)).concat([24, 16, 8, 0].map(s => (bytes.length >> s) & 255), bytes);
+  const trackBytes = (evs, name) => {
+    evs.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const out = [0, 255, 3, name.length, ...[...name].map(c => c.charCodeAt(0))];
+    let t = 0;
+    for (const [at, , data] of evs) { out.push(...vlq(at - t), ...data); t = at; }
+    out.push(0, 255, 47, 0);
+    return chunk('MTrk', out);
+  };
+  const tempo = Math.round(60000000 / song.bpm);
+  const tracks = [trackBytes([[0, 0, [255, 81, 3, tempo >> 16 & 255, tempo >> 8 & 255, tempo & 255]]], 'tempo')];
+  const total = start(song.len) * loops;
+  song.tracks.forEach((t, k) => {
+    const ch = k === 0 ? 9 : k, evs = [];
+    let held = null;
+    for (let loop = 0; loop < loops; loop++) for (let r = 0; r < song.len; r++) {
+      const x = t.rows[r], at = loop * start(song.len) + start(r);
+      if (x.n === null) continue;
+      if (held !== null) { evs.push([at, 0, [128 | ch, held, 0]]); held = null; }
+      if (x.n === -1) continue;
+      const n = Math.max(0, Math.min(127, x.n + (x.f === 6 ? 12 * x.x : 0)));
+      evs.push([at, 1, [144 | ch, n, Math.max(1, Math.round((x.v + 1) * 8 - 1))]]);
+      held = n;
+      if (x.f === 7) { evs.push([at + Math.round(row * x.x / 8), 0, [128 | ch, n, 0]]); held = null; }
+    }
+    if (held !== null) evs.push([total, 0, [128 | ch, held, 0]]);
+    tracks.push(trackBytes(evs, t.name));
+  });
+  const head = chunk('MThd', [0, 1, 0, tracks.length, 0, PPQ]);
+  return new Uint8Array([...head, ...tracks.flat()]);
+}
+$('mid').onclick = () => {
+  const blob = new Blob([midiFile(1)], {type: 'audio/midi'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'pocketry-tracker.mid'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+};
 function syncBar() { $('bpm').textContent = song.bpm; $('groove').textContent = GROOVES[song.groove][0]; $('len').textContent = song.len; }
 
 // ---- keys on a keyboard
