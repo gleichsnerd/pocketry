@@ -62,7 +62,7 @@ class EngineTests(unittest.TestCase):
     def test_modules_listed(self):
         e = Engine(SR)
         self.assertEqual(e.load_plugin("pk_fx"), ["filter", "delay", "reverb", "comp", "drive", "transient",
-                                                         "amp", "master_out", "click", "limiter"])
+                                                         "amp", "master_out", "click", "chorus", "limiter"])
         self.assertEqual(e.load_plugin("pk_grain"), ["grain"])
         self.assertTrue(e.modules["grain"].accepts_sample)
         self.assertFalse(e.modules["delay"].accepts_sample)

@@ -1,4 +1,4 @@
-/* fx.c -- the bundled effects: filter, delay, reverb, comp, drive, limiter (library pk_fx)
+/* fx.c -- the bundled effects: filter, delay, reverb, comp, drive, chorus, limiter (library pk_fx)
  * Self-contained: copy it as a starting point for your own module. */
 #include "pocketry.h"
 #include "pk_dsp.h"
@@ -734,6 +734,75 @@ static void click_process(void *self, float *io, int frames) {
 /* registry                                                               */
 /* ====================================================================== */
 
+
+/* ====================================================================== */
+/* chorus -- copies of the sound on slowly moving short delays (EFFECT)    */
+/* ====================================================================== */
+/* RATE of the sweep, DEPTH (how far the delays move, up to 7 ms around
+ * 15 ms), VOICES (1-3 copies a side, their sweeps spread apart, left and
+ * right opposite), MIX. */
+#define CH_LEN 4096
+enum { CH_RATE, CH_DEPTH, CH_VOICES, CH_MIX, CH_COUNT };
+static const pk_param_info chorus_params[CH_COUNT] = {
+    {"rate", "RATE", "Hz", 0.05f, 5.f, 0.6f, PK_PARAM_LOG},
+    {"depth", "DEPTH", "", 0.f, 1.f, 0.5f, 0},
+    {"voices", "VOICES", "", 1.f, 3.f, 2.f, PK_PARAM_STEPPED},
+    {"mix", "MIX", "", 0.f, 1.f, 0.5f, 0},
+};
+typedef struct {
+    float sr, p[CH_COUNT];
+    float buf[2][CH_LEN];
+    int w;
+    double ph;
+} chorus_mod;
+static void *chorus_create(const pk_ctx *ctx) {
+    chorus_mod *m = (chorus_mod *)calloc(1, sizeof(*m));
+    if (!m) return NULL;
+    m->sr = ctx->sample_rate;
+    for (int i = 0; i < CH_COUNT; i++) m->p[i] = chorus_params[i].def;
+    return m;
+}
+static void chorus_destroy(void *self) { free(self); }
+static void chorus_reset(void *self) {
+    chorus_mod *m = (chorus_mod *)self;
+    memset(m->buf, 0, sizeof(m->buf));
+    m->w = 0;
+    m->ph = 0.0;
+}
+static void chorus_set_param(void *self, int i, float v) {
+    if (i >= 0 && i < CH_COUNT) ((chorus_mod *)self)->p[i] = v;
+}
+static inline float ch_tap(const float *b, int w, float d) {
+    float rp = (float)w - d;
+    while (rp < 0.f) rp += CH_LEN;
+    int i0 = (int)rp;
+    float fr = rp - (float)i0;
+    return b[i0 & (CH_LEN - 1)] * (1.f - fr) + b[(i0 + 1) & (CH_LEN - 1)] * fr;
+}
+static void chorus_process(void *self, float *io, int frames) {
+    chorus_mod *m = (chorus_mod *)self;
+    const int voices = (int)(m->p[CH_VOICES] + 0.5f);
+    const float base = 0.015f * m->sr, swing = 0.007f * m->sr * m->p[CH_DEPTH];
+    const float mix = m->p[CH_MIX], dry = pk_dry_gain(mix), wet = mix / sqrtf((float)voices);
+    const double inc = m->p[CH_RATE] / m->sr;
+    for (int i = 0; i < frames; i++) {
+        m->buf[0][m->w] = io[2 * i];
+        m->buf[1][m->w] = io[2 * i + 1];
+        float out[2] = {0.f, 0.f};
+        for (int c = 0; c < 2; c++)
+            for (int v = 0; v < voices; v++) {
+                double ph = m->ph + ((double)v + (c ? 0.5 : 0.0)) / voices; /* the sides between each other */
+                float d = base + swing * (0.5f + 0.5f * sinf((float)(2.0 * M_PI * ph)));
+                out[c] += ch_tap(m->buf[c], m->w, d);
+            }
+        io[2 * i] = io[2 * i] * dry + out[0] * wet;
+        io[2 * i + 1] = io[2 * i + 1] * dry + out[1] * wet;
+        m->w = (m->w + 1) & (CH_LEN - 1);
+        m->ph += inc;
+        if (m->ph >= 1.0) m->ph -= 1.0;
+    }
+}
+
 static const pk_module_desc modules[] = {
     {PK_ABI_VERSION, "filter", "Filter", PK_EFFECT, FP_COUNT, filter_params, filter_create, filter_destroy,
      filter_reset, filter_set_param, filter_process, NULL, NULL, NULL},
@@ -753,6 +822,8 @@ static const pk_module_desc modules[] = {
      master_out_destroy, master_out_reset, master_out_set_param, master_out_process, NULL, master_out_readout, NULL},
     {PK_ABI_VERSION, "click", "Metronome", PK_SOURCE, CK_COUNT, click_params, click_create, click_destroy,
      click_reset, click_set_param, click_process, NULL, NULL, click_event},
+    {PK_ABI_VERSION, "chorus", "Chorus", PK_EFFECT, CH_COUNT, chorus_params, chorus_create, chorus_destroy,
+     chorus_reset, chorus_set_param, chorus_process, NULL, NULL, NULL},
     {PK_ABI_VERSION, "limiter", "Limiter", PK_EFFECT, LM_COUNT, limiter_params, limiter_create, limiter_destroy,
      limiter_reset, limiter_set_param, limiter_process, NULL, limiter_readout, NULL},
 };
