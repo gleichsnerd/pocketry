@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pocketry Playground</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE everyday toy: a handheld you can play right away
+   IDEA the pocket synth itself: a dark housing, a lit screen, knobs, a keybed
+   PICTURE the screen: the engine's face and its live waveform, drawn from the real readouts
+   COLOUR graphite housing, screen black, amber accent #f5a524, teal #5fd4c4
+   TYPE Chakra Petch for the device lettering + Inter for labels
+   LAYOUT laptop: screen and knobs side by side over a full-width keybed; phone: screen, knobs, keys stacked */
+:root{color-scheme:dark;--bg:#16171b;--case:#22242a;--case2:#2b2e35;--edge:#3a3e47;--ink:#e8e9ec;--mute:#9a9ea8;--amber:#f5a524;--teal:#5fd4c4;--screen:#0e0f12}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1180px;margin:0 auto;padding:16px max(16px,3vw) 28px}
+.top{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:12px}
+h1{font:700 clamp(26px,4vw,36px)/1.05 "Chakra Petch",sans-serif;letter-spacing:-.01em;margin:0}
+.top p{margin:0;color:var(--mute);font-size:14px}
+.case{background:linear-gradient(180deg,var(--case2),var(--case));border:1px solid var(--edge);border-radius:22px;padding:14px;box-shadow:inset 0 1px 0 #ffffff14}
+.row{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:14px}
+@media(max-width:820px){.row{grid-template-columns:minmax(0,1fr)}}
+.screen{background:var(--screen);border-radius:14px;border:1px solid #000;box-shadow:inset 0 0 0 3px #1b1d22;position:relative;aspect-ratio:4/3;overflow:hidden;touch-action:none}
+.screen canvas{position:absolute;inset:0;width:100%;height:100%}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:2px 0 10px;scrollbar-width:thin}
+.chip{flex:none;font:600 13px Inter,sans-serif;color:var(--mute);background:var(--case);border:1px solid var(--edge);border-radius:999px;padding:9px 13px;cursor:pointer}
+.chip[aria-pressed=true]{color:#16171b;background:var(--amber);border-color:var(--amber)}
+.chip:focus-visible,.btn:focus-visible,.knob:focus-visible,select:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.panel{display:flex;flex-direction:column;gap:10px}
+.knobs{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:6px}
+.knob{background:var(--case);border:1px solid var(--edge);border-radius:12px;padding:6px 4px 7px;text-align:center;cursor:ns-resize;touch-action:none;user-select:none}
+.knob svg{width:46px;height:46px;display:block;margin:0 auto}
+.knob .l{font:600 11px Inter,sans-serif;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.knob .v{font:600 13px "Chakra Petch",sans-serif;color:var(--ink);white-space:nowrap}
+.knob.on{border-color:var(--amber)}.knob.on .v{color:var(--amber)}
+details{background:#ffffff06;border:1px solid var(--edge);border-radius:12px;padding:6px 8px}
+summary{cursor:pointer;font:600 13px Inter,sans-serif;color:var(--mute);padding:4px 2px}
+.fx{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:14px}
+@media(max-width:820px){.fx{grid-template-columns:minmax(0,1fr)}}
+.slot{background:#ffffff06;border:1px solid var(--edge);border-radius:14px;padding:8px}
+.slot .knobs{grid-template-columns:repeat(auto-fill,minmax(70px,1fr));margin-top:8px}
+select{width:100%;font:600 15px Inter,sans-serif;color:var(--ink);background:var(--case);border:1px solid var(--edge);border-radius:10px;padding:10px;min-height:44px}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:14px 0 8px}
+.btn{font:600 13px Inter,sans-serif;color:var(--ink);background:var(--case);border:1px solid var(--edge);border-radius:10px;padding:0 14px;min-height:40px;cursor:pointer}
+.btn[aria-pressed=true]{background:var(--teal);color:#0d1513;border-color:var(--teal)}
+.bar .sp{flex:1}
+.bar label{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:8px}
+input[type=range]{accent-color:var(--amber);width:120px}
+.keys{position:relative;height:150px;user-select:none;touch-action:none;border-radius:10px;overflow:hidden;background:#0b0c0e}
+.k{position:absolute;top:0;bottom:0;border-radius:0 0 7px 7px}
+.w{background:linear-gradient(#f4f4f2,#dcdcd8);border:1px solid #9a9a96}
+.b{background:linear-gradient(#2a2c31,#101114);height:60%;z-index:2;border:1px solid #000}
+.w.down{background:linear-gradient(#ffd890,var(--amber))}.b.down{background:linear-gradient(#a06c10,var(--amber))}
+.k span{position:absolute;bottom:6px;left:0;right:0;text-align:center;font:600 11px Inter;color:#666}
+.waves{position:absolute;left:10px;top:10px;display:flex;gap:6px;z-index:2}
+.waves[hidden]{display:none}
+.waves button{font:600 12px Inter;background:#ffffff10;color:var(--mute);border:1px solid #ffffff22;border-radius:8px;padding:6px 9px;min-height:32px;cursor:pointer}
+.waves button[aria-pressed=true]{color:#16171b;background:var(--teal)}
+.power{position:absolute;inset:0;display:grid;place-items:center;background:#0e0f12e8;z-index:5;text-align:center;padding:20px}
+.power button{font:700 18px "Chakra Petch";background:var(--amber);color:#16171b;border:0;border-radius:999px;padding:14px 28px;min-height:52px;cursor:pointer}
+.power p{color:var(--mute);margin:10px 0 0;font-size:13px}
+.note{color:var(--mute);font-size:13px;margin-top:12px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top"><h1>Pocketry Playground</h1><p>The real Pocketry engines, compiled to WebAssembly and running in your browser.</p></div>
+  <div class="case">
+    <div class="chips" id="chips" role="toolbar" aria-label="Engine"></div>
+    <div class="row">
+      <div class="screen" id="screen"><canvas id="cv"></canvas><div class="waves" id="waves" hidden></div>
+        <div class="power" id="power"><div><button id="go">Power on</button><p>Play with the keys below, or your computer keyboard (A W S E D F T G … K).</p></div></div>
+      </div>
+      <div class="panel">
+        <div class="knobs" id="main"></div>
+        <details id="shapeBox"><summary>Envelope, level and play mode</summary><div class="knobs" id="shape" style="margin-top:6px"></div></details>
+      </div>
+    </div>
+    <div class="fx" id="fx"></div>
+    <div class="bar">
+      <button class="btn" id="octDown" aria-label="Octave down">Oct −</button>
+      <button class="btn" id="octUp" aria-label="Octave up">Oct +</button>
+      <button class="btn" id="latch" aria-pressed="false">Hold</button>
+      <button class="btn" id="panic">All off</button>
+      <button class="btn" id="dice">Surprise me</button>
+      <span class="sp"></span>
+      <label for="vol">Volume <input type="range" id="vol" min="0" max="1" step="0.01" value="0.7"></label>
+    </div>
+    <div class="keys" id="keys"></div>
+  </div>
+  <p class="note">Not here: CHIMERA's voice, critters and beatbox (a Rust library not built for the web yet), and the engines that need samples or an input (grain, sampler, vocoder, tape). Knobs: drag up or down, double-tap to reset; stepped knobs also step on a tap. Z and X shift the octave.</p>
+</div>
+<script>
+{
+const WASM_B64 = "%%WASM%%";
+const CORE = `
+class PKCore {
+  constructor(bytes, sr) {
+    const m = new WebAssembly.Module(bytes);
+    this.x = new WebAssembly.Instance(m, {wasi_snapshot_preview1: new Proxy({}, {get: () => () => 0})}).exports;
+    this.x.setup(sr);
+    this.inst = -1; this.fx = [-1, -1, -1]; this.n = 0;
+    this.scope = new Float32Array(512); this.sp = 0;
+  }
+  on(d) {
+    const x = this.x;
+    if (d.t === 'inst') { if (this.inst >= 0) x.unmake(this.inst); this.inst = x.make(d.i); x.set_inst(this.inst); for (const [p, v] of d.vals) x.set(this.inst, p, v); }
+    else if (d.t === 'fx') { const h = this.fx[d.k]; if (h >= 0) x.unmake(h); this.fx[d.k] = d.i >= 0 ? x.make(d.i) : -1; x.set_fx(d.k, this.fx[d.k]); for (const [p, v] of (d.vals || [])) x.set(this.fx[d.k], p, v); }
+    else if (d.t === 'set') { const h = d.k < 0 ? this.inst : this.fx[d.k]; if (h >= 0) x.set(h, d.p, d.v); }
+    else if (d.t === 'ev') { if (this.inst >= 0) x.event(this.inst, d.type, d.note, d.v); }
+    else if (d.t === 'gain') x.set_gain(d.v);
+    else if (d.t === 'load') { if (this.inst >= 0) { const b = x.buffer(d.data.length); new Float32Array(x.memory.buffer, b, d.data.length).set(d.data); x.load(this.inst, d.data.length); } }
+  }
+  // fill L and R; returns a message for the screen every 1200 frames, else null
+  render(L, R) {
+    const n = L.length, x = this.x;
+    for (let at = 0; at < n; at += 4096) {
+      const k = Math.min(4096, n - at);
+      x.render(k);
+      const o = new Float32Array(x.memory.buffer, x.out_ptr(), 2 * k);
+      for (let i = 0; i < k; i++) { L[at + i] = o[2 * i]; R[at + i] = o[2 * i + 1]; this.scope[this.sp] = o[2 * i]; this.sp = (this.sp + 1) & 511; }
+    }
+    if ((this.n += n) < 1200) return null;
+    this.n = 0;
+    const r = []; if (this.inst >= 0) for (let k = 0; k < 24; k++) r.push(x.readout(this.inst, k));
+    const s = new Float32Array(512); for (let i = 0; i < 512; i++) s[i] = this.scope[(this.sp + i) & 511];
+    return {s, r, lvl: x.level()};
+  }
+}`;
+const WORKLET = CORE + `
+class PK extends AudioWorkletProcessor {
+  constructor(o) { super(); this.c = new PKCore(o.processorOptions.bytes, sampleRate); this.port.onmessage = e => this.c.on(e.data); }
+  process(_, outs) { const out = outs[0]; const m = this.c.render(out[0], out[1] || out[0]); if (m) this.port.postMessage(m); return true; }
+}
+registerProcessor('pk', PK);`;
+
+const bytes = Uint8Array.from(atob(WASM_B64), c => c.charCodeAt(0));
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const noteName = n => NAMES[((n % 12) + 12) % 12] + (Math.floor(n / 12) - 1);
+const FX_LIST = ['filter', 'delay', 'reverb', 'comp', 'drive', 'looper', 'harmonizer', 'shimmer', 'graindelay', 'cwo', 'fazer', 'grid', 'mother', 'nitro', 'phone', 'punch', 'spring', 'terminal', 'transient'];
+const ORDER = ['chip', 'organ', 'struck', 'tube', 'bowed', 'wavedraw', 'goose', 'frogs', 'moo', 'string', 'fm', 'osc', 'cluster', 'digital', 'dimension', 'dna', 'drwave', 'phase', 'pulse', 'voltage', 'dsynth', 'dbox'];
+
+let meta = [], node = null, ctx = null, cur = null, octave = 0, latch = false, last = {s: new Float32Array(512), r: [], lvl: 0};
+const state = {inst: {}, fx: [null, null, null]};  // values per module id
+const send = m => node && node.port.postMessage(m);
+
+// ---- module list from the wasm itself
+WebAssembly.instantiate(bytes, {wasi_snapshot_preview1: new Proxy({}, {get: () => () => 0})}).then(({instance}) => {
+  const x = instance.exports, mem = () => new Uint8Array(x.memory.buffer);
+  const str = p => { const m = mem(); let e = p; while (m[e]) e++; return new TextDecoder().decode(m.subarray(p, e)); };
+  x.setup(48000);
+  for (let i = 0; i < x.n_modules(); i++) {
+    const params = [];
+    for (let p = 0; p < x.mod_np(i); p++) params.push({i: p, id: str(x.p_id(i, p)), label: str(x.p_label(i, p)), unit: str(x.p_unit(i, p)), min: x.p_min(i, p), max: x.p_max(i, p), def: x.p_def(i, p), flags: x.p_flags(i, p)});
+    meta.push({i, id: str(x.mod_id(i)), name: str(x.mod_name(i)), kind: x.mod_kind(i), params});
+  }
+  build();
+});
+
+const byId = id => meta.find(m => m.id === id);
+const isShape = id => /^env_|^level$|^glide$|^play_mode$|^drone$/.test(id);
+
+// ---- knobs
+function fmt(p, v) {
+  const steps = p.unit.includes('|') ? p.unit.split('|') : null;
+  if (steps) return steps[Math.round(v - p.min)] ?? Math.round(v);
+  if (p.flags & 4) return v > 0.5 ? 'ON' : 'OFF';
+  if (p.unit === 'note') return noteName(Math.round(v));
+  if (p.flags & 2) return String(Math.round(v)) + (p.unit ? ' ' + p.unit : '');
+  const a = Math.abs(v), s = a >= 1000 ? (v / 1000).toFixed(1) + 'k' : a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : v.toFixed(2);
+  return s + (p.unit ? ' ' + p.unit : '');
+}
+const toN = (p, v) => (p.flags & 1) && p.min > 0 ? Math.log(v / p.min) / Math.log(p.max / p.min) : (v - p.min) / (p.max - p.min);
+const fromN = (p, n) => { n = Math.max(0, Math.min(1, n)); let v = (p.flags & 1) && p.min > 0 ? p.min * Math.pow(p.max / p.min, n) : p.min + n * (p.max - p.min); return (p.flags & 6) ? Math.round(v) : v; };
+function arc(n) {
+  const a0 = -225 * Math.PI / 180, a1 = a0 + n * 270 * Math.PI / 180, r = 18, c = 23;
+  const pt = a => [c + r * Math.cos(a), c + r * Math.sin(a)];
+  const [x0, y0] = pt(a0), [x1, y1] = pt(a1), [x2, y2] = pt(a0 + 270 * Math.PI / 180);
+  return `<path d="M${x0} ${y0} A${r} ${r} 0 1 1 ${x2} ${y2}" stroke="#3a3e47" stroke-width="4" fill="none" stroke-linecap="round"/>` +
+    (n > 0.003 ? `<path d="M${x0} ${y0} A${r} ${r} 0 ${n > 2 / 3 ? 1 : 0} 1 ${x1} ${y1}" stroke="#f5a524" stroke-width="4" fill="none" stroke-linecap="round"/>` : '') +
+    `<circle cx="${x1}" cy="${y1}" r="3.5" fill="#e8e9ec"/>`;
+}
+function knob(host, p, vals, k) {
+  const el = document.createElement('div');
+  el.className = 'knob'; el.tabIndex = 0; el.id = `k${k}-${p.id}`;
+  el.setAttribute('role', 'slider'); el.setAttribute('aria-label', p.label);
+  const bump = p.id === 'clear' && (p.flags & 2), toggle = (p.flags & 4) || bump;
+  const draw = () => {
+    const v = vals[p.id];
+    el.classList.toggle('on', !!(p.flags & 4) && v > 0.5);
+    el.innerHTML = `<svg viewBox="0 0 46 46">${toggle ? `<circle cx="23" cy="23" r="13" fill="${(p.flags & 4) && v > 0.5 ? '#f5a524' : '#3a3e47'}"/>` : arc(toN(p, v))}</svg><div class="v">${esc(bump ? 'TAP' : fmt(p, v))}</div><div class="l">${esc(p.label)}</div>`;
+    el.setAttribute('aria-valuetext', fmt(p, v));
+  };
+  const put = v => { vals[p.id] = v; send({t: 'set', k, p: p.i, v}); draw(); if (k < 0) screenDirty = true; };
+  const stepped = !!(p.flags & 2) && !toggle;
+  let y0 = 0, n0 = 0, v0 = 0, moved = false, lastTap = 0;
+  el.addEventListener('pointerdown', e => { el.setPointerCapture(e.pointerId); y0 = e.clientY; n0 = toN(p, vals[p.id]); v0 = vals[p.id]; moved = false; });
+  el.addEventListener('pointermove', e => {
+    if (!el.hasPointerCapture(e.pointerId) || toggle) return;
+    const dy = y0 - e.clientY; if (Math.abs(dy) > 3) moved = true;
+    if (!moved) return;
+    const v = stepped ? Math.max(p.min, Math.min(p.max, v0 + Math.round(dy / 22))) : fromN(p, n0 + dy / 160);
+    if (v !== vals[p.id]) put(v);
+  });
+  el.addEventListener('pointerup', () => {
+    const now = performance.now();
+    if (toggle && !moved) put(bump ? vals[p.id] + 1 : (vals[p.id] > 0.5 ? 0 : 1));
+    else if (!moved && stepped) put(vals[p.id] >= p.max ? p.min : vals[p.id] + 1);
+    else if (!moved && now - lastTap < 320) put(p.def);
+    lastTap = now;
+  });
+  el.addEventListener('keydown', e => {
+    const d = {ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1}[e.key]; if (!d) return;
+    e.preventDefault(); put((p.flags & 6) ? Math.max(p.min, Math.min(p.max, vals[p.id] + d)) : fromN(p, toN(p, vals[p.id]) + d * 0.02));
+  });
+  draw(); host.appendChild(el);
+  return {p, draw};
+}
+
+// ---- engine and effects
+const START = {delay: {mix: 0.22}, reverb: {mix: 0.2}, chip: {arp: 2, arp_speed: 12}, organ: {bar3: 8, bar4: 6, bar1: 6, rotary: 1}, frogs: {swamp: 0.5}};
+function vals(m, store) { if (!store[m.id]) { store[m.id] = {}; for (const p of m.params) store[m.id][p.id] = START[m.id]?.[p.id] ?? p.def; } return store[m.id]; }
+let knobsNow = [];
+function choose(id) {
+  cur = byId(id);
+  for (const c of $('chips').children) c.setAttribute('aria-pressed', c.dataset.id === id);
+  const v = vals(cur, state.inst);
+  send({t: 'inst', i: cur.i, vals: cur.params.map(p => [p.i, v[p.id]])});
+  $('main').innerHTML = ''; $('shape').innerHTML = '';
+  knobsNow = cur.params.map(p => knob(isShape(p.id) ? $('shape') : $('main'), p, v, -1));
+  $('waves').hidden = id !== 'wavedraw';
+  if (id === 'wavedraw') sendWaves();
+  held.clear(); paintKeys(); screenDirty = true;
+}
+function build() {
+  $('chips').innerHTML = ORDER.filter(byId).map(id => `<button class="chip" data-id="${esc(id)}" aria-pressed="false">${esc(byId(id).name)}</button>`).join('');
+  $('chips').onclick = e => { const b = e.target.closest('.chip'); if (b) choose(b.dataset.id); };
+  const fxm = FX_LIST.map(byId).filter(Boolean);
+  const start = ['delay', 'reverb', ''];
+  $('fx').innerHTML = [0, 1, 2].map(k => `<div class="slot"><select id="fx${k}" aria-label="Effect ${k + 1}"><option value="">No effect</option>${fxm.map(m => `<option value="${esc(m.id)}"${m.id === start[k] ? ' selected' : ''}>${esc(m.name)}</option>`).join('')}</select><div class="knobs" id="fxk${k}"></div></div>`).join('');
+  for (const k of [0, 1, 2]) $('fx' + k).onchange = () => setFx(k, $('fx' + k).value);
+  buildWaves(); buildKeys(); choose('chip');
+}
+function setFx(k, id) {
+  const m = id ? byId(id) : null; state.fx[k] = m;
+  const box = $('fxk' + k); box.innerHTML = '';
+  if (!m) { send({t: 'fx', k, i: -1}); return; }
+  const v = vals(m, state.inst);
+  send({t: 'fx', k, i: m.i, vals: m.params.map(p => [p.i, v[p.id]])});
+  for (const p of m.params) knob(box, p, v, k);
+}
+
+// ---- wave drawing (wavedraw's four waves, 256 points each)
+const WV = [0, 1, 2, 3].map(w => Float32Array.from({length: 256}, (_, i) => { const u = i / 256; return [Math.sin(2 * Math.PI * u), u < .5 ? 4 * u - 1 : 3 - 4 * u, 1 - 2 * u, u < .5 ? 1 : -1][w]; }));
+let wave = 0;
+function buildWaves() {
+  $('waves').innerHTML = ['Sine', 'Triangle', 'Saw', 'Square'].map((n, i) => `<button data-w="${i}" aria-pressed="${i === 0}">Wave ${i + 1}</button>`).join('') + '<button data-w="clear">Smooth</button>';
+  $('waves').onclick = e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.w === 'clear') { const w = WV[wave], c = w.slice(); for (let i = 0; i < 256; i++) w[i] = (c[(i + 255) & 255] + 2 * c[i] + c[(i + 1) & 255]) / 4; sendWaves(); }
+    else { wave = +b.dataset.w; for (const x of $('waves').children) if (x.dataset.w !== 'clear') x.setAttribute('aria-pressed', x.dataset.w == wave); }
+    screenDirty = true;
+  };
+}
+function sendWaves() { const d = new Float32Array(1024); WV.forEach((w, i) => d.set(w, i * 256)); send({t: 'load', data: d}); }
+let drawing = null;
+const scr = $('screen');
+function waveAt(e) { const r = scr.getBoundingClientRect(); const top = r.height * 0.16, h = r.height * 0.62; return [Math.max(0, Math.min(255, Math.floor((e.clientX - r.left) / r.width * 256))), Math.max(-1, Math.min(1, 1 - 2 * (e.clientY - r.top - top) / h))]; }
+scr.addEventListener('pointerdown', e => { if (!cur || cur.id !== 'wavedraw' || e.target.closest('.waves,.power')) return; scr.setPointerCapture(e.pointerId); drawing = waveAt(e); WV[wave][drawing[0]] = drawing[1]; screenDirty = true; });
+scr.addEventListener('pointermove', e => {
+  if (!drawing) return; const [i, v] = waveAt(e), [i0, v0] = drawing, n = Math.abs(i - i0);
+  for (let k = 0; k <= n; k++) { const t = n ? k / n : 1; WV[wave][Math.round(i0 + (i - i0) * t)] = v0 + (v - v0) * t; }
+  drawing = [i, v]; screenDirty = true; sendWaves();
+});
+scr.addEventListener('pointerup', () => { if (drawing) sendWaves(); drawing = null; });
+
+// ---- keys
+const held = new Set(), down = new Set();
+const KEYS = 'awsedftgyhujkolp;';
+function buildKeys() {
+  const lo = 48, hi = 72, whites = []; for (let n = lo; n <= hi; n++) if (![1, 3, 6, 8, 10].includes(n % 12)) whites.push(n);
+  const W = 100 / whites.length; let html = '';
+  for (let n = lo; n <= hi; n++) {
+    const b = [1, 3, 6, 8, 10].includes(n % 12), wi = whites.filter(x => x < n).length;
+    html += b ? `<div class="k b" data-n="${n}" style="left:${(wi - 0.3) * W}%;width:${W * 0.6}%"></div>` : `<div class="k w" data-n="${n}" style="left:${wi * W}%;width:${W}%">${n % 12 === 0 ? `<span>C${n / 12 - 1}</span>` : ''}</div>`;
+  }
+  $('keys').innerHTML = html;
+  const ptr = new Map();
+  const at = e => { const el = document.elementFromPoint(e.clientX, e.clientY); return el && el.closest('.k') ? +el.closest('.k').dataset.n : null; };
+  $('keys').addEventListener('pointerdown', e => { $('keys').setPointerCapture(e.pointerId); const n = at(e); if (n != null) { ptr.set(e.pointerId, n); press(n); } });
+  $('keys').addEventListener('pointermove', e => { if (!ptr.has(e.pointerId)) return; const n = at(e); if (n != null && n !== ptr.get(e.pointerId)) { lift(ptr.get(e.pointerId)); ptr.set(e.pointerId, n); press(n); } });
+  const up = e => { if (ptr.has(e.pointerId)) { lift(ptr.get(e.pointerId)); ptr.delete(e.pointerId); } };
+  $('keys').addEventListener('pointerup', up); $('keys').addEventListener('pointercancel', up);
+}
+const real = n => n + 12 * octave;
+function press(n) {
+  if (!node) return;
+  if (latch && held.has(n)) { held.delete(n); send({t: 'ev', type: 2, note: real(n), v: 0}); paintKeys(); return; }
+  held.add(n); down.add(n); send({t: 'ev', type: 1, note: real(n), v: 0.85}); paintKeys(); screenDirty = true;
+}
+function lift(n) { down.delete(n); if (!latch) { held.delete(n); send({t: 'ev', type: 2, note: real(n), v: 0}); } paintKeys(); }
+function paintKeys() { for (const k of $('keys').children) k.classList.toggle('down', held.has(+k.dataset.n)); }
+function allOff() { send({t: 'ev', type: 3, note: 0, v: 0}); held.clear(); down.clear(); paintKeys(); }
+addEventListener('keydown', e => { if (e.repeat || e.metaKey || e.ctrlKey || e.target.closest('select,input')) return; const i = KEYS.indexOf(e.key.toLowerCase()); if (i >= 0) { press(60 + i); e.preventDefault(); } else if (e.key === 'z') shift(-1); else if (e.key === 'x') shift(1); });
+addEventListener('keyup', e => { const i = KEYS.indexOf(e.key.toLowerCase()); if (i >= 0) lift(60 + i); });
+function shift(d) { allOff(); octave = Math.max(-3, Math.min(3, octave + d)); screenDirty = true; }
+$('octDown').onclick = () => shift(-1); $('octUp').onclick = () => shift(1);
+$('latch').onclick = () => { latch = !latch; $('latch').setAttribute('aria-pressed', latch); if (!latch) allOff(); };
+$('panic').onclick = allOff;
+$('vol').oninput = () => send({t: 'gain', v: +$('vol').value});
+$('dice').onclick = () => {
+  if (!cur) return;
+  for (const k of knobsNow) { const p = k.p; if (isShape(p.id) || (p.flags & 4)) continue; const v = fromN(p, Math.random()); state.inst[cur.id][p.id] = v; send({t: 'set', k: -1, p: p.i, v}); k.draw(); }
+  screenDirty = true;
+};
+
+// ---- power: an AudioWorklet where the page may load one, else the main thread
+async function startWorklet() {
+  const url = URL.createObjectURL(new Blob([WORKLET], {type: 'text/javascript'}));
+  await ctx.audioWorklet.addModule(url);
+  const n = new AudioWorkletNode(ctx, 'pk', {outputChannelCount: [2], processorOptions: {bytes}});
+  n.port.onmessage = e => { last = e.data; };
+  n.connect(ctx.destination);
+  return {port: n.port};
+}
+function startMain() {
+  const Core = new Function(CORE + '; return PKCore;')();
+  const c = new Core(bytes, ctx.sampleRate);
+  const sp = ctx.createScriptProcessor(1024, 0, 2);
+  sp.onaudioprocess = e => { const m = c.render(e.outputBuffer.getChannelData(0), e.outputBuffer.getChannelData(1)); if (m) last = m; };
+  sp.connect(ctx.destination);
+  return {port: {postMessage: d => c.on(d)}, keep: sp};
+}
+$('go').onclick = async () => {
+  try {
+    ctx = new AudioContext({latencyHint: 'interactive'});
+    const resumed = ctx.resume();
+    try { node = await startWorklet(); } catch (e) { node = startMain(); }
+    await resumed;
+    $('power').remove();
+    const id = cur ? cur.id : 'chip'; cur = null; choose(id);
+    for (const k of [0, 1, 2]) setFx(k, $('fx' + k).value);
+    send({t: 'gain', v: +$('vol').value});
+  } catch (err) { $('power').querySelector('p').textContent = 'Audio could not start here: ' + err.message; }
+};
+
+// ---- the screen: a face for some engines, the waveform for all
+const cv = $('cv'), g = cv.getContext('2d');
+let screenDirty = true;
+const A = '#f5a524', T = '#5fd4c4', INK = '#e8e9ec', DIM = '#3a3e47';
+function frame() {
+  const r = scr.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1);
+  if (cv.width !== Math.round(r.width * dpr)) { cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr); }
+  const W = r.width, H = r.height; g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.fillStyle = '#0e0f12'; g.fillRect(0, 0, W, H);
+  if (!cur) return requestAnimationFrame(frame);
+  const R = last.r || [], v = state.inst[cur.id] || {};
+  g.font = '700 15px "Chakra Petch", sans-serif'; g.fillStyle = A; g.textAlign = 'left';
+  if (cur.id !== 'wavedraw') g.fillText(cur.name.toUpperCase(), 14, 24);
+  g.textAlign = 'right'; g.fillStyle = '#9a9ea8'; g.font = '600 12px Inter, sans-serif';
+  g.fillText(held.size ? [...held].map(n => noteName(real(n))).join(' ') : 'OCT ' + (octave >= 0 ? '+' : '') + octave, W - 14, 22);
+  const faceH = H * 0.7;
+  face(cur.id, R, v, W, faceH);
+  // the waveform along the bottom
+  const s = last.s, y0 = cur.id === 'wavedraw' ? H * 0.9 : faceH + (H - faceH) / 2, amp = cur.id === 'wavedraw' ? H * 0.07 : (H - faceH) * 0.42;
+  g.strokeStyle = T; g.lineWidth = 2; g.beginPath();
+  let st = 0; for (let i = 1; i < 256; i++) if (s[i - 1] <= 0 && s[i] > 0) { st = i; break; }
+  for (let i = 0; i < 256; i++) { const x = 14 + (W - 28) * i / 255, y = y0 - Math.max(-1, Math.min(1, s[st + i] * 2.2)) * amp; i ? g.lineTo(x, y) : g.moveTo(x, y); }
+  g.stroke();
+  requestAnimationFrame(frame);
+}
+function face(id, R, v, W, H) {
+  const cx = W / 2, cy = H / 2 + 10, u = Math.min(W, H) / 10;
+  if (id === 'chip') {                       // a pixel face: eyes follow the arpeggio
+    const px = Math.floor(u * 0.62), gx = cx - 8 * px, gy = cy - 5.5 * px, lvl = Math.min(1, (R[1] || 0) * 3), look = lvl > 0.02 ? [-1, 0, 1, 0][(R[0] | 0) % 4] : 0;
+    const cell = (x, y, on) => { g.fillStyle = on ? A : '#1d2026'; g.fillRect(gx + x * px, gy + y * px, px - 1, px - 1); };
+    for (let x = 0; x < 16; x++) for (let y = 0; y < 11; y++) cell(x, y, false);
+    for (const ex of [4, 10]) for (let dx = 0; dx < 2; dx++) for (let dy = 0; dy < 2; dy++) cell(ex + dx + look, 2 + dy, true);
+    const m = Math.round(lvl * 3); for (let x = 5; x < 11; x++) cell(x, 6 + m, true); for (let y = 0; y < m; y++) { cell(5, 6 + y, true); cell(10, 6 + y, true); }
+  } else if (id === 'organ') {               // drawbars and the spinning horn
+    const bw = W * 0.6 / 9;
+    for (let k = 0; k < 9; k++) { const val = v['bar' + (k + 1)] || 0, x = 18 + k * bw; g.fillStyle = DIM; g.fillRect(x, 40, bw * 0.6, H - 50); g.fillStyle = [INK, '#7a6a55', INK, INK, '#222', INK, '#222', '#222', INK][k]; g.fillRect(x, 40, bw * 0.6, 8 + (H - 60) * val / 8); }
+    const hx = W * 0.82, hy = H / 2 + 10, rr = Math.min(W * 0.14, H * 0.32), a = (R[0] || 0) * 2 * Math.PI;
+    g.strokeStyle = DIM; g.lineWidth = 2; g.beginPath(); g.arc(hx, hy, rr, 0, 7); g.stroke();
+    g.strokeStyle = A; g.lineWidth = 5; g.beginPath(); g.moveTo(hx, hy); g.lineTo(hx + rr * Math.cos(a), hy + rr * Math.sin(a)); g.stroke();
+  } else if (id === 'frogs') {               // throats swell as they croak
+    for (let k = 0; k < 6; k++) {
+      const x = W * (0.2 + 0.3 * (k % 3) + (k > 2 ? 0.08 : 0)), y = H * (k > 2 ? 0.75 : 0.5), s = u * 0.9, th = R[2 + k] || 0;
+      g.fillStyle = '#1d3b36'; g.beginPath(); g.ellipse(x, y + s * 0.3, s * 1.1, s * 0.35, 0, 0, 7); g.fill();
+      g.fillStyle = T; g.beginPath(); g.ellipse(x, y, s * 0.75, s * 0.45, 0, 0, 7); g.fill();
+      if (th > 0.05) { g.fillStyle = A; g.beginPath(); g.ellipse(x, y + s * 0.15, s * (0.2 + 0.35 * th), s * (0.2 + 0.35 * th) * 0.8, 0, 0, 7); g.fill(); }
+      for (const d of [-1, 1]) { g.fillStyle = T; g.beginPath(); g.arc(x + d * s * 0.35, y - s * 0.45, s * 0.2, 0, 7); g.fill(); g.fillStyle = '#0e0f12'; g.beginPath(); g.arc(x + d * s * 0.35, y - s * 0.45, s * 0.08, 0, 7); g.fill(); }
+    }
+  } else if (id === 'goose') {               // a goose that opens its beak and gets cross
+    const loud = Math.min(1, (R[0] || 0) * 1.5), anger = Math.max(R[1] || 0, (v.anger || 0) * 0.3), wing = R[2] || 0, s = u * 1.4, x = cx - s, y = cy + s * 0.6;
+    g.fillStyle = INK; g.beginPath(); g.ellipse(x, y, s * 1.0, s * 0.55, 0, 0, 7); g.fill();
+    g.fillStyle = '#9a9ea8'; g.beginPath(); g.moveTo(x - s * 0.6, y - s * 0.1); g.lineTo(x + s * 0.35, y - s * 0.1); g.lineTo(x - s * 0.1, y - s * (0.35 + wing * 0.9)); g.closePath(); g.fill();
+    const bx = x + s * 0.7, by = y - s * 0.3, hx = bx + s * (0.25 + 0.8 * anger), hy = by - s * (1.3 - 0.65 * anger);
+    g.strokeStyle = INK; g.lineWidth = s * 0.3; g.lineCap = 'round'; g.beginPath(); g.moveTo(bx, by); g.quadraticCurveTo(bx + s * 0.1, (by + hy) / 2, hx, hy); g.stroke();
+    g.fillStyle = INK; g.beginPath(); g.arc(hx, hy, s * 0.22, 0, 7); g.fill();
+    g.fillStyle = '#0e0f12'; g.beginPath(); g.arc(hx + s * 0.06, hy - s * 0.05, s * 0.05, 0, 7); g.fill();
+    g.fillStyle = A; const op = loud * 0.25 * s;
+    g.beginPath(); g.moveTo(hx + s * 0.15, hy - s * 0.07); g.lineTo(hx + s * 0.6, hy - op * 0.6); g.lineTo(hx + s * 0.15, hy); g.fill();
+    g.beginPath(); g.moveTo(hx + s * 0.15, hy + s * 0.02); g.lineTo(hx + s * 0.5, hy + op); g.lineTo(hx + s * 0.15, hy + s * 0.09); g.fill();
+    if (loud > 0.1) { g.font = `700 ${Math.round(u * (anger > 0.5 ? 1.3 : 1))}px "Chakra Petch"`; g.fillStyle = INK; g.textAlign = 'left'; g.fillText('HONK' + '!'.repeat(1 + Math.round(anger * 3)), hx + s * 0.4, hy - s * 0.6); }
+  } else if (id === 'wavedraw') {            // the drawing itself
+    const top = H * 0.16 / 0.7, h = (H / 0.7) * 0.62;
+    g.strokeStyle = DIM; g.lineWidth = 1; g.beginPath(); g.moveTo(0, top + h / 2); g.lineTo(W, top + h / 2); g.stroke();
+    WV.forEach((w, k) => { if (k === wave) return; g.strokeStyle = '#ffffff22'; g.lineWidth = 1; g.beginPath(); for (let i = 0; i < 256; i++) { const x = W * i / 255, y = top + h / 2 - w[i] * h / 2; i ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke(); });
+    g.strokeStyle = A; g.lineWidth = 3; g.beginPath(); for (let i = 0; i < 256; i++) { const x = W * i / 255, y = top + h / 2 - WV[wave][i] * h / 2; i ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke();
+    g.fillStyle = '#9a9ea8'; g.font = '600 12px Inter'; g.textAlign = 'left'; g.fillText('Draw here · MORPH ' + (v.morph || 0).toFixed(2), 14, top + h + 18);
+  } else {                                   // everyone else: a level ring around the note
+    const lvl = Math.min(1, (last.lvl || 0) * 1.6), rr = u * 2.4;
+    g.strokeStyle = DIM; g.lineWidth = 8; g.beginPath(); g.arc(cx, cy, rr, 0.75 * Math.PI, 2.25 * Math.PI); g.stroke();
+    g.strokeStyle = A; g.beginPath(); g.arc(cx, cy, rr, 0.75 * Math.PI, 0.75 * Math.PI + 1.5 * Math.PI * lvl); g.stroke();
+    g.fillStyle = INK; g.font = `700 ${Math.round(u * 1.2)}px "Chakra Petch"`; g.textAlign = 'center';
+    g.fillText(held.size ? noteName(real([...held].pop())) : '—', cx, cy + u * 0.4);
+  }
+}
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
