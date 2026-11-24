@@ -1480,9 +1480,9 @@ void pk_reverse(float *x, int n) {
 void pk_peaks(const float *mono, int frames, float *out, int bins) {
     if (!mono || !out || bins < 1) return;
     for (int b = 0; b < bins; b++) {
-        long a = (long)frames * b / bins, z = (long)frames * (b + 1) / bins;
+        int64_t a = (int64_t)frames * b / bins, z = (int64_t)frames * (b + 1) / bins; /* 32-bit long on Windows overflows */
         float lo = 0.f, hi = 0.f;
-        for (long i = a; i < z; i++) {
+        for (int64_t i = a; i < z; i++) {
             if (mono[i] < lo) lo = mono[i];
             if (mono[i] > hi) hi = mono[i];
         }
