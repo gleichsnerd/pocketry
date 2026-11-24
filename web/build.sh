@@ -40,7 +40,7 @@ if command -v rustup >/dev/null && rustup target list --installed 2>/dev/null | 
 else
   echo "CHIMERA: left out (rustup target add wasm32-wasip1 to include it)"
 fi
-$CC -Ibuild -c host.c -o build/obj/host.o
+$CC -Ibuild ${RUST:+-DPK_CHIMERA} -c host.c -o build/obj/host.o
 clang --target=wasm32-wasi -mexec-model=reactor -O2 ${LDFLAG:-} -L$LIBDIR -nodefaultlibs -Wl,--strip-all \
   -Wl,--gc-sections -o build/pk.wasm build/obj/*.o $RUST -lc -lm \
   "$(clang -print-resource-dir)/lib/wasi/libclang_rt.builtins-wasm32.a"

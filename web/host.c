@@ -70,6 +70,12 @@ EXPORT(setup) void setup(float sr) {
     ctx.sample_rate = sr;
     coef = 1.f - expf(-(float)CHUNK / (0.012f * sr)); /* about 12 ms */
 }
+#ifdef PK_CHIMERA
+void pk_chimera_set_divider(int d);
+/* CHIMERA's airway at host/d (1 full, 2 half, 3 third) for modules made after: a browser can't
+ * flush denormals and a phone is slow, so the pages ask for half */
+EXPORT(chimera_rate) void chimera_rate(int d) { pk_chimera_set_divider(d); }
+#endif
 EXPORT(n_modules) int n_modules(void) { scan(); return nmods; }
 EXPORT(mod_id) const char *mod_id(int i) { return mods[i]->id; }
 EXPORT(mod_name) const char *mod_name(int i) { return mods[i]->name; }

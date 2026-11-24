@@ -133,6 +133,7 @@ class PKCore {
     const m = new WebAssembly.Module(bytes);
     this.x = new WebAssembly.Instance(m, {wasi_snapshot_preview1: new Proxy({}, {get: () => () => 0})}).exports;
     this.x.setup(sr); this.sr = sr; const x = this.x;
+    if (x.chimera_rate) x.chimera_rate(2);   // CHIMERA at half rate: about 3x cheaper on a phone
     this.inst = -1; this.fx = [-1, -1, -1]; this.n = 0;
     this.scope = new Float32Array(512); this.sp = 0;
     this.seq = {play: false, steps: [], len: 16, bpm: 110, pos: -1, left: 0, offs: [], now: 0, gate: 0.5};
