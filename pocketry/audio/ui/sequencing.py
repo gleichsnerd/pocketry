@@ -11,7 +11,8 @@ A step cell:
 from __future__ import annotations
 
 from .views import note_name, use_audio
-from ...core.ui import (Box, Column, Dot, Grid, List, Menu, Row, Screen, Text, ValueRow, component, use_app, use_ref,
+from ...core.ui import (Box, Column, Dot, Grid, KnobCard, List, Menu, Row, Screen, Text, ValueRow, component, use_app,
+                        use_ref,
                         use_state, use_watch)
 from ..sequencing.sequencer import COMPONENTS, PATTERN_NAMES, PATTERNS, SCENES
 
@@ -328,4 +329,60 @@ def SceneRow(cols: int = 8):
                    on_button=on_button, key=i)
 
     return Column(Text("SCENES", style="caption"), Grid(*[cell(i) for i in range(SCENES)], cols=cols), gap="sm")
+
+
+_KEYS = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+
+
+@component
+def TransposeView():
+    """The transposer: KEY, SCALE, SHIFT, BARS a part, ON, then the
+    progression, one cell a part: hold A and up/down to change a part's
+    step, A on + to add one, X to take one out."""
+    from ..sequencing.transpose import PROGRESSION_MAX, SCALE_NAMES
+    music = use_music()
+    tr = music.sequencer.transposer
+    key, scale, shift, prog, bars, on, now = use_watch(lambda: (
+        tr.key, tr.scale, tr.shift, tuple(tr.progression), tr.bars, tr.on,
+        int(music.transport.position() // (4.0 * tr.bars)) % len(tr.progression)
+        if music.playing and tr.progression else None))
+
+    def knob(label, value, text, adjust, fid):
+        return KnobCard(label, value, text, False, focusable=True, focus_id=fid, adjust="hold",
+                        on_adjust=lambda steps, fine: adjust(1 if steps > 0 else -1))
+
+    knobs = Grid(
+        knob("KEY", key / 11, _KEYS[key], lambda d: music.set_transpose(key=(key + d) % 12), "tr:key"),
+        knob("SCALE", SCALE_NAMES.index(scale) / (len(SCALE_NAMES) - 1), scale,
+             lambda d: music.set_transpose(scale=SCALE_NAMES[(SCALE_NAMES.index(scale) + d) % len(SCALE_NAMES)]),
+             "tr:scale"),
+        knob("SHIFT", (shift + 14) / 28, f"{shift:+d}", lambda d: music.set_transpose(shift=shift + d), "tr:shift"),
+        knob("BARS", (bars - 1) / 7, str(bars), lambda d: music.set_transpose(bars=bars + d), "tr:bars"),
+        knob("ON", 1.0 if on else 0.0, "ON" if on else "OFF", lambda d: music.set_transpose(on=d > 0), "tr:on"),
+        cols=5)
+
+    def cell(i: int):
+        if i < len(prog):
+            def on_adjust(steps: int, fine: bool) -> None:
+                p = list(tr.progression)
+                p[i] = max(-7, min(7, p[i] + (1 if steps > 0 else -1)))
+                music.set_transpose(progression=p)
+
+            def on_button(ev) -> bool:
+                if ev.kind == "press" and ev.button == "X":
+                    music.set_transpose(progression=[v for k, v in enumerate(tr.progression) if k != i])
+                    return True
+                return False
+            return Box(Text(f"{prog[i]:+d}" if prog[i] else "0", style="step.label"),
+                       style="step step.now" if now == i else "step", active=True, focusable=True,
+                       focus_id=f"tr:part:{i}", adjust="hold", on_adjust=on_adjust, on_button=on_button, key=f"p{i}")
+        if i == len(prog):
+            return Box(Text("+", style="step.label"), style="step", focusable=True, focus_id="tr:add",
+                       on_button=lambda ev: ev.kind == "press" and ev.button == "A" and (
+                           music.set_transpose(progression=list(tr.progression) + [0]) or True), key=f"a{i}")
+        return Box(Text("", style="step.label"), style="step", key=f"e{i}")
+
+    return Column(knobs, Text("PROGRESSION: a step of the scale for each part", style="caption"),
+                  Column(Grid(*[cell(i) for i in range(PROGRESSION_MAX)], cols=PROGRESSION_MAX), height=48),
+                  gap="sm")
 

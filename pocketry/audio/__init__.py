@@ -25,6 +25,7 @@ from .host.mixer import Mixer, Strip, fader_db, fader_position  # noqa: F401
 from .host.library import SampleInfo, SampleLibrary  # noqa: F401
 from .sequencing.clock import Transport  # noqa: F401
 from .sequencing.render import render_wav  # noqa: F401
+from .sequencing.transpose import SCALES, Transposer  # noqa: F401
 from .sequencing.sequencer import COMPONENTS, PATTERNS, RATES, SCENES, Scene, Sequencer, SongEntry, Step, Track  # noqa: F401
 from .sequencing.service import Music  # noqa: F401
 from .sequencing.players import PLAYERS, Arpeggio, Endless, Finger, Hold, Sketch, Tombola  # noqa: F401
@@ -41,7 +42,7 @@ from .host.presets import Preset, Presets  # noqa: F401
 from .ui.creatures import (ChipFace, CritterView, FrogsView, GooseView, OrganView, StruckView,  # noqa: F401
                            WaveDrawEditor)
 from .ui.sampler import KitPads, PadKnobs, SamplerView, pick_pad, picked_pad  # noqa: F401
-from .ui.sequencing import (MusicStatus, PatternRow, SongList, StepCell, StepComponents, SceneRow, StepGrid, StepLocks, TransportBar,  # noqa: F401
+from .ui.sequencing import (MusicStatus, PatternRow, SongList, StepCell, StepComponents, SceneRow, StepGrid, TransposeView, StepLocks, TransportBar,  # noqa: F401
                             bar_beat_step, use_music)
 from .ui.views import (ENV_IDS, AudioStatus, ChannelStrip, EnvelopeView, Fader, LfoView, MiniParam,  # noqa: F401
                        NotePads, ParamHandle, ParamKnob, ParamPages, ParamRow, SampleView, Toggle, lfo_shape,
@@ -53,7 +54,7 @@ __all__ = ["Audio", "Engine", "NativeError", "ParamStore", "Mixer", "Strip", "fa
            "bar_beat_step", "use_music", "AudioStatus", "EnvelopeView", "LfoView", "NotePads", "ParamHandle",
            "ParamKnob", "ParamPages", "ParamRow", "SampleView", "ENV_IDS", "lfo_shape", "midi_tag", "note_name",
            "use_audio", "use_param", "ChannelStrip", "Fader", "MiniParam", "Toggle", "build_kit", "chop", "pad_id",
-           "KitPads", "PadKnobs", "SamplerView", "pick_pad", "picked_pad", "PatternRow", "SongList", "StepLocks", "StepComponents", "SceneRow", "Scene", "SCENES", "COMPONENTS", "PATTERNS",
+           "KitPads", "PadKnobs", "SamplerView", "pick_pad", "picked_pad", "PatternRow", "SongList", "StepLocks", "StepComponents", "SceneRow", "Scene", "SCENES", "TransposeView", "Transposer", "SCALES", "COMPONENTS", "PATTERNS",
            "SongEntry", "Pitch", "Tuner", "detect", "Tape", "TAPE_STYLES",
            "PLAYERS", "Arpeggio", "Endless", "Finger", "Hold", "Sketch", "Tombola",
            "TapeDeck", "TapeKnobs", "TapeView", "PlayerKnobs", "PlayerView", "SketchPad", "TunerView", "MooView", "VoiceHead",

@@ -233,6 +233,25 @@ class Music:
     def add_scene_to_song(self, index: int, repeats: int = 1) -> None:
         self._song_edit("add scene to song", lambda: self.sequencer.add_scene_to_song(index, repeats))
 
+    # -- the transposer --------------------------------------------------------------
+    def set_transpose(self, **fields) -> None:
+        """Change the transposer (key, scale, shift, progression, bars, on)
+        as one undo step for a run of moves."""
+        tr = self.sequencer.transposer
+        before = tr.to_dict()
+        merged = {**before, **{k: (list(v) if k == "progression" else v) for k, v in fields.items()}}
+        tr.load_dict(merged)
+        after = tr.to_dict()
+        if after != before:
+            self.app.history.record("transpose", lambda: tr.load_dict(before), lambda: tr.load_dict(after),
+                                    merge=("transpose", tuple(sorted(fields))))
+
+    def transpose_to(self, note: int) -> None:
+        """Shift by hand: the following tracks move to start from `note`
+        (middle C is no shift). A performance move, not an edit."""
+        tr = self.sequencer.transposer
+        tr.shift = max(-14, min(14, tr.steps_for(int(note))))
+
     def set_song_mode(self, on: bool) -> None:
         """Play the song (its parts in turn, looping) instead of each track's
         shown pattern. Takes effect from the next play."""

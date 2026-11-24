@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 
 from ..host.native import SLOT_ALL
 from .clock import Transport
+from .transpose import Transposer
 
 MAX_STEPS = 64
 PATTERNS = 8                   # per track: A .. H
@@ -143,6 +144,7 @@ class Track:
         self.rate = float(rate)   # beats per step
         self.note = int(note)     # what a newly switched-on step plays
         self.mute = False
+        self.follow = True        # moved by the sequencer's transposer (off for drums)
         self.midi_channel = None  # 1..16: also send this track's notes to MIDI out
         self.local = True         # play the engine too (off: a track only for MIDI out)
         self.history = None       # a core History: step edits are recorded into it
@@ -302,6 +304,8 @@ class Track:
             d["midi_channel"] = self.midi_channel
         if not self.local:
             d["local"] = False
+        if not self.follow:
+            d["follow"] = False
         return d
 
     def load_dict(self, d: dict) -> None:
@@ -312,6 +316,7 @@ class Track:
         ch = d.get("midi_channel")
         self.midi_channel = int(ch) if ch and 1 <= int(ch) <= 16 else None
         self.local = bool(d.get("local", True))
+        self.follow = bool(d.get("follow", True))
         self._patterns = [[Step() for _ in range(MAX_STEPS)] for _ in range(PATTERNS)]
         self._lengths = [16] * PATTERNS
         stored = {"0": {"length": d.get("length", 16), "steps": d.get("steps", {})}, **d.get("patterns", {})}
@@ -340,6 +345,7 @@ class Sequencer:
         self.song_mode = False        # play the song (entries in turn) rather than each track's pattern
         self.scenes: list = [None] * SCENES   # Scene or None
         self.scene = None             # the scene last recalled (None after an edit by hand)
+        self.transposer = Transposer()  # moves the following tracks' notes in key: see transpose.py
         self.midi_out = None          # fn(kind, channel 1-16, note, velocity 0-1, frame): see Music
         self.player = None            # a players.Player turning held keys into notes, or None
         self.click_slot = None        # the metronome's slot index while it is on (a "click" module)
@@ -618,6 +624,10 @@ class Sequencer:
         slot = self._slot_index(track)
         at = frame + nudge  # the notes move with the step's offset; its locks stay on the grid
         notes, velocity = list(step.notes), step.velocity
+        tr = self.transposer
+        if track.follow and tr.active:
+            k = tr.steps_at(self.step_beat(track, n))
+            notes = [tr.move(n_, k) for n_ in notes]
         if c:
             rng = self._rng
             if "octave" in c:
@@ -712,6 +722,7 @@ class Sequencer:
             copy.quantize = self.quantize
             copy.song = [SongEntry(dict(e.patterns), e.repeats, dict(e.mutes)) for e in self.song]
             copy.song_mode = self.song_mode
+            copy.transposer.load_dict(self.transposer.to_dict())
             for t in self.tracks:
                 copy.add_track(t.name, t.slot).load_dict(t.to_dict())
             pl = self.player
@@ -725,6 +736,7 @@ class Sequencer:
         return {"bpm": self.transport.bpm, "swing": self.swing, "quantize": self.quantize,
                 "song": [e.to_dict() for e in self.song], "song_mode": self.song_mode,
                 "scenes": {str(i): sc.to_dict() for i, sc in enumerate(self.scenes) if sc is not None},
+                "transpose": self.transposer.to_dict(),
                 "tracks": [t.to_dict() for t in self.tracks],
                 **({"player": self.player.to_dict()} if self.player is not None else {})}
 
@@ -741,6 +753,8 @@ class Sequencer:
             if 0 <= int(i) < SCENES:
                 self.scenes[int(i)] = Scene.from_dict(sd)
         self.scene = None
+        self.transposer = Transposer()
+        self.transposer.load_dict(d.get("transpose", {}))
         unknown = []
         have = {s.key for s in getattr(self.engine, "slots", ())}
         for td in d.get("tracks", []):
