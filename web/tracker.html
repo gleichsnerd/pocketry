@@ -102,7 +102,7 @@ const FX = [ // [letter shown, name, min, max, default, what it does]
   ['O','OCTAVE',-2,2,1,'moved by octaves'],
   ['L','LENGTH',1,16,4,'held this many eighths of a row (otherwise to the next note)'],
 ];
-const ENGINES = ['chip', 'fm', 'string', 'organ', 'struck', 'bowed', 'tube', 'pulse', 'voltage', 'dimension', 'cluster', 'dsynth', 'phase'];
+const ENGINES = ['chip', 'fm', 'string', 'organ', 'struck', 'bowed', 'tube', 'prism', 'pulse', 'voltage', 'dimension', 'cluster', 'dsynth', 'phase'];
 const presetsOf = t => PRESETS[t.engine || 'chip'] || [];
 const pid = (n, eng = 'chip') => (PRESETS[eng] || []).findIndex(p => p.name === n);
 const TRACKS = [['DRUMS','Tracker kick',0.95],['BASS','Tracker bass',0.85],['LEAD','Tracker lead',0.55],['CHORDS','Arcade arpeggio',0.42]];

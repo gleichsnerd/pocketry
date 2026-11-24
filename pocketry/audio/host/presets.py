@@ -122,6 +122,12 @@ class Presets:
                     prm.set(full, float(v))
                 else:
                     unknown.append(pid)
+        for osc, table in (doc.get("wavetables") or {}).items():   # prism: {"a": "Formant", "b": "tables/x.wav"}
+            try:
+                path = table if "/" not in table and "\\" not in table else self.audio.app.resolve(table)
+                self.audio.load_wavetable(slot_key, path, osc=osc)
+            except (OSError, ValueError, KeyError, EOFError) as exc:
+                unknown.append(f"wavetable {osc}: {exc}")
         if "drawings" in doc and module == "wavedraw":
             d = self.audio.drawings(slot_key)
             for i, w in enumerate(doc["drawings"][:len(d.waves)]):

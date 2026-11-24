@@ -46,7 +46,7 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | Mixer | `native/src/host/engine.c`, `audio/host/mixer.py` | 8 channels and 2 send buses with strips (level, pan, mute, solo, sends, output), a master chain, and separate outputs for an external mixer |
 | Control surfaces | `audio/host/surface.py` | MIDI controllers drive the strips, with feedback to motor faders and lights: a generic 8-fader layout and Mackie Control |
 | Module ABI | `native/include/pocketry.h`, `pk_voice.h` | One C struct per module; any library exporting `pk_module_entry` plugs in. Notes arrive as timed events; `pk_voice.h` helps with voices and envelopes |
-| Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `string` (`pk_string`, 8-voice plucked-string model: TENSION, DECAY, DETUNE, IMPULSE), `fm` (`pk_fm`, 8-voice four-operator FM: AMOUNT, FREQUENCY, six TOPOLOGY wirings, DETUNE, FEEDBACK, FADE), `sampler` (`pk_sampler`, 8 voices: a sample across the keys with loops, or a kit of 16 pads), `multi` (`pk_multi`, the multisampler: many recordings across the keys and velocities), `wavetable` (`pk_wavetable`: wavetable WAVs, band-limited per octave, unison), and nineteen more, listed under [More engines](#more-engines) |
+| Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `string` (`pk_string`, 8-voice plucked-string model: TENSION, DECAY, DETUNE, IMPULSE), `fm` (`pk_fm`, 8-voice four-operator FM: AMOUNT, FREQUENCY, six TOPOLOGY wirings, DETUNE, FEEDBACK, FADE), `sampler` (`pk_sampler`, 8 voices: a sample across the keys with loops, or a kit of 16 pads), `multi` (`pk_multi`, the multisampler: many recordings across the keys and velocities), `wavetable` (`pk_wavetable`: wavetable WAVs, band-limited per octave, unison), `prism` (`pk_prism`: two of those, sub, noise, two filters, envelopes, LFOs, macros and a per-voice mod matrix), and nineteen more, listed under [More engines](#more-engines) |
 | Effects | `native/src/effects/` | `pk_fx`: `filter`, `delay`, `reverb`, `comp` (compressor), `drive` (SOFT, HARD, FOLD), `chorus`, `transient` (drum envelope: attack, gain, release, timing), `amp` (for an input), `master_out` (drive with release), `click` (the metronome), `limiter` (lookahead, for the master chain). `pk_fxbox`: nine character effects, listed under [More engines](#more-engines). `pk_tape`: the four-track tape. `pk_fxtime`: looper, harmonizer, shimmer, grain delay, and the punch-in effects |
 | Modulation | `native/include/pk_voice.h`, `native/src/host/engine.c`, `audio/host/modmatrix.py` | A shared ADSR envelope for every note engine, four engine LFOs that can move any control of any module or a note engine's pitch, and a 16-route mod matrix (velocity, key, pressure, random, bend, mod wheel, LFOs ... to any control) |
 | Audio in and out | `native/src/host/audio.c`, `audio/host/device.py` | The sound card's callback runs the engine in C (ALSA, PulseAudio, CoreAudio, WASAPI), with the input in the same callback. Python fallbacks, recording the output or the input |
@@ -991,6 +991,22 @@ stereo field), FILTER. `audio.load_wavetable(slot, "Formant")` loads a
 factory table (Formant, Harmonics, Bell) or any wavetable WAV (frame size
 from its "clm " chunk, else 2048). `WavetableView(slot)`.
 
+**Prism** (`pk_prism`) is the deep one, made to take presets converted
+from big software synths and to be played as it is: oscillators A and B
+(each its own table, OCTAVE, SEMI, FINE, POSITION, WARP, UNISON 1-7,
+DETUNE, WIDTH, PAN, start PHASE and RANDOM), a SUB (an octave or two under
+A; sine, triangle, saw or square) and NOISE (COLOR), two filters (OFF,
+LOW 12/24, HIGH 12/24, BAND, NOTCH, COMB; CUTOFF, RESO, DRIVE, KEY
+tracking, MIX) in SERIAL or PARALLEL, ENV 2 and ENV 3 beside the amp
+envelope, four LFOs (seven shapes, synced or in Hz, FREE or restarted by
+each NOTE), four MACROs, and sixteen routes inside each voice (SOURCE, DEST,
+AMOUNT: an amount of 1 sweeps a control's whole range, 48 semitones of
+pitch). 125 controls; about 1% of a desktop core for a held chord, 11%
+with every voice, both oscillators at seven-fold unison and both filters
+driven. `audio.load_wavetable(slot, table, osc="b")` fills B; a preset may
+name its tables (`"wavetables": {"a": "Formant", "b": "tables/mine.wav"}`).
+Six factory presets: Wide saws, Glass pad, Reese, Pluck, Wobble, Comb bell.
+
 **Pattern makers**: `fill_euclid(track, 5, rotate=2)` spreads hits by
 Bjorklund's algorithm; `dice_notes` (new notes in the transposer's key and
 scale, chord shapes kept), `dice_velocity`, `dice_rhythm`; each one undo
@@ -1309,7 +1325,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 722 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 733 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -1432,7 +1448,12 @@ Tested here (desktop Linux, x86_64, no sound card), 722 automated tests; CI runs
   The wavetable engine: in tune, the built-in table's sine, triangle, saw
   and square measured by their harmonics, nothing aliasing below G7's
   fundamental, unison width, warp, the factory tables and their frame
-  size, a bad buffer refused, the project. Euclidean spreads (3 in 8, 5 in
+  size, a bad buffer refused, the project. Prism: in tune, OCTAVE SEMI
+  FINE, B alone, sub and noise, low- high-pass and comb, MIX, ENV 2 on
+  the cutoff, an LFO sweeping POSITION as heard, a macro on pitch,
+  unison's spread, a table into B, everything on and bounded within twice
+  real time, a table per oscillator kept with the project, presets
+  bringing their tables. Euclidean spreads (3 in 8, 5 in
   8, 5 in 16), rotation, filling with notes kept and one undo; dice in key
   with chord shapes kept, velocity bounds, rhythm flips, seeds. A preset on
   a step heard and put back, its locks winning. MIDI tracks: program and

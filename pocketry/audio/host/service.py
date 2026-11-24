@@ -408,9 +408,10 @@ class Audio:
 
     def _load_wavetables(self, stored) -> None:
         for key, rel in (stored or {}).items():
+            slot, _, osc = key.partition(":")              # "pad:b": prism's second oscillator
             try:
-                self.load_wavetable(key, rel if "/" not in rel and "\\" not in rel and not rel.lower().endswith(".wav")
-                                    else self.app.resolve(rel))
+                self.load_wavetable(slot, rel if "/" not in rel and "\\" not in rel and not rel.lower().endswith(".wav")
+                                    else self.app.resolve(rel), osc=osc or "a")
             except (OSError, ValueError, KeyError, EOFError) as exc:
                 self.app.toast(f"Missing wavetable for {key}")
                 log.warning("wavetable %s: %s", key, exc)
@@ -434,15 +435,20 @@ class Audio:
                 log.warning("multisample %s: %s", key, exc)
 
     # -- wavetables --------------------------------------------------------------------
-    def load_wavetable(self, slot_key: str, table, frame: int | None = None) -> int:
+    def load_wavetable(self, slot_key: str, table, frame: int | None = None, osc: str = "a") -> int:
         """Put a wavetable (a factory name or a WAV path, see host/wavetables.py)
-        into a "wavetable" slot. Returns how many frames it has."""
+        into a "wavetable" slot, or a "prism" slot's oscillator `osc` ("a" or
+        "b"). Returns how many frames it has."""
         from . import wavetables as wt
+        if osc not in ("a", "b"):
+            raise ValueError('osc is "a" or "b"')
         path = wt.resolve(table)
         sample = load_sample(path)
         buf, n, count = wt.pack(sample, frame or wt.frame_length(path))
+        if osc == "b":
+            buf[0] = wt.MAGIC + 1.0                 # prism's second table
         self.engine.load_sample(self.engine.slot(slot_key).index, buf, n, float(sample.sample_rate))
-        self.wavetables[slot_key] = str(path)
+        self.wavetables[slot_key if osc == "a" else f"{slot_key}:b"] = str(path)
         return count
 
     def add_punch_in(self, key: str = "punch_in") -> str:
