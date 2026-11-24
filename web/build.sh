@@ -45,4 +45,14 @@ clang --target=wasm32-wasi -mexec-model=reactor -O2 ${LDFLAG:-} -L$LIBDIR -nodef
   -Wl,--gc-sections -o build/pk.wasm build/obj/*.o $RUST -lc -lm \
   "$(clang -print-resource-dir)/lib/wasi/libclang_rt.builtins-wasm32.a"
 python3 -c "import base64;p=open('page.html').read();b=base64.b64encode(open('build/pk.wasm','rb').read()).decode();open('build/pocketry-playground.html','w').write(p.replace('%%WASM%%',b))"
-ls -la build/pk.wasm build/pocketry-playground.html
+python3 - "$ROOT" <<'PY'
+import base64, json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+chip = [json.loads(p.read_text()) for p in sorted((root / "pocketry/audio/presets/chip").glob("*.json"))]
+presets = [{"name": d["name"], "values": d["values"]} for d in chip]
+b = base64.b64encode(open("build/pk.wasm", "rb").read()).decode()
+page = open("tracker.html").read().replace("%%WASM%%", b).replace("%%PRESETS%%", json.dumps(presets))
+open("build/pocketry-tracker.html", "w").write(page)
+PY
+ls -la build/pk.wasm build/pocketry-playground.html build/pocketry-tracker.html

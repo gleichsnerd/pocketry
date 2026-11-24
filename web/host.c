@@ -12,6 +12,7 @@
 #define CHUNK 64
 #define FX_MAX 3
 #define MAX_SLOTS 16
+#define MIX_MAX 4 /* the tracker page: instruments played side by side, each with a level */
 
 /* entries.h lists each library: ENTRY(name) for a C library compiled with
  * pk_module_entry renamed to pk_entry_<name>, ENTRY_RAW(symbol) for one
@@ -61,6 +62,8 @@ static float out[2 * 4096];
 static float gain = 0.8f, gain_now = 0.8f, env = 0.f;
 static float *voice = 0; /* a sound looped into the instrument's input: the vocoder's voice */
 static int voice_n = 0, voice_at = 0;
+static int mix[MIX_MAX] = {-1, -1, -1, -1};
+static float mix_level[MIX_MAX] = {1.f, 1.f, 1.f, 1.f}, mix_peak[MIX_MAX];
 
 EXPORT(setup) void setup(float sr) {
     scan();
@@ -105,10 +108,19 @@ EXPORT(unmake) void unmake(int h) {
     if (inst == h) inst = -1;
     for (int k = 0; k < FX_MAX; k++)
         if (chain[k] == h) chain[k] = -1;
+    for (int k = 0; k < MIX_MAX; k++)
+        if (mix[k] == h) mix[k] = -1;
     slots[h].d->destroy(slots[h].self);
     slots[h].d = 0;
 }
 EXPORT(set_inst) void set_inst(int h) { inst = ok(h) ? h : -1; }
+/* Mix slot k (0..3) plays instrument h (-1: none) at `level`, beside the instrument. */
+EXPORT(set_mix) void set_mix(int k, int h, float level) {
+    if (k < 0 || k >= MIX_MAX) return;
+    mix[k] = ok(h) ? h : -1;
+    mix_level[k] = level < 0.f ? 0.f : level;
+}
+EXPORT(mix_peak_of) float mix_peak_of(int k) { return k >= 0 && k < MIX_MAX ? mix_peak[k] : 0.f; }
 EXPORT(set_fx) void set_fx(int k, int h) {
     if (k >= 0 && k < FX_MAX) chain[k] = ok(h) ? h : -1;
 }
@@ -123,6 +135,16 @@ EXPORT(set) void set(int h, int p, float v) {
         s->cur[p] = v;
         s->d->set_param(s->self, p, v);
     }
+}
+/* Set a parameter at once, without the glide (a step's own sound in the tracker). */
+EXPORT(set_now) void set_now(int h, int p, float v) {
+    if (!ok(h)) return;
+    slot *s = &slots[h];
+    if (p < 0 || p >= s->d->num_params || p >= 64) return;
+    const pk_param_info *pi = &s->d->params[p];
+    v = v < pi->min ? pi->min : v > pi->max ? pi->max : v;
+    s->target[p] = s->cur[p] = v;
+    s->d->set_param(s->self, p, v);
 }
 EXPORT(event) void event(int h, int type, int note, float value) {
     if (!ok(h)) return;
@@ -194,6 +216,21 @@ EXPORT(render) void render(int frames) {
         if (inst >= 0 && slots[inst].d) {
             glide(&slots[inst]);
             slots[inst].d->process(slots[inst].self, io, n);
+        }
+        for (int k = 0; k < MIX_MAX; k++) { /* each its own buffer, then summed at its level */
+            int h = mix[k];
+            if (h < 0 || !slots[h].d) continue;
+            float tmp[2 * CHUNK];
+            memset(tmp, 0, sizeof(float) * 2 * (size_t)n);
+            glide(&slots[h]);
+            slots[h].d->process(slots[h].self, tmp, n);
+            float pk = mix_peak[k] * 0.995f;
+            for (int i = 0; i < 2 * n; i++) {
+                float y = tmp[i] * mix_level[k];
+                io[i] += y;
+                if (fabsf(y) > pk) pk = fabsf(y);
+            }
+            mix_peak[k] = pk;
         }
         for (int k = 0; k < FX_MAX; k++) {
             int h = chain[k];

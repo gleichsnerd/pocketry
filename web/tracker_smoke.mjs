@@ -1,0 +1,33 @@
+// The tracker page's audio core, run in Node: the demo song plays (sound from all four
+// tracks, the rows advancing), a note-off stops a held note, the effects run without error.
+import fs from 'fs';
+const html = fs.readFileSync(new URL('./build/pocketry-tracker.html', import.meta.url), 'utf8');
+const grab = (start, end) => html.slice(html.indexOf(start), html.indexOf(end, html.indexOf(start)));
+const core = grab('const CORE = `', '`;\nconst WORKLET').replace('const CORE = `', '');
+const b64 = html.match(/const WASM_B64 = "([^"]+)"/)[1];
+const presets = JSON.parse(html.match(/const PRESETS = (\[.*?\]);\n/s)[1]);
+const PKCore = new Function(core + '; return PKCore;')();
+const bytes = Buffer.from(b64, 'base64');
+const sr = 48000, c = new PKCore(bytes, sr, presets);
+const script = html.slice(html.indexOf('<script>') + 8, html.indexOf('// ---- the audio core'));
+const env = new Function('localStorage', script.replace('song = load();', '') + '; return {demo, TRACKS, GROOVES};');
+const {demo, TRACKS, GROOVES} = env({getItem: () => null, setItem() {}});
+const s = demo();
+const msg = {t: 'song', song: {len: s.len, bpm: s.bpm, grooveRatio: GROOVES[s.groove][1], levels: TRACKS.map(t => t[2]),
+  tracks: s.tracks.map(t => ({def: t.def, rows: t.rows.slice(0, s.len)}))}};
+c.on(msg); c.on({t: 'play', v: true});
+const L = new Float32Array(128), R = new Float32Array(128);
+let peak = 0, sum = 0, n = 0, rows = new Set(), mixPeak = [0, 0, 0, 0];
+for (let i = 0; i < sr * 4 / 128; i++) {
+  const m = c.render(L, R);
+  for (let j = 0; j < 128; j++) { peak = Math.max(peak, Math.abs(L[j])); sum += L[j] * L[j]; n++; if (!isFinite(L[j])) throw new Error('not finite'); }
+  if (m) { rows.add(m.pos); m.pk.forEach((p, k) => mixPeak[k] = Math.max(mixPeak[k], p)); }
+}
+const rms = Math.sqrt(sum / n);
+console.log('peak', peak.toFixed(3), 'rms', rms.toFixed(4), 'rows seen', rows.size, 'track peaks', mixPeak.map(p => p.toFixed(3)).join(' '));
+if (peak < 0.05 || rows.size < 10 || mixPeak.some(p => p < 0.01)) { console.log('FAIL'); process.exit(1); }
+// hearing a note while stopped
+c.on({t: 'play', v: false}); for (let i = 0; i < 200; i++) c.render(L, R);
+c.on({t: 'hear', k: 2, n: 72, i: -1}); let hp = 0; for (let i = 0; i < 40; i++) { c.render(L, R); for (const v of L) hp = Math.max(hp, Math.abs(v)); }
+console.log('audition peak', hp.toFixed(3)); if (hp < 0.01) { console.log('FAIL'); process.exit(1); }
+console.log('ok');

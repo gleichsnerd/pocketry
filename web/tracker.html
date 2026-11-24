@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pocketry Tracker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=IBM+Plex+Mono:wght@500;600&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE a pocket tracker: dense, exact, fast to edit with a thumb
+   IDEA rows of hex going down a dark screen, a lit row sweeping through them
+   COLOUR screen black, amber cursor #f5a524, teal for instruments #5fd4c4, ink for notes
+   TYPE IBM Plex Mono for the grid (columns must line up), Chakra Petch for the device lettering, Inter for labels
+   LAYOUT phone: grid then a thumb panel pinned under it; laptop: grid beside the panel */
+:root{color-scheme:dark;--bg:#16171b;--case:#22242a;--case2:#2b2e35;--edge:#3a3e47;--ink:#e8e9ec;--mute:#7d828d;--dim:#4a4f5a;--amber:#f5a524;--teal:#5fd4c4;--screen:#0d0e11;--row:#1a1c21;--now:#24343a}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.4 Inter,system-ui,sans-serif;overflow-x:clip}
+.wrap{max-width:1180px;margin:0 auto;padding:14px max(12px,2.5vw) 24px}
+.top{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+h1{font:700 clamp(24px,4vw,34px)/1.05 "Chakra Petch",sans-serif;margin:0;letter-spacing:-.01em}
+.top p{margin:0;color:var(--mute);font-size:14px;max-width:60ch}
+.case{background:linear-gradient(180deg,var(--case2),var(--case));border:1px solid var(--edge);border-radius:20px;padding:12px;box-shadow:inset 0 1px 0 #ffffff14}
+.layout{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:12px;align-items:start}
+@media(max-width:860px){.layout{grid-template-columns:minmax(0,1fr)}}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+button{font:600 14px Inter,sans-serif;color:var(--ink);background:var(--case);border:1px solid var(--edge);border-radius:10px;padding:9px 12px;cursor:pointer;touch-action:manipulation}
+button:active{transform:translateY(1px)}
+button.on,button[aria-pressed=true]{background:var(--amber);border-color:var(--amber);color:#16171b}
+button.play{min-width:84px;font-family:"Chakra Petch",sans-serif;font-size:16px}
+.val{font:600 14px "IBM Plex Mono",monospace;min-width:5ch;text-align:center}
+.lab{font-size:12px;color:var(--mute);text-transform:uppercase;letter-spacing:.06em}
+.screen{background:var(--screen);border:1px solid #000;border-radius:14px;box-shadow:inset 0 0 0 3px #1b1d22;padding:8px 6px;overflow-x:auto;user-select:none;-webkit-user-select:none}
+.grid{font:500 clamp(11px,2.9vw,14px)/1 "IBM Plex Mono",monospace;display:grid;grid-template-columns:auto repeat(4,minmax(0,1fr));column-gap:0;min-width:330px}
+.h{padding:4px 4px 7px;color:var(--mute);font:600 clamp(10px,2.6vw,12px) Inter,sans-serif;letter-spacing:.06em;text-transform:uppercase;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:1px solid #23262d}
+.h.sel{color:var(--amber)}
+.h .m{display:block;height:3px;margin-top:5px;background:#23262d;border-radius:2px;overflow:hidden}
+.h .m i{display:block;height:100%;width:0;background:var(--teal)}
+.n{padding:4px 6px 4px 2px;color:var(--dim);text-align:right}
+.n.q{color:var(--amber);opacity:.8}
+.c{display:flex;gap:.6ch;padding:4px 4px;border-left:1px solid #23262d;white-space:nowrap}
+.r0{background:var(--row)}
+.now{background:var(--now)!important}
+.c span{border-radius:3px;padding:0 1px;cursor:pointer;color:var(--dim)}
+.c span.v{color:var(--ink)}
+.c span.i.v{color:var(--teal)}
+.c span.f.v{color:#c9b8ff}
+.c span.cur{background:var(--amber);color:#16171b!important}
+.panel{display:flex;flex-direction:column;gap:10px}
+.box{background:var(--screen);border:1px solid #000;border-radius:14px;padding:10px 12px}
+.what{font:600 15px "IBM Plex Mono",monospace;color:var(--amber);min-height:1.4em}
+.why{color:var(--mute);font-size:13px;min-height:2.6em}
+.keys{display:grid;grid-template-columns:repeat(7,1fr);position:relative;height:118px;margin-top:6px}
+.keys .w{background:#e9e6df;border:1px solid #9a968d;border-radius:0 0 7px 7px;margin:0 1px;color:#555;font:600 11px Inter;display:flex;align-items:flex-end;justify-content:center;padding-bottom:6px;cursor:pointer;touch-action:none}
+.keys .b{position:absolute;top:0;width:9.6%;height:62%;background:#1c1d21;border:1px solid #000;border-radius:0 0 5px 5px;z-index:2;cursor:pointer;touch-action:none}
+.keys .w.on{background:var(--amber)}.keys .b.on{background:#a06a10}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chips button{padding:8px 10px;font-size:13px}
+.row2{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.hint{color:var(--mute);font-size:12.5px;margin-top:10px}
+.hint kbd{font:600 11px "IBM Plex Mono",monospace;border:1px solid var(--edge);border-radius:4px;padding:1px 4px;color:var(--ink)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top"><h1>Pocketry Tracker</h1><p>Four chip voices from the real Pocketry engine (WebAssembly), written row by row. Tap a field, then use the panel. Press play.</p></div>
+  <div class="case">
+    <div class="bar">
+      <button id="play" class="play">PLAY</button>
+      <span class="lab">BPM</span><button id="bdown">−</button><span class="val" id="bpm">132</span><button id="bup">+</button>
+      <span class="lab">GROOVE</span><button id="groove">STRAIGHT</button>
+      <span class="lab">ROWS</span><button id="len">16</button>
+      <button id="clear">CLEAR TRACK</button>
+      <button id="demo">DEMO SONG</button>
+    </div>
+    <div class="layout">
+      <div class="screen"><div class="grid" id="grid"></div></div>
+      <div class="panel">
+        <div class="box"><div class="what" id="what">—</div><div class="why" id="why"></div></div>
+        <div class="box" id="ed"></div>
+        <div class="hint">Keyboard: arrows move · <kbd>Z</kbd>…<kbd>M</kbd> write notes (<kbd>S</kbd> <kbd>D</kbd> <kbd>G</kbd> <kbd>H</kbd> <kbd>J</kbd> sharps) · <kbd>−</kbd> <kbd>=</kbd> octave · <kbd>Del</kbd> clears · <kbd>Space</kbd> plays. A row written moves the cursor down.</div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const WASM_B64 = "%%WASM%%";
+const PRESETS = %%PRESETS%%;
+const $ = id => document.getElementById(id);
+const NAMES = ['C-','C#','D-','D#','E-','F-','F#','G-','G#','A-','A#','B-'];
+const FX = [ // [letter shown, name, min, max, default, what it does]
+  ['A','ARP',1,5,2,'the chip arpeggiates: 1 octave, 2 major, 3 minor, 4 fifth, 5 seventh'],
+  ['V','VIBRATO',1,15,3,"this note's own vibrato, in tenths of a semitone"],
+  ['S','SWEEP',-12,12,7,'the pitch slides this many semitones over the row'],
+  ['R','REPEAT',2,8,3,'the row played this many times in its length'],
+  ['D','DELAY',1,7,2,'played this many eighths of a row late'],
+  ['C','CHANCE',1,9,5,'plays only sometimes: this many tenths of the time'],
+  ['O','OCTAVE',-2,2,1,'moved by octaves'],
+  ['L','LENGTH',1,16,4,'held this many eighths of a row (otherwise to the next note)'],
+];
+const pid = n => PRESETS.findIndex(p => p.name === n);
+const TRACKS = [['DRUMS','Tracker kick',0.95],['BASS','Tracker bass',0.85],['LEAD','Tracker lead',0.55],['CHORDS','Arcade arpeggio',0.42]];
+const GROOVES = [['STRAIGHT',[1,1]],['SHUFFLE',[1.34,0.66]],['LILT',[1.2,0.8]]];
+
+// ---- the song: 4 tracks of rows {n: note|null|-1 (off), i: preset|-1, v: 0..15, f: fx index|-1, x: value}
+function emptyRow() { return {n: null, i: -1, v: 12, f: -1, x: 0}; }
+let song = null;
+function blank(len) { return {len, bpm: 132, groove: 0, tracks: TRACKS.map(([name, def]) => ({name, def: pid(def), rows: Array.from({length: 64}, emptyRow)}))}; }
+function demo() {
+  const s = blank(16);
+  const put = (t, r, n, o = {}) => Object.assign(s.tracks[t].rows[r], {n}, o);
+  const K = 36, SN = pid('Tracker snare'), HT = pid('Tracker hat');
+  for (const r of [0, 8, 10]) put(0, r, K, {v: r === 10 ? 10 : 15});
+  for (const r of [4, 12]) put(0, r, 50, {i: SN, v: 13});
+  for (const r of [2, 6, 14]) put(0, r, 84, {i: HT, v: 9});
+  put(0, 15, 84, {i: HT, v: 7, f: 3, x: 3});
+  for (const [r, n, v] of [[0, 33, 15], [3, 33, 10], [6, 45, 13], [8, 29, 15], [11, 29, 10], [14, 31, 13]]) put(1, r, n, {v, f: 7, x: 5});
+  put(1, 6, 45, {v: 13, f: 2, x: -12});
+  put(2, 0, 76, {v: 13, f: 1, x: 4}); put(2, 3, 74, {v: 11}); put(2, 4, -1);
+  put(2, 6, 72, {v: 12}); put(2, 8, 77, {v: 13, f: 1, x: 6}); put(2, 11, 76, {v: 11}); put(2, 12, 72, {v: 12, f: 2, x: 2}); put(2, 14, 69, {v: 11, f: 4, x: 3});
+  put(3, 0, 57, {v: 12, f: 0, x: 3}); put(3, 8, 53, {v: 12, f: 0, x: 2});
+  return s;
+}
+function load() { try { const s = JSON.parse(localStorage.getItem('pk-tracker') || 'null'); if (s && s.tracks && s.tracks.length === 4) return s; } catch (e) {} return demo(); }
+function keep() { try { localStorage.setItem('pk-tracker', JSON.stringify(song)); } catch (e) {} }
+song = load();
+
+// ---- the audio core: runs in an AudioWorklet (or the main thread where it can't)
+const CORE = `
+class PKCore {
+  constructor(bytes, sr, presets) {
+    const m = new WebAssembly.Module(bytes);
+    this.x = new WebAssembly.Instance(m, {wasi_snapshot_preview1: new Proxy({}, {get: () => () => 0})}).exports;
+    const x = this.x; x.setup(sr); this.sr = sr; this.P = presets;
+    const dec = p => { const u = new Uint8Array(x.memory.buffer); let e = p; while (u[e]) e++; return new TextDecoder().decode(u.subarray(p, e)); };
+    let chip = -1; for (let i = 0; i < x.n_modules(); i++) if (dec(x.mod_id(i)) === 'chip') chip = i;
+    this.pi = {}; for (let p = 0; p < x.mod_np(chip); p++) this.pi[dec(x.p_id(chip, p))] = p;
+    this.h = [0, 1, 2, 3].map(() => x.make(chip));
+    this.song = null; this.play = false; this.pos = -1; this.left = 0; this.now = 0; this.n = 0;
+    this.q = []; this.held = [null, null, null, null]; this.applied = [-2, -2, -2, -2]; this.vib = []; this.vibAt = 0;
+  }
+  preset(k, i) {
+    if (i < 0 || !this.P[i]) return;
+    const v = this.P[i].values; for (const id in v) if (id in this.pi) this.x.set_now(this.h[k], this.pi[id], v[id]);
+    this.applied[k] = i;
+  }
+  base(k) { const p = this.P[this.applied[k]]; return p ? p.values : {}; }
+  at(t, f) { this.q.push({at: t, f}); }
+  stepFrames(pos) { const g = this.song.grooveRatio || [1, 1]; return Math.round(60 / this.song.bpm / 4 * this.sr * g[pos % 2] / ((g[0] + g[1]) / 2)); }
+  off(k, t) { const h = this.held[k]; if (!h) return; this.held[k] = null; const x = this.x, hd = this.h[k]; this.at(t, () => x.event(hd, 2, h, 0)); this.vib = this.vib.filter(v => !(v.k === k && v.note === h)); }
+  step() {
+    const s = this.song, x = this.x;
+    this.pos = (this.pos + 1) % s.len;
+    const len = this.stepFrames(this.pos), t = this.now;
+    for (let k = 0; k < 4; k++) {
+      const r = s.tracks[k].rows[this.pos];
+      if (!r || r.n === null) continue;
+      if (r.n === -1) { this.off(k, t); continue; }
+      if (r.f === 5 && Math.random() * 10 >= r.x) continue;
+      const t0 = t + (r.f === 4 ? Math.round(len * r.x / 8) : 0), hd = this.h[k];
+      let note = r.n + (r.f === 6 ? 12 * r.x : 0);
+      note = Math.max(0, Math.min(127, note));
+      this.off(k, t0);
+      const want = r.i >= 0 ? r.i : s.tracks[k].def;
+      const vel = (r.v + 1) / 16, fx = r.f, val = r.x, pi = this.pi;
+      this.at(t0, () => {
+        if (this.applied[k] !== want) this.preset(k, want);
+        const b = this.base(k);
+        x.set_now(hd, pi.arp, fx === 0 ? val : (b.arp || 0));
+        x.set_now(hd, pi.sweep, fx === 2 ? val : (b.sweep || 0));
+        x.set_now(hd, pi.sweep_time, fx === 2 ? Math.max(10, len / this.sr * 1000) : (b.sweep_time || 150));
+      });
+      if (fx === 3) {                       // repeats: short notes across the row
+        const each = Math.max(64, Math.floor(len / val));
+        for (let j = 0; j < val; j++) { const a = t0 + j * each; this.at(a, () => x.event(hd, 1, note, vel * (1 - j * 0.12))); this.at(a + Math.floor(each * 0.7), () => x.event(hd, 2, note, 0)); }
+        continue;
+      }
+      this.at(t0, () => x.event(hd, 1, note, vel));
+      this.held[k] = note;
+      if (fx === 1) this.vib.push({k, note, depth: val / 10, t0});
+      if (fx === 7) this.off(k, t0 + Math.round(len * val / 8));
+    }
+    this.left = len;
+  }
+  on(d) {
+    const x = this.x;
+    if (d.t === 'song') {
+      this.song = d.song;
+      for (let k = 0; k < 4; k++) { x.set_mix(k, this.h[k], d.song.levels[k]); if (this.applied[k] === -2) this.preset(k, d.song.tracks[k].def); }
+    } else if (d.t === 'play') {
+      this.play = d.v; this.pos = -1; this.left = 0; this.q = []; this.vib = [];
+      for (let k = 0; k < 4; k++) { x.event(this.h[k], 3, 0, 0); this.held[k] = null; }
+    } else if (d.t === 'hear') {
+      const k = d.k, hd = this.h[k], want = d.i >= 0 ? d.i : this.song.tracks[k].def;
+      if (this.applied[k] !== want) this.preset(k, want);
+      x.event(hd, 1, d.n, 0.85); this.at(this.now + Math.round(this.sr * 0.25), () => x.event(hd, 2, d.n, 0));
+    } else if (d.t === 'gain') x.set_gain(d.v);
+  }
+  render(L, R) {
+    const n = L.length, x = this.x;
+    for (let at = 0; at < n;) {
+      if (this.play && this.song && this.left <= 0) this.step();
+      let k = Math.min(256, n - at);
+      if (this.play) k = Math.min(k, this.left);
+      for (const e of this.q) k = Math.min(k, Math.max(1, e.at - this.now));
+      const due = this.q.filter(e => e.at <= this.now); this.q = this.q.filter(e => e.at > this.now);
+      due.sort((a, b) => a.at - b.at); for (const e of due) e.f();
+      if (this.vib.length && this.now >= this.vibAt) {
+        for (const v of this.vib) x.event(this.h[v.k], 6, v.note, v.depth * Math.sin(2 * Math.PI * 6 * (this.now - v.t0) / this.sr));
+        this.vibAt = this.now + 400;
+      }
+      x.render(k);
+      const o = new Float32Array(x.memory.buffer, x.out_ptr(), 2 * k);
+      for (let i = 0; i < k; i++) { L[at + i] = o[2 * i]; R[at + i] = o[2 * i + 1]; }
+      this.now += k; this.left -= k; at += k;
+    }
+    if ((this.n += n) < 1600) return null;
+    this.n = 0;
+    return {pos: this.play ? this.pos : -1, pk: [0, 1, 2, 3].map(k => x.mix_peak_of(k))};
+  }
+}`;
+const WORKLET = CORE + `
+class PK extends AudioWorkletProcessor {
+  constructor(o) { super(); this.c = new PKCore(o.processorOptions.bytes, sampleRate, o.processorOptions.presets); this.port.onmessage = e => this.c.on(e.data); }
+  process(_, outs) { const out = outs[0]; const m = this.c.render(out[0], out[1] || out[0]); if (m) this.port.postMessage(m); return true; }
+}
+registerProcessor('pk', PK);`;
+
+const bytes = Uint8Array.from(atob(WASM_B64), c => c.charCodeAt(0)).buffer;
+let ctx = null, node = null, last = {pos: -1, pk: [0, 0, 0, 0]}, playing = false;
+function send(d) { if (node) node.port.postMessage(d); }
+function songMsg() { return {t: 'song', song: {len: song.len, bpm: song.bpm, grooveRatio: GROOVES[song.groove][1], levels: TRACKS.map(t => t[2]), tracks: song.tracks.map(t => ({def: t.def, rows: t.rows.slice(0, song.len)}))}}; }
+function changed() { keep(); send(songMsg()); paint(); }
+async function power() {
+  if (ctx) return true;
+  try {
+    ctx = new AudioContext({latencyHint: 'interactive'});
+    await ctx.resume();
+    try {
+      const url = URL.createObjectURL(new Blob([WORKLET], {type: 'text/javascript'}));
+      await ctx.audioWorklet.addModule(url);
+      const n = new AudioWorkletNode(ctx, 'pk', {outputChannelCount: [2], processorOptions: {bytes, presets: PRESETS}});
+      n.port.onmessage = e => { last = e.data; };
+      n.connect(ctx.destination); node = {port: n.port};
+    } catch (e) {
+      const Core = new Function(CORE + '; return PKCore;')();
+      const c = new Core(bytes, ctx.sampleRate, PRESETS);
+      const sp = ctx.createScriptProcessor(1024, 0, 2);
+      sp.onaudioprocess = ev => { const m = c.render(ev.outputBuffer.getChannelData(0), ev.outputBuffer.getChannelData(1)); if (m) last = m; };
+      sp.connect(ctx.destination); node = {port: {postMessage: d => c.on(d)}, keep: sp};
+    }
+    send({t: 'gain', v: 1.25}); send(songMsg());
+    return true;
+  } catch (err) { $('why').textContent = 'Audio could not start here: ' + err.message; return false; }
+}
+
+// ---- the grid
+let cur = {r: 0, k: 0, f: 0};   // f: 0 note, 1 instrument, 2 volume, 3 effect
+let octave = 4;
+const grid = $('grid');
+function noteText(r) { return r.n === null ? '---' : r.n === -1 ? '===' : NAMES[r.n % 12] + Math.floor(r.n / 12 - 1); }
+function fxText(r) {
+  if (r.f < 0) return '---';
+  const L = FX[r.f][0], v = r.x;
+  return v < 0 ? L + '-' + Math.abs(v).toString(16).toUpperCase() : L + v.toString(16).toUpperCase().padStart(2, '0');
+}
+function build() {
+  grid.innerHTML = '';
+  grid.appendChild(document.createElement('div'));
+  song.tracks.forEach((t, k) => {
+    const h = document.createElement('div'); h.className = 'h'; h.dataset.k = k;
+    h.innerHTML = `${t.name} <span style="color:var(--teal)">${(PRESETS[t.def] || {name: '?'}).name.replace('Tracker ', '').slice(0, 10)}</span><span class="m"><i></i></span>`;
+    h.onclick = () => { cur.k = k; cur.f = 1; cur.r = cur.r; paint(); };
+    grid.appendChild(h);
+  });
+  for (let r = 0; r < song.len; r++) {
+    const n = document.createElement('div'); n.className = 'n' + (r % 4 === 0 ? ' q' : ''); n.textContent = r.toString(16).toUpperCase().padStart(2, '0'); n.dataset.r = r;
+    grid.appendChild(n);
+    for (let k = 0; k < 4; k++) {
+      const c = document.createElement('div'); c.className = 'c' + (r % 4 === 0 ? ' r0' : ''); c.dataset.r = r; c.dataset.k = k;
+      for (let f = 0; f < 4; f++) {
+        const s = document.createElement('span'); s.dataset.f = f; s.className = ['t', 'i', 'o', 'f'][f];
+        s.onpointerdown = e => { e.preventDefault(); cur = {r, k, f}; paint(); };
+        c.appendChild(s);
+      }
+      grid.appendChild(c);
+    }
+  }
+  paint();
+}
+function paint() {
+  const cells = grid.querySelectorAll('.c');
+  cells.forEach(c => {
+    const r = +c.dataset.r, k = +c.dataset.k, row = song.tracks[k].rows[r], sp = c.children;
+    const txt = [noteText(row), row.n === null || row.n === -1 ? '.' : (row.i >= 0 ? row.i.toString(16).toUpperCase() : '.'),
+                 row.n === null || row.n === -1 ? '.' : row.v.toString(16).toUpperCase(), fxText(row)];
+    for (let f = 0; f < 4; f++) {
+      sp[f].textContent = txt[f];
+      const lit = f === 0 ? row.n !== null : f === 1 ? row.i >= 0 && row.n !== null && row.n !== -1 : f === 2 ? row.n !== null && row.n !== -1 : row.f >= 0;
+      sp[f].classList.toggle('v', lit);
+      sp[f].classList.toggle('cur', r === cur.r && k === cur.k && f === cur.f);
+    }
+    c.classList.toggle('now', r === last.pos);
+  });
+  grid.querySelectorAll('.h').forEach(h => h.classList.toggle('sel', +h.dataset.k === cur.k));
+  editor();
+}
+function moveRow(d) { cur.r = (cur.r + d + song.len) % song.len; paint(); scrollToCur(); }
+function scrollToCur() { const el = grid.querySelector(`.c[data-r="${cur.r}"][data-k="${cur.k}"]`); if (el) el.scrollIntoView({block: 'nearest', inline: 'nearest'}); }
+function row() { return song.tracks[cur.k].rows[cur.r]; }
+async function hear(k, n, i) { if (!playing && await power()) send({t: 'hear', k, n, i}); }
+
+// ---- the panel: what the field is, and what can be done to it
+const ed = $('ed');
+function editor() {
+  const r = row(), t = song.tracks[cur.k];
+  const fname = ['NOTE', 'INSTRUMENT', 'VOLUME', 'EFFECT'][cur.f];
+  $('what').textContent = `${t.name} · ROW ${cur.r.toString(16).toUpperCase().padStart(2, '0')} · ${fname}`;
+  let why = '';
+  ed.innerHTML = '';
+  const btn = (label, fn, on = false) => { const b = document.createElement('button'); b.textContent = label; if (on) b.classList.add('on'); b.onclick = fn; return b; };
+  const line = (...els) => { const d = document.createElement('div'); d.className = 'row2'; els.forEach(e => d.appendChild(e)); ed.appendChild(d); return d; };
+  const span = (txt, cls = 'val') => { const s = document.createElement('span'); s.className = cls; s.textContent = txt; return s; };
+  if (cur.f === 0) {
+    why = r.n === null ? 'Empty. A key writes a note here and moves down a row.' : r.n === -1 ? 'A note-off: the note before stops here.' : 'A key replaces it; the buttons move it.';
+    line(span('OCT', 'lab'), btn('−', () => { octave = Math.max(0, octave - 1); editor(); }), span(octave), btn('+', () => { octave = Math.min(8, octave + 1); editor(); }),
+         btn('−1', () => nudge(-1)), btn('+1', () => nudge(1)), btn('−12', () => nudge(-12)), btn('+12', () => nudge(12)));
+    const keys = document.createElement('div'); keys.className = 'keys';
+    const whites = [0, 2, 4, 5, 7, 9, 11], blacks = [[1, 0], [3, 1], [6, 3], [8, 4], [10, 5]];
+    whites.forEach(s => { const k = document.createElement('div'); k.className = 'w'; k.textContent = NAMES[s][0] + (s ? '' : octave); k.onpointerdown = e => { e.preventDefault(); write(12 * (octave + 1) + s); }; keys.appendChild(k); });
+    blacks.forEach(([s, after]) => { const k = document.createElement('div'); k.className = 'b'; k.style.left = `calc(${(after + 1) * 100 / 7}% - 4.8%)`; k.onpointerdown = e => { e.preventDefault(); write(12 * (octave + 1) + s); }; keys.appendChild(k); });
+    ed.appendChild(keys);
+    line(btn('NOTE OFF ===', () => { Object.assign(r, {n: -1, f: -1}); changed(); moveRow(1); }), btn('CLEAR', () => { Object.assign(r, emptyRow()); changed(); }));
+  } else if (cur.f === 1) {
+    why = "Which sound this row plays: one of the chip's presets for this row only, or the track's own ('.'). Tap the track's name to change its own.";
+    const chips = document.createElement('div'); chips.className = 'chips';
+    chips.appendChild(btn(". track's own", () => { r.i = -1; changed(); }, r.i < 0));
+    PRESETS.forEach((p, i) => chips.appendChild(btn(`${i.toString(16).toUpperCase()} ${p.name.replace('Tracker ', '')}`, () => { r.i = i; if (r.n === null) r.n = t.rows.find(x => x.n > 0)?.n ?? 48; changed(); hear(cur.k, r.n, i); }, r.i === i)));
+    ed.appendChild(chips);
+    const own = document.createElement('div'); own.className = 'chips'; own.style.marginTop = '8px';
+    PRESETS.forEach((p, i) => own.appendChild(btn(p.name.replace('Tracker ', ''), () => { t.def = i; build(); changed(); }, t.def === i)));
+    const lab = span("TRACK'S OWN SOUND", 'lab'); lab.style.display = 'block'; lab.style.marginTop = '10px'; ed.appendChild(lab); ed.appendChild(own);
+  } else if (cur.f === 2) {
+    why = 'How loud, 0 to F (hex).';
+    line(btn('−', () => vol(-1)), span(r.n === null || r.n === -1 ? '.' : r.v.toString(16).toUpperCase()), btn('+', () => vol(1)), btn('F', () => { r.v = 15; changed(); }), btn('8', () => { r.v = 8; changed(); }), btn('4', () => { r.v = 4; changed(); }));
+  } else {
+    why = r.f >= 0 ? FX[r.f][5] : 'No effect. Choose one:';
+    const chips = document.createElement('div'); chips.className = 'chips';
+    chips.appendChild(btn('none', () => { r.f = -1; changed(); }, r.f < 0));
+    FX.forEach(([L, name, , , def], i) => chips.appendChild(btn(`${L} ${name}`, () => { r.f = i; r.x = def; changed(); }, r.f === i)));
+    ed.appendChild(chips);
+    if (r.f >= 0) line(span('VALUE', 'lab'), btn('−', () => fxv(-1)), span(String(r.x)), btn('+', () => fxv(1)));
+  }
+  $('why').textContent = why;
+}
+function write(n) {
+  const r = row(); Object.assign(r, {n}); if (r.v === undefined) r.v = 12;
+  changed(); hear(cur.k, n, r.i); moveRow(1);
+}
+function nudge(d) { const r = row(); if (r.n === null || r.n === -1) return; r.n = Math.max(0, Math.min(127, r.n + d)); changed(); hear(cur.k, r.n, r.i); }
+function vol(d) { const r = row(); r.v = Math.max(0, Math.min(15, r.v + d)); changed(); }
+function fxv(d) { const r = row(); if (r.f < 0) return; const [, , lo, hi] = FX[r.f]; r.x = Math.max(lo, Math.min(hi, r.x + d)); changed(); }
+
+// ---- the bar
+$('play').onclick = async () => {
+  if (!(await power())) return;
+  playing = !playing; send({t: 'play', v: playing});
+  $('play').textContent = playing ? 'STOP' : 'PLAY'; $('play').classList.toggle('on', playing);
+};
+const setBpm = v => { song.bpm = Math.max(60, Math.min(220, v)); $('bpm').textContent = song.bpm; changed(); };
+$('bdown').onclick = () => setBpm(song.bpm - 2); $('bup').onclick = () => setBpm(song.bpm + 2);
+$('groove').onclick = () => { song.groove = (song.groove + 1) % GROOVES.length; $('groove').textContent = GROOVES[song.groove][0]; changed(); };
+$('len').onclick = () => { song.len = song.len === 16 ? 32 : song.len === 32 ? 64 : 16; $('len').textContent = song.len; cur.r = Math.min(cur.r, song.len - 1); build(); changed(); };
+$('clear').onclick = () => { song.tracks[cur.k].rows = Array.from({length: 64}, emptyRow); changed(); };
+$('demo').onclick = () => { song = demo(); syncBar(); build(); changed(); };
+function syncBar() { $('bpm').textContent = song.bpm; $('groove').textContent = GROOVES[song.groove][0]; $('len').textContent = song.len; }
+
+// ---- keys on a keyboard
+const KB = 'zsxdcvgbhnjm';
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  const k = e.key.toLowerCase();
+  if (k === 'arrowdown') { moveRow(1); e.preventDefault(); }
+  else if (k === 'arrowup') { moveRow(-1); e.preventDefault(); }
+  else if (k === 'arrowright' || k === 'arrowleft') {
+    let c = cur.k * 4 + cur.f + (k === 'arrowright' ? 1 : -1); c = (c + 16) % 16; cur.k = c >> 2; cur.f = c & 3; paint(); e.preventDefault();
+  } else if (k === ' ') { $('play').click(); e.preventDefault(); }
+  else if (k === 'delete' || k === 'backspace') { Object.assign(row(), emptyRow()); changed(); e.preventDefault(); }
+  else if (k === '-') { octave = Math.max(0, octave - 1); editor(); }
+  else if (k === '=' || k === '+') { octave = Math.min(8, octave + 1); editor(); }
+  else if (cur.f === 0 && KB.includes(k) && !e.repeat) { write(12 * (octave + 1) + KB.indexOf(k)); }
+});
+
+// ---- the playing row and the meters
+let shownPos = -1;
+function frame() {
+  if (last.pos !== shownPos) {
+    grid.querySelectorAll('.c.now').forEach(c => c.classList.remove('now'));
+    if (last.pos >= 0) grid.querySelectorAll(`.c[data-r="${last.pos}"]`).forEach(c => c.classList.add('now'));
+    shownPos = last.pos;
+  }
+  grid.querySelectorAll('.h .m i').forEach((m, k) => { m.style.width = Math.min(100, (last.pk?.[k] || 0) * 160) + '%'; });
+  requestAnimationFrame(frame);
+}
+syncBar(); build(); frame();
+</script>
+</body>
+</html>

@@ -349,7 +349,11 @@ Every note engine with knobs and a face, three effect slots, an on-screen
 and computer keyboard, a 16-step sequencer per engine, presets kept in the
 browser, drawing wavedraw's waves with a finger, and loading a sound for
 grain, sampler and the vocoder (whose voice it becomes). `sh web/build.sh`
-builds it (clang with the wasm32 target and a WASI libc; with Rust's
+builds it, and `build/pocketry-tracker.html` beside it: four chip voices
+written row by row in the browser, phone first, with the tracker's effects
+(arp, vibrato, sweep, repeat, delay, chance, octave, length), an instrument
+column of chip presets, grooves, 16/32/64 rows, saved in the browser. It
+builds with (clang with the wasm32 target and a WASI libc; with Rust's
 `wasm32-wasip1` target CHIMERA is linked in too), and `node web/smoke.mjs`
 checks every module sounds. CI builds it with CHIMERA and attaches it to
 releases.

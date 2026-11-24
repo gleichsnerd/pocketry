@@ -131,10 +131,14 @@ jobs:
         env:
           NEED: voice,critter,mouth,chip,looper
         run: node web/smoke.mjs web/build/pk.wasm
+      - name: The tracker page plays its demo song
+        run: node web/tracker_smoke.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: web-playground
-          path: web/build/pocketry-playground.html
+          path: |
+            web/build/pocketry-playground.html
+            web/build/pocketry-tracker.html
 
   release:
     name: release
