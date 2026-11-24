@@ -74,6 +74,19 @@ class Schedule(unittest.TestCase):
         self.assertEqual([b[4] for b in sweep][0], STEP)
         self.assertLessEqual(len(sweep), 25)
 
+    def test_fill_held(self):
+        self.t.set(0, 60)
+        self.t.set(1, 62)
+        self.t.set_component(1, "fill", 4)                                    # only every fourth time ...
+        self.t.set(2, 64)
+        self.t.set_component(2, "nofill", 1)
+        self.seq.play()
+        self.seq.advance(4 * STEP)
+        self.assertEqual([n for n, _w in [(e[1], e[4]) for e in self.e.of("on")]], [60, 64])
+        self.seq.filling = True                                               # ... or while FILL is held
+        self.seq.advance(8 * STEP)
+        self.assertEqual([e[1] for e in self.e.of("on")][2:], [60, 62])
+
     def test_grooves(self):
         other = self.seq.add_track("bass", slot="bass", length=4)
         for tr in (self.t, other):
@@ -126,6 +139,18 @@ class Service(AppCase):
         late = peak_hz(out[start + 9000:start + 11400], 330, 520)
         self.assertLess(early, 260)                                   # near A3 at first ...
         self.assertGreater(late, 400)                                 # ... most of an octave up by the end
+
+    def test_fill_pad(self):
+        from pocketry.audio import FillPad
+        self.app.push(Screen(FillPad()))
+        self.draw()
+        self.app.top.focus("fill")
+        self.app.top.dispatch(InputEvent("A", "press"), lambda b: False)
+        self.draw()
+        self.assertTrue(self.music.sequencer.filling)
+        self.app.top.dispatch(InputEvent("A", "release"), lambda b: False)
+        self.draw()
+        self.assertFalse(self.music.sequencer.filling)
 
     def test_set_groove(self):
         self.music.set_groove(self.lead, "lilt")

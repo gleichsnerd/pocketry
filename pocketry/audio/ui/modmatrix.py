@@ -63,3 +63,43 @@ def ModMatrixView(slot: str | None = None):
                                   on_button=lambda ev: ev.kind == "press" and ev.button == "A" and (add() or True),
                                   key="add")
     return Column(Text("MOD MATRIX", style="caption"), *rows, adder, gap="sm")
+
+
+@component
+def MacroKnobs():
+    """Four macro knobs (the mod wheel and CONTROL2-4), each moving every
+    control routed from it. A+d-pad turns one; Y on one waits for the next
+    control you turn, anywhere, and routes it; X clears its routes. Under
+    each, what it moves."""
+    from ...core.ui import Grid, KnobCard
+    from ..host.modmatrix import MACROS
+    audio = use_audio()
+    mod = audio.mod
+    state = use_watch(lambda: (mod.version, tuple(round(v, 3) for v in mod.controls), mod.learning))
+    _v, values, learning = state
+
+    def card(i: int):
+        targets = mod.macro_targets(i)
+        waiting = learning is not None and learning[0] == i
+        label = ["WHEEL", "MACRO 2", "MACRO 3", "MACRO 4"][i]
+        text = "LEARN..." if waiting else f"{round(values[i] * 100)}%"
+
+        def on_button(ev) -> bool:
+            if ev.kind != "press":
+                return ev.button in ("X", "Y")
+            if ev.button == "Y":
+                mod.learn(None if waiting else i)
+                return True
+            if ev.button == "X":
+                mod.clear_macro(i)
+                return True
+            return False
+        names = ", ".join(t.split(".", 1)[1].upper()[:8] if "." in t else t for _r, t, _a in targets[:3])
+        more = f" +{len(targets) - 3}" if len(targets) > 3 else ""
+        return Column(KnobCard(label, values[i], text, False, focusable=True, focus_id=f"macro:{i}", adjust="hold",
+                               on_adjust=lambda steps, fine: mod.set_control(
+                                   i, values[i] + (1 if steps > 0 else -1) * (0.01 if fine else 0.05)),
+                               on_button=on_button, height=78),
+                      Text((names + more) or "nothing yet: Y, then turn a control", style="note"),
+                      gap="xs", key=f"m{i}")
+    return Column(Grid(*[card(i) for i in range(len(MACROS))], cols=2), gap="sm", flex=1)

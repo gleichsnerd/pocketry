@@ -181,15 +181,35 @@ def TransportBar():
     """Playing or stopped, the armed track, tempo, position and recording."""
     music = use_music()
     t = music.transport
-    playing, name, bpm, rec, pos = use_watch(
+    playing, name, bpm, rec, pos, filling = use_watch(
         lambda: (music.playing, music.armed.name if music.armed else "-", round(t.bpm, 1), music.recording,
-                 bar_beat_step(t.position()) if music.playing else ""))
+                 bar_beat_step(t.position()) if music.playing else "", music.sequencer.filling))
     return Row(Text("PLAY" if playing else "STOP", style="seq.state"),
                Text(name.upper(), style="seq.track"),
                Text(f"{bpm:g} BPM", style="seq.info"),
                Text(pos, style="seq.info"),
+               filling and Text("FILL", style="seq.rec"),
                rec and Text("REC", style="seq.rec"),
                style="seq.bar")
+
+
+@component
+def FillPad(height: int = 56):
+    """FILL: hold A on it and fill steps play every time round ("nofill"
+    steps rest); let go and the pattern is back to itself."""
+    music = use_music()
+    on = use_watch(lambda: music.sequencer.filling)
+
+    def on_button(ev) -> bool:
+        if ev.button != "A":
+            return False
+        if ev.kind == "press":
+            music.set_fill(True)
+        elif ev.kind == "release":
+            music.set_fill(False)
+        return True
+    return Box(Text("FILL", style="step.label"), style="step step.now" if on else "step", active=on, focusable=True,
+               focus_id="fill", on_button=on_button, height=height)
 
 
 @component

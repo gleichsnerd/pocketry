@@ -34,11 +34,17 @@ class Route:
         return {"source": self.source, "target": self.target, "amount": round(self.amount, 4)}
 
 
+MACROS = ("WHEEL", "CONTROL2", "CONTROL3", "CONTROL4")   # the controls a hand turns: macro knobs
+
+
 class ModMatrix:
     def __init__(self, audio):
         self.audio = audio
         self.routes: list = [None] * MAX_ROUTES
         self.version = 0
+        self.controls = [0.0] * len(MACROS)   # where each macro knob is, 0..1
+        self.learning = None                  # a macro waiting for the next control turned (see learn)
+        audio.params.on_change(self._learned)
 
     # -- what can be routed ----------------------------------------------------------
     def targets(self) -> list:
@@ -117,7 +123,43 @@ class ModMatrix:
     # -- live values -----------------------------------------------------------------
     def set_control(self, control: int, value: float) -> None:
         """A control a route can read (0 the mod wheel, 1-3 CONTROL2-4), 0..1."""
+        value = max(0.0, min(1.0, float(value)))
+        if 0 <= control < len(self.controls):
+            self.controls[control] = value
         self.audio.engine.set_control(control, value)
+
+    # -- macros: one knob, many controls ----------------------------------------------
+    def learn(self, macro: int | None, amount: float = 0.5) -> None:
+        """The next control turned (anywhere) is routed from macro `macro`
+        (0-3: WHEEL, CONTROL2-4) at `amount`; None stops waiting."""
+        self.learning = None if macro is None else (int(macro), float(amount))
+        self.version += 1
+
+    def _learned(self, p) -> None:
+        if self.learning is None:
+            return
+        pid = getattr(p, "id", None)
+        if not pid or pid.startswith("lfo") or pid not in self.audio.params:
+            return
+        macro, amount = self.learning
+        self.learning = None
+        if any(r is not None and r.source == MACROS[macro] and r.target == pid for r in self.routes):
+            self.version += 1
+            return
+        try:
+            self.add(MACROS[macro], pid, amount)
+        except (ValueError, KeyError):
+            self.version += 1
+
+    def macro_targets(self, macro: int) -> list:
+        """(route index, target, amount) of every route from a macro."""
+        return [(i, r.target, r.amount) for i, r in enumerate(self.routes) if r is not None and r.source == MACROS[macro]]
+
+    def clear_macro(self, macro: int) -> None:
+        h = self.audio.app.history
+        with h.group(f"clear {MACROS[macro]}"):
+            for i, _t, _a in self.macro_targets(macro):
+                self.remove(i)
 
     def source_value(self, i: int) -> float:
         r = self.routes[i]

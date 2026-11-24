@@ -129,6 +129,32 @@ class Matrix(AppCase):
         mod.load(stored)
         self.assertEqual((mod.routes[i].source, mod.routes[i].target), ("KEY", "lead.crunch"))
 
+    def test_macros_learned_by_turning(self):
+        from pocketry.audio import MacroKnobs
+        mod = self.audio.mod
+        self.app.push(Screen(MacroKnobs()))
+        self.draw()
+        self.app.top.focus("macro:1")
+        self.app.top.dispatch(InputEvent("Y", "press"), lambda b: False)    # wait for a control
+        self.draw()
+        self.assertEqual(mod.learning, (1, 0.5))
+        self.audio.params.set("lead.crunch", 0.3)                           # turned anywhere
+        self.assertIsNone(mod.learning)
+        self.assertEqual([(t, a) for _i, t, a in mod.macro_targets(1)], [("lead.crunch", 0.5)])
+        mod.learn(1)
+        self.audio.params.set("lead.crunch", 0.4)                           # the same again: no second route
+        self.assertEqual(len(mod.macro_targets(1)), 1)
+        self.app.top.focus("macro:1")
+        for _ in range(4):
+            self.app.top.dispatch(InputEvent("RIGHT", "press"), lambda b: b == "A")
+            self.draw()
+        self.assertAlmostEqual(mod.controls[1], 0.2)
+        self.app.top.dispatch(InputEvent("X", "press"), lambda b: False)
+        self.draw()
+        self.assertEqual(mod.macro_targets(1), [])
+        self.app.history.undo()
+        self.assertEqual(len(mod.macro_targets(1)), 1)
+
     def test_view_by_buttons(self):
         self.app.push(Screen(ModMatrixView("lead")))
         self.draw()

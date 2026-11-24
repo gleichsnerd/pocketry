@@ -175,6 +175,13 @@ class Music:
         if self._clock_out:
             self._clock_out.bpm = self.transport.bpm
 
+    def set_fill(self, on: bool) -> None:
+        """FILL, held: fill steps play every time round and "nofill" steps
+        rest, from the next step scheduled (a performance control: not
+        undone, not saved)."""
+        with self.sequencer._lock:
+            self.sequencer.filling = bool(on)
+
     # -- grooves ----------------------------------------------------------------------
     def set_groove(self, track, groove) -> None:
         """A track's feel: a name from GROOVES (SHUFFLE, LILT, LIMP, PUSH,

@@ -37,8 +37,8 @@ from pocketry.audio import (RATES, GenerateView, MidiTrackView, Music, PatternRo
                             TransposeView, use_music)
 from pocketry.audio import PlayerKnobs, PlayerView, SketchPad, TapeDeck, TapeKnobs  # noqa: E402
 from pocketry.audio import (ChipFace, CritterView, FrogsView, GooseView, OrganView, StruckView,  # noqa: E402
-                            PresetBrowser, PunchPads, ScaleLockView, VoiceHead, WaveDrawEditor, ModMatrixView, WavetableView,
-                            TuningView, CpuView, TrackerView, SoundLab, KeysView, SongTimeline)
+                            PresetBrowser, PunchPads, ScaleLockView, VoiceHead, WaveDrawEditor, ModMatrixView, MacroKnobs, WavetableView,
+                            TuningView, CpuView, TrackerView, SoundLab, KeysView, SongTimeline, FillPad)
 
 KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
 
@@ -336,7 +336,7 @@ def main() -> None:
         ("MAKE", ArmedGenerate(), "A+d-pad knobs   A on a button: euclid or dice (undo: Y+L1)"),
         ("GEAR", ArmedMidi(), "A+d-pad: channel, local, program, controllers"),
         ("SCENE", SceneRow(), "A recall   Y store   X clear   SELECT add to song"),
-        ("PUNCH", PunchPads(), "hold A on a pad   let go to come back"),
+        ("PUNCH", Column(PunchPads(), FillPad(), gap="sm", flex=1), "hold A on a pad   let go to come back"),
         ("KEY", TransposeView(), "A+d-pad adjust   A on + adds a part   X removes one"),
         tempo_page(),
         ("BASS", ["fm.amount", "fm.frequency", "fm.feedback", "fm.fade"], "knobs"),
@@ -349,6 +349,7 @@ def main() -> None:
         ("FX", ["delay.time", "delay.sync", "delay.feedback", "reverb.size", "reverb.damp"], "knobs"),
         lfo_page("lfo1", "LFO"),
         ("MOD", ModMatrixView(), "A+d-pad amount   A source   X remove"),
+        ("MACRO", MacroKnobs(), "A+d-pad turn   Y learn: then turn any control   X clear"),
         ("KEYS", NotePads([36, 38, 41, 43, 46, 48, 55, 58, 60, 62, 65, 67]), "A play"),
         ("ZONES", KeysView(), "A+d-pad: mode, split, slots, octave, chord   A on a pad plays"),
         ("SCALE", ScaleLockView(), "A+d-pad: mode, key, scale   A on a pad plays"),

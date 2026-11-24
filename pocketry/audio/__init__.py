@@ -42,7 +42,7 @@ from .ui.tracker import TrackerView  # noqa: F401
 from .ui.arrange import SongTimeline  # noqa: F401
 from .ui.perform import CpuView, KeysView, PunchPads, ScaleLockView, TuningView  # noqa: F401
 from .host.tuning import Mapping, Tuning  # noqa: F401
-from .ui.modmatrix import ModMatrixView  # noqa: F401
+from .ui.modmatrix import MacroKnobs, ModMatrixView  # noqa: F401
 from .host.modmatrix import ModMatrix, Route  # noqa: F401
 from .host.native import MOD_SOURCES  # noqa: F401
 from .host.presets import Preset, Presets  # noqa: F401
@@ -51,7 +51,7 @@ from .ui.creatures import (ChipFace, CritterView, FrogsView, GooseView, OrganVie
 from .host.wavetables import factory_tables  # noqa: F401
 from .ui.sampler import KitPads, MultiSampleView, PadKnobs, SamplerView, pick_pad, picked_pad  # noqa: F401
 from .host.multisample import Zone, root_from_name  # noqa: F401
-from .ui.sequencing import (MusicStatus, PatternRow, SongList, StepCell, StepComponents, StepPreset, SceneRow, StepGrid, TransposeView, GenerateView, MidiTrackView, StepLocks, TransportBar,  # noqa: F401
+from .ui.sequencing import (FillPad, MusicStatus, PatternRow, SongList, StepCell, StepComponents, StepPreset, SceneRow, StepGrid, TransposeView, GenerateView, MidiTrackView, StepLocks, TransportBar,  # noqa: F401
                             bar_beat_step, use_music)
 from .ui.views import (ENV_IDS, AudioStatus, ChannelStrip, EnvelopeView, Fader, LfoView, MiniParam,  # noqa: F401
                        NotePads, ParamHandle, ParamKnob, ParamPages, ParamRow, SampleView, Toggle, lfo_shape,
@@ -70,4 +70,4 @@ __all__ = ["Audio", "Engine", "NativeError", "ParamStore", "Mixer", "Strip", "fa
            "TapeDeck", "TapeKnobs", "TapeView", "PlayerKnobs", "PlayerView", "SketchPad", "TunerView", "MooView", "VoiceHead",
            "GooseView", "FrogsView", "ChipFace", "CritterView", "OrganView", "StruckView", "WaveDrawEditor", "PresetBrowser", "Preset", "Presets", "PunchPads", "MultiSampleView", "Zone", "root_from_name",
            "ModMatrixView", "ModMatrix", "Route", "MOD_SOURCES", "WavetableView", "factory_tables",
-           "ScaleLockView", "TuningView", "CpuView", "TrackerView", "SoundLab", "KeysView", "SongTimeline", "Tuning", "Mapping", "snap", "fold", "scale_notes"]
+           "ScaleLockView", "TuningView", "CpuView", "TrackerView", "SoundLab", "KeysView", "SongTimeline", "FillPad", "MacroKnobs", "Tuning", "Mapping", "snap", "fold", "scale_notes"]

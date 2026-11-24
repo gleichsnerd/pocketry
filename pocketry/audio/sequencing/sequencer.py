@@ -40,7 +40,8 @@ RATES = {"1/4": 1.0, "1/8": 0.5, "1/16": 0.25, "1/32": 0.125}  # beats per step
 # on one step; they apply in this order.
 COMPONENTS = {
     "every": (2, 8, 2, True, "plays on the first of every N times round the pattern"),
-    "fill": (2, 8, 4, True, "plays only on the last of every N times round (a fill)"),
+    "fill": (2, 8, 4, True, "plays only on the last of every N times round (a fill), or whenever FILL is held"),
+    "nofill": (1, 1, 1, True, "rests while FILL is held"),
     "octave": (-2, 2, 1, True, "moves the notes by octaves"),
     "wander": (1, 12, 3, True, "moves the notes by a random amount up to this many semitones, either way"),
     "pick": (1, 1, 1, True, "plays one note of the chord, chosen at random each time"),
@@ -369,6 +370,8 @@ class Sequencer:
         self.lookahead = int(lookahead * engine.sample_rate)
         self.tracks: list[Track] = []
         self.swing = 50.0             # percent: 50 straight, 75 a heavy shuffle
+        self.filling = False          # while held (a FILL button): fill steps play every time round,
+                                      # and steps marked "nofill" rest
         self.quantize = 1.0           # how hard recorded notes snap to the steps, 0..1
         self.song: list[SongEntry] = []
         self.song_mode = False        # play the song (entries in turn) rather than each track's pattern
@@ -674,7 +677,9 @@ class Sequencer:
             times_round = self.times_round(track, n)
             if "every" in c and times_round % int(c["every"]) != 0:
                 return
-            if "fill" in c and times_round % int(c["fill"]) != int(c["fill"]) - 1:
+            if "nofill" in c and self.filling:
+                return
+            if "fill" in c and not self.filling and times_round % int(c["fill"]) != int(c["fill"]) - 1:
                 return
         if step.chance < 1.0 and self._rng.random() >= step.chance:
             return
