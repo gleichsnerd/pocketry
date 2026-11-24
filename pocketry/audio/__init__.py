@@ -35,6 +35,8 @@ from .ui.browser import SampleBrowser, SampleOverview  # noqa: F401
 from .ui.tape import TapeDeck, TapeKnobs, TapeView  # noqa: F401
 from .ui.players import PlayerKnobs, PlayerView, SketchPad, TunerView  # noqa: F401
 from .ui.faces import MooView, VoiceHead  # noqa: F401
+from .ui.presets import PresetBrowser  # noqa: F401
+from .host.presets import Preset, Presets  # noqa: F401
 from .ui.creatures import (ChipFace, CritterView, FrogsView, GooseView, OrganView, StruckView,  # noqa: F401
                            WaveDrawEditor)
 from .ui.sampler import KitPads, PadKnobs, SamplerView, pick_pad, picked_pad  # noqa: F401
@@ -54,4 +56,4 @@ __all__ = ["Audio", "Engine", "NativeError", "ParamStore", "Mixer", "Strip", "fa
            "SongEntry", "Pitch", "Tuner", "detect", "Tape", "TAPE_STYLES",
            "PLAYERS", "Arpeggio", "Endless", "Finger", "Hold", "Sketch", "Tombola",
            "TapeDeck", "TapeKnobs", "TapeView", "PlayerKnobs", "PlayerView", "SketchPad", "TunerView", "MooView", "VoiceHead",
-           "GooseView", "FrogsView", "ChipFace", "CritterView", "OrganView", "StruckView", "WaveDrawEditor"]
+           "GooseView", "FrogsView", "ChipFace", "CritterView", "OrganView", "StruckView", "WaveDrawEditor", "PresetBrowser", "Preset", "Presets"]

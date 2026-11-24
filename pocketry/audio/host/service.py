@@ -82,6 +82,8 @@ class Audio:
         self.tuner = None         # a Tuner while start_tuner listens
         self.tape = None          # the Tape, once add_tape made one
         self.wave_drawings: dict = {}  # wavedraw slot -> Drawings
+        from .presets import Presets
+        self.presets = Presets(self)   # one engine's sound by name: see host/presets.py
         self.told: dict = {}      # voice slot -> what it was last told to say (for views)
         self.loading: set = set()  # slot keys with a sample loading in the background
         if outputs > 2 and getattr(self.backend, "channels", 2) < outputs:

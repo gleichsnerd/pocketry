@@ -36,7 +36,7 @@ from pocketry.core.ui import Column, Grid, KnobCard, Row, Text, component, use_w
 from pocketry.audio import RATES, Music, PatternRow, SongList, StepGrid, TransportBar, use_music  # noqa: E402
 from pocketry.audio import PlayerKnobs, PlayerView, SketchPad, TapeDeck, TapeKnobs  # noqa: E402
 from pocketry.audio import (ChipFace, CritterView, FrogsView, GooseView, OrganView, StruckView,  # noqa: E402
-                            VoiceHead, WaveDrawEditor)
+                            PresetBrowser, VoiceHead, WaveDrawEditor)
 
 KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
 
@@ -248,6 +248,15 @@ def ZooEnvelope():
                   Column(Grid(*[ParamKnob(p, key=p) for p in ids], cols=len(ids)), key=f"g-{module}"), gap="sm", flex=1)
 
 
+@component
+def ZooPresets():
+    """The presets of whichever engine ZOO plays now."""
+    music = use_music()
+    track = music.sequencer.track("zoo")
+    module = use_watch(lambda: track.slot)
+    return PresetBrowser(module, key=f"p-{module}")
+
+
 def write_pattern(seq):
     """A one-bar groove: bass on the FM, an answering line on the string."""
     seq.swing = 58.0
@@ -316,6 +325,7 @@ def main() -> None:
         ("SKETCH", SketchPad(), "d-pad cursor   A draw (+R longer)   X erase"),
         ("ZOO", ZooView(), "A+d-pad adjust   L2/R2 on SEQ picks the ZOO track"),
         ("Z.ENV", ZooEnvelope(), KNOB_HINTS),
+        ("Z.PRE", ZooPresets(), "A load   SELECT save   X delete yours"),
         ("Z.FX", ["harm.interval1", "harm.interval2", "harm.mix", "grains.pitch", "grains.mix", "shimmer.size",
                   "shimmer.shimmer", "shimmer.mix"], "knobs"),
         ("LOOP", ["looper.record", "looper.play", "looper.overdub", "looper.speed", "looper.reverse",
