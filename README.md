@@ -555,8 +555,8 @@ as often as the screen wants. It shares the input with a recording.
 
 ### Period engines
 
-Instruments from before the microphone: a medieval band and a 1916
-regiment. Each is its own library; all of them are original designs.
+Instruments from before the microphone: a medieval band, a 1916
+regiment, an elven court and a dwarven forge. Each is its own library; all of them are original designs.
 
 | Module | Library | Controls |
 |---|---|---|
@@ -565,12 +565,16 @@ regiment. Each is its own library; all of them are original designs.
 | `shawm` | `pk_shawm` | BORE (SHAWM, CRUMHORN), BITE, SIZE, BREATH. The double reeds: an open cone (every harmonic, loud) or a capped cylinder (odd harmonics, a soft buzz), brighter as they're played harder |
 | `brass` | `pk_brass` | PITCHES (BUGLE, VALVES), KEY, LIPS, BLAT, MUTE. A lip reed. BUGLE holds every key to the natural harmonics of KEY, as nature tunes them (the 7th well flat); louder is much brighter; BLAT scoops up into the note with a splat of air |
 | `field` | `pk_field` | DRUM (SNARE, TABOR, BASS, TIMPANI, FRAME, KIT), TENSION, SNARES, MUFFLE, ROLL, FLAM. Membranes at their modal ratios with stick noise and snare wires. A held key ROLLs (alternating hands); FLAM adds a grace stroke; MUFFLE is the cloth of a funeral march. KIT: C2 bass, C#2 frame, D2 and E2 snare, D#2 tabor, F2 to G3 timpani at pitch, frame above |
+| `harp` | `pk_harp` | TONE, DECAY, BODY, SHIMMER, RUN. Gut strings plucked over a soundboard; SHIMMER lets the open fifth and octaves ring along, RUN sweeps a pentatonic glissando up into each note |
+| `carnyx` | `pk_carnyx` | GROWL, RATTLE, HEAD, BLARE. A bronze war horn with a beast's-head bell: the lips falling into the octave below (GROWL), the loose tongue buzzing in the jaws (RATTLE) |
+| `forge` | `pk_forge` | STRIKE (ANVIL, HAMMER, CHAIN, QUENCH, BELLOWS, KIT), METAL, WEIGHT, DAMP. The smithy as a kit: an anvil's inharmonic clang tuned by the keys, a sledge on stone, a dropped chain's links, a quench's hiss and crackle, the bellows' breath |
 | `gramophone` | `pk_gramophone` | MEDIUM (CYLINDER, DISC, WIRELESS), WEAR, WOW, HORN, MIX. An acoustic recording: the narrow band, mono, the horn's honk, hiss, crackle and the scratch once a turn, the motor wavering; WIRELESS fades and whistles |
 
 Factory presets: Village dance and Lament (gurdy), Highland and Lament at
 dawn (pipes), Town wait, Crumhorn consort and Great bass (shawm),
 Reveille, Last post and Muted cornet (brass), Regimental kit, Snare roll,
-Funeral drum and Timpani (field).
+Funeral drum and Timpani (field), Elven court and Glissando (harp), War horn and
+Deep hall (carnyx), Smithy, Ringing anvil and Sledge (forge).
 
 ### Both engines
 
@@ -964,7 +968,7 @@ ringing), with AMOUNT against the dry sound. None of it goes into undo.
 **Presets** keep one engine's sound: `audio.presets.save("lead", "Glass
 bell")` writes user/presets/<module>/Glass bell.json, `audio.presets.load(slot,
 name)` puts it into any slot of that module as one undo step, `list(module)`
-gives the factory ones (37, for fifteen engines) then yours. `PresetBrowser(slot)`:
+gives the factory ones (44, for eighteen engines) then yours. `PresetBrowser(slot)`:
 A load, SELECT save, X delete one of yours. Wavedraw presets keep the drawings.
 
 **The multisampler**: `audio.load_multisample("piano", folder_or_files)`
@@ -1136,7 +1140,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 658 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 661 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -1246,7 +1250,7 @@ Tested here (desktop Linux, x86_64, no sound card), 658 automated tests; CI runs
   untouched when none is held, REPEAT and REVERSE holding the past, ROLL,
   STOP silent within a beat, LOW and HIGH sweeping, GATE chopping, SLOW an
   octave down, THROW leaving the echo, letting go coming back, pads with
-  nothing in undo. Presets: all 37 factory ones loading exactly, saving,
+  nothing in undo. Presets: all 44 factory ones loading exactly, saving,
   ordering, loading by name into another slot as one undo step, mismatches
   refused, drawings kept, deleting. The multisampler: roots from names and
   pitch, key and velocity mapping, every key in tune within 5 cents from

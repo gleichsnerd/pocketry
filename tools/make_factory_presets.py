@@ -49,6 +49,13 @@ PRESETS = {
               "Snare roll": {"drum": 0, "tension": 0.55, "snares": 0.85, "roll": 0.6},
               "Funeral drum": {"drum": 0, "tension": 0.35, "snares": 0.0, "muffle": 0.8},
               "Timpani": {"drum": 3, "tension": 0.5}},
+    "harp": {"Elven court": {"tone": 0.35, "decay": 6.0, "body": 0.6, "shimmer": 0.5, "run": 0},
+             "Glissando": {"tone": 0.5, "decay": 4.0, "body": 0.4, "shimmer": 0.7, "run": 6}},
+    "carnyx": {"War horn": {"growl": 0.45, "rattle": 0.4, "head": 0.6, "blare": 0.6},
+               "Deep hall": {"growl": 0.2, "rattle": 0.1, "head": 1.0, "blare": 0.3, "env_attack": 250.0}},
+    "forge": {"Smithy": {"strike": 5, "metal": 0.6, "weight": 0.5},
+              "Ringing anvil": {"strike": 0, "metal": 1.0, "weight": 0.3},
+              "Sledge": {"strike": 1, "weight": 1.0}},
     "fm": {"Electric piano": {"topology": 0, "frequency": 1.0, "amount": 0.35, "fade": 600.0, "feedback": 0.1},
            "Bell": {"topology": 0, "frequency": 3.5, "amount": 0.6, "fade": 1500.0}},
 }

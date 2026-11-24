@@ -34,12 +34,15 @@ ENGINES = {
     "shawm": ["bore", "bite", "size", "breath"],
     "brass": ["pitches", "key", "lips", "blat", "mute"],
     "field": ["drum", "tension", "snares", "muffle", "roll", "flam"],
+    "harp": ["tone", "decay", "body", "shimmer", "run"],
+    "carnyx": ["growl", "rattle", "head", "blare"],
+    "forge": ["strike", "metal", "weight", "damp"],
 }
 # what a control is measured against: some only show with others set
 LIVELY = {"brass": {"pitches": 1}, "gurdy": {"buzz": 0.8}}
-HELD = {"field": {"drum": 0}}
+HELD = {"field": {"drum": 0}, "forge": {"strike": 0}}
 # over in a moment, so measured on their own below: the pipes' gracenote, the bugle's blat
-MOMENTARY = {("pipes", "grace"), ("brass", "blat")}
+MOMENTARY = {("pipes", "grace"), ("brass", "blat"), ("harp", "run")}
 
 
 class EveryEngine(unittest.TestCase):
@@ -50,7 +53,8 @@ class EveryEngine(unittest.TestCase):
 
     def test_listed_sounding_and_silent_after(self):
         for module, controls in ENGINES.items():
-            s = self.synth(module, **({"env_release": 40.0} if module != "field" else {"drum": 0}))
+            s = self.synth(module, **({"env_release": 40.0} if module not in ("field", "forge") else
+                                      {"drum": 0} if module == "field" else {"strike": 0}))
             ids = [p.id for p in s.e.modules[module].params]
             self.assertTrue(set(controls) <= set(ids), module)
             s.e.note_on(57, 1.0)
@@ -65,8 +69,10 @@ class EveryEngine(unittest.TestCase):
                 if (module, pid) in MOMENTARY:
                     continue
                 kw = {**LIVELY.get(module, {}), **HELD.get(module, {})}
-                if module != "field":
+                if module not in ("field", "forge"):
                     kw["env_sustain"] = 1.0
+                if (module, pid) == ("forge", "strike"):
+                    kw.pop("strike", None)
                 if (module, pid) == ("brass", "key"):
                     kw["pitches"] = 0  # the key is the bugle's tube: it does nothing to valves
                 if module == "field" and pid in ("roll", "flam", "drum"):
@@ -91,7 +97,7 @@ class EveryEngine(unittest.TestCase):
     def test_extremes_and_a_chord_stay_bounded(self):
         for module, controls in ENGINES.items():
             for end in ("min", "max"):
-                s = self.synth(module, play_mode=0) if module != "field" else self.synth(module)
+                s = self.synth(module, play_mode=0) if module not in ("field", "forge") else self.synth(module)
                 for pid in controls:
                     s.set(**{pid: getattr(s.p[f"m.{pid}"].spec, end)})
                 for n in (36, 38, 43, 48, 55, 60, 67, 72, 84):
@@ -109,7 +115,8 @@ class WhatEachIsFor(unittest.TestCase):
 
     def test_in_tune(self):
         for module, kw in (("gurdy", {"drones": 0.0, "buzz": 0.0}), ("pipes", {"drones": 0.0}),
-                           ("shawm", {}), ("shawm", {"bore": 1}), ("brass", {"pitches": 1})):
+                           ("shawm", {}), ("shawm", {"bore": 1}), ("brass", {"pitches": 1}), ("harp", {}),
+                           ("carnyx", {"growl": 0.0})):
             s = self.synth(module, **kw)
             s.e.note_on(57, 1.0)
             x = s.left(SR)[SR // 4:]
@@ -224,6 +231,41 @@ class WhatEachIsFor(unittest.TestCase):
         self.assertGreater(magnitude(on, 5200.0), 2 * magnitude(off, 5200.0))
         open_, muffled = self._hit(drum=0), self._hit(drum=0, muffle=1.0)
         self.assertGreater(rms(open_[SR // 10:]), 2 * rms(muffled[SR // 10:]))
+
+    def test_harp_runs_into_the_note(self):
+        """RUN 6: six strings below, then the note, about 35 ms apart."""
+        s = self.synth("harp", run=6)
+        s.e.note_on(69, 1.0)
+        x = s.left(SR // 2)
+        early = x[:int(0.15 * SR)]
+        late = x[int(0.3 * SR):]
+        self.assertLess(peak_hz(early, 200, 430), 430)                       # the sweep is below A4
+        self.assertLess(abs(cents(peak_hz(late, 420, 460), 440.0)), 25)     # and lands on it
+
+    def test_carnyx_growls_an_octave_down(self):
+        clean, growling = (self.synth("carnyx", growl=g) for g in (0.0, 1.0))
+        ratios = []
+        for s in (clean, growling):
+            s.e.note_on(57, 1.0)
+            x = s.left(SR)[SR // 4:]
+            ratios.append(magnitude(x, 110.0) / magnitude(x, 220.0))
+        self.assertGreater(ratios[1], 3 * ratios[0] + 0.02)
+
+    def test_forge_kit_and_chain(self):
+        kit = self.synth("forge", strike=5)
+        rings = {}
+        for note in (36, 38):   # the sledge is short and low; the anvil rings on, high
+            kit.e.note_on(note, 1.0)
+            x = kit.left(SR)
+            kit.left(SR * 4)
+            rings[note] = rms(x[SR // 2:]) / (rms(x[:2400]) + 1e-9)
+        self.assertGreater(rings[38], 5 * rings[36])
+        chain = self.synth("forge", strike=2)
+        chain.e.note_on(60, 1.0)
+        y = chain.left(SR // 2)
+        env = [rms(y[i:i + 240]) for i in range(0, len(y) - 240, 240)]
+        onsets = sum(1 for i in range(1, len(env)) if env[i] > 1.8 * env[i - 1] and env[i] > 0.01)
+        self.assertGreaterEqual(onsets, 4)   # link after link
 
     def _hit(self, note=60, n=SR // 2, **kw):
         s = self.synth("field", **kw)
