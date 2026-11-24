@@ -201,6 +201,38 @@ class Music:
             self.sequencer.song[index].repeats = max(1, int(repeats))
         self._song_edit("song repeats", change)
 
+    # -- scenes --------------------------------------------------------------------
+    def _scene_edit(self, label: str, change):
+        import copy as _copy
+        seq = self.sequencer
+        before = _copy.deepcopy(seq.scenes)
+        result = change()
+        after = _copy.deepcopy(seq.scenes)
+
+        def put(state):
+            seq.scenes = _copy.deepcopy(state)
+        self.app.history.record(label, lambda: put(before), lambda: put(after))
+        return result
+
+    def store_scene(self, index: int):
+        """Keep every track's pattern and mute as scene `index` (one undo step)."""
+        return self._scene_edit(f"store scene {index + 1}", lambda: self.sequencer.store_scene(index))
+
+    def clear_scene(self, index: int) -> None:
+        def change():
+            self.sequencer.scenes[index] = None
+            if self.sequencer.scene == index:
+                self.sequencer.scene = None
+        self._scene_edit(f"clear scene {index + 1}", change)
+
+    def recall_scene(self, index: int) -> bool:
+        """Every track to the scene's pattern and mute (on its next bar while
+        playing). Not an edit: a performance move, so not undone."""
+        return self.sequencer.recall_scene(index)
+
+    def add_scene_to_song(self, index: int, repeats: int = 1) -> None:
+        self._song_edit("add scene to song", lambda: self.sequencer.add_scene_to_song(index, repeats))
+
     def set_song_mode(self, on: bool) -> None:
         """Play the song (its parts in turn, looping) instead of each track's
         shown pattern. Takes effect from the next play."""

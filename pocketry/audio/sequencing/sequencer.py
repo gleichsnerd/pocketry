@@ -30,6 +30,7 @@ from .clock import Transport
 MAX_STEPS = 64
 PATTERNS = 8                   # per track: A .. H
 PATTERN_NAMES = "ABCDEFGH"
+SCENES = 16                    # stored arrangements: each track's pattern and mute
 MAX_OFFSET = 0.49  # a step may be nudged up to just under half a step either way
 RATES = {"1/4": 1.0, "1/8": 0.5, "1/16": 0.25, "1/32": 0.125}  # beats per step
 
@@ -92,17 +93,39 @@ def clamp_component(name: str, value: float) -> float:
 
 @dataclass
 class SongEntry:
-    """One part of a song: which pattern each track plays, how many times.
-    A track not named plays the pattern it shows."""
+    """One part of a song: which pattern each track plays, how many times,
+    and which tracks are silent. A track not named plays the pattern it
+    shows, muted or not as it is."""
     patterns: dict = field(default_factory=dict)  # track name -> pattern index
     repeats: int = 1
+    mutes: dict = field(default_factory=dict)     # track name -> True: silent in this part
 
     def to_dict(self) -> dict:
-        return {"patterns": dict(self.patterns), "repeats": self.repeats}
+        d = {"patterns": dict(self.patterns), "repeats": self.repeats}
+        if self.mutes:
+            d["mutes"] = dict(self.mutes)
+        return d
 
     @classmethod
     def from_dict(cls, d: dict) -> "SongEntry":
-        return cls({str(k): int(v) for k, v in d.get("patterns", {}).items()}, max(1, int(d.get("repeats", 1))))
+        return cls({str(k): int(v) for k, v in d.get("patterns", {}).items()}, max(1, int(d.get("repeats", 1))),
+                   {str(k): bool(v) for k, v in d.get("mutes", {}).items()})
+
+
+@dataclass
+class Scene:
+    """A stored arrangement: the pattern each track plays and whether it is
+    muted. Recalling one while playing lands each track on its next bar."""
+    patterns: dict = field(default_factory=dict)  # track name -> pattern index
+    mutes: dict = field(default_factory=dict)     # track name -> muted
+
+    def to_dict(self) -> dict:
+        return {"patterns": dict(self.patterns), "mutes": dict(self.mutes)}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Scene":
+        return cls({str(k): max(0, min(PATTERNS - 1, int(v))) for k, v in d.get("patterns", {}).items()},
+                   {str(k): bool(v) for k, v in d.get("mutes", {}).items()})
 
 
 class Track:
@@ -116,6 +139,7 @@ class Track:
         self._lengths = [max(1, min(MAX_STEPS, int(length)))] * PATTERNS
         self.pattern = 0          # the pattern shown and edited (and played, outside song mode)
         self.cued = None          # a pattern to switch to when the playing one comes round
+        self.cued_mute = None     # and a mute to take on then (from a scene)
         self.rate = float(rate)   # beats per step
         self.note = int(note)     # what a newly switched-on step plays
         self.mute = False
@@ -158,6 +182,7 @@ class Track:
         """Show, edit and (outside song mode) play pattern `p` from now."""
         self.pattern = max(0, min(PATTERNS - 1, int(p)))
         self.cued = None
+        self.cued_mute = None
 
     def cue(self, p: int) -> None:
         """Switch to pattern `p` when the playing one next comes round to its
@@ -313,6 +338,8 @@ class Sequencer:
         self.quantize = 1.0           # how hard recorded notes snap to the steps, 0..1
         self.song: list[SongEntry] = []
         self.song_mode = False        # play the song (entries in turn) rather than each track's pattern
+        self.scenes: list = [None] * SCENES   # Scene or None
+        self.scene = None             # the scene last recalled (None after an edit by hand)
         self.midi_out = None          # fn(kind, channel 1-16, note, velocity 0-1, frame): see Music
         self.player = None            # a players.Player turning held keys into notes, or None
         self.click_slot = None        # the metronome's slot index while it is on (a "click" module)
@@ -388,6 +415,48 @@ class Sequencer:
                 return i, e, beat - start
             start += length
         return len(self.song) - 1, self.song[-1], 0.0
+
+    # -- scenes -----------------------------------------------------------------------
+    def capture_scene(self) -> Scene:
+        return Scene({t.name: t.pattern if t.cued is None else t.cued for t in self.tracks},
+                     {t.name: t.mute if t.cued_mute is None else t.cued_mute for t in self.tracks})
+
+    def store_scene(self, index: int) -> Scene:
+        """Keep every track's pattern and mute as scene `index` (0-15)."""
+        self.scenes[index] = self.capture_scene()
+        self.scene = index
+        return self.scenes[index]
+
+    def recall_scene(self, index: int) -> bool:
+        """Put every track on its pattern and mute from scene `index`: at
+        once when stopped, each on its next bar while playing. A track the
+        scene doesn't name is left alone. False if the scene is empty."""
+        sc = self.scenes[index]
+        if sc is None:
+            return False
+        with self._lock:
+            for t in self.tracks:
+                if t.name not in sc.patterns and t.name not in sc.mutes:
+                    continue
+                p = sc.patterns.get(t.name, t.pattern)
+                mute = sc.mutes.get(t.name, t.mute)
+                if self.transport.playing and not self.song_mode:
+                    t.cue(p)
+                    t.cued_mute = mute
+                else:
+                    t.select(p)
+                    t.mute = mute
+            self.scene = index
+        return True
+
+    def add_scene_to_song(self, index: int, repeats: int = 1) -> SongEntry | None:
+        """A song part from a scene: its patterns and its mutes."""
+        sc = self.scenes[index]
+        if sc is None:
+            return None
+        entry = SongEntry(dict(sc.patterns), max(1, int(repeats)), {k: v for k, v in sc.mutes.items() if v})
+        self.song.append(entry)
+        return entry
 
     def locate(self, track: Track, n: int):
         """(pattern, step index) that step number `n` of a track plays."""
@@ -488,6 +557,9 @@ class Sequencer:
                     n = track._next
                     if track.cued is not None and not self.song_mode and (n - track._origin) % track.length == 0:
                         track.pattern, track.cued, track._origin = track.cued, None, n  # on the bar
+                        track._rounds = -1 if n > 0 else 0                             # this is round 0
+                        if track.cued_mute is not None:
+                            track.mute, track.cued_mute = track.cued_mute, None
                     beat = self.step_beat(track, n)
                     frame = self.transport.frame_at(beat)
                     end = self.transport.frame_at(self.step_beat(track, n + 1))  # where the next begins
@@ -528,7 +600,12 @@ class Sequencer:
         c = step.comps
         if step.on and "jump" in c and not self.song_mode:   # carry on from another step next
             track._origin = n + 1 - (int(c["jump"]) - 1) % track.length
-        if not step.on or track.mute or n in track._skip:
+        muted = track.mute
+        if self.song_mode and self.song:
+            found = self.entry_at(n * track.rate)
+            if found and track.name in found[1].mutes:
+                muted = found[1].mutes[track.name]
+        if not step.on or muted or n in track._skip:
             return
         if c:
             times_round = self.times_round(track, n)
@@ -633,7 +710,7 @@ class Sequencer:
         with self._lock:
             copy.swing = self.swing
             copy.quantize = self.quantize
-            copy.song = [SongEntry(dict(e.patterns), e.repeats) for e in self.song]
+            copy.song = [SongEntry(dict(e.patterns), e.repeats, dict(e.mutes)) for e in self.song]
             copy.song_mode = self.song_mode
             for t in self.tracks:
                 copy.add_track(t.name, t.slot).load_dict(t.to_dict())
@@ -647,6 +724,7 @@ class Sequencer:
     def to_dict(self) -> dict:
         return {"bpm": self.transport.bpm, "swing": self.swing, "quantize": self.quantize,
                 "song": [e.to_dict() for e in self.song], "song_mode": self.song_mode,
+                "scenes": {str(i): sc.to_dict() for i, sc in enumerate(self.scenes) if sc is not None},
                 "tracks": [t.to_dict() for t in self.tracks],
                 **({"player": self.player.to_dict()} if self.player is not None else {})}
 
@@ -658,6 +736,11 @@ class Sequencer:
         self.quantize = min(1.0, max(0.0, float(d.get("quantize", 1.0))))
         self.song = [SongEntry.from_dict(e) for e in d.get("song", [])]
         self.song_mode = bool(d.get("song_mode", False)) and bool(self.song)
+        self.scenes = [None] * SCENES
+        for i, sd in d.get("scenes", {}).items():
+            if 0 <= int(i) < SCENES:
+                self.scenes[int(i)] = Scene.from_dict(sd)
+        self.scene = None
         unknown = []
         have = {s.key for s in getattr(self.engine, "slots", ())}
         for td in d.get("tracks", []):

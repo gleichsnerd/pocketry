@@ -13,7 +13,7 @@ from __future__ import annotations
 from .views import note_name, use_audio
 from ...core.ui import (Box, Column, Dot, Grid, List, Menu, Row, Screen, Text, ValueRow, component, use_app, use_ref,
                         use_state, use_watch)
-from ..sequencing.sequencer import COMPONENTS, PATTERN_NAMES, PATTERNS
+from ..sequencing.sequencer import COMPONENTS, PATTERN_NAMES, PATTERNS, SCENES
 
 PAGE = 32  # steps on screen at once
 
@@ -297,4 +297,35 @@ def StepComponents(track, index: int, pattern: int | None = None):
                 focusable=True, focus_id="comp:add", on_button=lambda ev: (
                     ev.kind == "press" and ev.button == "A" and (add() or True)), key="add")
     return Column(*[row(n, v) for n, v in comps], adder, gap="sm")
+
+
+@component
+def SceneRow(cols: int = 8):
+    """The sixteen scenes. A recalls one (each track on its next bar while
+    playing), Y stores what plays now there, X clears it, SELECT adds it to
+    the end of the song. Lit: the last recalled; marked: stored."""
+    music = use_music()
+    seq = music.sequencer
+    stored, current = use_watch(lambda: (tuple(sc is not None for sc in seq.scenes), seq.scene))
+
+    def cell(i: int):
+        def on_button(ev) -> bool:
+            if ev.kind != "press":
+                return False
+            if ev.button == "A":
+                music.recall_scene(i)
+            elif ev.button == "Y":
+                music.store_scene(i)
+            elif ev.button == "X" and stored[i]:
+                music.clear_scene(i)
+            elif ev.button == "SELECT" and stored[i]:
+                music.add_scene_to_song(i)
+            else:
+                return False
+            return True
+        return Box(Text(f"{i + 1}" + ("*" if stored[i] else ""), style="step.label"),
+                   style="step", active=current == i, focusable=True, focus_id=f"scene:{i}",
+                   on_button=on_button, key=i)
+
+    return Column(Text("SCENES", style="caption"), Grid(*[cell(i) for i in range(SCENES)], cols=cols), gap="sm")
 

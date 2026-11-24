@@ -33,7 +33,7 @@ from pocketry.audio import (Audio, ChannelStrip, EnvelopeView, LfoView, NotePads
                             ParamPages, use_audio)
 from pocketry.core import App  # noqa: E402
 from pocketry.core.ui import Column, Grid, KnobCard, Row, Text, component, use_watch  # noqa: E402
-from pocketry.audio import RATES, Music, PatternRow, SongList, StepGrid, TransportBar, use_music  # noqa: E402
+from pocketry.audio import RATES, Music, PatternRow, SceneRow, SongList, StepGrid, TransportBar, use_music  # noqa: E402
 from pocketry.audio import PlayerKnobs, PlayerView, SketchPad, TapeDeck, TapeKnobs  # noqa: E402
 from pocketry.audio import (ChipFace, CritterView, FrogsView, GooseView, OrganView, StruckView,  # noqa: E402
                             PresetBrowser, VoiceHead, WaveDrawEditor)
@@ -311,8 +311,9 @@ def main() -> None:
     pages = [
         sequencer_page(),
         ("SONG", Column(PatternRow(music.sequencer.track("bass")), PatternRow(music.sequencer.track("lead")),
-                        SongList(), gap="sm", flex=1),
+                        PatternRow(music.sequencer.track("zoo")), SongList(), gap="sm", flex=1),
          "A pattern / add   Y copy here   X remove part   MENU song mode"),
+        ("SCENE", SceneRow(), "A recall   Y store   X clear   SELECT add to song"),
         tempo_page(),
         ("BASS", ["fm.amount", "fm.frequency", "fm.feedback", "fm.fade"], "knobs"),
         ("LEAD", ["string.tension", "string.decay", "string.impulse", "string.detune"], "knobs"),
