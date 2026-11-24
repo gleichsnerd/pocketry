@@ -10,6 +10,12 @@
 #define M_PI 3.14159265358979323846
 #endif
 #define TINY 1e-18f /* keeps feedback paths out of slow denormal territory */
+/* x * k for a value dying away, landing on zero instead of drifting into denormals (the engine
+ * flushes them while it renders, but not every host does: a browser's WebAssembly can't) */
+static inline float pk_fade(float x, float k) {
+    x *= k;
+    return (x > 1e-15f || x < -1e-15f) ? x : 0.f;
+}
 
 static inline float clampf(float v, float lo, float hi) {
     return v < lo ? lo : (v > hi ? hi : v);

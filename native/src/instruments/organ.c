@@ -99,10 +99,10 @@ static void organ_process(void *self, float *io, int frames) {
                 if (perc) {
                     int pb = perc == 1 ? 3 : 4; /* the 4' (second) or 2 2/3' (third) wheel */
                     x += 1.5f * m->perc[vi] * sinf(2.f * (float)M_PI * m->ph[vi][pb]);
-                    m->perc[vi] *= pfall;
+                    m->perc[vi] = pk_fade(m->perc[vi], pfall);
                 }
                 x += clk * m->click[vi] * pk_noise(&m->rng);
-                m->click[vi] *= cfall;
+                m->click[vi] = pk_fade(m->click[vi], cfall);
                 float e = pk_voice_adsr(v, &env) * v->vel;
                 mono[i] += x * e * norm;
                 if (e > loud) loud = e;

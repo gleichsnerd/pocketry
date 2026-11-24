@@ -724,7 +724,7 @@ static void click_process(void *self, float *io, int frames) {
             if (m->ph >= 1.f) m->ph -= 1.f;
         }
         x *= m->env * g;
-        m->env *= fall;
+        m->env = pk_fade(m->env, fall);
         io[2 * i] += x;
         io[2 * i + 1] += x;
     }

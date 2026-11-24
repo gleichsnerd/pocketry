@@ -90,7 +90,7 @@ static void struck_process(void *self, float *io, int frames) {
         }
         for (int i = 0; i < frames; i++) {
             float push = m->hit[vi];
-            m->hit[vi] = m->hit[vi] > 1e-9f ? m->hit[vi] * hit_fall : 0.f;   /* never into denormals */
+            m->hit[vi] = pk_fade(m->hit[vi], hit_fall);
             float y = 0.f;
             for (int k = 0; k < live; k++) {
                 float o = b1[k] * m->y1[vi][k] + b2[k] * m->y2[vi][k] + g[k] * push;
@@ -99,7 +99,7 @@ static void struck_process(void *self, float *io, int frames) {
                 y += o;
             }
             float c = m->click[vi] * hard * pk_noise(&m->rng) * 0.3f;
-            m->click[vi] = m->click[vi] > 1e-9f ? m->click[vi] * 0.96f : 0.f;
+            m->click[vi] = pk_fade(m->click[vi], 0.96f);
             float e = pk_voice_adsr(v, &env);
             float out = (y + c) * e * amp;
             io[2 * i] += out;
