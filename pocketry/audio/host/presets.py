@@ -4,6 +4,8 @@
     for p in audio.presets.list("struck"): ...      # factory ones first, then yours
     audio.presets.load("lead", "Glass bell")        # one undo step
     audio.presets.delete(preset)                    # yours only, to the trash
+    audio.presets.dice("lead", 0.3)                 # a new sound near this one
+    audio.presets.morph("lead", "Glass bell", "Marimba", 0.4)   # part way between two
 
 A preset holds every control of one module by its own name (so it loads
 into any slot of that module, whatever the slot is called), the module's
@@ -14,6 +16,8 @@ same name makes your own copy, which is listed in its place.
 from __future__ import annotations
 
 import json
+import math
+import random
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -45,6 +49,7 @@ class Presets:
         self.audio = audio
         self.dir = audio.app.files.add_root("presets", audio.app.user_dir / "presets")
         self.version = 0          # bumps on save and delete, for views to watch
+        self.snapshots: dict = {}  # slot key -> {"A": values, "B": values}: SoundLab's two sounds to morph
 
     def _module(self, slot_key: str) -> str:
         return self.audio.engine.slot(slot_key).module.id
@@ -124,6 +129,87 @@ class Presets:
                     d.waves[i] = [max(-1.0, min(1.0, float(v))) for v in w]
             d.send()
         return unknown
+
+    # -- new sounds from old ---------------------------------------------------------
+    # Controls dice and morph leave alone: how loud, how it is played, where it goes.
+    KEEP = {"level", "play_mode", "glide", "mode", "base", "oneshot", "drone", "hum_from", "species"}
+
+    def _norm(self, spec, v: float) -> float:
+        if spec.log and spec.min > 0:
+            return math.log(v / spec.min) / math.log(spec.max / spec.min)
+        return (v - spec.min) / (spec.max - spec.min) if spec.max > spec.min else 0.0
+
+    def _denorm(self, spec, x: float) -> float:
+        x = max(0.0, min(1.0, x))
+        if spec.log and spec.min > 0:
+            return spec.min * (spec.max / spec.min) ** x
+        return spec.min + x * (spec.max - spec.min)
+
+    def _controls(self, slot_key: str):
+        """(spec, param id) of the controls dice and morph move: not KEEP,
+        not a sampler pad's own controls."""
+        slot = self.audio.engine.slot(slot_key)
+        prm = self.audio.params
+        return [(spec, f"{slot_key}.{spec.id}") for spec in slot.module.params
+                if f"{slot_key}.{spec.id}" in prm and spec.id not in self.KEEP and not re.match(r"p\d+_", spec.id)]
+
+    def dice(self, slot_key: str, amount: float = 0.3, seed: int | None = None) -> list[str]:
+        """A new sound near the one a slot has: every control moved by up to
+        `amount` of its range either way (log controls in their own steps),
+        each stepped control changed with chance `amount`. Level, play mode,
+        glide and the like stay. One undo step; returns what changed."""
+        rng = random.Random(seed)
+        amount = max(0.0, min(1.0, float(amount)))
+        prm, changed = self.audio.params, []
+        with self.audio.app.history.group(f"dice {slot_key}"):
+            for spec, pid in self._controls(slot_key):
+                v = prm[pid].value
+                if spec.stepped:
+                    if rng.random() < amount and spec.max > spec.min:
+                        new = float(rng.randint(int(spec.min), int(spec.max)))
+                    else:
+                        continue
+                else:
+                    new = self._denorm(spec, self._norm(spec, v) + amount * rng.uniform(-1.0, 1.0))
+                if new != v:
+                    prm.set(pid, new)
+                    changed.append(pid)
+        return changed
+
+    def _values(self, slot_key: str, preset) -> dict:
+        if isinstance(preset, dict):
+            return preset
+        module = self._module(slot_key)
+        if not isinstance(preset, Preset):
+            found = self.find(module, preset)
+            if found is None:
+                raise KeyError(f"no {module} preset '{preset}'")
+            preset = found
+        return preset.read().get("values", {})
+
+    def snapshot(self, slot_key: str, which: str) -> None:
+        """Keep the slot's sound now as snapshot "A" or "B" (for morph)."""
+        self.snapshots.setdefault(slot_key, {})[which] = dict(self.capture(slot_key)["values"])
+        self.version += 1
+
+    def morph(self, slot_key: str, a, b, x: float) -> None:
+        """Part way between two sounds (presets, names, or {control: value}
+        dicts such as capture()["values"]): x 0 is `a`, 1 is `b`; continuous
+        controls glide (log controls in their own steps), stepped ones switch
+        half way. Level and play mode stay. Successive moves are one undo."""
+        va, vb = self._values(slot_key, a), self._values(slot_key, b)
+        x = max(0.0, min(1.0, float(x)))
+        prm = self.audio.params
+        with self.audio.app.history.group(f"morph {slot_key}"):
+            for spec, pid in self._controls(slot_key):
+                if spec.id not in va or spec.id not in vb:
+                    continue
+                p, q = float(va[spec.id]), float(vb[spec.id])
+                if spec.stepped:
+                    new = p if x < 0.5 else q
+                else:
+                    new = self._denorm(spec, self._norm(spec, p) + (self._norm(spec, q) - self._norm(spec, p)) * x)
+                prm.set(pid, new)
 
     def delete(self, preset: Preset) -> None:
         if preset.factory:

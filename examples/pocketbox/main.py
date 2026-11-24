@@ -38,7 +38,7 @@ from pocketry.audio import (RATES, GenerateView, MidiTrackView, Music, PatternRo
 from pocketry.audio import PlayerKnobs, PlayerView, SketchPad, TapeDeck, TapeKnobs  # noqa: E402
 from pocketry.audio import (ChipFace, CritterView, FrogsView, GooseView, OrganView, StruckView,  # noqa: E402
                             PresetBrowser, PunchPads, ScaleLockView, VoiceHead, WaveDrawEditor, ModMatrixView, WavetableView,
-                            TuningView, CpuView, TrackerView)
+                            TuningView, CpuView, TrackerView, SoundLab)
 
 KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
 
@@ -341,6 +341,7 @@ def main() -> None:
         ("BASS", ["fm.amount", "fm.frequency", "fm.feedback", "fm.fade"], "knobs"),
         ("LEAD", ["string.tension", "string.decay", "string.impulse", "string.detune"], "knobs"),
         envelope_page("fm", "B.ENV"),
+        ("LAB", SoundLab("fm"), "A: DICE, KEEP A, KEEP B   A+d-pad: AMOUNT, MORPH"),
         ("MIX", MixView(), "A+d-pad adjust   A mute/solo   X reset"),
         ("DUCK", ["lead.duck_from", "lead.duck", "lead.duck_release", "zoo.duck_from", "zoo.duck",
                   "zoo.duck_release"], "knobs"),

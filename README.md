@@ -1044,6 +1044,15 @@ voice, critter and mouth stop rendering after half a second of silence (they
 cost as much silent as sounding). `python3 tools/cpu_budget.py` times every
 engine with 1 and 8 notes on the machine it runs on; run it on the handheld.
 
+### Dice and morph
+
+`audio.presets.dice("lead", 0.3)` makes a new sound near the one a slot has:
+every control moved by up to 30% of its range (log controls in their own
+steps), stepped ones sometimes switched; level, play mode and glide stay.
+`audio.presets.morph("lead", "Glass bell", "Marimba", 0.4)` sets a sound part
+way between two presets (or snapshots: `presets.snapshot(slot, "A")`).
+`SoundLab(slot)`: DICE, KEEP A, KEEP B and a MORPH knob between them.
+
 ### Sidechain ducking
 
 Every mixer strip can duck: `mixer.channel(1).duck(0, db=9, release=150)`
@@ -1186,7 +1195,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 683 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 686 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
