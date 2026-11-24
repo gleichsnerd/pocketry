@@ -56,6 +56,10 @@ PRESETS = {
     "forge": {"Smithy": {"strike": 5, "metal": 0.6, "weight": 0.5},
               "Ringing anvil": {"strike": 0, "metal": 1.0, "weight": 0.3},
               "Sledge": {"strike": 1, "weight": 1.0}},
+    "positive": {"Chapel": {"stops": 1, "chiff": 0.45, "wind": 0.35},
+                 "Stopped flute": {"stops": 0, "chiff": 0.7, "wind": 0.25},
+                 "Regal": {"stops": 2, "chiff": 0.1, "wind": 0.3},
+                 "Full plenum": {"stops": 3, "chiff": 0.4, "wind": 0.45, "tremulant": 0.0}},
     "fm": {"Electric piano": {"topology": 0, "frequency": 1.0, "amount": 0.35, "fade": 600.0, "feedback": 0.1},
            "Bell": {"topology": 0, "frequency": 3.5, "amount": 0.6, "fade": 1500.0}},
 }

@@ -37,12 +37,14 @@ ENGINES = {
     "harp": ["tone", "decay", "body", "shimmer", "run"],
     "carnyx": ["growl", "rattle", "head", "blare"],
     "forge": ["strike", "metal", "weight", "damp"],
+    "positive": ["stops", "chiff", "wind", "tremulant"],
 }
 # what a control is measured against: some only show with others set
 LIVELY = {"brass": {"pitches": 1}, "gurdy": {"buzz": 0.8}}
 HELD = {"field": {"drum": 0}, "forge": {"strike": 0}}
 # over in a moment, so measured on their own below: the pipes' gracenote, the bugle's blat
-MOMENTARY = {("pipes", "grace"), ("brass", "blat"), ("harp", "run")}
+MOMENTARY = {("pipes", "grace"), ("brass", "blat"), ("harp", "run"), ("positive", "chiff"),
+             ("positive", "tremulant")}  # a shake over time, measured below
 
 
 class EveryEngine(unittest.TestCase):
@@ -116,7 +118,7 @@ class WhatEachIsFor(unittest.TestCase):
     def test_in_tune(self):
         for module, kw in (("gurdy", {"drones": 0.0, "buzz": 0.0}), ("pipes", {"drones": 0.0}),
                            ("shawm", {}), ("shawm", {"bore": 1}), ("brass", {"pitches": 1}), ("harp", {}),
-                           ("carnyx", {"growl": 0.0})):
+                           ("carnyx", {"growl": 0.0}), ("positive", {}), ("positive", {"stops": 0})):
             s = self.synth(module, **kw)
             s.e.note_on(57, 1.0)
             x = s.left(SR)[SR // 4:]
@@ -266,6 +268,28 @@ class WhatEachIsFor(unittest.TestCase):
         env = [rms(y[i:i + 240]) for i in range(0, len(y) - 240, 240)]
         onsets = sum(1 for i in range(1, len(env)) if env[i] > 1.8 * env[i - 1] and env[i] > 0.01)
         self.assertGreaterEqual(onsets, 4)   # link after link
+
+    def test_positive_chiff_speaks_high_first_and_the_flute_is_hollow(self):
+        s = self.synth("positive", chiff=1.0)
+        s.e.note_on(57, 1.0)
+        x = s.left(SR // 2)
+        early, late = x[480:2400], x[SR // 4:]
+        ratio = lambda y: magnitude(y, 660.0) / (magnitude(y, 220.0) + 1e-9)
+        self.assertGreater(ratio(early), 1.5 * ratio(late))      # the third harmonic before the fundamental
+        flute = self.synth("positive", stops=0)
+        flute.e.note_on(57, 1.0)
+        y = flute.left(SR)[SR // 2:]
+        self.assertLess(magnitude(y, 440.0), 0.3 * magnitude(y, 660.0))  # stopped pipe: odd harmonics
+
+    def test_positive_tremulant_shakes_the_wind(self):
+        def wobble(trem):
+            s = self.synth("positive", tremulant=trem, wind=0.0)
+            s.e.note_on(57, 1.0)
+            x = s.left(2 * SR)[SR // 2:]
+            env = [rms(x[i:i + 1920]) for i in range(0, len(x) - 1920, 960)]
+            mean = sum(env) / len(env)
+            return (max(env) - min(env)) / mean
+        self.assertGreater(wobble(1.0), 3 * wobble(0.0) + 0.05)
 
     def _hit(self, note=60, n=SR // 2, **kw):
         s = self.synth("field", **kw)
