@@ -38,3 +38,40 @@ def PunchPads(key: str = "punch_in", cols: int = 3):
     return Column(Grid(*[pad(i, nm) for i, nm in enumerate(names)], cols=cols),
                   Grid(ParamKnob(f"{key}.division", key="d"), ParamKnob(f"{key}.amount", key="a"), cols=2),
                   gap="sm", flex=1)
+
+
+_KEYNAMES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+
+
+@component
+def ScaleLockView():
+    """Hold the keys to a scale: MODE (OFF, SNAP to the nearest scale note,
+    FOLD every key onto a scale step), KEY and SCALE; then pads of the scale."""
+    from ...core.ui import KnobCard
+    from ..sequencing.transpose import SCALE_NAMES, scale_notes
+    from .views import NotePads
+    audio = use_audio()
+    lock = use_watch(lambda: audio.scale_lock)
+    key, scale, mode = lock if lock else (0, "MAJOR", "OFF")
+    modes = ("OFF", "SNAP", "FOLD")
+
+    def knob(label, value, text, adjust, fid):
+        return KnobCard(label, value, text, False, focusable=True, focus_id=fid, adjust="hold",
+                        on_adjust=lambda steps, fine: adjust(1 if steps > 0 else -1))
+
+    def put(k=key, s=scale, m=mode):
+        audio.set_scale_lock(None if m == "OFF" else k, s, "SNAP" if m == "OFF" else m)
+        if m == "OFF":
+            audio.scale_lock = None
+
+    pads_from = 60 if mode == "FOLD" else 48
+    pads = NotePads(list(range(60, 76)) if mode == "FOLD" else scale_notes(key, scale, pads_from, 16), cols=8,
+                    key=f"{key}{scale}{mode}")
+    return Column(Grid(knob("MODE", modes.index(mode) / 2, mode,
+                            lambda d: put(m=modes[(modes.index(mode) + d) % 3]), "lock:mode"),
+                       knob("KEY", key / 11, _KEYNAMES[key], lambda d: put(k=(key + d) % 12), "lock:key"),
+                       knob("SCALE", SCALE_NAMES.index(scale) / (len(SCALE_NAMES) - 1), scale,
+                            lambda d: put(s=SCALE_NAMES[(SCALE_NAMES.index(scale) + d) % len(SCALE_NAMES)]),
+                            "lock:scale"),
+                       cols=3),
+                  pads, gap="sm")

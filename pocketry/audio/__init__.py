@@ -25,7 +25,7 @@ from .host.mixer import Mixer, Strip, fader_db, fader_position  # noqa: F401
 from .host.library import SampleInfo, SampleLibrary  # noqa: F401
 from .sequencing.clock import Transport  # noqa: F401
 from .sequencing.render import render_wav  # noqa: F401
-from .sequencing.transpose import SCALES, Transposer  # noqa: F401
+from .sequencing.transpose import SCALES, Transposer, fold, scale_notes, snap  # noqa: F401
 from .sequencing.generate import dice_notes, dice_rhythm, dice_velocity, euclid, fill_euclid  # noqa: F401
 from .sequencing.sequencer import COMPONENTS, PATTERNS, RATES, SCENES, Scene, Sequencer, SongEntry, Step, Track  # noqa: F401
 from .sequencing.service import Music  # noqa: F401
@@ -38,7 +38,7 @@ from .ui.tape import TapeDeck, TapeKnobs, TapeView  # noqa: F401
 from .ui.players import PlayerKnobs, PlayerView, SketchPad, TunerView  # noqa: F401
 from .ui.faces import MooView, VoiceHead  # noqa: F401
 from .ui.presets import PresetBrowser  # noqa: F401
-from .ui.perform import PunchPads  # noqa: F401
+from .ui.perform import PunchPads, ScaleLockView  # noqa: F401
 from .ui.modmatrix import ModMatrixView  # noqa: F401
 from .host.modmatrix import ModMatrix, Route  # noqa: F401
 from .host.native import MOD_SOURCES  # noqa: F401
@@ -66,4 +66,5 @@ __all__ = ["Audio", "Engine", "NativeError", "ParamStore", "Mixer", "Strip", "fa
            "PLAYERS", "Arpeggio", "Endless", "Finger", "Hold", "Sketch", "Tombola",
            "TapeDeck", "TapeKnobs", "TapeView", "PlayerKnobs", "PlayerView", "SketchPad", "TunerView", "MooView", "VoiceHead",
            "GooseView", "FrogsView", "ChipFace", "CritterView", "OrganView", "StruckView", "WaveDrawEditor", "PresetBrowser", "Preset", "Presets", "PunchPads", "MultiSampleView", "Zone", "root_from_name",
-           "ModMatrixView", "ModMatrix", "Route", "MOD_SOURCES", "WavetableView", "factory_tables"]
+           "ModMatrixView", "ModMatrix", "Route", "MOD_SOURCES", "WavetableView", "factory_tables",
+           "ScaleLockView", "snap", "fold", "scale_notes"]

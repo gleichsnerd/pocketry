@@ -71,6 +71,8 @@ class Audio:
         self.held_notes = set()  # notes currently down, from any source (for the UI)
         self.note_listeners = []  # fn(note, velocity) for every note played by hand; any thread
         self.key_filter = None    # fn(note, velocity or None for a release) -> True if it took the key (a player)
+        self.scale_lock = None    # (key, scale, mode) while keys are held to a scale: see set_scale_lock
+        self._locked: dict = {}   # key pressed -> note it played, so its release lets go of the same
         self._sustain = False
         self._sustained = set()
         if self.midi:
@@ -107,6 +109,8 @@ class Audio:
         app.project_part("multisamples", self._dump_multisamples, self._load_multisamples)
         app.project_part("modmatrix", lambda: self.mod.to_dict(), lambda d: self.mod.load(d))
         app.project_part("wavetables", self._dump_wavetables, self._load_wavetables)
+        app.project_part("scale_lock", lambda: list(self.scale_lock) if self.scale_lock else None,
+                         lambda d: self.set_scale_lock(*d) if d else self.set_scale_lock(None))
         app.add_menu(self._menu_items)
         if status is not None:
             app.add_status(AudioStatus if status == "default" else status)
@@ -703,6 +707,10 @@ class Audio:
         """Start a note (middle C = 60), for `note_slot` or the given slot.
         Safe from any thread."""
         self._sustained.discard(note)
+        if slot is None and self.scale_lock is not None:
+            played = self._lock_note(note)
+            self._locked[note] = played
+            note = played
         self.held_notes.add(note)
         velocity = max(0.0, min(1.0, velocity))
         kf = self.key_filter
@@ -713,6 +721,10 @@ class Audio:
             fn(note, velocity)
 
     def note_off(self, note: int, slot: str | None = None) -> None:
+        if slot is None and note in self._locked:
+            note = self._locked.pop(note)
+            if note in self._locked.values():   # another key still holds the note it snapped to
+                return
         self.held_notes.discard(note)
         kf = self.key_filter
         if slot is None and kf is not None and kf(note, None):
@@ -722,7 +734,26 @@ class Audio:
         else:
             self.engine.note_off(note, **self._where(slot))
 
+    def set_scale_lock(self, key: int | None, scale: str = "MAJOR", mode: str = "SNAP") -> None:
+        """Hold the keys played by hand (pads, keyboard, MIDI) to a scale.
+        SNAP: a key out of the scale plays the nearest scale note. FOLD: every
+        key is a step of the scale (middle C the key's root), so there are no
+        wrong keys. key=None lets go. Sequenced notes are not changed."""
+        from .scales import SCALES
+        if key is None:
+            self.scale_lock = None
+            return
+        if scale not in SCALES or mode.upper() not in ("SNAP", "FOLD"):
+            raise ValueError(f"scale one of {', '.join(SCALES)}; mode SNAP or FOLD")
+        self.scale_lock = (int(key) % 12, scale, mode.upper())
+
+    def _lock_note(self, note: int) -> int:
+        from .scales import fold, snap
+        key, scale, mode = self.scale_lock
+        return fold(note, key, scale) if mode == "FOLD" else snap(note, key, scale)
+
     def all_notes_off(self) -> None:
+        self._locked.clear()
         self.held_notes.clear()
         self._sustained.clear()
         self.engine.all_notes_off()

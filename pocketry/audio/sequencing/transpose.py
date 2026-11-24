@@ -17,16 +17,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-SCALES = {
-    "MAJOR": (0, 2, 4, 5, 7, 9, 11),
-    "MINOR": (0, 2, 3, 5, 7, 8, 10),
-    "DORIAN": (0, 2, 3, 5, 7, 9, 10),
-    "MIXOLYDIAN": (0, 2, 4, 5, 7, 9, 10),
-    "HARMONIC": (0, 2, 3, 5, 7, 8, 11),
-    "PENTATONIC": (0, 2, 4, 7, 9),
-    "MINOR PENT": (0, 3, 5, 7, 10),
-    "CHROMATIC": tuple(range(12)),
-}
+from ..host.scales import SCALES, fold, scale_notes, snap  # noqa: F401  (kept here for the sequencer's users)
+
 SCALE_NAMES = tuple(SCALES)
 PROGRESSION_MAX = 8
 
