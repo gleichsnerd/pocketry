@@ -108,7 +108,7 @@ def dice_notes(track, transposer=None, amount: float = 0.5, low: int | None = No
     def change():
         for i in picked:
             st = track.steps[i]
-            root = rng.choice(pool)
+            root = rng.choice([n for n in pool if n != st.notes[0]] or pool)   # a new note, not the same again
             st.notes = [max(0, min(127, root + (n - st.notes[0]))) for n in st.notes]
     _edit(track, f"{track.name} dice notes", change)
     return len(picked)
