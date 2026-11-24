@@ -556,7 +556,12 @@ as often as the screen wants. It shares the input with a recording.
 ### Period engines
 
 Instruments from before the microphone: a medieval band, a 1916
-regiment, an elven court and a dwarven forge. Each is its own library; all of them are original designs.
+regiment, an elven court and a dwarven forge. Each is its own library; all
+of them are original designs. The winds are waveguides (`pk_wave.h`): the
+shawm, crumhorn and pipes are reeds on bores (after STK's Saxofony and
+Clarinet), and the bugle and carnyx are lips buzzing into tubes that ring
+and bloom. Every one has a player's drift and vibrato, and the drums vary a
+little from stroke to stroke.
 
 | Module | Library | Controls |
 |---|---|---|
