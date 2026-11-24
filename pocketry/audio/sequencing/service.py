@@ -175,6 +175,82 @@ class Music:
         if self._clock_out:
             self._clock_out.bpm = self.transport.bpm
 
+    # -- MIDI files ------------------------------------------------------------------
+    def export_midi(self, path=None, bars: float | None = None, seed: int = 1) -> Path:
+        """Write what the sequence plays (`bars` of it, by default the song
+        or the longest pattern) to a Standard MIDI File: one MIDI track per
+        track. The path defaults to a new name in the bounces folder. See
+        sequencing/smf.py."""
+        from . import smf
+
+        beats = 4.0 * bars if bars is not None else self.song_beats()
+        if path is None:
+            path = self.app.files.unique(self.audio.bounces_dir, time.strftime("SONG %Y%m%d %H%M%S"), ".mid")
+        bpm, tracks = smf.capture(self.sequencer, beats, seed)
+        return smf.write(path, bpm, tracks)
+
+    def import_midi(self, path, slot: str | None = None, set_tempo: bool = True) -> list:
+        """Read a MIDI file onto tracks of steps, one per MIDI track with notes
+        (an existing track of the same name is replaced, a new one plays
+        `slot`, by default the armed track's). Sixteenth steps; a file longer
+        than 64 of them fills patterns A, B ... (up to H) and becomes the
+        song. Patterns end on whole bars. With `set_tempo`, the file's tempo too. One undo step for the
+        steps. Returns the tracks."""
+        from . import smf
+        from .sequencer import MAX_STEPS, PATTERNS
+
+        f = smf.read(path)
+        if not f.tracks:
+            raise ValueError("no notes in the file")
+        slot = slot or (self.armed.slot if self.armed else None)
+        if set_tempo:
+            self.set_bpm(f.bpm)
+        rate = 0.25
+        steps = max(1, -(-f.beats // 4)) * 16   # whole bars
+        steps = int(steps)
+        chunks = min(PATTERNS, -(-steps // MAX_STEPS))
+        made = []
+        names = set()
+        with self.app.history.group(f"import {Path(path).name}"):
+            for k, mt in enumerate(f.tracks):
+                name = mt.name or Path(path).stem
+                while name in names:
+                    name = f"{name} {k + 1}"
+                names.add(name)
+                try:
+                    t = self.sequencer.track(name)
+                except KeyError:
+                    t = self.add_track(name, slot=slot)
+                t.rate = rate
+                cells: dict = {}
+                for n in mt.notes:
+                    i = round(n.start / rate)
+                    if i >= chunks * MAX_STEPS:
+                        continue
+                    cell = cells.setdefault(i, {"notes": [], "vel": 0.0, "gate": 0.0})
+                    if n.note not in cell["notes"]:
+                        cell["notes"].append(n.note)
+                    cell["vel"] = max(cell["vel"], n.velocity)
+                    cell["gate"] = max(cell["gate"], n.length / rate)
+                for p in range(chunks):
+                    t.select(p)
+                    t.clear()
+                    t.length = min(MAX_STEPS, steps - p * MAX_STEPS) if p == chunks - 1 else MAX_STEPS
+                    for i, cell in cells.items():
+                        if p * MAX_STEPS <= i < (p + 1) * MAX_STEPS:
+                            t.set(i - p * MAX_STEPS, sorted(cell["notes"]), velocity=max(0.05, cell["vel"]),
+                                  gate=max(0.05, min(cell["gate"], 16.0)))
+                t.select(0)
+                made.append(t)
+        if chunks > 1:
+            def song():
+                self.sequencer.song = []
+                for p in range(chunks):
+                    self.sequencer.add_entry(1, {t.name: p for t in made})
+                self.sequencer.song_mode = True
+            self._song_edit("song from MIDI", song)
+        return made
+
     # -- slicing ---------------------------------------------------------------------
     def slice_to_track(self, slot: str, track: str | None = None, how: str = "transients", count: int = 16,
                        sensitivity: float = 0.5, fit_tempo: bool = True, bars: int | None = None):
@@ -642,6 +718,31 @@ class Music:
             items += [("Bounce song", bounce(False)), ("Bounce stems", bounce(True))]
             items += [(f"Resample into {s.key}", resample_into(s.key)) for s in self.audio.engine.slots
                       if s.module.id == "sampler"]
+
+        def export_midi():
+            try:
+                path = self.export_midi()
+            except (OSError, ValueError) as exc:
+                app.toast(f"MIDI export failed: {exc}", 4.0)
+            else:
+                app.toast(f"Wrote {path.name} to bounces/", 3.0)
+            return True
+
+        def import_midi():
+            from ...core.ui import FileBrowser
+
+            def chosen(path):
+                try:
+                    made = self.import_midi(path)
+                except (OSError, ValueError) as exc:
+                    app.toast(f"Cannot import: {exc}", 4.0)
+                else:
+                    app.toast(f"{len(made)} track{'s' if len(made) != 1 else ''} from {Path(path).name}", 3.0)
+            app.push(FileBrowser("MIDI file", exts={".mid", ".midi"}, on_pick=chosen))
+            return True
+        if self.sequencer.tracks:
+            items.append(("Export MIDI file", export_midi))
+        items.append(("Import MIDI file", import_midi))
 
         def slice_steps(key):
             def go():

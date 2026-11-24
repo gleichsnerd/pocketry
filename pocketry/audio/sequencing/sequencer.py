@@ -749,11 +749,13 @@ class Sequencer:
             return index
 
     # -- projects -------------------------------------------------------------------
-    def snapshot(self, seed: int | None = None) -> "Sequencer":
-        """A stopped copy with its own transport, on the same engine: what a
-        bounce plays, so editing steps meanwhile changes nothing in the file."""
+    def snapshot(self, seed: int | None = None, engine=None) -> "Sequencer":
+        """A stopped copy with its own transport, on the same engine (or
+        `engine`): what a bounce plays, so editing steps meanwhile changes
+        nothing in the file."""
         from .clock import Transport
-        copy = Sequencer(self.engine, self.params, Transport(self.engine, self.transport.bpm),
+        engine = engine or self.engine
+        copy = Sequencer(engine, self.params, Transport(engine, self.transport.bpm),
                          self.lookahead / self.engine.sample_rate, seed)
         with self._lock:
             copy.swing = self.swing
