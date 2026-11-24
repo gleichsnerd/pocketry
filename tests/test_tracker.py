@@ -273,6 +273,28 @@ class Service(AppCase):
         self.music.play()
         self.draw()
 
+    def test_step_entry(self):
+        self.app.push(Screen(TrackerView([self.lead])))
+        self.draw()
+        self.audio.note_on(64, 0.5)                                       # REC off: nothing written
+        self.audio.note_off(64)
+        self.draw()
+        self.assertFalse(self.lead.steps[0].on)
+        self.music.recording = True
+        for n in (64, 67, 71):
+            self.audio.note_on(n, 0.9)
+            self.audio.note_off(n)
+        self.draw()
+        self.assertEqual([s.notes for s in self.lead.steps[:4]], [[64], [67], [71], []])
+        self.assertAlmostEqual(self.lead.steps[1].velocity, 0.9)
+        self.audio.note_on(72, 0.9)                                       # the cursor moved on: row 3
+        self.draw()
+        self.assertEqual(self.lead.steps[3].notes, [72])
+        self.app.pop()
+        self.draw()
+        self.audio.note_on(50, 0.9)                                       # the tracker gone: it no longer listens
+        self.assertFalse(self.lead.steps[4].on)
+
     def test_instrument_column(self):
         self.audio.load_plugin("pk_chip")
         self.audio.add("chip", "chip")

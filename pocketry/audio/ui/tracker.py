@@ -16,6 +16,7 @@ playing row is lit; under the grid, the field under the cursor in words.
     hold A + UP / DOWN   note a semitone (with Y: an octave), instrument, volume, effect value
     hold A + LEFT/RIGHT  note an octave; on the effect, the next command
     X                    clear the field (a note: the step goes off)
+    keys (REC on, stopped) step entry: a key played writes its note at the cursor, a row down
     SELECT               the track's groove: STRAIGHT, SHUFFLE, LILT ... (in its heading)
     hold Y + SELECT      the track's direction: forward, reverse (<<), ping-pong (<>), random (??)
 
@@ -31,7 +32,8 @@ from __future__ import annotations
 import pygame
 
 from ...core import paint
-from ...core.ui import Box, Column, Draw, Text, component, use_ref, use_state, use_theme, use_watch
+from ...core.ui import (Box, Column, Draw, Text, component, use_effect, use_frame, use_ref, use_state, use_theme,
+                        use_watch)
 from ..sequencing.sequencer import COMPONENTS, DIRECTIONS, GROOVES
 from .sequencing import use_music
 from .views import use_audio
@@ -135,6 +137,31 @@ def TrackerView(tracks=None, visible: int = 3):
                 tuple((x.pattern, music.groove_name(x), x.direction) for x in cols), rows)
 
     st = use_watch(state)
+    heard = use_ref(list)   # keys played (any thread), written on the next frame
+
+    def listen():
+        def took(note, velocity):
+            if music.recording and not music.playing:
+                heard.current.append((note, velocity))
+        audio.note_listeners.append(took)
+        return lambda: audio.note_listeners.remove(took) if took in audio.note_listeners else None
+    use_effect(listen, ())
+
+    def step_entry():
+        if not heard.current:
+            return
+        got, heard.current[:] = list(heard.current), []
+        tr, _i, _f = current()
+        if tr is None:
+            return
+        c = cursor.current
+        for note, velocity in got:
+            i = c["row"]
+            tr.edit(i, on=True, notes=[note], velocity=max(0.05, velocity), merge=False)
+            tr.note = note
+            c["row"] = min(tr.length - 1, i + 1)
+        bump()
+    use_frame(step_entry)
 
     def current():
         ts = tracks_now()

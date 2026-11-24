@@ -1121,6 +1121,10 @@ note's own vibrato), SWP (each note's own pitch slid over the step), RPT,
 BND, OCT, CHN (chance), DLY (late) and LEN (gate). VIB and SWP move one note
 at a time (per-note bend), so a chord can have one note sliding.
 
+Step entry: with REC on and the sequence stopped, a key played (pads,
+keyboard, MIDI) writes its note and velocity at the tracker's cursor and
+moves a row down.
+
 Directions: `music.set_direction(track, "PINGPONG")` walks a track's
 steps FORWARD, REVERSE, PINGPONG (there and back, the ends once) or RANDOM
 (the screen showing the step the sound plays); Y+SELECT on the tracker.
@@ -1246,7 +1250,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 703 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 704 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
