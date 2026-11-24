@@ -797,6 +797,18 @@ starter made into tracks at its tempo (`use_starter`), or the song's tempo
 and key from the name (`set_song_from`). `slice_to_track(...,
 loop_bpm=90)` is the slicing underneath.
 
+**Rendering other instruments.** `tools/render_presets.py` runs on your
+computer with your own copy of a plugin (VST3, or an Audio Unit on macOS,
+through `pip install pedalboard`) and turns its presets into what Pocketry
+plays: a folder of WAVs per preset, one per note and named for it ("Glass
+Pad C4.wav"), every note at the same gain with the loudest at -1 dBFS, for
+`audio.load_multisample(slot, folder)`; or with `--drone`, one long take
+per preset with a loop baked in (and named in the WAV), for a drone's
+SAMPLE source. Presets come from files the plugin loads (`--presets
+*.vstpreset`) or, for any plugin, from its own window (`--pick`: choose a
+preset there, close it, name the take). What you render is yours, and
+stays on your devices.
+
 **Streams.** A long sound needn't sit in memory. `audio.streams.open(path)`
 decodes it once, a piece at a time, into a raw file in the user folder's
 cache (named for the file's path, size and time: the next load decodes
@@ -1417,7 +1429,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 773 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 778 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -1575,7 +1587,10 @@ Tested here (desktop Linux, x86_64, no sound card), 773 automated tests; CI runs
   grid at the song's tempo with its MIDI on a prism, a one-shot rooted by
   its name, a texture into the drone, a song starter made a song, the
   song's key from a name, the browser's tabs, preview, fits-the-key and
-  menu, and a pack opened from the main menu.
+  menu, and a pack opened from the main menu. The render tool (with a
+  stand-in plugin): a preset rendered note by note at one gain and named
+  so the multisampler maps it back, silence skipped, a drone take looping
+  without a click, the command line loading each preset.
   Euclidean spreads (3 in 8, 5 in
   8, 5 in 16), rotation, filling with notes kept and one undo; dice in key
   with chord shapes kept, velocity bounds, rhythm flips, seeds. A preset on
