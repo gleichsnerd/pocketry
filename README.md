@@ -576,6 +576,8 @@ little from stroke to stroke.
 | `positive` | `pk_positive` | STOPS (FLUTE, PRINCIPAL, REGAL, PLENUM), CHIFF, WIND, TREMULANT, ACTION. A carried chamber organ: flue pipes that spit as they speak (their upper harmonics first), bellows that hiss and sag under many notes, every pipe tuned a hair from its neighbours. ACTION: the keys knocking down and ticking up, and the wind chest's thump as a pallet opens |
 | `gramophone` | `pk_gramophone` | MEDIUM (CYLINDER, DISC, WIRELESS), WEAR, WOW, HORN, MIX. An acoustic recording: the narrow band, mono, the horn's honk, hiss, crackle and the scratch once a turn, the motor wavering; WIRELESS fades and whistles |
 | `stage` | `pk_stage` | DISTANCE, SIDE, WALLS. Where a player stands in the hall, on a channel after its instrument: further back is quieter, duller and narrower, with the first echoes off floor and walls arriving sooner and nearly as loud; SIDE places by the arrival time and level at each ear; the direct sound is never delayed, so players at different distances stay in time |
+| `ensemble` | `pk_ensemble` | PLAYERS, SPREAD, LOOSE. One voice made a section: each extra player comes in a few milliseconds early or late, sits a few cents off and wanders, plays a little louder or softer, brighter or duller, and stands elsewhere across the stage. No regular sweep, so not a chorus. Balanced to sound as loud as the soloist; PLAYERS 1 passes the voice through untouched |
+| `hall` | `pk_hall` | SIZE, DAMP, PREDELAY, WIDTH, MIX. A large room's long tail: four diffusing allpasses into an eight-line feedback delay network (Householder mixing, highs lost on each pass, two lines gently moving so it never rings metallic). SIZE runs from about 0.8 s to 6 s |
 
 Factory presets: Village dance and Lament (gurdy), Highland and Lament at
 dawn (pipes), Town wait, Crumhorn consort and Great bass (shawm),
@@ -1148,7 +1150,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 677 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 681 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

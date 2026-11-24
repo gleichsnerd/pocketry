@@ -127,8 +127,8 @@ static void stage_process(void *self, float *io, int frames) {
         m->refl_lp[0] += (rl - m->refl_lp[0]) * wk;
         m->refl_lp[1] += (rr - m->refl_lp[1]) * wk;
 
-        /* a stereo instrument keeps its width up close */
-        float keep = wide * (1.f - dist) * (1.f - 0.5f * fabsf(side));
+        /* a stereo source (a section) keeps most of its width, a little less further back */
+        float keep = wide * (1.f - 0.6f * dist) * (1.f - 0.4f * fabsf(side));
         io[2 * i] = dl + m->refl_lp[0] + keep;
         io[2 * i + 1] = dr + m->refl_lp[1] - keep;
         m->w = (m->w + 1) & (ST_LINE - 1);

@@ -564,3 +564,78 @@ class AnvilBeats(unittest.TestCase):
             e = [math.log(sum(v * v for v in x[i:i + hop]) / hop + 1e-12) for i in range(0, len(x) - hop, hop)]
             return sum(abs(e[i + 1] - 2 * e[i] + e[i - 1]) for i in range(1, len(e) - 1)) / (len(e) - 2)
         self.assertGreater(wobble(1.0), 0.01)  # a perfect anvil measures about 0.003
+
+
+def _through(test, lib, module, xs, **params):
+    e = Engine(SR, 1024)
+    test.addCleanup(e.close)
+    e.load_plugin(lib)
+    p = ParamStore(e)
+    p.register_slot(e.add_input(0, "in"))
+    p.register_slot(e.add(module, "fx", 0))
+    for k, v in params.items():
+        p.set(f"fx.{k}", v)
+    e.reset()
+    out = array.array("f")
+    for at in range(0, len(xs), 1024):
+        chunk = xs[at:at + 1024]
+        buf = (C.c_float * (2 * len(chunk)))()
+        e.render_duplex(buf, len(chunk), 2, (C.c_float * len(chunk))(*chunk), 1)
+        out.extend(array.array("f", bytes(buf)))
+    return out
+
+
+def _corr(a, b):
+    ma, mb = sum(a) / len(a), sum(b) / len(b)
+    num = sum((x - ma) * (y - mb) for x, y in zip(a, b))
+    den = math.sqrt(sum((x - ma) ** 2 for x in a) * sum((y - mb) ** 2 for y in b)) + 1e-12
+    return num / den
+
+
+class Ensemble(unittest.TestCase):
+    """One voice made a section: as loud, wider, never in perfect step."""
+
+    def tone(self):
+        """A bowed-ish note: a bright harmonic tone, its pitch and bow pressure never quite still."""
+        out, ph = [], 0.0
+        for i in range(SR):
+            ph += 2 * math.pi * 330 * (1 + 0.002 * math.sin(i / 3100)) / SR
+            out.append(0.2 * sum(math.sin(k * ph) / k for k in range(1, 9)) * (0.7 + 0.3 * math.sin(i / 9000)))
+        return out
+
+    def test_a_soloist_passes_untouched(self):
+        xs = self.tone()
+        y = _through(self, "pk_ensemble", "ensemble", xs, players=1)
+        self.assertLess(max(abs(a - b) for a, b in zip(y[0::2], xs)), 1e-5)
+
+    def test_a_section_is_as_loud_and_wider(self):
+        xs = self.tone()
+        rms = lambda v: math.sqrt(sum(x * x for x in v) / len(v))
+        solo = _through(self, "pk_ensemble", "ensemble", xs, players=1)
+        band = _through(self, "pk_ensemble", "ensemble", xs, players=5, spread=1.0, loose=0.6)
+        l, r = band[0::2][SR // 4:], band[1::2][SR // 4:]
+        self.assertLess(_corr(l, r), 0.9)                              # not one point any more
+        self.assertLess(abs(20 * math.log10(rms(l + r) / rms(solo[0::2][SR // 4:]))), 3.0)  # each ear
+        self.assertTrue(all(math.isfinite(v) for v in band))
+
+
+class Hall(unittest.TestCase):
+    """A long tail: bigger rooms ring longer; the ears hear it differently; it stays bounded."""
+
+    def test_rings_longer_in_a_bigger_room_and_spreads(self):
+        click = [0.0] * (SR * 3)
+        click[100] = 1.0
+        def tail(size):
+            y = _through(self, "pk_hall", "hall", click, size=size, mix=1.0, predelay=10.0)
+            l, r = y[0::2], y[1::2]
+            seg = l[SR:SR + SR // 2]
+            return math.sqrt(sum(v * v for v in seg) / len(seg)), _corr(l[SR // 10:SR], r[SR // 10:SR])
+        small, big = tail(0.1), tail(0.9)
+        self.assertGreater(big[0], 10 * small[0])
+        self.assertLess(abs(big[1]), 0.5)
+
+    def test_bounded(self):
+        noise = [0.7 * math.sin(i * 0.31) * math.sin(i * 0.0007) for i in range(SR * 2)]
+        y = _through(self, "pk_hall", "hall", noise, size=1.0, damp=0.0, mix=1.0)
+        self.assertTrue(all(math.isfinite(v) for v in y))
+        self.assertLess(max(abs(v) for v in y), 4.0)

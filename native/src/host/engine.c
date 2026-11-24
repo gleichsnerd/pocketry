@@ -14,7 +14,7 @@
 #define pk_yield() sched_yield()
 #endif
 
-#define PK_MAX_SLOTS 32
+#define PK_MAX_SLOTS 64
 #define PK_RING 1024 /* power of two */
 #define PK_CHUNK 64  /* control-rate granularity in frames */
 
