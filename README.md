@@ -124,6 +124,23 @@ new device: it measures startup, engine speed, the audio device at three
 buffer sizes and UI frame times, shows the report and saves it to
 `user/bench.txt`. On any machine: `python3 -m pocketry.bench`.
 
+**Pocketry Check** (`examples/check`, packaged as
+`pocketry-check-linux-aarch64.zip`) is the fuller version, for a new
+device: about five minutes, launched from Ports. It asks for each button
+(and keeps the mapping), times the screen drawing the tracker with four
+tracks playing, then measures on its own: the sound card at blocks of 64
+to 512 (the smallest that holds), audio in, MIDI, the card's speed and a
+64 KB block's latency, a big set's memory, every engine at one and eight
+notes, CHIMERA at each rate, the heaviest Drone and Prism patches, 1, 4
+and 8 long sounds streamed at once in real time, and a minute's held load
+(clocks, heat, battery). Each check that breaks is written down with its
+traceback and the next runs. The report goes to `user/reports/` (text and
+JSON), and what it found to the device profile, `~/.pocketry/device.json`
+(`POCKETRY_PROFILE` moves it), which every Pocketry app reads as its
+defaults: the audio block, CHIMERA's rate, the stream pool's size. An
+app's own settings still win. `main.py --headless --quick` runs the
+automatic part anywhere in seconds.
+
 Environment switches:
 
 | Variable | Effect |
@@ -342,6 +359,7 @@ Three themes ship as examples: `default`, `amber` (monospaced, square) and
 | `examples/fm` | The `fm` module in the same four-part layout, with a diagram of the operator wiring. `--render demo.wav` too |
 | `examples/pocketbox` | The sequencer with three tracks: an FM bass, a string lead, and ZOO, which plays whichever newer engine its ENGINE knob picks (chip, organ, struck, tube, bowed, wavedraw, goose, frogs, CHIMERA's critter and mouth) with its face, through a harmonizer, grain delay, shimmer and looper; Z.ENV, Z.FX, LOOP and DRAW pages. Locks, swing, chance; a project keeps the ZOO engine. `--render demo.wav` plays the pattern |
 | `examples/checklist` | A core-only app with its own service |
+| `examples/check` | Pocketry Check: measures a new handheld, writes a report and the device profile (see above) |
 
 **The web playground** (`web/`): the same C engines and effects compiled to
 WebAssembly and run in an AudioWorklet, in one self-contained HTML page.
@@ -1364,7 +1382,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 752 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 756 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -1505,6 +1523,11 @@ Tested here (desktop Linux, x86_64, no sound card), 752 automated tests; CI runs
   anywhere within the pool; the loader thread keeping up at four times
   real time; decoding a piece at a time with the sides mixed; long sounds
   streamed and short ones not, the old stream let go, the project.
+  Pocketry Check: a quick headless run with every check reporting and
+  none broken, the profile written and merged, a broken check written
+  down with its traceback, apps taking the profile as defaults (their own
+  settings winning), and the screens from welcome through the buttons and
+  the screen test to the report.
   Euclidean spreads (3 in 8, 5 in
   8, 5 in 16), rotation, filling with notes kept and one undo; dice in key
   with chord shapes kept, velocity bounds, rhythm flips, seeds. A preset on

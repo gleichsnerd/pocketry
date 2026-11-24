@@ -87,6 +87,7 @@ jobs:
           python tools/package_port.py examples/fm --name "FM" --no-build --out dist
           python tools/package_port.py examples/pocketbox --name "Pocketbox" --no-build --out dist
           python tools/package_port.py examples/scrapbook --name "Scrapbook" --no-build --out dist
+          python tools/package_port.py examples/check --name "Pocketry Check" --no-build --out dist
       - name: Render the demos
         run: |
           python tools/build_native.py

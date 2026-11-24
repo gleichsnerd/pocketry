@@ -43,10 +43,14 @@ class Audio:
     go to their own outputs (an external mixer); see `mixer`. `inputs` (1 or
     2) opens the device's input as well: see `add_input` and `sample_input`."""
 
-    def __init__(self, app, sample_rate: int = 48000, block: int = 256, backend: str = "auto",
+    def __init__(self, app, sample_rate: int = 48000, block: int | None = None, backend: str = "auto",
                  midi: bool = True, status="default", outputs: int = 2, inputs: int = 0):
         from ..ui.views import AudioStatus  # here, not at the top: the views import this package
+        from . import profile
 
+        self.profile = profile.load()  # what Pocketry Check measured on this device: defaults, no more
+        if block is None:
+            block = int(self.profile.get("audio", {}).get("block", 256))
         self.app = app
         self.sample_rate = sample_rate
         self.engine = Engine(sample_rate, max_block=max(block, 1024))
@@ -80,7 +84,7 @@ class Audio:
         self.tunings: dict = {}   # slot key -> (Tuning, root): see set_tuning
         self.polyphony: dict = {}  # slot key -> voices it may use: see set_polyphony
         app.settings.define("midi.mpe", False)  # see the mpe property
-        app.settings.define("chimera.rate", "auto")  # see the chimera_rate property
+        app.settings.define("chimera.rate", str(self.profile.get("chimera", {}).get("rate", "auto")))  # see chimera_rate
         self.mpe_bend_range = 48.0  # semitones at full travel on a note's own channel (the MPE default)
         self._mpe_note: dict = {}  # MIDI channel -> the note it plays
         self._mpe_bend: dict = {}  # MIDI channel -> its bend, which may come before the note
@@ -460,7 +464,8 @@ class Audio:
         """Long samples played from disk (host/streams.py), made when first used."""
         if self._streams is None:
             from .streams import Streams
-            self._streams = Streams(self.engine, self.app.user_dir / "cache" / "streams")
+            self._streams = Streams(self.engine, self.app.user_dir / "cache" / "streams",
+                                    pool_mb=float(self.profile.get("streams", {}).get("pool_mb", 32.0)))
         return self._streams
 
     STREAM_SECONDS = 8.0  # longer sounds are streamed from disk rather than held in memory
