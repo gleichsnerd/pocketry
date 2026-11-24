@@ -580,6 +580,11 @@ class Music:
         """Add the patterns every track shows now to the end of the song."""
         self._song_edit("add to song", lambda: self.sequencer.add_entry(repeats))
 
+    def jump_to_part(self, index: int, at: str = "bar") -> float | None:
+        """Song mode: carry on from part `index` on the next bar (or, with
+        at="part", when the part playing ends). Stopped: play starts there."""
+        return self.sequencer.jump_to_part(index, at)
+
     def remove_entry(self, index: int) -> None:
         self._song_edit("remove from song", lambda: self.sequencer.song.pop(index))
 

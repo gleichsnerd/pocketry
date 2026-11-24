@@ -9,6 +9,7 @@ track plays there (dim where it is muted). The part playing is marked.
     Y                     copy the part (the copy goes after it)
     X                     remove the part
     L2 / R2               fewer / more repeats of the part
+    B                     play from that part, on the next bar (hold A: when this part ends)
 
 Built from public pieces only.
 """
@@ -38,10 +39,10 @@ def SongTimeline():
         c = cur.current
         c["part"] = max(0, min(c["part"], len(parts) - 1))
         c["row"] = max(0, min(c["row"], len(tracks) - 1))
-        return tracks, parts, found[0] if found else None, c["part"], c["row"], seq.song_mode
+        return tracks, parts, found[0] if found else None, c["part"], c["row"], seq.song_mode, seq.pending_jump
 
     st = use_watch(state)
-    tracks, parts, playing, part_c, row_c, song_mode = st
+    tracks, parts, playing, part_c, row_c, song_mode, queued = st
 
     def bump():
         set_n(lambda n: n + 1)
@@ -61,9 +62,14 @@ def SongTimeline():
             bump()
             return True
         if kind != "press":
-            return b in ("UP", "DOWN", "LEFT", "RIGHT", "X", "Y", "L2", "R2")
+            return b in ("UP", "DOWN", "LEFT", "RIGHT", "X", "Y", "L2", "R2", "B")
         if not parts:
             return False
+        if b == "B":
+            c["moved"] = c["moved"] or c["a"]
+            music.jump_to_part(c["part"], "part" if c["a"] else "bar")
+            bump()
+            return True
         if b in ("UP", "DOWN", "LEFT", "RIGHT"):
             if c["a"]:
                 c["moved"] = True
@@ -114,7 +120,7 @@ def SongTimeline():
         xs = [(rect.left + name_w + (a - rect.left - name_w) * scale, w * scale) for a, w in xs]
         for i, ((bx, bw), p) in enumerate(zip(xs, parts)):
             lit = i == playing
-            label = f"{i + 1}" + (f"x{p[2]}" if p[2] > 1 else "")
+            label = f"{i + 1}" + (f"x{p[2]}" if p[2] > 1 else "") + (" >" if i == queued else "")
             paint.label(surf, label, (int(bx) + 2, rect.top, int(bw) - 2, head), "xs",
                         "accent" if i == part_c else "text" if lit else "muted")
             if lit:

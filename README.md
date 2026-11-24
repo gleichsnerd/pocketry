@@ -1084,7 +1084,10 @@ song part as wide as it lasts, the pattern each track plays there (a dash
 where it is muted), the part playing marked. From the d-pad: a track's
 pattern or mute in a part, copy, move and remove parts, their repeats
 (`music.set_entry_pattern`, `set_entry_mute`, `duplicate_entry`,
-`move_entry`, each one undo step).
+`move_entry`, each one undo step). B plays from the part under the cursor on
+the next bar, or with A held when the playing part ends
+(`music.jump_to_part(index, at="bar" | "part")`); the part waiting is marked
+">". Stopped, the next play starts there.
 
 ### Autosave and the battery
 
@@ -1295,7 +1298,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 719 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 720 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -1594,8 +1597,6 @@ Known limits:
 - The library does not index USB sticks (browse them with
   "Browse files"), and loses a favourite mark when its file is renamed.
   Indexing MP3s on a handheld will be slower than the WAV figures above.
-- Song mode has no "jump to part" while playing yet, and pattern changes
-  outside song mode are per track (no scene switch for all at once).
 - The limiter delays only what it processes: on the master chain, the main
   mix is a millisecond or two behind separate outputs and stems.
 - Drive, the fxbox effects, drwave and phase are not oversampled: driven

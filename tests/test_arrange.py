@@ -49,6 +49,38 @@ class Arrange(AppCase):
         m.set_entry_mute(0, "drums", False)
         self.assertEqual(seq.song[0].mutes, {})
 
+    def test_jump_to_part(self):
+        m, seq = self.music, self.seq
+        m.set_entry_pattern(1, "bass", 1)
+        m.add_entry()
+        m.set_entry_pattern(2, "bass", 2)
+        m.set_song_mode(True)
+        m.play()
+        seq.advance(seq.transport.frame_at(5.0))          # into the second bar of part 0 (8 bars long)
+        when = m.jump_to_part(2)
+        self.assertEqual(when % 4, 0)
+        self.assertGreater(when, 4.0)
+        self.assertEqual(seq.entry_at(when - 0.5)[0], 0)  # before it: still part 0
+        self.assertEqual(seq.entry_at(when)[:1], (2,))    # from it: the top of part 2
+        self.assertEqual(seq.entry_at(when)[2], 0.0)
+        bass = seq.track("bass")
+        n = int(when / bass.rate)
+        self.assertEqual(seq.locate(bass, n), (2, 0))
+        # at the end of the part instead: once part 2 is playing, after its 8 beats
+        seq.advance(seq.transport.frame_at(when + 1.0))
+        later = m.jump_to_part(0, at="part")
+        self.assertAlmostEqual(seq.entry_at(later)[2], 0.0)
+        self.assertEqual(seq.entry_at(later)[0], 0)
+        self.assertEqual(seq.entry_at(later - 0.5)[0], 2)
+        self.assertAlmostEqual(later, when + seq.entry_beats(seq.song[2]))
+        m.stop()
+        m.jump_to_part(1)                                  # stopped: where play starts
+        m.play()
+        self.assertEqual(seq.entry_at(0.0)[0], 1)
+        m.stop()
+        m.play()                                           # and only that once
+        self.assertEqual(seq.entry_at(0.0)[0], 0)
+
     def test_view(self):
         self.app.push(Screen(SongTimeline()))
         self.draw()
@@ -83,6 +115,9 @@ class Arrange(AppCase):
         self.assertEqual(len(self.seq.song), 2)
         self.music.set_song_mode(True)
         self.music.play()
+        self.draw()
+        press("RIGHT", "B")                                           # play from part 2 on the next bar
+        self.assertEqual(self.seq.pending_jump, 1)
         self.draw()
 
     def test_lock_lane(self):

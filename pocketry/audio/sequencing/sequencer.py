@@ -459,6 +459,8 @@ class Sequencer:
         self.quantize = 1.0           # how hard recorded notes snap to the steps, 0..1
         self.song: list[SongEntry] = []
         self.song_mode = False        # play the song (entries in turn) rather than each track's pattern
+        self._jumps: list = []        # (beat, offset, part): from that beat on, the song is offset beats along
+        self._start_part = 0          # the part play() starts from in song mode
         self.scenes: list = [None] * SCENES   # Scene or None
         self.scene = None             # the scene last recalled (None after an edit by hand)
         self.transposer = Transposer()  # moves the following tracks' notes in key: see transpose.py
@@ -534,10 +536,15 @@ class Sequencer:
         return entry
 
     def entry_at(self, beat: float):
-        """(index, entry, beat within it) of the song at `beat`; the song loops."""
+        """(index, entry, beat within it) of the song at `beat` (beats since
+        play, jumps included); the song loops."""
         total = self.song_beats()
         if not self.song or total <= 0:
             return None
+        for at, offset, _part in reversed(self._jumps):
+            if beat >= at - 1e-9:
+                beat += offset
+                break
         beat %= total
         start = 0.0
         for i, e in enumerate(self.song):
@@ -615,6 +622,46 @@ class Sequencer:
         import zlib
         return zlib.crc32(f"{track.name}:{n}".encode()) % length
 
+    def part_start(self, index: int) -> float:
+        """The beat song part `index` starts on, from the top of the song."""
+        return sum(self.entry_beats(e) for e in self.song[:max(0, index)])
+
+    def jump_to_part(self, index: int, at: str = "bar") -> float | None:
+        """Carry on from the start of song part `index`: on the next bar
+        ("bar") or when the part playing ends ("part"). Stopped, it is where
+        the next play starts. Returns the beat (since play) of the jump."""
+        if not self.song:
+            return None
+        index = max(0, min(int(index), len(self.song) - 1))
+        with self._lock:
+            if not self.transport.playing:
+                self._start_part = index
+                return 0.0
+            # notes already scheduled ahead can't be taken back: after the last of them
+            ahead = max((max(self.step_beat(t, t._next), t._next * t.rate) for t in self.tracks),
+                        default=self.transport.position())
+            ahead = max(ahead, self.transport.position())
+            if at == "part":
+                found = self.entry_at(ahead - 1e-6)
+                if found:
+                    i, entry, local = found
+                    when = round(ahead - 1e-6 - local + self.entry_beats(entry), 6)
+                else:
+                    when = ahead
+            else:
+                when = math.ceil(ahead / 4.0 - 1e-9) * 4.0
+            self._jumps = [j for j in self._jumps if j[0] < when] + [(when, self.part_start(index) - when, index)]
+            return when
+
+    @property
+    def pending_jump(self) -> int | None:
+        """The song part a jump is waiting to go to (None if none is)."""
+        if not self.transport.playing:
+            return self._start_part if self._start_part else None
+        now = self.transport.position()
+        ahead = [j for j in self._jumps if j[0] > now + 1e-9]
+        return ahead[-1][2] if ahead else None
+
     @property
     def playing_entry(self) -> int | None:
         """The song entry being heard, in song mode."""
@@ -640,6 +687,8 @@ class Sequencer:
             if lead:
                 start = self.transport.frame_at(0.0)
             self._horizon = start
+            self._jumps = [(0.0, self.part_start(self._start_part), self._start_part)] if self._start_part and self.song else []
+            self._start_part = 0
             for t in self.tracks:
                 t._next = 0
                 t._origin = 0
