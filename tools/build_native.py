@@ -59,7 +59,8 @@ def compiler(target: str, host: str) -> list[str]:
 # with the same glibc floor as the C libraries.
 RUST_TARGETS = {"linux-x86_64": "x86_64-unknown-linux-gnu", "linux-aarch64": "aarch64-unknown-linux-gnu",
                 "linux-armv7l": "armv7-unknown-linux-gnueabihf", "windows-x86_64": "x86_64-pc-windows-gnu",
-                "darwin-arm64": "aarch64-apple-darwin", "darwin-x86_64": "x86_64-apple-darwin"}
+                "darwin-arm64": "aarch64-apple-darwin", "darwin-aarch64": "aarch64-apple-darwin",
+                "darwin-x86_64": "x86_64-apple-darwin"}
 
 
 def build_rust(target: str, host: str, out: Path, ext: str) -> tuple[int, int]:

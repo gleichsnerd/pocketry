@@ -172,8 +172,8 @@ class PlugInTests(AppCase):
     def test_header_readouts_can_be_replaced_or_left_out(self):
         from pocketry.audio import Audio
         from pocketry.core import App
-        for status, want in (("default", None), (TinyStatus, "MY MIDI"), (None, None)):
-            app = App("Status", self.dir / str(status))
+        for k, (status, want) in enumerate((("default", None), (TinyStatus, "MY MIDI"), (None, None))):
+            app = App("Status", self.dir / f"status{k}")   # (a name a Windows folder can have)
             Audio(app, backend="null", status=status)
             app.push(Text("x"))
             app._draw(0.0)

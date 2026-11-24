@@ -45,8 +45,10 @@ class App:
         self.app_dir = Path(app_dir).resolve()
         self.user_dir = self.app_dir / "user"
         self.user_dir.mkdir(parents=True, exist_ok=True)
-        logging.basicConfig(filename=str(self.user_dir / f"{self.slug}.log"), filemode="w",
+        # the app's log; force=True closes one an earlier App in this process left open
+        logging.basicConfig(filename=str(self.user_dir / f"{self.slug}.log"), filemode="w", force=True,
                             level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+        self._log_handlers = list(logging.getLogger().handlers)
         self.fps = fps
         self.headless = bool(os.environ.get("PK_MAX_FRAMES"))
         self.settings = Settings(self.user_dir / "settings.json")
@@ -399,6 +401,11 @@ class App:
             except Exception:
                 log.exception("a service failed to shut down")
         self.settings.save()
+        root = logging.getLogger()
+        for h in self._log_handlers:   # let go of the log file (Windows can't delete an open one)
+            root.removeHandler(h)
+            h.close()
+        self._log_handlers = []
 
     def shutdown(self) -> None:
         try:

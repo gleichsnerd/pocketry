@@ -31,6 +31,9 @@ if command -v rustup >/dev/null && rustup target list --installed 2>/dev/null | 
   cp $ROOT/native/rust/target/wasm32-wasip1/release/libpk_chimera.a build/
   echo "ENTRY_RAW(pk_module_entry)" >> build/entries.h
   RUST=build/libpk_chimera.a
+  # Rust's std wants a newer WASI libc than the distro's (pthread keys): link the one Rust ships
+  SC="$(rustc --print sysroot)/lib/rustlib/wasm32-wasip1/lib/self-contained"
+  if [ -f "$SC/libc.a" ]; then LIBDIR="$SC -L$LIBDIR"; fi
 else
   echo "CHIMERA: left out (rustup target add wasm32-wasip1 to include it)"
 fi

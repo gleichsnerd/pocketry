@@ -73,6 +73,8 @@ class PackageTests(unittest.TestCase):
                              or n.endswith((".so", ".dll", ".dylib", "bench.py")) for n in names))
 
     def test_layers_can_be_forced_and_unknown_ones_are_refused(self):
+        if not (ROOT / "pocketry" / "audio" / "_native" / "linux-aarch64").is_dir():
+            self.skipTest("no handheld build present (python3 tools/build_native.py --target linux-aarch64)")
         path, log = package("checklist", "Checklist", "--layers", "core,audio")
         self.assertIn("layers: core, audio", log)
         with zipfile.ZipFile(path) as z:
