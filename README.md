@@ -340,8 +340,19 @@ Three themes ship as examples: `default`, `amber` (monospaced, square) and
 | `examples/drift` | A slow texture machine: the `grain` module reading a recording or a library sample while LFOs wander its position and filter. Input sampling, the sample library, a sample view |
 | `examples/strings` | The `string` module laid out as engine, envelope, effects and LFO pages, an animated picture of the string drawn with `Draw`, pads. `--render demo.wav` plays a demo without a screen |
 | `examples/fm` | The `fm` module in the same four-part layout, with a diagram of the operator wiring. `--render demo.wav` too |
-| `examples/pocketbox` | Both engines and the sequencer: an FM bass track and a string lead track, with locks, swing and chance. `--render demo.wav` plays the pattern |
+| `examples/pocketbox` | The sequencer with three tracks: an FM bass, a string lead, and ZOO, which plays whichever newer engine its ENGINE knob picks (chip, organ, struck, tube, bowed, wavedraw, goose, frogs, CHIMERA's critter and mouth) with its face, through a harmonizer, grain delay, shimmer and looper; Z.ENV, Z.FX, LOOP and DRAW pages. Locks, swing, chance; a project keeps the ZOO engine. `--render demo.wav` plays the pattern |
 | `examples/checklist` | A core-only app with its own service |
+
+**The web playground** (`web/`): the same C engines and effects compiled to
+WebAssembly and run in an AudioWorklet, in one self-contained HTML page.
+Every note engine with knobs and a face, three effect slots, an on-screen
+and computer keyboard, a 16-step sequencer per engine, presets kept in the
+browser, drawing wavedraw's waves with a finger, and loading a sound for
+grain, sampler and the vocoder (whose voice it becomes). `sh web/build.sh`
+builds it (clang with the wasm32 target and a WASI libc; with Rust's
+`wasm32-wasip1` target CHIMERA is linked in too), and `node web/smoke.mjs`
+checks every module sounds. CI builds it with CHIMERA and attaches it to
+releases.
 
 ### How `string` works
 
@@ -1002,7 +1013,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 569 automated tests:
+Tested here (desktop Linux, x86_64, no sound card), 573 automated tests:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -1099,6 +1110,15 @@ Tested here (desktop Linux, x86_64, no sound card), 569 automated tests:
   hummed note. Every new face still while silent, moving while it plays and
   equal to a full redraw; the wave editor drawing, carrying, reshaping and
   saving, and the drawing being what sounds.
+- Pocketbox's ZOO track by buttons: ENGINE switching the track's engine
+  round the list and the page showing its knobs, Z.ENV following it, the
+  chosen engine sounding and the shimmer ringing on after it, and a project
+  keeping the choice. The web playground, in headless Chrome and Node:
+  all 44 WebAssembly modules sounding, the sequencer stepping and stopping
+  clean, step entry from the keys, presets saved and loaded, the vocoder
+  and grain playing a loaded sound. Not tried here: Safari, a phone, or
+  CHIMERA in WebAssembly (the Rust web target can't be downloaded here; CI
+  builds and checks it).
 - The moo engine: the scoop and the sag, the mouth opening, the herd's
   spread and the pasture's reflections.
 - The tape, measured: a take back sample for sample, at half speed an

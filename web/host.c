@@ -59,6 +59,8 @@ static float coef = 0.f;
 static int inst = -1, chain[FX_MAX] = {-1, -1, -1};
 static float out[2 * 4096];
 static float gain = 0.8f, gain_now = 0.8f, env = 0.f;
+static float *voice = 0; /* a sound looped into the instrument's input: the vocoder's voice */
+static int voice_n = 0, voice_at = 0;
 
 EXPORT(setup) void setup(float sr) {
     scan();
@@ -150,6 +152,17 @@ EXPORT(load) int load(int h, int frames) {
     if (!s->d || !s->d->load_sample) return -1;
     return s->d->load_sample(s->self, buffer(0), frames, ctx.sample_rate);
 }
+/* Loop the buffer's first `frames` samples into the instrument (0: stop). */
+EXPORT(set_voice) void set_voice(int frames) {
+    free(voice);
+    voice = 0;
+    voice_n = voice_at = 0;
+    if (frames <= 0) return;
+    voice = (float *)malloc(sizeof(float) * (size_t)frames);
+    if (!voice) return;
+    memcpy(voice, buffer(0), sizeof(float) * (size_t)frames);
+    voice_n = frames;
+}
 EXPORT(set_bpm) void set_bpm(float bpm) { ctx.bpm = bpm; }
 EXPORT(set_gain) void set_gain(float g) { gain = g; }
 EXPORT(out_ptr) float *out_ptr(void) { return out; }
@@ -173,6 +186,11 @@ EXPORT(render) void render(int frames) {
         int n = frames - off < CHUNK ? frames - off : CHUNK;
         float *io = out + 2 * off;
         memset(io, 0, sizeof(float) * 2 * (size_t)n);
+        if (voice_n)
+            for (int i = 0; i < n; i++) {
+                io[2 * i] = io[2 * i + 1] = voice[voice_at];
+                voice_at = (voice_at + 1) % voice_n;
+            }
         if (inst >= 0 && slots[inst].d) {
             glide(&slots[inst]);
             slots[inst].d->process(slots[inst].self, io, n);

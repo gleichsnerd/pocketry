@@ -63,6 +63,24 @@ input[type=range]{accent-color:var(--amber);width:120px}
 .power button{font:700 18px "Chakra Petch";background:var(--amber);color:#16171b;border:0;border-radius:999px;padding:14px 28px;min-height:52px;cursor:pointer}
 .power p{color:var(--mute);margin:10px 0 0;font-size:13px}
 .note{color:var(--mute);font-size:13px;margin-top:12px}
+.seq{margin-top:14px;background:#ffffff06;border:1px solid var(--edge);border-radius:14px;padding:10px}
+.seq .bar{margin:0 0 10px}
+.bpm{font:700 18px "Chakra Petch";min-width:3.2em;text-align:center;white-space:nowrap}
+.steps{display:grid;grid-template-columns:repeat(16,minmax(0,1fr));gap:4px}
+@media(max-width:700px){.steps{grid-template-columns:repeat(8,minmax(0,1fr))}}
+.st{min-height:48px;border-radius:8px;border:1px solid var(--edge);background:var(--case);color:var(--mute);font:600 12px "Chakra Petch";cursor:pointer;padding:0}
+.st:nth-child(4n+1){border-color:#555b66}
+.st.on{background:#3b2a0b;color:var(--amber);border-color:#7a5512}
+.st.pick{outline:2px solid var(--teal);outline-offset:1px}
+.st.now{background:var(--amber);color:#16171b}
+.hint{color:var(--mute);font-size:13px;margin:8px 0 0}
+.presets{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.presets select{width:auto;min-width:12em;flex:1}
+.sample{position:absolute;left:10px;top:10px;right:10px;display:flex;gap:8px;align-items:center;z-index:2;flex-wrap:wrap}
+.sample[hidden]{display:none}
+.sample label{font:600 12px Inter;background:var(--teal);color:#0d1513;border-radius:8px;padding:8px 10px;min-height:34px;cursor:pointer;display:inline-flex;align-items:center}
+.sample input{position:absolute;width:1px;height:1px;opacity:0}
+.sample span{font:600 12px Inter;color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
@@ -73,6 +91,7 @@ input[type=range]{accent-color:var(--amber);width:120px}
     <div class="chips" id="chips" role="toolbar" aria-label="Engine"></div>
     <div class="row">
       <div class="screen" id="screen"><canvas id="cv"></canvas><div class="waves" id="waves" hidden></div>
+        <div class="sample" id="sample" hidden><label for="file">Load a sound</label><input type="file" id="file" accept="audio/*"><span id="sname"></span></div>
         <div class="power" id="power"><div><button id="go">Power on</button><p>Play with the keys below, or your computer keyboard (A W S E D F T G … K).</p></div></div>
       </div>
       <div class="panel">
@@ -91,8 +110,19 @@ input[type=range]{accent-color:var(--amber);width:120px}
       <label for="vol">Volume <input type="range" id="vol" min="0" max="1" step="0.01" value="0.7"></label>
     </div>
     <div class="keys" id="keys"></div>
+    <div class="seq">
+      <div class="bar">
+        <button class="btn" id="play" aria-pressed="false">Play</button>
+        <button class="btn" id="bpmDown" aria-label="Slower">−</button><span class="bpm" id="bpm">110</span><button class="btn" id="bpmUp" aria-label="Faster">+</button>
+        <button class="btn" id="clear">Clear steps</button>
+        <span class="sp"></span>
+        <div class="presets"><select id="presets" aria-label="Presets"></select><button class="btn" id="save">Save</button><button class="btn" id="del">Delete</button></div>
+      </div>
+      <div class="steps" id="steps"></div>
+      <p class="hint">Tap a step to pick it, then play a key to write that note into it (the pick moves on). Tap a picked step again to empty it. Each engine keeps its own pattern; presets keep the sound, effects, pattern and tempo in this browser.</p>
+    </div>
   </div>
-  <p class="note">Not here: CHIMERA's voice, critters and beatbox (a Rust library not built for the web yet), and the engines that need samples or an input (grain, sampler, vocoder, tape). Knobs: drag up or down, double-tap to reset; stepped knobs also step on a tap. Z and X shift the octave.</p>
+  <p class="note">Grain, Sampler and Vocoder start with a built-in sound; load your own on the screen (the vocoder uses it as its voice). CHIMERA's voice, critters and beatbox appear here when the page is built with Rust's web target (CI does). Knobs: drag up or down, double-tap to reset; stepped knobs also step on a tap. Z and X shift the octave.</p>
 </div>
 <script>
 {
@@ -102,9 +132,20 @@ class PKCore {
   constructor(bytes, sr) {
     const m = new WebAssembly.Module(bytes);
     this.x = new WebAssembly.Instance(m, {wasi_snapshot_preview1: new Proxy({}, {get: () => () => 0})}).exports;
-    this.x.setup(sr);
+    this.x.setup(sr); this.sr = sr; const x = this.x;
     this.inst = -1; this.fx = [-1, -1, -1]; this.n = 0;
     this.scope = new Float32Array(512); this.sp = 0;
+    this.seq = {play: false, steps: [], len: 16, bpm: 110, pos: -1, left: 0, offs: [], now: 0, gate: 0.5};
+    x.set_bpm(110);
+  }
+  step() {                                    // the next sixteenth: its note on, and its note off later
+    const q = this.seq, x = this.x, frames = Math.round(60 / q.bpm / 4 * this.sr);
+    q.pos = (q.pos + 1) % q.len;
+    const st = q.steps[q.pos];
+    if (st && st.on && this.inst >= 0) {
+      for (const n of st.notes) { x.event(this.inst, 1, n, st.vel || 0.85); q.offs.push({n, at: q.now + Math.max(64, Math.round(frames * (st.gate || q.gate)))}); }
+    }
+    q.left = frames;
   }
   on(d) {
     const x = this.x;
@@ -113,22 +154,32 @@ class PKCore {
     else if (d.t === 'set') { const h = d.k < 0 ? this.inst : this.fx[d.k]; if (h >= 0) x.set(h, d.p, d.v); }
     else if (d.t === 'ev') { if (this.inst >= 0) x.event(this.inst, d.type, d.note, d.v); }
     else if (d.t === 'gain') x.set_gain(d.v);
+    else if (d.t === 'seq') { this.seq.steps = d.steps; }
+    else if (d.t === 'bpm') { this.seq.bpm = d.v; x.set_bpm(d.v); }
+    else if (d.t === 'play') { const q = this.seq; q.play = d.v; q.pos = -1; q.left = 0; if (!d.v) { for (const o of q.offs) x.event(this.inst, 2, o.n, 0); q.offs = []; } }
+    else if (d.t === 'voice') { const b = x.buffer(d.data.length); new Float32Array(x.memory.buffer, b, d.data.length).set(d.data); x.set_voice(d.on ? d.data.length : 0); }
     else if (d.t === 'load') { if (this.inst >= 0) { const b = x.buffer(d.data.length); new Float32Array(x.memory.buffer, b, d.data.length).set(d.data); x.load(this.inst, d.data.length); } }
   }
   // fill L and R; returns a message for the screen every 1200 frames, else null
   render(L, R) {
-    const n = L.length, x = this.x;
-    for (let at = 0; at < n; at += 4096) {
-      const k = Math.min(4096, n - at);
+    const n = L.length, x = this.x, q = this.seq;
+    for (let at = 0; at < n;) {
+      if (q.play && q.left <= 0) this.step();
+      let k = Math.min(4096, n - at);
+      if (q.play) k = Math.min(k, q.left);
+      for (const o of q.offs) k = Math.min(k, Math.max(1, o.at - q.now));
       x.render(k);
+      q.now += k; q.left -= k;
+      for (let j = q.offs.length - 1; j >= 0; j--) if (q.offs[j].at <= q.now) { x.event(this.inst, 2, q.offs[j].n, 0); q.offs.splice(j, 1); }
       const o = new Float32Array(x.memory.buffer, x.out_ptr(), 2 * k);
       for (let i = 0; i < k; i++) { L[at + i] = o[2 * i]; R[at + i] = o[2 * i + 1]; this.scope[this.sp] = o[2 * i]; this.sp = (this.sp + 1) & 511; }
+      at += k;
     }
     if ((this.n += n) < 1200) return null;
     this.n = 0;
     const r = []; if (this.inst >= 0) for (let k = 0; k < 24; k++) r.push(x.readout(this.inst, k));
     const s = new Float32Array(512); for (let i = 0; i < 512; i++) s[i] = this.scope[(this.sp + i) & 511];
-    return {s, r, lvl: x.level()};
+    return {s, r, lvl: x.level(), pos: q.play ? q.pos : -1};
   }
 }`;
 const WORKLET = CORE + `
@@ -144,7 +195,8 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;',
 const NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const noteName = n => NAMES[((n % 12) + 12) % 12] + (Math.floor(n / 12) - 1);
 const FX_LIST = ['filter', 'delay', 'reverb', 'comp', 'drive', 'looper', 'harmonizer', 'shimmer', 'graindelay', 'cwo', 'fazer', 'grid', 'mother', 'nitro', 'phone', 'punch', 'spring', 'terminal', 'transient'];
-const ORDER = ['chip', 'organ', 'struck', 'tube', 'bowed', 'wavedraw', 'goose', 'frogs', 'moo', 'string', 'fm', 'osc', 'cluster', 'digital', 'dimension', 'dna', 'drwave', 'phase', 'pulse', 'voltage', 'dsynth', 'dbox'];
+const ORDER = ['chip', 'organ', 'struck', 'tube', 'bowed', 'wavedraw', 'goose', 'frogs', 'moo', 'grain', 'sampler', 'vocoder', 'voice', 'critter', 'mouth', 'string', 'fm', 'osc', 'cluster', 'digital', 'dimension', 'dna', 'drwave', 'phase', 'pulse', 'voltage', 'dsynth', 'dbox'];
+const SAMPLED = ['grain', 'sampler', 'vocoder'];
 
 let meta = [], node = null, ctx = null, cur = null, octave = 0, latch = false, last = {s: new Float32Array(512), r: [], lvl: 0};
 const state = {inst: {}, fx: [null, null, null]};  // values per module id
@@ -236,6 +288,9 @@ function choose(id) {
   knobsNow = cur.params.map(p => knob(isShape(p.id) ? $('shape') : $('main'), p, v, -1));
   $('waves').hidden = id !== 'wavedraw';
   if (id === 'wavedraw') sendWaves();
+  $('sample').hidden = !SAMPLED.includes(id);
+  if (ctx) sendSample(id);
+  loadPattern();
   held.clear(); paintKeys(); screenDirty = true;
 }
 function build() {
@@ -255,6 +310,123 @@ function setFx(k, id) {
   send({t: 'fx', k, i: m.i, vals: m.params.map(p => [p.i, v[p.id]])});
   for (const p of m.params) knob(box, p, v, k);
 }
+
+// ---- samples: a built-in sound each, or one loaded from a file
+const samples = {};
+function makeSample(id, sr) {
+  const n = Math.round(sr * (id === 'sampler' ? 1.4 : 3)), d = new Float32Array(n);
+  if (id === 'sampler') {          // a plucked string, Karplus-Strong at middle C
+    const p = Math.round(sr / 261.63), buf = Float32Array.from({length: p}, () => Math.random() * 2 - 1);
+    for (let i = 0; i < n; i++) { const j = i % p, v = buf[j]; buf[j] = 0.996 * 0.5 * (v + buf[(j + 1) % p]); d[i] = v * 0.7; }
+  } else if (id === 'grain') {     // a soft chord with a little air
+    for (let i = 0; i < n; i++) { const t = i / sr; let v = 0; for (const f of [220, 277.2, 329.6, 440]) v += Math.sin(2 * Math.PI * f * t + Math.sin(t * 3 + f) * 0.6); d[i] = 0.18 * v * Math.min(1, t * 4) * Math.min(1, (3 - t) * 2) + 0.03 * (Math.random() - 0.5); }
+  } else {                         // a voice saying vowels: a buzz through moving formants
+    const F = [[800, 1200], [400, 2000], [300, 2300], [500, 900], [350, 800]]; let ph = 0; const st = [[0, 0], [0, 0]];
+    for (let i = 0; i < n; i++) {
+      const t = i / sr, u = (t * 1.6) % 5, a = Math.floor(u), b = (a + 1) % 5, f = u - a, k = f < 0.7 ? 0 : (f - 0.7) / 0.3;
+      ph = (ph + (110 + 8 * Math.sin(t * 5)) / sr) % 1; const x = (ph * 2 - 1) * 0.6; let y = 0;
+      for (let j = 0; j < 2; j++) { const fc = F[a][j] + (F[b][j] - F[a][j]) * k, r = 0.985, w = 2 * Math.PI * fc / sr, o = (1 - r) * x + 2 * r * Math.cos(w) * st[j][0] - r * r * st[j][1]; st[j][1] = st[j][0]; st[j][0] = o; y += o * (j ? 0.6 : 1); }
+      d[i] = y * (0.55 + 0.45 * Math.sin(t * 9)) * (u % 1 < 0.85 ? 1 : 0.2);
+    }
+  }
+  let pk = 0; for (const v of d) pk = Math.max(pk, Math.abs(v));
+  if (pk > 0) for (let i = 0; i < n; i++) d[i] *= 0.6 / pk;   // a steady level, whatever the recipe gave
+  return {name: 'built-in', data: d};
+}
+function sendSample(id) {
+  if (!SAMPLED.includes(id)) { send({t: 'voice', data: new Float32Array(1), on: false}); return; }
+  samples[id] = samples[id] || makeSample(id, ctx.sampleRate);
+  const sm = samples[id];
+  $('sname').textContent = sm.name;
+  if (id === 'vocoder') send({t: 'voice', data: sm.data, on: true});
+  else { send({t: 'voice', data: new Float32Array(1), on: false}); send({t: 'load', data: sm.data}); }
+}
+$('file').onchange = async () => {
+  const f = $('file').files[0]; if (!f || !ctx || !cur) return;
+  try {
+    const ab = await ctx.decodeAudioData(await f.arrayBuffer());
+    const n = Math.min(ab.length, Math.round(ctx.sampleRate * 30)), d = new Float32Array(n);
+    for (let c = 0; c < ab.numberOfChannels; c++) { const ch = ab.getChannelData(c); for (let i = 0; i < n; i++) d[i] += ch[i] / ab.numberOfChannels; }
+    samples[cur.id] = {name: f.name, data: d}; sendSample(cur.id);
+  } catch (e) { $('sname').textContent = 'could not read that file'; }
+  $('file').value = '';
+};
+
+// ---- the step sequencer: sixteen steps per engine, played in the audio thread
+const patterns = {};
+let pick = -1, bpm = 110, playing = false;
+const STARTERS = {
+  chip: [57, 0, 64, 0, 69, 0, 64, 0, 55, 0, 62, 0, 67, 0, 62, 0], organ: [48, 0, 0, 0, 0, 0, 55, 0, 53, 0, 0, 0, 0, 0, 50, 0],
+  struck: [72, 0, 76, 79, 0, 84, 0, 79, 76, 0, 72, 0, 74, 0, 79, 0], goose: [57, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 62, 0, 0, 0],
+  frogs: [45, 0, 0, 0, 0, 0, 0, 0, 52, 0, 0, 0, 0, 0, 0, 0], sampler: [60, 0, 0, 63, 0, 0, 67, 0, 60, 0, 70, 0, 67, 0, 63, 0]};
+function pattern(id) {
+  if (!patterns[id]) { const st = STARTERS[id] || [60, 0, 0, 63, 0, 65, 0, 0, 67, 0, 0, 70, 0, 67, 0, 63]; patterns[id] = st.map(n => ({on: n > 0, notes: [n || 60], vel: 0.85})); }
+  return patterns[id];
+}
+function loadPattern() { if (cur) { send({t: 'seq', steps: pattern(cur.id)}); pick = -1; paintSteps(-1); } }
+$('steps').innerHTML = Array.from({length: 16}, (_, i) => `<button class="st" data-i="${i}" aria-label="Step ${i + 1}"></button>`).join('');
+function paintSteps(now) {
+  if (!cur) return; const p = pattern(cur.id);
+  [...$('steps').children].forEach((b, i) => { b.classList.toggle('on', p[i].on); b.classList.toggle('pick', i === pick); b.classList.toggle('now', i === now); b.textContent = p[i].on ? noteName(p[i].notes[0]) : String(i + 1); });
+}
+$('steps').onclick = e => {
+  const b = e.target.closest('.st'); if (!b || !cur) return; const i = +b.dataset.i, p = pattern(cur.id);
+  if (pick === i) { p[i].on = !p[i].on; if (!p[i].on) pick = -1; } else pick = i;
+  send({t: 'seq', steps: p}); paintSteps(last.pos ?? -1);
+};
+function writeStep(note) {
+  if (pick < 0 || !cur) return; const p = pattern(cur.id);
+  p[pick] = {on: true, notes: [note], vel: 0.85}; pick = (pick + 1) % 16; send({t: 'seq', steps: p}); paintSteps(-1);
+}
+$('play').onclick = () => { playing = !playing; $('play').setAttribute('aria-pressed', playing); $('play').textContent = playing ? 'Stop' : 'Play'; send({t: 'play', v: playing}); };
+const setBpm = v => { bpm = Math.max(40, Math.min(240, Math.round(v))); $('bpm').textContent = bpm; send({t: 'bpm', v: bpm}); };
+$('bpmDown').onclick = () => setBpm(bpm - 2); $('bpmUp').onclick = () => setBpm(bpm + 2);
+$('clear').onclick = () => { if (!cur) return; patterns[cur.id] = pattern(cur.id).map(() => ({on: false, notes: [60], vel: 0.85})); loadPattern(); };
+
+// ---- presets: a few starters, and your own kept in this browser
+const BUILT_IN = [
+  {name: 'Arcade arpeggio', engine: 'chip', vals: {wave: 1, arp: 2, arp_speed: 14, crunch: 0.3}, fx: ['delay', 'reverb', ''], bpm: 120},
+  {name: 'Glass in a shimmer', engine: 'struck', vals: {material: 1, hardness: 0.7, size: 0.8}, fx: ['shimmer', '', ''], fxvals: {shimmer: {mix: 0.5, shimmer: 0.8}}, bpm: 90},
+  {name: 'Spinning organ', engine: 'organ', vals: {bar1: 8, bar3: 8, bar4: 8, bar6: 4, rotary: 2, percussion: 1, drive: 0.4}, fx: ['reverb', '', ''], bpm: 100},
+  {name: 'Cross goose, long echo', engine: 'goose', vals: {anger: 0.9, honks: 3}, fx: ['graindelay', 'reverb', ''], bpm: 100},
+  {name: 'Night pond', engine: 'frogs', vals: {swamp: 1, chorus: 1, rate: 1.2}, fx: ['mother', '', ''], bpm: 80},
+];
+const KEY = 'pocketry-playground-presets';
+const mine = () => { try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) { return []; } };
+function listPresets() {
+  const m = mine();
+  $('presets').innerHTML = '<option value="">Presets…</option><optgroup label="Starters">' + BUILT_IN.map((p, i) => `<option value="b${i}">${esc(p.name)}</option>`).join('') + '</optgroup>' +
+    (m.length ? '<optgroup label="Yours">' + m.map((p, i) => `<option value="m${i}">${esc(p.name)}</option>`).join('') + '</optgroup>' : '');
+}
+function applyPreset(p) {
+  const m = byId(p.engine); if (!m) return;
+  const v = vals(m, state.inst); Object.assign(v, p.vals || {});
+  if (p.steps) patterns[p.engine] = p.steps;
+  if (p.waves && p.engine === 'wavedraw') p.waves.forEach((w, i) => WV[i].set(w));
+  choose(p.engine);
+  (p.fx || []).forEach((id, k) => { const fm = id && byId(id); if (fm) Object.assign(vals(fm, state.inst), (p.fxvals || {})[id] || {}); $('fx' + k).value = fm ? id : ''; setFx(k, $('fx' + k).value); });
+  if (p.bpm) setBpm(p.bpm);
+}
+$('presets').onchange = () => {
+  const v = $('presets').value; if (!v) return;
+  applyPreset(v[0] === 'b' ? BUILT_IN[+v.slice(1)] : mine()[+v.slice(1)]);
+};
+$('save').onclick = () => {
+  if (!cur) return;
+  const fx = [0, 1, 2].map(k => $('fx' + k).value), fxvals = {};
+  for (const id of fx) if (id) fxvals[id] = {...vals(byId(id), state.inst)};
+  const m = mine(), name = `${cur.name} ${m.filter(p => p.engine === cur.id).length + 1}`;
+  m.push({name, engine: cur.id, vals: {...vals(cur, state.inst)}, fx, fxvals, steps: pattern(cur.id), bpm, waves: cur.id === 'wavedraw' ? WV.map(w => [...w]) : undefined});
+  try { localStorage.setItem(KEY, JSON.stringify(m)); } catch (e) { /* storage refused: the preset lasts until reload */ }
+  listPresets(); $('presets').value = 'm' + (m.length - 1);
+};
+$('del').onclick = () => {
+  const v = $('presets').value; if (!v || v[0] !== 'm') return;
+  const m = mine(); m.splice(+v.slice(1), 1);
+  try { localStorage.setItem(KEY, JSON.stringify(m)); } catch (e) { /* ignore */ }
+  listPresets();
+};
+listPresets();
 
 // ---- wave drawing (wavedraw's four waves, 256 points each)
 const WV = [0, 1, 2, 3].map(w => Float32Array.from({length: 256}, (_, i) => { const u = i / 256; return [Math.sin(2 * Math.PI * u), u < .5 ? 4 * u - 1 : 3 - 4 * u, 1 - 2 * u, u < .5 ? 1 : -1][w]; }));
@@ -303,6 +475,7 @@ function press(n) {
   if (!node) return;
   if (latch && held.has(n)) { held.delete(n); send({t: 'ev', type: 2, note: real(n), v: 0}); paintKeys(); return; }
   held.add(n); down.add(n); send({t: 'ev', type: 1, note: real(n), v: 0.85}); paintKeys(); screenDirty = true;
+  writeStep(real(n));
 }
 function lift(n) { down.delete(n); if (!latch) { held.delete(n); send({t: 'ev', type: 2, note: real(n), v: 0}); } paintKeys(); }
 function paintKeys() { for (const k of $('keys').children) k.classList.toggle('down', held.has(+k.dataset.n)); }
@@ -346,13 +519,13 @@ $('go').onclick = async () => {
     $('power').remove();
     const id = cur ? cur.id : 'chip'; cur = null; choose(id);
     for (const k of [0, 1, 2]) setFx(k, $('fx' + k).value);
-    send({t: 'gain', v: +$('vol').value});
+    send({t: 'gain', v: +$('vol').value}); send({t: 'bpm', v: bpm}); loadPattern();
   } catch (err) { $('power').querySelector('p').textContent = 'Audio could not start here: ' + err.message; }
 };
 
 // ---- the screen: a face for some engines, the waveform for all
 const cv = $('cv'), g = cv.getContext('2d');
-let screenDirty = true;
+let screenDirty = true, lastPos = -1;
 const A = '#f5a524', T = '#5fd4c4', INK = '#e8e9ec', DIM = '#3a3e47';
 function frame() {
   const r = scr.getBoundingClientRect(), dpr = Math.min(2, devicePixelRatio || 1);
@@ -361,8 +534,9 @@ function frame() {
   g.fillStyle = '#0e0f12'; g.fillRect(0, 0, W, H);
   if (!cur) return requestAnimationFrame(frame);
   const R = last.r || [], v = state.inst[cur.id] || {};
+  if (last.pos !== lastPos) { lastPos = last.pos; paintSteps(last.pos ?? -1); }
   g.font = '700 15px "Chakra Petch", sans-serif'; g.fillStyle = A; g.textAlign = 'left';
-  if (cur.id !== 'wavedraw') g.fillText(cur.name.toUpperCase(), 14, 24);
+  if (cur.id !== 'wavedraw' && !SAMPLED.includes(cur.id)) g.fillText(cur.name.toUpperCase(), 14, 24);
   g.textAlign = 'right'; g.fillStyle = '#9a9ea8'; g.font = '600 12px Inter, sans-serif';
   g.fillText(held.size ? [...held].map(n => noteName(real(n))).join(' ') : 'OCT ' + (octave >= 0 ? '+' : '') + octave, W - 14, 22);
   const faceH = H * 0.7;
@@ -415,6 +589,46 @@ function face(id, R, v, W, H) {
     WV.forEach((w, k) => { if (k === wave) return; g.strokeStyle = '#ffffff22'; g.lineWidth = 1; g.beginPath(); for (let i = 0; i < 256; i++) { const x = W * i / 255, y = top + h / 2 - w[i] * h / 2; i ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke(); });
     g.strokeStyle = A; g.lineWidth = 3; g.beginPath(); for (let i = 0; i < 256; i++) { const x = W * i / 255, y = top + h / 2 - WV[wave][i] * h / 2; i ? g.lineTo(x, y) : g.moveTo(x, y); } g.stroke();
     g.fillStyle = '#9a9ea8'; g.font = '600 12px Inter'; g.textAlign = 'left'; g.fillText('Draw here · MORPH ' + (v.morph || 0).toFixed(2), 14, top + h + 18);
+  } else if (id === 'struck') {              // the bars; the one struck dips and rings
+    const keys = []; for (let n = 48; n <= 84; n++) if ([0, 2, 4, 5, 7, 9, 11].includes(n % 12)) keys.push(n);
+    const bw = (W - 28) / keys.length, note = R[0] | 0, loud = R[1] || 0, mat = v.material || 0;
+    keys.forEach((n, k) => {
+      const h = (H - 60) * (0.95 - 0.5 * k / (keys.length - 1)), hit = (n === note || n === note % 12 + 72 && note > 84) && loud > 0.02, x = 14 + k * bw, y = 40 + (H - 60 - h) / 2 + (hit ? 3 * loud : 0);
+      g.fillStyle = hit ? INK : mat < 0.34 ? '#b07a3c' : mat < 0.67 ? '#8a9099' : T; g.fillRect(x + 2, y, bw - 4, h);
+      if (hit) { g.strokeStyle = A; g.lineWidth = 1.5; for (let r = 1; r <= Math.ceil(loud * 4); r++) { g.beginPath(); g.arc(x + bw / 2, y + h / 2, 6 + 7 * r, 0, 7); g.stroke(); } }
+    });
+  } else if (id === 'tube') {               // the bore, with breath running through it
+    const jet = (v.mouthpiece || 0) > 0.5, blow = R[0] || 0, loud = R[1] || 0, y = H * 0.55, x0 = 30, x1 = W - 40, r = H * 0.07;
+    g.fillStyle = jet ? '#c9ced6' : '#2b2420'; g.fillRect(x0, y - r, x1 - x0, 2 * r);
+    if (!jet) { g.beginPath(); g.moveTo(x1, y - r); g.lineTo(x1 + 30, y - r * 2.4 - loud * 6); g.lineTo(x1 + 30, y + r * 2.4 + loud * 6); g.lineTo(x1, y + r); g.fill(); }
+    for (let k = 0; k < 6; k++) { g.fillStyle = '#0e0f12'; g.beginPath(); g.arc(x0 + (x1 - x0) * (0.35 + 0.1 * k), y, r * 0.35, 0, 7); g.fill(); }
+    const t = performance.now() / 1000;
+    g.fillStyle = T; for (let k = 0; k < Math.round(blow * 24); k++) { const u = ((k * 0.137 + t * (0.4 + blow)) % 1); g.globalAlpha = 1 - u; g.beginPath(); g.arc(x0 + u * (x1 - x0), y + Math.sin(k * 7 + t * 8) * r * 0.5, 2.5, 0, 7); g.fill(); }
+    g.globalAlpha = 1; g.fillStyle = '#9a9ea8'; g.font = '600 12px Inter'; g.textAlign = 'left'; g.fillText(jet ? 'JET' : 'REED', x0, y - r - 12);
+  } else if (id === 'bowed') {              // a string, the bow working across it
+    const bow = R[0] || 0, loud = R[1] || 0, y = H * 0.55, t = performance.now() / 1000, pos = 0.15 + 0.5 * (v.position || 0.3);
+    g.strokeStyle = INK; g.lineWidth = 2; g.beginPath();
+    for (let i = 0; i <= 80; i++) { const u = i / 80, x = 20 + u * (W - 40); g.lineTo(x, y + Math.sin(Math.PI * u) * Math.sin(t * 60) * loud * 22); } g.stroke();
+    const bx = 20 + pos * (W - 40), slide = Math.sin(t * 2.2) * 60 * bow;
+    g.fillStyle = '#7a5532'; g.fillRect(bx - 4, y - 70, 8, 140);
+    g.strokeStyle = '#e8dcc4'; g.lineWidth = 3; g.beginPath(); g.moveTo(bx - 120 + slide, y - 6); g.lineTo(bx + 120 + slide, y - 6); g.stroke();
+  } else if (id === 'moo') {                // the cow, mouth opening, head sagging
+    const mouth = R[0] || 0, sag = R[1] || 0, chew = R[3] || 0, s = u * 1.6, x = cx + chew * 6, y = cy - 10 + sag * 0.35 * s;
+    for (const d of [-1, 1]) { g.fillStyle = INK; g.beginPath(); g.ellipse(x + d * 1.05 * s, y - 0.55 * s, 0.42 * s, 0.17 * s, d * sag * 0.2, 0, 7); g.fill(); }
+    g.fillStyle = INK; g.beginPath(); g.ellipse(x, y, 0.75 * s, 0.88 * s, 0, 0, 7); g.fill();
+    g.fillStyle = '#2b2e35'; g.beginPath(); g.ellipse(x - 0.38 * s, y - 0.55 * s, 0.32 * s, 0.27 * s, 0, 0, 7); g.fill();
+    for (const d of [-1, 1]) { g.fillStyle = '#0e0f12'; g.beginPath(); g.arc(x + d * 0.36 * s, y - 0.2 * s + d * sag * 0.1 * s, 0.1 * s, 0, 7); g.fill(); }
+    g.fillStyle = '#e8a0a8'; g.beginPath(); g.ellipse(x, y + 0.6 * s, 0.62 * s, 0.37 * s + mouth * 0.06 * s, 0, 0, 7); g.fill();
+    g.fillStyle = '#0e0f12'; g.beginPath(); g.ellipse(x, y + 0.75 * s, 0.22 * s - 0.06 * s * Math.min(1, mouth), Math.max(1.5, Math.min(1, mouth) * 0.16 * s), 0, 0, 7); g.fill();
+    if ((R[2] || 0) > 0.08 && mouth > 0.2) { g.fillStyle = INK; g.font = `700 ${Math.round(u)}px "Chakra Petch"`; g.textAlign = 'left'; g.fillText('M' + 'O'.repeat(2 + Math.round(3 * (R[2] || 0))), x + s * 0.9, y - s * 0.9); }
+  } else if (SAMPLED.includes(id)) {        // the sound it plays, and where the grains read
+    const sm = samples[id], top = H * 0.25, h = H * 0.6;
+    if (sm) {
+      const d = sm.data, step = Math.max(1, Math.floor(d.length / (W - 28)));
+      g.fillStyle = '#2f6f66'; for (let x = 0; x < W - 28; x++) { let mx = 0; for (let i = x * step; i < (x + 1) * step && i < d.length; i += 4) mx = Math.max(mx, Math.abs(d[i])); g.fillRect(14 + x, top + h / 2 - mx * h / 2, 1, Math.max(1, mx * h)); }
+      if (id === 'grain') { const px = 14 + (R[0] || 0) * (W - 28); g.fillStyle = A; g.fillRect(px - 1, top - 6, 3, h + 12); }
+    }
+    g.fillStyle = A; g.font = '700 15px "Chakra Petch"'; g.textAlign = 'left'; g.fillText(cur.name.toUpperCase(), 14, top + h + 22);
   } else {                                   // everyone else: a level ring around the note
     const lvl = Math.min(1, (last.lvl || 0) * 1.6), rr = u * 2.4;
     g.strokeStyle = DIM; g.lineWidth = 8; g.beginPath(); g.arc(cx, cy, rr, 0.75 * Math.PI, 2.25 * Math.PI); g.stroke();
