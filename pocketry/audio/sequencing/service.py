@@ -175,6 +175,58 @@ class Music:
         if self._clock_out:
             self._clock_out.bpm = self.transport.bpm
 
+    # -- slicing ---------------------------------------------------------------------
+    def slice_to_track(self, slot: str, track: str | None = None, how: str = "transients", count: int = 16,
+                       sensitivity: float = 0.5, fit_tempo: bool = True, bars: int | None = None):
+        """Chop the loop a sampler holds onto its pads and write a track that
+        plays the slices back where they fell, so the loop plays as before but
+        now as steps: change the tempo and it follows, move or mute a step,
+        swap two slices. `how` is a chop: "transients" (one slice per hit,
+        snapped to sixteenths), "beats" (one per sixteenth) or "even".
+        With `fit_tempo` the tempo becomes the loop's own: `bars` long (1, 2,
+        4 or 8; by default whichever gives a tempo nearest the current one
+        between 70 and 180 BPM). The track (named `track`, by default the
+        slot's) is cleared first and stays out of the transposer. One undo
+        step for the steps. Returns the track."""
+        audio = self.audio
+        sample = audio.samples.get(slot)
+        if sample is None or sample.seconds <= 0:
+            raise ValueError(f"no sample in {slot}")
+        seconds = sample.seconds
+        if fit_tempo:
+            now = self.sequencer.transport.bpm
+            choices = [bars] if bars else [b for b in (1, 2, 4, 8) if 70 <= b * 240 / seconds <= 180] or [1, 2, 4, 8]
+            best = min(choices, key=lambda b: abs(b * 240 / seconds - now))
+            self.set_bpm(round(best * 240 / seconds, 2))
+        bpm = self.sequencer.transport.bpm
+        from ..host.kit import chop
+        regions = chop(sample, count, how, sensitivity, bpm, 0.25, how == "transients")
+        audio.set_pads(slot, regions)
+        name = track or slot
+        try:
+            t = self.sequencer.track(name)
+        except KeyError:
+            t = self.add_track(name, slot=slot)
+        t.follow = False
+        rate = 0.25
+        while seconds / (rate * 60 / bpm) > 64.5 and rate < 4:   # longer loops: longer steps, to fit 64
+            rate *= 2
+        step_s = rate * 60 / bpm
+        from ..host.kit import PADS
+        base = int(audio.params[f"{slot}.base"].value) if f"{slot}.base" in audio.params else 36
+        with self.app.history.group(f"slice {slot}"):
+            t.clear()
+            t.rate = rate
+            t.length = max(1, min(64, round(seconds / step_s)))
+            taken = set()
+            for i, (a, b) in enumerate(regions[:PADS]):
+                step = round(a * seconds / step_s)
+                if step in taken or step >= t.length:
+                    continue
+                taken.add(step)
+                t.set(step, base + i, velocity=0.9, gate=max(0.1, (b - a) * seconds / step_s))
+        return t
+
     # -- bouncing ----------------------------------------------------------------
     def song_beats(self) -> float:
         """The sequence's length in beats: in song mode the whole song once,
@@ -590,6 +642,20 @@ class Music:
             items += [("Bounce song", bounce(False)), ("Bounce stems", bounce(True))]
             items += [(f"Resample into {s.key}", resample_into(s.key)) for s in self.audio.engine.slots
                       if s.module.id == "sampler"]
+
+        def slice_steps(key):
+            def go():
+                try:
+                    t = self.slice_to_track(key)
+                except ValueError as exc:
+                    app.toast(str(exc))
+                    return True
+                app.toast(f"{len([x for x in t.steps[:t.length] if x.on])} slices on {t.name} "
+                          f"at {self.sequencer.transport.bpm:.1f} BPM")
+                return True
+            return go
+        items += [(f"Slice to steps ({s.key})", slice_steps(s.key)) for s in self.audio.engine.slots
+                  if s.module.id == "sampler" and s.key in self.audio.samples]
         def midi_channel():
             t = self.armed
             t.midi_channel = None if t.midi_channel == 16 else (t.midi_channel or 0) + 1
