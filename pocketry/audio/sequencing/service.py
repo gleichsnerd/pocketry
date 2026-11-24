@@ -55,11 +55,17 @@ class MidiNoteOut:
                 self.hub.send(MidiMessage("note_off", channel - 1, n, 0))
             self.hub.send(MidiMessage("cc", channel - 1, 123, 0))
             return
-        msg = MidiMessage("note_on" if kind == "on" else "note_off", channel - 1, note,
-                          max(1, int(round(velocity * 127))) if kind == "on" else 0)
+        if kind == "cc":        # note is the controller, velocity its value 0..1
+            msg = MidiMessage("cc", channel - 1, int(note), max(0, min(127, int(round(velocity * 127)))))
+        elif kind == "program":
+            msg = MidiMessage("program", channel - 1, int(note), 0)
+        else:
+            msg = MidiMessage("note_on" if kind == "on" else "note_off", channel - 1, note,
+                              max(1, int(round(velocity * 127))) if kind == "on" else 0)
+        order = {"program": -2, "cc": -1, "off": 0}.get(kind, 1)  # at one frame: program, controllers, offs, ons
         with self._lock:
-            self._seq += 1  # equal frames keep their order; a note-off before a note-on
-            heapq.heappush(self._heap, (frame, 0 if kind == "off" else 1, self._seq, msg))
+            self._seq += 1
+            heapq.heappush(self._heap, (frame, order, self._seq, msg))
 
     def _loop(self) -> None:
         while self._alive:
@@ -234,6 +240,23 @@ class Music:
 
     def add_scene_to_song(self, index: int, repeats: int = 1) -> None:
         self._song_edit("add scene to song", lambda: self.sequencer.add_scene_to_song(index, repeats))
+
+    # -- external gear ---------------------------------------------------------------
+    def set_cc(self, track, cc: int, value: float) -> None:
+        """A MIDI track's controller (0..1): sent now and on every play, and
+        recorded into the step being heard while recording."""
+        cc, value = int(cc), max(0.0, min(1.0, float(value)))
+        track.ccs[cc] = value
+        if self.sequencer.midi_out and track.midi_channel:
+            self.sequencer.midi_out("cc", track.midi_channel, cc, value, self.audio.engine.frames)
+        if self.recording and self.playing:
+            self.sequencer.record_lock(track, f"cc:{cc}", value)
+
+    def set_program(self, track, program) -> None:
+        """A program change for a MIDI track's gear (None: send none), sent now and on play."""
+        track.program = None if program is None else max(0, min(127, int(program)))
+        if self.sequencer.midi_out and track.midi_channel and track.program is not None:
+            self.sequencer.midi_out("program", track.midi_channel, track.program, 0.0, self.audio.engine.frames)
 
     # -- a preset on a step ----------------------------------------------------------
     def _preset_values(self, slot_key: str, name: str):

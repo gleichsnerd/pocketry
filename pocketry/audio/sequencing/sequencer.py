@@ -149,6 +149,9 @@ class Track:
         self.mute = False
         self.follow = True        # moved by the sequencer's transposer (off for drums)
         self.midi_channel = None  # 1..16: also send this track's notes to MIDI out
+        self.ccs: dict = {}       # controller number -> 0..1: sent to MIDI out (see set_cc), put back after a CC lock
+        self.cc_slots = [74, 71, 73, 72, 1, 7, 10, 91]   # the controllers a MIDI track's page shows
+        self.program = None       # 0..127: a program change sent on play
         self.local = True         # play the engine too (off: a track only for MIDI out)
         self.history = None       # a core History: step edits are recorded into it
         self._next = 0            # the next step number (counting from play) to schedule
@@ -305,6 +308,12 @@ class Track:
                           for p in range(1, PATTERNS) if self.pattern_used(p) or self._lengths[p] != 16}}
         if self.midi_channel:
             d["midi_channel"] = self.midi_channel
+        if self.ccs:
+            d["ccs"] = {str(k): round(v, 4) for k, v in self.ccs.items()}
+        if self.cc_slots != [74, 71, 73, 72, 1, 7, 10, 91]:
+            d["cc_slots"] = list(self.cc_slots)
+        if self.program is not None:
+            d["program"] = self.program
         if not self.local:
             d["local"] = False
         if not self.follow:
@@ -319,6 +328,10 @@ class Track:
         ch = d.get("midi_channel")
         self.midi_channel = int(ch) if ch and 1 <= int(ch) <= 16 else None
         self.local = bool(d.get("local", True))
+        self.ccs = {int(k): max(0.0, min(1.0, float(v))) for k, v in d.get("ccs", {}).items() if 0 <= int(k) < 128}
+        self.cc_slots = [max(0, min(127, int(v))) for v in d.get("cc_slots", [74, 71, 73, 72, 1, 7, 10, 91])][:8]
+        prog = d.get("program")
+        self.program = max(0, min(127, int(prog))) if prog is not None else None
         self.follow = bool(d.get("follow", True))
         self._patterns = [[Step() for _ in range(MAX_STEPS)] for _ in range(PATTERNS)]
         self._lengths = [16] * PATTERNS
@@ -509,6 +522,13 @@ class Sequencer:
                 self.player.stop(self)
                 self.player.start(self, start, 0.0)
             self._click_beat = 0
+            if self.midi_out:   # external gear: its program and controllers, before the first note
+                for t in self.tracks:
+                    if t.midi_channel:
+                        if t.program is not None:
+                            self.midi_out("program", t.midi_channel, t.program, 0.0, start)
+                        for cc, v in sorted(t.ccs.items()):
+                            self.midi_out("cc", t.midi_channel, cc, v, start)
 
     def stop(self) -> None:
         """Stop, forget what was scheduled, silence the sequenced notes and
@@ -604,6 +624,13 @@ class Sequencer:
             if found and self.params is not None:   # only what differs from the knobs: fewer events
                 locks = {**{k: v for k, v in found.items() if k in self.params and self.params[k].value != v},
                          **step.locks}
+        if self.midi_out and track.midi_channel:   # CC locks: "cc:74" -> 0..1, for external gear
+            for pid, value in locks.items():
+                if pid.startswith("cc:"):
+                    cc = int(pid[3:])
+                    self.midi_out("cc", track.midi_channel, cc, value, frame)
+                    if cc in track.ccs:
+                        self.midi_out("cc", track.midi_channel, cc, track.ccs[cc], frame + length)
         if self.params is not None:
             for pid, value in locks.items():
                 if pid not in self.params:

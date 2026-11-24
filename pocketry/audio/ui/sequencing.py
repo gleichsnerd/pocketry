@@ -461,3 +461,41 @@ def GenerateView(track):
                     button("RHYTHM", lambda: dice_rhythm(track, amount), "gen:rhythm"),
                     cols=4), height=48),
         gap="sm")
+
+
+@component
+def MidiTrackView(track):
+    """A track for external gear: CHANNEL (OFF or 1-16), LOCAL (play the
+    engine too), PROGRAM, and eight controller knobs (their numbers in
+    track.cc_slots), each sent as it moves and recorded into steps while
+    recording."""
+    music = use_music()
+    ch, local, prog, ccs = use_watch(lambda: (track.midi_channel, track.local, track.program,
+                                              tuple(track.ccs.get(c, 0.0) for c in track.cc_slots)))
+
+    def knob(label, value, text, adjust, fid):
+        return KnobCard(label, value, text, False, focusable=True, focus_id=fid, adjust="hold",
+                        on_adjust=adjust)
+
+    def set_channel(steps, fine):
+        n = (ch or 0) + (1 if steps > 0 else -1)
+        track.midi_channel = None if n <= 0 else min(16, n)
+
+    def set_prog(steps, fine):
+        n = (-1 if prog is None else prog) + (1 if abs(steps) == 1 else 8) * (1 if steps > 0 else -1)
+        music.set_program(track, None if n < 0 else min(127, n))
+
+    def cc_knob(i, cc):
+        v = ccs[i]
+        return knob(f"CC {cc}", v, str(int(round(v * 127))),
+                    lambda steps, fine: music.set_cc(track, cc, v + (1 if fine else 4) * steps / 127.0 /
+                                                     (5 if abs(steps) == 5 else 1)), f"midi:cc{i}")
+
+    return Column(
+        Grid(knob("CHANNEL", (ch or 0) / 16, str(ch) if ch else "OFF", set_channel, "midi:channel"),
+             knob("LOCAL", 1.0 if local else 0.0, "ON" if local else "OFF",
+                  lambda steps, fine: setattr(track, "local", steps > 0), "midi:local"),
+             knob("PROGRAM", (prog or 0) / 127, "--" if prog is None else str(prog + 1), set_prog, "midi:program"),
+             cols=3),
+        Grid(*[cc_knob(i, cc) for i, cc in enumerate(track.cc_slots)], cols=8),
+        gap="sm")

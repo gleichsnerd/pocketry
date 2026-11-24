@@ -33,7 +33,7 @@ from pocketry.audio import (Audio, ChannelStrip, EnvelopeView, LfoView, NotePads
                             ParamPages, use_audio)
 from pocketry.core import App  # noqa: E402
 from pocketry.core.ui import Column, Grid, KnobCard, Row, Text, component, use_watch  # noqa: E402
-from pocketry.audio import (RATES, GenerateView, Music, PatternRow, SceneRow, SongList, StepGrid, TransportBar,  # noqa: E402
+from pocketry.audio import (RATES, GenerateView, MidiTrackView, Music, PatternRow, SceneRow, SongList, StepGrid, TransportBar,  # noqa: E402
                             TransposeView, use_music)
 from pocketry.audio import PlayerKnobs, PlayerView, SketchPad, TapeDeck, TapeKnobs  # noqa: E402
 from pocketry.audio import (ChipFace, CritterView, FrogsView, GooseView, OrganView, StruckView,  # noqa: E402
@@ -259,6 +259,14 @@ def ZooPresets():
 
 
 @component
+def ArmedMidi():
+    """External gear for whichever track is armed."""
+    music = use_music()
+    armed = use_watch(lambda: music.armed)
+    return MidiTrackView(armed, key=armed.name) if armed is not None else Text("no tracks", style="note")
+
+
+@component
 def ArmedGenerate():
     """The pattern maker for whichever track is armed (L2/R2 on SEQ)."""
     music = use_music()
@@ -324,6 +332,7 @@ def main() -> None:
                         PatternRow(music.sequencer.track("zoo")), SongList(), gap="sm", flex=1),
          "A pattern / add   Y copy here   X remove part   MENU song mode"),
         ("MAKE", ArmedGenerate(), "A+d-pad knobs   A on a button: euclid or dice (undo: Y+L1)"),
+        ("GEAR", ArmedMidi(), "A+d-pad: channel, local, program, controllers"),
         ("SCENE", SceneRow(), "A recall   Y store   X clear   SELECT add to song"),
         ("PUNCH", PunchPads(), "hold A on a pad   let go to come back"),
         ("KEY", TransposeView(), "A+d-pad adjust   A on + adds a part   X removes one"),
