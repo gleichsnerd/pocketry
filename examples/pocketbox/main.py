@@ -1,4 +1,4 @@
-"""Pocketbox -- two engines, a step sequencer, players and a tape.
+"""Pocketbox -- engines, a step sequencer, players and a tape.
 
 An FM bass and a plucked-string lead, each with its own track and its own
 mixer channel, sending to a delay bus and a reverb bus. The SEQ page edits
@@ -10,6 +10,12 @@ PLAY picks a player (arpeggio, tombola ...) that turns the KEYS into
 music; SKETCH draws notes for the sketch player. TAPE records the whole
 mix onto four tracks: SELECT records, START rolls, the d-pad winds and
 picks a track.
+
+A third track, ZOO, plays whichever of the newer engines its page has on
+ENGINE (chip, organ, struck, tube, bowed, wavedraw, goose, frogs, and
+CHIMERA's critters and mouth drums where that library is built), each with
+its face. Its channel runs through a harmonizer, a grain delay, a shimmer
+and a looper (Z.FX and LOOP pages); DRAW draws the wavedraw engine's waves.
 
     python3 examples/pocketbox/main.py                  # play it
     PK_OUTPUTS=8 python3 examples/pocketbox/main.py     # with an 8-output interface
@@ -29,6 +35,8 @@ from pocketry.core import App  # noqa: E402
 from pocketry.core.ui import Column, Grid, KnobCard, Row, Text, component, use_watch  # noqa: E402
 from pocketry.audio import RATES, Music, PatternRow, SongList, StepGrid, TransportBar, use_music  # noqa: E402
 from pocketry.audio import PlayerKnobs, PlayerView, SketchPad, TapeDeck, TapeKnobs  # noqa: E402
+from pocketry.audio import (ChipFace, CritterView, FrogsView, GooseView, OrganView, StruckView,  # noqa: E402
+                            VoiceHead, WaveDrawEditor)
 
 KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
 
@@ -129,7 +137,18 @@ def tempo_page(title: str = "TEMPO"):
 
 # module, slot key, where it goes; then the strips: place, name
 CHAIN = (("fm", "fm", 0), ("string", "string", 1), ("delay", "delay", "a"), ("reverb", "reverb", "b"))
-STRIPS = ((0, "bass"), (1, "lead"), ("a", "echo"), ("b", "room"))
+STRIPS = ((0, "bass"), (1, "lead"), (2, "zoo"), ("a", "echo"), ("b", "room"))
+
+# the ZOO track's engines, all on channel 2 (only the chosen one gets notes): module,
+# library, face. The time effects follow them on that channel, in this order.
+ZOO = (("chip", "pk_chip", ChipFace), ("organ", "pk_organ", OrganView), ("struck", "pk_struck", StruckView),
+       ("tube", "pk_tube", None), ("bowed", "pk_bowed", None), ("wavedraw", "pk_wavedraw", None),
+       ("goose", "pk_goose", GooseView), ("frogs", "pk_frogs", FrogsView),
+       ("critter", "pk_chimera", CritterView), ("mouth", "pk_chimera", VoiceHead))
+ZOO_FX = (("harmonizer", "harm"), ("graindelay", "grains"), ("shimmer", "shimmer"), ("looper", "looper"))
+ZOO_SOUND = {"harm.mix": 0.0, "grains.mix": 0.0, "shimmer.mix": 0.0, "looper.mix": 0.9, "chip.level": 0.5,
+             "chip.arp": 2, "chip.arp_speed": 12.0, "organ.level": 0.5, "zoo.send_a": 0.15, "zoo.send_b": 0.2}
+SHAPE_IDS = ("level", "glide", "play_mode")
 SOUND = {
     "fm.topology": 0, "fm.frequency": 1.0, "fm.amount": 0.45, "fm.fade": 300.0, "fm.feedback": 0.35,
     "fm.detune": 0.0, "fm.level": 0.9, "fm.env_attack": 1.0, "fm.env_decay": 400.0, "fm.env_sustain": 0.5,
@@ -151,13 +170,24 @@ def build(engine, params, make_strip=None):
         engine.load_plugin(lib)
     for module, key, place in CHAIN:
         params.register_slot(engine.add(module, key, place))
+    for module, lib, _face in ZOO:
+        try:
+            if module not in engine.modules:
+                engine.load_plugin(lib)
+        except Exception:  # noqa: BLE001 -- a library not built here (CHIMERA needs cargo): leave it out
+            continue
+        params.register_slot(engine.add(module, module, 2))
+    engine.load_plugin("pk_fxtime")
+    for module, key in ZOO_FX:
+        params.register_slot(engine.add(module, key, 2))
     for place, name in STRIPS:
         if make_strip:
             make_strip(place, name)
         else:
             params.register_slot(engine.add_strip(place, name))
-    for pid, value in SOUND.items():
-        params.set(pid, value)
+    for pid, value in {**SOUND, **ZOO_SOUND}.items():
+        if pid in params:
+            params.set(pid, value)
 
 
 @component
@@ -167,6 +197,55 @@ def MixView():
     show_output = audio.mixer.outputs > 2
     return Row(*[ChannelStrip(name, output=show_output, key=name) for _place, name in STRIPS],
                gap="sm", flex=1)
+
+
+def zoo_engines(audio_or_engine) -> list:
+    """The ZOO engines this build has: (module, face) in ENGINE order."""
+    engine = getattr(audio_or_engine, "engine", audio_or_engine)
+    keys = {s.key for s in engine.slots}
+    return [(m, face) for m, _lib, face in ZOO if m in keys]
+
+
+@component
+def ZooView():
+    """The ZOO page: ENGINE picks what the ZOO track plays, then that
+    engine's face and its own knobs (its envelope is on Z.ENV)."""
+    audio, music = use_audio(), use_music()
+    track = music.sequencer.track("zoo")
+    current = use_watch(lambda: track.slot)
+    engines = zoo_engines(audio)
+    names = [m for m, _f in engines]
+    at = names.index(current) if current in names else 0
+    module, face = engines[at]
+
+    def pick(steps, fine):
+        audio.engine.all_notes_off()
+        track.slot = names[(at + (1 if steps > 0 else -1)) % len(names)]
+        if music.armed is track:
+            music.arm(track)
+
+    ids = [f"{module}.{p.id}" for p in audio.engine.modules[module].params
+           if not p.id.startswith("env_") and p.id not in SHAPE_IDS]
+    knobs = [_knob("ENGINE", at / max(1, len(names) - 1), module.upper(), pick, "zoo:engine")]
+    knobs += [ParamKnob(i, key=i) for i in ids]
+    parts = [Column(Grid(*knobs, cols=min(7, len(knobs))), key=f"k-{module}")]
+    if face is not None:
+        parts.insert(0, face(module, height=150, key=f"f-{module}"))
+    return Column(*parts, gap="sm", flex=1)
+
+
+@component
+def ZooEnvelope():
+    """The envelope of whichever engine ZOO plays now."""
+    audio, music = use_audio(), use_music()
+    track = music.sequencer.track("zoo")
+    module = use_watch(lambda: track.slot)
+    if f"{module}.env_attack" not in audio.params:
+        return Text(f"{module.upper()} has no envelope: its calls and hits shape themselves", style="note")
+    ids = [f"{module}.env_{n}" for n in ("attack", "decay", "sustain", "release")] + \
+          [f"{module}.{n}" for n in SHAPE_IDS if f"{module}.{n}" in audio.params]
+    return Column(EnvelopeView(module, key=f"e-{module}"),
+                  Column(Grid(*[ParamKnob(p, key=p) for p in ids], cols=len(ids)), key=f"g-{module}"), gap="sm", flex=1)
 
 
 def write_pattern(seq):
@@ -186,6 +265,7 @@ def write_pattern(seq):
 def tracks(seq_or_music):
     seq_or_music.add_track("bass", slot="fm", note=36)
     seq_or_music.add_track("lead", slot="string", note=67)
+    seq_or_music.add_track("zoo", slot="chip", note=60)
 
 
 def render_demo(path: Path, seconds: float = 16.0, sample_rate: int = 48000) -> None:
@@ -234,6 +314,13 @@ def main() -> None:
         ("KEYS", NotePads([36, 38, 41, 43, 46, 48, 55, 58, 60, 62, 65, 67]), "A play"),
         ("PLAY", Column(PlayerView(), PlayerKnobs(), gap="sm", flex=1), "A+d-pad adjust   X let go of held notes"),
         ("SKETCH", SketchPad(), "d-pad cursor   A draw (+R longer)   X erase"),
+        ("ZOO", ZooView(), "A+d-pad adjust   L2/R2 on SEQ picks the ZOO track"),
+        ("Z.ENV", ZooEnvelope(), KNOB_HINTS),
+        ("Z.FX", ["harm.interval1", "harm.interval2", "harm.mix", "grains.pitch", "grains.mix", "shimmer.size",
+                  "shimmer.shimmer", "shimmer.mix"], "knobs"),
+        ("LOOP", ["looper.record", "looper.play", "looper.overdub", "looper.speed", "looper.reverse",
+                  "looper.bars", "looper.clear", "looper.mix"], "knobs"),
+        ("DRAW", WaveDrawEditor("wavedraw"), "d-pad draw  A+left/right carry  X shape  Y next wave"),
         ("TAPE", Column(TapeDeck(tape), TapeKnobs(tape), gap="sm", flex=1),
          "START roll  SELECT rec  d-pad trk/wind  L2/R2 loop  X loop"),
     ]

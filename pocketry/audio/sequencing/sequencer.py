@@ -559,9 +559,14 @@ class Sequencer:
         self.song = [SongEntry.from_dict(e) for e in d.get("song", [])]
         self.song_mode = bool(d.get("song_mode", False)) and bool(self.song)
         unknown = []
+        have = {s.key for s in getattr(self.engine, "slots", ())}
         for td in d.get("tracks", []):
             try:
-                self.track(td.get("name")).load_dict(td)
+                track = self.track(td.get("name"))
             except KeyError:
                 unknown.append(str(td.get("name")))
+                continue
+            track.load_dict(td)
+            if td.get("slot") in have:   # a track that can switch engines keeps the one it had
+                track.slot = td["slot"]
         return unknown
