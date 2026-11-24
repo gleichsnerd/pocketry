@@ -16,7 +16,8 @@
  * MUFFLE lays a cloth over the head, as for a funeral march.
  *
  * Rudiments. ROLL makes a held key roll: strokes alternating hands, faster
- * as ROLL rises, until the key is let go. FLAM puts a soft grace stroke
+ * as ROLL rises, until the key is let go. Each roll keeps the speed ROLL had
+ * when it began, so a sequencer step can lock ROLL for just its first moment. FLAM puts a soft grace stroke
  * just before each hit, wider as FLAM rises (0: none).
  *
  * readouts: 0 how many drums are ringing.
@@ -59,7 +60,7 @@ typedef struct {
 } fd_pending;
 typedef struct {
     int note, drum, held, left, hand;
-    float vel;
+    float vel, rate; /* strokes a second, fixed when the roll starts */
 } fd_roll;
 typedef struct {
     const pk_ctx *ctx;
@@ -220,7 +221,8 @@ static void field_event(void *self, const pk_event *ev) {
         r->held = 1;
         r->hand = 1;
         r->vel = ev->value;
-        r->left = delay + (int)(m->sr / (8.f + 18.f * m->p[FD_ROLL]));
+        r->rate = 8.f + 18.f * m->p[FD_ROLL];
+        r->left = delay + (int)(m->sr / r->rate);
     }
 }
 
@@ -273,7 +275,6 @@ static void field_render(field_mod *m, float *io, int frames) {
 
 static void field_process(void *self, float *io, int frames) {
     field_mod *m = (field_mod *)self;
-    const float rate = 8.f + 18.f * m->p[FD_ROLL];
     for (int done = 0; done < frames; done += 32) { /* strokes land on 32-frame steps (0.7 ms) */
         int n = frames - done < 32 ? frames - done : 32;
         for (int i = 0; i < FD_PENDING; i++) {
@@ -290,11 +291,7 @@ static void field_process(void *self, float *io, int frames) {
         }
         for (int i = 0; i < FD_ROLLS; i++) {
             fd_roll *r = &m->r[i];
-            if (!r->held) continue;
-            if (m->p[FD_ROLL] <= 0.01f) {
-                r->held = 0;
-                continue;
-            }
+            if (!r->held) continue; /* a roll runs at its own rate until the key is let go */
             r->left -= n;
             if (r->left <= 0) { /* the other hand: a little softer, a little uneven */
                 float hz;
@@ -302,7 +299,7 @@ static void field_process(void *self, float *io, int frames) {
                 float v = r->vel * (r->hand ? 0.72f : 0.8f) * (1.f + 0.08f * pk_noise(&m->rng));
                 fd_strike(m, r->drum, hz, clampf(v, 0.05f, 1.f));
                 r->hand ^= 1;
-                r->left += (int)(m->sr / rate * (1.f + 0.06f * pk_noise(&m->rng)));
+                r->left += (int)(m->sr / r->rate * (1.f + 0.06f * pk_noise(&m->rng)));
             }
         }
         field_render(m, io + 2 * done, n);

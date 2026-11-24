@@ -946,7 +946,7 @@ parts now carry mutes too). `SceneRow()`: A recall, Y store, X clear, SELECT
 add to the song.
 
 **The transposer** moves every following track together, in key: KEY,
-SCALE (major, minor, dorian, mixolydian, harmonic minor, two pentatonics,
+SCALE (major, minor, dorian, mixolydian, harmonic minor, phrygian, lydian, two pentatonics,
 chromatic), SHIFT in steps of the scale, and a progression of up to eight
 parts, BARS long each, following the transport. Notes move within the
 scale, so a shifted phrase never lands off it. Set `track.follow = False`
