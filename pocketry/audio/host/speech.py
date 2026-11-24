@@ -53,10 +53,29 @@ def lib():
             l.pk_chimera_tell.argtypes = [C.c_int, C.c_char_p, C.c_float, C.c_float]
             l.pk_chimera_call_name.argtypes = [C.c_int, C.c_int]
             l.pk_chimera_call_name.restype = C.c_char_p
+            l.pk_chimera_set_divider.argtypes = [C.c_int]
+            l.pk_chimera_divider.argtypes = [C.c_float]
             if DICT.exists():
                 l.pk_chimera_load_dict(gzip.decompress(DICT.read_bytes()))
             _lib = l
         return _lib
+
+
+RATES = ("auto", "full", "half", "third")
+
+
+def set_rate(rate: str = "auto") -> None:
+    """How fast CHIMERA modules created from now on run their airway:
+    "full" (the host's rate), "half" or "third" (about 3x and 7x cheaper,
+    losing only the top of the breath noise), or "auto" (half on ARM
+    handhelds, full elsewhere; PK_CHIMERA_RATE overrides). Modules already
+    playing keep theirs. Speaking and singing into samples are unaffected."""
+    lib().pk_chimera_set_divider(RATES.index(rate))
+
+
+def rate(sample_rate: float = 48000.0) -> str:
+    """The rate a module created now at `sample_rate` would use."""
+    return RATES[lib().pk_chimera_divider(float(sample_rate))]
 
 
 def _take(l, ptr, frames: int, sample_rate: int, label: str) -> Sample:

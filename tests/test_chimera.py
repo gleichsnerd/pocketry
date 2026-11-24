@@ -59,6 +59,41 @@ class VoiceModule(unittest.TestCase):
             out.extend(array.array("f", bytes(buf))[0::2])
         return out
 
+    def test_lighter_rates(self):
+        self.addCleanup(speech.set_rate, "auto")
+        for name in ("half", "third"):
+            speech.set_rate(name)
+            self.assertEqual(speech.rate(48000), name)
+            e = Engine(SR, 1024)
+            self.addCleanup(e.close)
+            e.load_plugin("pk_chimera")
+            p = ParamStore(e)
+            p.register_slot(e.add("voice", "lite"))
+            p.set("lite.vibrato", 0.0)
+            e.note_on(57, 0.9)
+            out = array.array("f")
+            for _ in range(SR // 1000):
+                buf = (C.c_float * 2000)()
+                e.render_multi(buf, 1000, 2)
+                out.extend(array.array("f", bytes(buf))[0::2])
+            x = out[SR // 2:]
+            self.assertLess(abs(cents(peak_hz(x, 200.0, 240.0), 220.0)), 15, name)
+            self.assertGreater(rms(x), 0.01, name)
+            self.assertLess(bright(x, 15000.0), 0.002, name)   # no mirror images above the low band
+        self.assertEqual(speech.rate(22050), "full")              # never below 16 kHz: 22050 stays full
+        speech.set_rate("full")
+        self.assertEqual(speech.rate(48000), "full")
+        with tempfile.TemporaryDirectory() as d:
+            audio = Audio(App("Test", Path(d) / "app"), backend="null")
+            audio.chimera_rate = "third"                           # a setting, applied at once
+            self.assertEqual(speech.rate(48000), "third")
+            speech.set_rate("full")
+            audio.load_plugin("pk_chimera")                        # and whenever the plugin loads
+            self.assertEqual(speech.rate(48000), "third")
+            with self.assertRaises(ValueError):
+                audio.chimera_rate = "quarter"
+            audio.close()
+
     def test_listed(self):
         ids = [p.id for p in self.e.modules["voice"].params]
         self.assertEqual(ids[:5], ["vowel_a", "vowel_b", "morph", "nasal", "body"])

@@ -1049,7 +1049,14 @@ its worst block lately) and each slot's own; `CpuView()` lists them busiest
 first. `audio.set_polyphony(slot, 4)` caps a slot's voices; a full engine
 takes the oldest voice but spares the lowest and highest held notes. CHIMERA's
 voice, critter and mouth stop rendering after half a second of silence (they
-cost as much silent as sounding). `python3 tools/cpu_budget.py` times every
+cost as much silent as sounding), and can run their airway at a half or a third
+of the host's rate, brought back up through a low-pass (`audio.chimera_rate =
+"half"`, a setting, for modules added after it; "auto", the default, is half
+on ARM handhelds and full elsewhere; `PK_CHIMERA_RATE=half` in the
+environment does the same). A tract costs about the square of its rate:
+on this desktop, voice 42% of a core at full, 17% at half, 14% at a third;
+critter 44%, 10%, 5%; mouth 13%, 8%, 6%. Half loses only breath noise above
+12 kHz; a third, above 8 kHz. `python3 tools/cpu_budget.py` times every
 engine with 1 and 8 notes on the machine it runs on; run it on the handheld.
 
 ### Live: the session grid
@@ -1298,7 +1305,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 720 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 721 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -1608,9 +1615,10 @@ Known limits:
 - PLAY MODE is on the engines built on `pk_poly.h`; fm, osc, string and the
   sampler stay polyphonic. Drum sampler pads have no per-pad attack and
   release or stacked channels.
-- The CHIMERA voice costs about a third of a desktop core
-  (0.35 of real time on a 2.1 GHz Xeon), so one live voice will likely not
-  keep up on a handheld; speak and sing into samples there. Its handheld and
+- The CHIMERA voice costs about a third of a desktop core at full rate
+  (0.35 of real time on a 2.1 GHz Xeon); at half rate, the handheld default,
+  about a sixth. Whether one live voice keeps up on a handheld is untested:
+  run `tools/cpu_budget.py` there, and speak and sing into samples if not. Its handheld and
   Windows builds were not made here (the Rust targets could not be
   downloaded); CI builds them. Engine changes upstream are taken by moving
   the pinned commit on purpose.

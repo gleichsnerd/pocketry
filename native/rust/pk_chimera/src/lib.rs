@@ -207,6 +207,7 @@ struct Voice {
     scratch: Vec<f32>,
     level_now: f32,
     sleep: Sleep,
+    up: Up,
 }
 
 fn vowel_patch(ipa: &str, body: BodyMix) -> ArticPatch {
@@ -214,7 +215,9 @@ fn vowel_patch(ipa: &str, body: BodyMix) -> ArticPatch {
 }
 
 impl Voice {
-    fn new(sr: f64, max_block: usize) -> Voice {
+    fn new(host_sr: f64, max_block: usize) -> Voice {
+        let up = Up::new(divider(host_sr), host_sr, max_block);
+        let sr = up.engine_sr();
         let engine = Engine::new(sr);
         let spares = [None, Some(Engine::prepare_voice(sr, BodyMix::FEMALE)), Some(Engine::prepare_voice(sr, BodyMix::CHILD))];
         let vowels = BODIES.map(|b| VOWELS.map(|v| vowel_patch(v, b)));
@@ -236,6 +239,7 @@ impl Voice {
             sleep: Sleep::default(),
             scratch: vec![0.0; max_block.max(128)],
             level_now: 0.0,
+            up,
         };
         v.apply();
         // let the airway settle into its first posture before anyone hears it (it moves there
@@ -324,7 +328,7 @@ impl Voice {
     /// Hand the views a fresh picture, and start any speech waiting. Never blocks.
     fn exchange(&mut self, frames: usize) {
         self.since_show += frames;
-        if self.since_show < (self.engine.sample_rate / 40.0) as usize {
+        if self.since_show < (self.up.host_sr / 40.0) as usize {
             return;
         }
         let Ok(mut sh) = self.shared.try_lock() else { return };
@@ -364,7 +368,7 @@ impl Voice {
         while done < frames {
             let n = (frames - done).min(self.scratch.len());
             let buf = &mut self.scratch[..n];
-            self.engine.render(buf);
+            self.up.render(&mut self.engine, buf);
             for (i, x) in buf.iter().enumerate() {
                 let a = x.abs() * 4.0;
                 self.loud += (a - self.loud) * if a > self.loud { 0.01 } else { 0.0005 };
@@ -376,7 +380,7 @@ impl Voice {
             }
             done += n;
         }
-        self.sleep.after(peak, frames, !busy, self.engine.sample_rate);
+        self.sleep.after(peak, frames, !busy, self.up.host_sr);
     }
 }
 
@@ -393,6 +397,7 @@ unsafe extern "C" fn destroy(s: *mut c_void) {
 unsafe extern "C" fn reset(s: *mut c_void) {
     let v = unsafe { &mut *(s as *mut Voice) };
     v.keys.clear();
+    v.up.reset();
     v.sleep.wake();
     v.engine.stop_speech();
     v.engine.set_gate(0.0);
@@ -439,6 +444,130 @@ static DESC: PkModuleDesc = PkModuleDesc {
     readout: Some(readout),
     event: Some(event),
 };
+
+// ---- a lighter rate ------------------------------------------------------------------------
+/// A tract simulation costs about the square of its sample rate (more sections, each run more
+/// often), so a module may run its engine at a half or a third of the host's rate and bring the
+/// result up with a polyphase low-pass: about 3x (half) or 7x (third) cheaper, losing only the top
+/// of the air noise. `pk_chimera_set_divider` (or PK_CHIMERA_RATE=full|half|third) chooses for
+/// modules created after it; by default half on ARM handhelds, full elsewhere.
+static DIVIDER: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pk_chimera_set_divider(d: c_int) {
+    DIVIDER.store(d.clamp(0, 3), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The divider a module created now at `host_sr` uses (never below 16 kHz).
+fn divider(host_sr: f64) -> usize {
+    let mut d = DIVIDER.load(std::sync::atomic::Ordering::Relaxed);
+    if d == 0 {
+        d = match std::env::var("PK_CHIMERA_RATE").as_deref() {
+            Ok("full") => 1,
+            Ok("half") => 2,
+            Ok("third") => 3,
+            _ => if cfg!(target_arch = "aarch64") || cfg!(target_arch = "arm") { 2 } else { 1 },
+        };
+    }
+    let mut d = d.max(1) as usize;
+    while d > 1 && host_sr / (d as f64) < 15999.0 {
+        d -= 1;
+    }
+    d
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pk_chimera_divider(host_sr: f32) -> c_int {
+    divider(host_sr as f64) as c_int
+}
+
+const TAPS: usize = 16; // per phase
+
+/// Renders an engine at host_sr / d and hands out host-rate samples.
+struct Up {
+    d: usize,
+    host_sr: f64,
+    h: Vec<f32>,
+    hist: [f32; TAPS],
+    at: usize,
+    low: Vec<f32>,
+    pend: [f32; 3],
+    npend: usize,
+    next: usize,
+}
+
+impl Up {
+    fn new(d: usize, host_sr: f64, max_block: usize) -> Up {
+        let len = d * TAPS;
+        let fc = 0.45 / d as f64; // cycles per host sample: just under the low rate's Nyquist
+        let mid = (len as f64 - 1.0) / 2.0;
+        let mut h: Vec<f32> = (0..len).map(|j| {
+            let x = j as f64 - mid;
+            let sinc = if x.abs() < 1e-9 { 2.0 * fc } else { (2.0 * std::f64::consts::PI * fc * x).sin() / (std::f64::consts::PI * x) };
+            let w = 0.42 - 0.5 * (2.0 * std::f64::consts::PI * (j as f64 + 0.5) / len as f64).cos()
+                + 0.08 * (4.0 * std::f64::consts::PI * (j as f64 + 0.5) / len as f64).cos();
+            (sinc * w) as f32
+        }).collect();
+        let sum: f32 = h.iter().sum();
+        for c in h.iter_mut() {
+            *c *= d as f32 / sum; // each phase passes the low band at unity
+        }
+        Up { d, host_sr, h, hist: [0.0; TAPS], at: 0, low: vec![0.0; max_block.max(128) / d + 2], pend: [0.0; 3], npend: 0, next: 0 }
+    }
+
+    /// The engine's sample rate for this divider.
+    fn engine_sr(&self) -> f64 {
+        self.host_sr / self.d as f64
+    }
+
+    fn render(&mut self, e: &mut Engine, out: &mut [f32]) {
+        if self.d == 1 {
+            e.render(out);
+            return;
+        }
+        let mut o = 0;
+        while o < out.len() && self.next < self.npend {
+            out[o] = self.pend[self.next];
+            self.next += 1;
+            o += 1;
+        }
+        if o == out.len() {
+            return;
+        }
+        self.npend = 0; // the queue is empty here: anything left over now starts it
+        self.next = 0;
+        let d = self.d;
+        while o < out.len() {
+            let want = (out.len() - o).div_ceil(d).min(self.low.len());
+            e.render(&mut self.low[..want]);
+            for i in 0..want {
+                self.at = (self.at + 1) % TAPS;
+                self.hist[self.at] = self.low[i];
+                for p in 0..d {
+                    let mut y = 0f32;
+                    let mut idx = self.at;
+                    for k in 0..TAPS {
+                        y += self.h[p + k * d] * self.hist[idx];
+                        idx = if idx == 0 { TAPS - 1 } else { idx - 1 };
+                    }
+                    if o < out.len() {
+                        out[o] = y;
+                        o += 1;
+                    } else {
+                        self.pend[self.npend] = y;
+                        self.npend += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    fn reset(&mut self) {
+        self.hist = [0.0; TAPS];
+        self.npend = 0;
+        self.next = 0;
+    }
+}
 
 // ---- sleeping while silent -----------------------------------------------------------------
 /// A vocal tract costs the same silent as sounding, and most of a set is silence: after half a
@@ -492,11 +621,13 @@ struct Critter {
     level_now: f32,
     last_call: f32,
     sleep: Sleep,
+    up: Up,
 }
 
 unsafe extern "C" fn critter_create(ctx: *const PkCtx) -> *mut c_void {
     let ctx = unsafe { &*ctx };
-    let sr = ctx.sample_rate as f64;
+    let up = Up::new(divider(ctx.sample_rate as f64), ctx.sample_rate as f64, ctx.max_block.max(1) as usize);
+    let sr = up.engine_sr();
     let mut engines = Vec::with_capacity(4);
     let mut calls = [1usize; 4];
     for (i, id) in CRITTERS.iter().enumerate() {
@@ -509,7 +640,7 @@ unsafe extern "C" fn critter_create(ctx: *const PkCtx) -> *mut c_void {
         engines.push(e);
     }
     let c = Critter { engines, calls, p: [0.0, 0.0, 0.8], species: 0, scratch: vec![0.0; ctx.max_block.max(128) as usize],
-                      loud: 0.0, level_now: 0.8, last_call: 0.0, sleep: Sleep::default() };
+                      loud: 0.0, level_now: 0.8, last_call: 0.0, sleep: Sleep::default(), up };
     Box::into_raw(Box::new(c)) as *mut c_void
 }
 unsafe extern "C" fn critter_destroy(s: *mut c_void) {
@@ -521,6 +652,7 @@ unsafe extern "C" fn critter_reset(s: *mut c_void) {
         e.stop_call();
         e.set_gate(0.0);
     }
+    c.up.reset();
     c.loud = 0.0;
     c.sleep.wake();
 }
@@ -568,7 +700,7 @@ unsafe extern "C" fn critter_process(s: *mut c_void, io: *mut f32, frames: c_int
     while done < n {
         let k = (n - done).min(c.scratch.len());
         let buf = &mut c.scratch[..k];
-        c.engines[c.species].render(buf);
+        c.up.render(&mut c.engines[c.species], buf);
         for (i, x) in buf.iter().enumerate() {
             let a = x.abs() * 3.0;
             c.loud += (a - c.loud) * if a > c.loud { 0.01 } else { 0.0004 };
@@ -580,7 +712,7 @@ unsafe extern "C" fn critter_process(s: *mut c_void, io: *mut f32, frames: c_int
         }
         done += k;
     }
-    let sr = c.engines[c.species].sample_rate;
+    let sr = c.up.host_sr;
     c.sleep.after(peak, n, true, sr);
 }
 unsafe extern "C" fn critter_readout(s: *mut c_void, what: c_int) -> f32 {
@@ -641,15 +773,17 @@ struct Mouth {
     loud: f32,
     level_now: f32,
     sleep: Sleep,
+    up: Up,
 }
 unsafe extern "C" fn mouth_create(ctx: *const PkCtx) -> *mut c_void {
     let ctx = unsafe { &*ctx };
     let (id, shared) = new_shared();
-    let mut engine = Engine::new(ctx.sample_rate as f64);
-    let mut quiet = vec![0f32; (ctx.sample_rate * 0.25) as usize];
+    let up = Up::new(divider(ctx.sample_rate as f64), ctx.sample_rate as f64, ctx.max_block.max(1) as usize);
+    let mut engine = Engine::new(up.engine_sr());
+    let mut quiet = vec![0f32; (up.engine_sr() * 0.25) as usize];
     engine.render(&mut quiet);
     let m = Mouth { engine, id, shared, p: [0.8, 47.0], scratch: vec![0.0; ctx.max_block.max(128) as usize],
-                    since_show: 0, loud: 0.0, level_now: 0.8, sleep: Sleep::default() };
+                    since_show: 0, loud: 0.0, level_now: 0.8, sleep: Sleep::default(), up };
     Box::into_raw(Box::new(m)) as *mut c_void
 }
 unsafe extern "C" fn mouth_destroy(s: *mut c_void) {
@@ -660,6 +794,7 @@ unsafe extern "C" fn mouth_destroy(s: *mut c_void) {
 unsafe extern "C" fn mouth_reset(s: *mut c_void) {
     let m = unsafe { &mut *(s as *mut Mouth) };
     m.engine.stop_speech();
+    m.up.reset();
     m.loud = 0.0;
     m.sleep.wake();
 }
@@ -692,7 +827,7 @@ unsafe extern "C" fn mouth_process(s: *mut c_void, io: *mut f32, frames: c_int) 
     let io = unsafe { std::slice::from_raw_parts_mut(io, 2 * frames.max(0) as usize) };
     let n = io.len() / 2;
     m.since_show += n;
-    if m.since_show >= (m.engine.sample_rate / 40.0) as usize {
+    if m.since_show >= (m.up.host_sr / 40.0) as usize {
         if let Ok(mut sh) = m.shared.try_lock() {
             m.since_show = 0;
             publish_shapes(&m.engine, &mut sh);
@@ -708,7 +843,7 @@ unsafe extern "C" fn mouth_process(s: *mut c_void, io: *mut f32, frames: c_int) 
     while done < n {
         let k = (n - done).min(m.scratch.len());
         let buf = &mut m.scratch[..k];
-        m.engine.render(buf);
+        m.up.render(&mut m.engine, buf);
         for (i, x) in buf.iter().enumerate() {
             let a = x.abs() * 4.0;
             m.loud += (a - m.loud) * if a > m.loud { 0.02 } else { 0.0008 };
@@ -720,7 +855,7 @@ unsafe extern "C" fn mouth_process(s: *mut c_void, io: *mut f32, frames: c_int) 
         }
         done += k;
     }
-    let sr = m.engine.sample_rate;
+    let sr = m.up.host_sr;
     m.sleep.after(peak, n, true, sr);
 }
 unsafe extern "C" fn mouth_readout(s: *mut c_void, what: c_int) -> f32 {

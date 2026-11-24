@@ -80,6 +80,7 @@ class Audio:
         self.tunings: dict = {}   # slot key -> (Tuning, root): see set_tuning
         self.polyphony: dict = {}  # slot key -> voices it may use: see set_polyphony
         app.settings.define("midi.mpe", False)  # see the mpe property
+        app.settings.define("chimera.rate", "auto")  # see the chimera_rate property
         self.mpe_bend_range = 48.0  # semitones at full travel on a note's own channel (the MPE default)
         self._mpe_note: dict = {}  # MIDI channel -> the note it plays
         self._mpe_bend: dict = {}  # MIDI channel -> its bend, which may come before the note
@@ -136,7 +137,30 @@ class Audio:
 
     # -- building the instrument ---------------------------------------------
     def load_plugin(self, name_or_path) -> list[str]:
-        return self.engine.load_plugin(name_or_path)
+        ids = self.engine.load_plugin(name_or_path)
+        if "pk_chimera" in str(name_or_path):
+            self._apply_chimera_rate()
+        return ids
+
+    @property
+    def chimera_rate(self) -> str:
+        """How fast CHIMERA modules (voice, critter, mouth) added from now on
+        run: "auto", "full", "half" or "third" (see speech.set_rate). A
+        setting; modules already added keep theirs."""
+        return str(self.app.settings["chimera.rate"])
+
+    @chimera_rate.setter
+    def chimera_rate(self, rate: str) -> None:
+        from . import speech
+        if rate not in speech.RATES:
+            raise ValueError(f"chimera rate is one of {', '.join(speech.RATES)}")
+        self.app.settings["chimera.rate"] = rate
+        self._apply_chimera_rate()
+
+    def _apply_chimera_rate(self) -> None:
+        from . import speech
+        if speech.available():
+            speech.set_rate(self.chimera_rate if self.chimera_rate in speech.RATES else "auto")
 
     def add(self, module_id: str, key: str | None = None, channel=0):
         """Add a module and register its parameters. `channel` is a mixer
