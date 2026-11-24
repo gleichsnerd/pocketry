@@ -37,6 +37,8 @@ typedef struct pk_poly {
     pk_glide glide[PK_POLY_VOICES];
     uint32_t clock;
     float bend, last_note, sr;
+    float vbend[PK_POLY_VOICES]; /* NOTE_BEND: each voice's own bend (MPE) */
+    float tune[128];             /* TUNE: each key's offset from equal temperament */
     int held[PK_POLY_HELD]; /* MONO and LEGATO: keys down, oldest first */
     float held_vel[PK_POLY_HELD];
     int nheld;
@@ -48,7 +50,28 @@ static inline void pk_poly_init(pk_poly *p, float sr) {
     p->last_note = -1.f;
 }
 
-static inline void pk_poly_reset(pk_poly *p) { pk_poly_init(p, p->sr); }
+/* Silence everything; the tuning stays. */
+static inline void pk_poly_reset(pk_poly *p) {
+    float tune[128];
+    memcpy(tune, p->tune, sizeof(tune));
+    pk_poly_init(p, p->sr);
+    memcpy(p->tune, tune, sizeof(tune));
+}
+
+/* The events every mode handles the same way: tuning and per-note bend. */
+static inline int pk_poly_expression(pk_poly *p, const pk_event *ev) {
+    if (ev->type == PK_EV_TUNE) {
+        if (ev->note < 0) memset(p->tune, 0, sizeof(p->tune));
+        else if (ev->note < 128) p->tune[ev->note] = ev->value;
+        return 1;
+    }
+    if (ev->type == PK_EV_NOTE_BEND) {
+        for (int i = 0; i < PK_POLY_VOICES; i++)
+            if (p->v[i].note == ev->note && p->v[i].gate) p->vbend[i] = ev->value;
+        return 1;
+    }
+    return 0;
+}
 
 static inline void pk_poly_unhold(pk_poly *p, int note) {
     int k = 0;
@@ -67,6 +90,7 @@ static inline int pk_poly_mono(pk_poly *p, int note, float vel, float glide_ms, 
     pk_glide_start(&p->glide[0], pk_voice_idle(v) ? p->last_note : (float)v->note, note, glide_ms);
     v->note = note;
     v->gate = 1;
+    p->vbend[0] = 0.f;
     if (attack || pk_voice_idle(v)) {
         v->stage = PK_ENV_ATTACK;
         v->vel = vel;
@@ -81,6 +105,7 @@ static inline int pk_poly_mono(pk_poly *p, int note, float vel, float glide_ms, 
  * `mode` PLAY MODE. In MONO and LEGATO a note-off that hands back to a key
  * still held also returns voice 0. */
 static inline int pk_poly_event_mode(pk_poly *p, const pk_event *ev, float glide_ms, int mode, int *fresh) {
+    if (pk_poly_expression(p, ev)) return -1;
     if (mode != PK_PLAY_POLY) {
         switch (ev->type) {
         case PK_EV_NOTE_ON: {
@@ -107,6 +132,7 @@ static inline int pk_poly_event_mode(pk_poly *p, const pk_event *ev, float glide
     switch (ev->type) {
     case PK_EV_NOTE_ON:
         i = pk_voice_on(p->v, PK_POLY_VOICES, &p->clock, ev->note, ev->value, fresh);
+        p->vbend[i] = 0.f;
         pk_glide_start(&p->glide[i], p->last_note, ev->note, glide_ms);
         p->last_note = (float)ev->note;
         return i;
@@ -122,9 +148,11 @@ static inline int pk_poly_event(pk_poly *p, const pk_event *ev, float glide_ms, 
     return pk_poly_event_mode(p, ev, glide_ms, PK_PLAY_POLY, fresh);
 }
 
-/* The note a voice plays this call, glide and bend included. */
+/* The note a voice plays this call: glide, the tuning, bend and the
+ * voice's own bend included. */
 static inline float pk_poly_note(pk_poly *p, int i, float glide_ms, int frames) {
-    return pk_glide_step(&p->glide[i], p->v[i].note, glide_ms, frames, p->sr) + p->bend;
+    return pk_glide_step(&p->glide[i], p->v[i].note, glide_ms, frames, p->sr) + p->tune[p->v[i].note & 127] +
+           p->bend + p->vbend[i];
 }
 
 /* The rest of a module, for an engine type T with: a struct T holding

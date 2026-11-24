@@ -52,12 +52,18 @@ enum {
     PK_EV_NOTE_OFF = 2, /* value = release velocity, 0..1 */
     PK_EV_ALL_OFF = 3,  /* release everything; note and value unused */
     PK_EV_BEND = 4,     /* value = semitones, applies to every voice */
-    PK_EV_PRESSURE = 5  /* value = 0..1; note < 0 means every voice */
+    PK_EV_PRESSURE = 5, /* value = 0..1; note < 0 means every voice */
+    PK_EV_NOTE_BEND = 6, /* value = semitones for the voice playing `note` only
+                          * (MPE): on top of BEND; a new note starts at 0 */
+    PK_EV_TUNE = 7,      /* value = how far `note` sits from equal temperament,
+                          * in semitones (a tuning); note < 0 puts every key back */
+    PK_EV_SLIDE = 8      /* value = 0..1, the third MPE dimension (CC74) for
+                          * `note`; modules may ignore it, the mod matrix reads it */
 };
 
 typedef struct pk_event {
     int type;
-    int note;    /* 0..127, middle C = 60; fractional tuning goes through BEND */
+    int note;    /* 0..127, middle C = 60; fractional tuning: TUNE, NOTE_BEND, BEND */
     int channel; /* 0..15, for modules that care */
     float value;
 } pk_event;
@@ -170,9 +176,13 @@ enum { PK_STRIP_LEVEL, PK_STRIP_PAN, PK_STRIP_MUTE, PK_STRIP_SOLO, PK_STRIP_SEND
 enum { PK_ROUTE_SOURCE, PK_ROUTE_SLOT, PK_ROUTE_PARAM, PK_ROUTE_AMOUNT, PK_ROUTE_FIELDS };
 enum { PK_MOD_OFF, PK_MOD_VELOCITY, PK_MOD_KEY, PK_MOD_PRESSURE, PK_MOD_RANDOM, PK_MOD_BEND, PK_MOD_WHEEL,
        PK_MOD_LFO1, PK_MOD_LFO2, PK_MOD_LFO3, PK_MOD_LFO4, PK_MOD_NOTES, PK_MOD_INPUT, PK_MOD_MIX,
-       PK_MOD_CONTROL2, PK_MOD_CONTROL3, PK_MOD_CONTROL4, PK_MOD_SOURCES };
+       PK_MOD_CONTROL2, PK_MOD_CONTROL3, PK_MOD_CONTROL4, PK_MOD_SLIDE, PK_MOD_SOURCES };
 PK_EXPORT void pk_engine_set_control(pk_engine *e, int control, float value); /* 0..1 */
 PK_EXPORT float pk_engine_mod_source(pk_engine *e, int slot, int source);    /* what a route reads now */
+/* A tuning for a slot: 128 offsets from equal temperament in semitones,
+ * one per key (NULL: back to equal temperament). It reaches the module as
+ * PK_EV_TUNE events at the start of the next block. Control thread. */
+PK_EXPORT int pk_engine_set_tuning(pk_engine *e, int slot, const float *offsets);
 
 #define PK_MAX_LFOS 4
 #define PK_SLOT_LFO(i) (-10 - (i))

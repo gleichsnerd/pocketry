@@ -31,6 +31,7 @@ typedef struct {
     float ph[OSC_VOICES + 1][2];
     uint32_t clock;
     float bend;
+    pk_expr x; /* tuning, per-note bend */
     pk_glide glide[OSC_VOICES];
     float last_note; /* for GLIDE; -1 before the first */
 } osc_mod;
@@ -56,9 +57,11 @@ static void osc_set_param(void *self, int i, float v) {
 static void osc_event(void *self, const pk_event *ev) {
     osc_mod *m = (osc_mod *)self;
     int fresh = 0, i;
+    if (pk_expr_event(&m->x, m->v, OSC_VOICES, ev)) return;
     switch (ev->type) {
     case PK_EV_NOTE_ON:
         i = pk_voice_on(m->v, OSC_VOICES, &m->clock, ev->note, ev->value, &fresh);
+        pk_expr_start(&m->x, i);
         if (fresh) m->ph[i][0] = m->ph[i][1] = 0.f;
         pk_glide_start(&m->glide[i], m->last_note, ev->note, m->p[OP_GLIDE]);
         m->last_note = (float)ev->note;
@@ -100,7 +103,7 @@ static void osc_process(void *self, float *io, int frames) {
         if (pk_voice_idle(v)) continue;
         float hz = vi == OSC_DRONE ? m->p[OP_FREQ]
                                    : pk_note_hz(pk_glide_step(&m->glide[vi], v->note, m->p[OP_GLIDE], frames, m->sr) +
-                                                m->bend);
+                                                m->bend + pk_expr_pitch(&m->x, m->v, vi));
         float d0 = clampf(hz / ratio / m->sr, 0.f, 0.45f), d1 = clampf(hz * ratio / m->sr, 0.f, 0.45f);
         float p0 = m->ph[vi][0], p1 = m->ph[vi][1];
         const float amp = v->vel * level;

@@ -88,6 +88,7 @@ typedef struct {
     fm_voice ops[FM_VOICES];
     uint32_t clock;
     float bend;
+    pk_expr x; /* tuning, per-note bend */
     pk_glide glide[FM_VOICES];
     float last_note; /* for GLIDE; -1 before the first */
     float table[FM_TABLE + 1];
@@ -137,9 +138,11 @@ static void fm_set_param(void *self, int i, float v) {
 static void fm_event(void *self, const pk_event *ev) {
     fm_mod *m = (fm_mod *)self;
     int fresh = 0, i;
+    if (pk_expr_event(&m->x, m->v, FM_VOICES, ev)) return;
     switch (ev->type) {
     case PK_EV_NOTE_ON:
         i = pk_voice_on(m->v, FM_VOICES, &m->clock, ev->note, ev->value, &fresh);
+        pk_expr_start(&m->x, i);
         if (fresh) memset(&m->ops[i], 0, sizeof(m->ops[i])); /* start in phase: a clean attack */
         m->ops[i].fade = 1.f;
         pk_glide_start(&m->glide[i], m->last_note, ev->note, m->p[FP_GLIDE]);
@@ -177,7 +180,8 @@ static void fm_process(void *self, float *io, int frames) {
         pk_voice *v = &m->v[vi];
         if (pk_voice_idle(v)) continue;
         fm_voice *o = &m->ops[vi];
-        const float hz = pk_note_hz(pk_glide_step(&m->glide[vi], v->note, m->p[FP_GLIDE], frames, m->sr) + m->bend);
+        const float hz = pk_note_hz(pk_glide_step(&m->glide[vi], v->note, m->p[FP_GLIDE], frames, m->sr) + m->bend +
+                                      pk_expr_pitch(&m->x, m->v, vi));
         float inc[FM_OPS];
         for (int k = 0; k < FM_OPS; k++) {
             float r = t->carry[k] > 0.f ? t->ratio[k] : m->ratio * t->ratio[k];

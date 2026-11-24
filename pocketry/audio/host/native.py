@@ -43,7 +43,7 @@ def where(place) -> int:
 MAX_ROUTES = 16
 ROUTE_SOURCE, ROUTE_SLOT, ROUTE_PARAM, ROUTE_AMOUNT = range(4)
 MOD_SOURCES = ("OFF", "VELOCITY", "KEY", "PRESSURE", "RANDOM", "BEND", "WHEEL", "LFO1", "LFO2", "LFO3", "LFO4",
-               "NOTES", "INPUT", "MIX", "CONTROL2", "CONTROL3", "CONTROL4")
+               "NOTES", "INPUT", "MIX", "CONTROL2", "CONTROL3", "CONTROL4", "SLIDE")
 
 
 def route_slot(i: int) -> int:
@@ -57,6 +57,7 @@ def lfo_slot(i: int) -> int:
 
 SLOT_ALL = -2  # events: every module that takes them
 EV_NOTE_ON, EV_NOTE_OFF, EV_ALL_OFF, EV_BEND, EV_PRESSURE = 1, 2, 3, 4, 5
+EV_NOTE_BEND, EV_TUNE, EV_SLIDE = 6, 7, 8
 PARAM_LOG, PARAM_STEPPED, PARAM_TOGGLE = 1, 2, 4
 
 
@@ -191,6 +192,7 @@ def _load_core() -> C.CDLL:
         "pk_engine_lfo_value": (C.c_float, [vp, C.c_int]),
         "pk_engine_set_control": (None, [vp, C.c_int, C.c_float]),
         "pk_engine_mod_source": (C.c_float, [vp, C.c_int, C.c_int]),
+        "pk_engine_set_tuning": (C.c_int, [vp, C.c_int, C.POINTER(C.c_float)]),
         "pk_engine_lfo_phase": (C.c_float, [vp, C.c_int]),
         "pk_engine_set_tempo": (C.c_int, [vp, C.c_float, C.c_uint64, C.c_double]),
         "pk_engine_beat": (C.c_double, [vp]),
@@ -363,6 +365,9 @@ class Engine:
                 return s
         raise KeyError(key)
 
+    def has_slot(self, key: str) -> bool:
+        return any(s.key == key for s in self.slots)
+
     # -- control ---------------------------------------------------------
     def set_param(self, slot_index: int, param_index: int, value: float) -> bool:
         with self._lock:
@@ -439,6 +444,26 @@ class Engine:
 
     def pressure(self, value: float, note: int = -1, **where) -> bool:
         return self.send_event(EV_PRESSURE, note, value, **where)
+
+    def note_bend(self, note: int, semitones: float, **where) -> bool:
+        """Bend one sounding note only (MPE), on top of the slot's bend."""
+        return self.send_event(EV_NOTE_BEND, note, semitones, **where)
+
+    def slide(self, note: int, value: float, **where) -> bool:
+        """The third MPE dimension (CC74), 0..1; the mod matrix's SLIDE."""
+        return self.send_event(EV_SLIDE, note, value, **where)
+
+    def set_tuning(self, slot_index: int, offsets=None) -> bool:
+        """128 offsets from equal temperament in semitones, one per key, or
+        None for equal temperament. Lands at the start of the next block."""
+        arr = None
+        if offsets is not None:
+            vals = [float(x) for x in offsets]
+            if len(vals) != 128:
+                raise ValueError("a tuning has 128 offsets")
+            arr = (C.c_float * 128)(*vals)
+        with self._lock:
+            return self.lib.pk_engine_set_tuning(self._h, int(slot_index), arr) == 0
 
     def lfo_value(self, lfo: int) -> float:
         """The LFO's latest output, -1..1."""

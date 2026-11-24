@@ -71,6 +71,7 @@ typedef struct {
     st_string str[ST_VOICES][2];
     uint32_t clock, rng;
     float bend;
+    pk_expr x; /* tuning, per-note bend */
     float dc_x[2], dc_y[2];
     float burst[ST_LEN];
 } string_mod;
@@ -146,9 +147,9 @@ static float voice_t60(string_mod *m, const pk_voice *v) {
 static void voice_tune(string_mod *m, int vi) {
     const pk_voice *v = &m->v[vi];
     float half = m->p[SP_DETUNE] * 0.005f; /* cents/2 -> semitones */
-    float t60 = voice_t60(m, v);
-    st_tune(m, &m->str[vi][0], pk_note_hz((float)v->note + m->bend - half), t60);
-    st_tune(m, &m->str[vi][1], pk_note_hz((float)v->note + m->bend + half), t60);
+    float t60 = voice_t60(m, v), n = (float)v->note + m->bend + pk_expr_pitch(&m->x, m->v, vi);
+    st_tune(m, &m->str[vi][0], pk_note_hz(n - half), t60);
+    st_tune(m, &m->str[vi][1], pk_note_hz(n + half), t60);
 }
 
 static void retune_all(string_mod *m) {
@@ -226,11 +227,16 @@ static void string_set_param(void *self, int i, float v) {
 
 static void string_event(void *self, const pk_event *ev) {
     string_mod *m = (string_mod *)self;
+    if (pk_expr_event(&m->x, m->v, ST_VOICES, ev)) {
+        if (ev->type == PK_EV_NOTE_BEND) retune_all(m);
+        return;
+    }
     switch (ev->type) {
     case PK_EV_NOTE_ON: {
         int before[ST_VOICES];
         for (int i = 0; i < ST_VOICES; i++) before[i] = pk_voice_idle(&m->v[i]) ? -1 : m->v[i].note;
         int vi = pk_voice_on(m->v, ST_VOICES, &m->clock, ev->note, ev->value, NULL);
+        pk_expr_start(&m->x, vi);
         if (before[vi] != ev->note) { /* idle or taken from another note: start clean */
             st_clear(&m->str[vi][0]);
             st_clear(&m->str[vi][1]);

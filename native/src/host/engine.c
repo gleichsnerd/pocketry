@@ -54,8 +54,10 @@ typedef struct {
     unsigned char pitch_modded, pitch_was;
     float level; /* audio thread: the peak of its place's sound just after it ran, for ENVELOPE LFOs */
     /* audio thread, for the mod matrix: what the notes sent to this slot were */
-    float m_vel, m_key, m_pressure, m_rand;
+    float m_vel, m_key, m_pressure, m_rand, m_slide;
     _Atomic float live[PK_MAX_PARAMS];
+    float tune[128];       /* pk_engine_set_tuning: handed over as TUNE events */
+    _Atomic int tune_dirty;
 } pk_slot;
 
 typedef struct {
@@ -763,6 +765,8 @@ static void deliver(pk_engine *e, const pk_timed *t) {
             s->m_rand = (float)(x >> 8) * (2.f / 16777216.f) - 1.f;
         } else if (t->ev.type == PK_EV_PRESSURE) {
             s->m_pressure = t->ev.value;
+        } else if (t->ev.type == PK_EV_SLIDE) {
+            s->m_slide = t->ev.value;
         }
         if (t->ev.type == PK_EV_BEND) { /* the wheel; LFO pitch rides on top of it */
             s->wheel = t->ev.value;
@@ -864,6 +868,7 @@ static float mod_source(pk_engine *e, int slot, int src) {
     case PK_MOD_KEY: return s ? s->m_key : 0.f;
     case PK_MOD_PRESSURE: return s ? s->m_pressure : 0.f;
     case PK_MOD_RANDOM: return s ? s->m_rand : 0.f;
+    case PK_MOD_SLIDE: return s ? s->m_slide : 0.f;
     case PK_MOD_BEND: return s ? clampf(s->wheel / 2.f, -1.f, 1.f) : 0.f;
     case PK_MOD_WHEEL: return atomic_load_explicit(&e->controls[0], memory_order_relaxed);
     case PK_MOD_LFO1: case PK_MOD_LFO2: case PK_MOD_LFO3: case PK_MOD_LFO4:
@@ -1089,6 +1094,21 @@ static inline int route(const pk_slot *s, int pairs) {
     return k > 0 && k < pairs ? k : 0;
 }
 
+/* A tuning set from the control thread reaches the module as 128 TUNE
+ * events here, on the audio thread, rather than through the event ring. */
+static void apply_tunings(pk_engine *e) {
+    for (int si = 0; si < e->num_slots; si++) {
+        pk_slot *s = &e->slots[si];
+        if (!atomic_load_explicit(&s->tune_dirty, memory_order_acquire) || !s->desc->event) continue;
+        if (atomic_load_explicit(&s->loading, memory_order_acquire)) continue; /* next block */
+        atomic_store_explicit(&s->tune_dirty, 0, memory_order_relaxed);
+        for (int k = 0; k < 128; k++) {
+            pk_event ev = {PK_EV_TUNE, k, 0, s->tune[k]};
+            s->desc->event(s->self, &ev);
+        }
+    }
+}
+
 /* Render `frames` (<= max_block) frames of `nch` interleaved channels,
  * with `in` (in_ch channels, or NULL) as the device input for those frames. */
 static void render_block(pk_engine *e, float *out, int frames, int nch, const float *in, int in_ch) {
@@ -1098,6 +1118,7 @@ static void render_block(pk_engine *e, float *out, int frames, int nch, const fl
         return;
     }
     drain(e);
+    apply_tunings(e);
     drain_events(e);
     const int pairs = nch / 2;
     float pk[2] = {0.f, 0.f};
@@ -1218,6 +1239,15 @@ unsigned pk_engine_dropped(pk_engine *e) { return e ? atomic_load(&e->dropped) :
 void pk_engine_set_control(pk_engine *e, int control, float value) {
     if (!e || control < 0 || control >= PK_CONTROLS) return;
     atomic_store_explicit(&e->controls[control], clampf(value, 0.f, 1.f), memory_order_relaxed);
+}
+
+int pk_engine_set_tuning(pk_engine *e, int slot, const float *offsets) {
+    if (!e || slot < 0 || slot >= e->num_slots) return -1;
+    pk_slot *s = &e->slots[slot];
+    if (!s->desc->event) return -3;
+    for (int k = 0; k < 128; k++) s->tune[k] = offsets ? offsets[k] : 0.f;
+    atomic_store_explicit(&s->tune_dirty, 1, memory_order_release);
+    return 0;
 }
 
 float pk_engine_mod_source(pk_engine *e, int slot, int source) {

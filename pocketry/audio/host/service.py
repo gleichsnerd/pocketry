@@ -73,6 +73,11 @@ class Audio:
         self.key_filter = None    # fn(note, velocity or None for a release) -> True if it took the key (a player)
         self.scale_lock = None    # (key, scale, mode) while keys are held to a scale: see set_scale_lock
         self._locked: dict = {}   # key pressed -> note it played, so its release lets go of the same
+        self.tunings: dict = {}   # slot key -> (Tuning, root): see set_tuning
+        app.settings.define("midi.mpe", False)  # see the mpe property
+        self.mpe_bend_range = 48.0  # semitones at full travel on a note's own channel (the MPE default)
+        self._mpe_note: dict = {}  # MIDI channel -> the note it plays
+        self._mpe_bend: dict = {}  # MIDI channel -> its bend, which may come before the note
         self._sustain = False
         self._sustained = set()
         if self.midi:
@@ -109,6 +114,7 @@ class Audio:
         app.project_part("multisamples", self._dump_multisamples, self._load_multisamples)
         app.project_part("modmatrix", lambda: self.mod.to_dict(), lambda d: self.mod.load(d))
         app.project_part("wavetables", self._dump_wavetables, self._load_wavetables)
+        app.project_part("tunings", self._dump_tunings, self._load_tunings)
         app.project_part("scale_lock", lambda: list(self.scale_lock) if self.scale_lock else None,
                          lambda d: self.set_scale_lock(*d) if d else self.set_scale_lock(None))
         app.add_menu(self._menu_items)
@@ -129,7 +135,60 @@ class Audio:
         channel (0-7, default 0), a send bus ("a", "b") or "master"."""
         slot = self.engine.add(module_id, key, channel)
         self.params.register_slot(slot)
+        if slot.key in self.tunings:  # the same key again: it keeps its tuning
+            t, root = self.tunings[slot.key]
+            self.engine.set_tuning(slot.index, t.offsets(root) if t else None)
         return slot
+
+    # -- tunings -------------------------------------------------------------
+    def set_tuning(self, slot_key: str, tuning, root: int = 60) -> None:
+        """Tune a slot: a built-in name (see host/tuning.py FACTORY), a .scl
+        path (a .kbm beside it is used too), a Tuning, or None / "EQUAL" for
+        equal temperament. Without a .kbm, `root` plays degree 0 and A4
+        stays 440 Hz. One undo step."""
+        from .tuning import resolve
+
+        t = resolve(tuning)
+        slot = self.engine.slot(slot_key)
+        before = self.tunings.get(slot_key)
+        after = (t, int(root)) if t is not None else None
+
+        def put(v):
+            if v is None:
+                self.tunings.pop(slot_key, None)
+                self.engine.set_tuning(slot.index, None)
+            else:
+                self.tunings[slot_key] = v
+                self.engine.set_tuning(slot.index, v[0].offsets(v[1]))
+
+        put(after)
+        self.app.history.record(f"tuning {slot_key}", lambda: put(before), lambda: put(after))
+
+    def tuning_name(self, slot_key: str) -> str:
+        v = self.tunings.get(slot_key)
+        return v[0].name if v else "EQUAL"
+
+    def _dump_tunings(self) -> dict:
+        return {k: {**t.to_dict(), "root": root} for k, (t, root) in self.tunings.items()}
+
+    def _load_tunings(self, stored) -> None:
+        from .tuning import Tuning
+
+        for key in list(self.tunings):
+            if key not in (stored or {}):
+                self.tunings.pop(key)
+                if self.engine.has_slot(key):
+                    self.engine.set_tuning(self.engine.slot(key).index, None)
+        for key, d in (stored or {}).items():
+            if not self.engine.has_slot(key):
+                continue
+            try:
+                t = Tuning.from_dict(d)
+            except (ValueError, KeyError) as exc:
+                log.warning("tuning for %s: %s", key, exc)
+                continue
+            self.tunings[key] = (t, int(d.get("root", 60)))
+            self.engine.set_tuning(self.engine.slot(key).index, t.offsets(int(d.get("root", 60))))
 
     def _restore_surface(self) -> None:
         chosen = self.app.settings.get("surface")
@@ -765,8 +824,71 @@ class Audio:
                 self.engine.note_off(note, **self._where())
             self._sustained.clear()
 
+    # -- per-note expression (MPE) ---------------------------------------------
+    @property
+    def mpe(self) -> bool:
+        """MIDI in as MPE: channels 2-16 each carry one note's bend,
+        pressure and slide (CC74). A setting: it stays for the controller."""
+        return bool(self.app.settings["midi.mpe"])
+
+    @mpe.setter
+    def mpe(self, on: bool) -> None:
+        self.app.settings["midi.mpe"] = bool(on)
+
+    def _sounding(self, key: int) -> int:
+        return self._locked.get(key, key)
+
+    def note_bend(self, note: int, semitones: float, slot: str | None = None) -> None:
+        """Bend one held note only (the key pressed; scale lock followed)."""
+        self.engine.note_bend(self._sounding(note) if slot is None else note, semitones, **self._where(slot))
+
+    def note_pressure(self, note: int, value: float, slot: str | None = None) -> None:
+        self.engine.pressure(max(0.0, min(1.0, value)), self._sounding(note) if slot is None else note,
+                             **self._where(slot))
+
+    def note_slide(self, note: int, value: float, slot: str | None = None) -> None:
+        """The third dimension (MPE's CC74), 0..1: the mod matrix's SLIDE."""
+        self.engine.slide(self._sounding(note) if slot is None else note, max(0.0, min(1.0, value)),
+                          **self._where(slot))
+
+    def _mpe_message(self, msg) -> bool:
+        """MPE's lower zone: channel 1 is the instrument's, channels 2-16
+        carry one note each. Takes the member channels' messages."""
+        ch = msg.channel
+        if not self.mpe or ch == 0:
+            return False
+        if msg.kind == "note_on" and msg.b > 0:
+            self._mpe_note[ch] = msg.a
+            self.note_on(msg.a, msg.b / 127.0)
+            if self._mpe_bend.get(ch):
+                self.note_bend(msg.a, self._mpe_bend[ch])
+            return True
+        if msg.kind in ("note_on", "note_off"):
+            if self._mpe_note.get(ch) == msg.a:
+                del self._mpe_note[ch]
+            self.note_off(msg.a)
+            return True
+        note = self._mpe_note.get(ch)
+        if msg.kind == "bend":
+            semis = ((msg.a | (msg.b << 7)) - 8192) / 8192.0 * self.mpe_bend_range
+            self._mpe_bend[ch] = semis
+            if note is not None:
+                self.note_bend(note, semis)
+            return True
+        if msg.kind == "chan_at":
+            if note is not None:
+                self.note_pressure(note, msg.a / 127.0)
+            return True
+        if msg.kind == "cc" and msg.a == 74:
+            if note is not None:
+                self.note_slide(note, msg.b / 127.0)
+            return True
+        return False
+
     def _midi_note(self, msg) -> None:
         """Runs on the MIDI thread, so notes do not wait for the next video frame."""
+        if self.mpe and self._mpe_message(msg):
+            return
         if msg.kind == "note_on" and msg.b > 0:
             self.note_on(msg.a, msg.b / 127.0)
         elif msg.kind in ("note_on", "note_off"):

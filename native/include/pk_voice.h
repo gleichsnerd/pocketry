@@ -13,6 +13,7 @@
 #define PK_VOICE_H
 
 #include <math.h>
+#include <string.h>
 #include <stdint.h>
 
 /* The four envelope controls, in this order, with these ids. Put them in a
@@ -130,6 +131,38 @@ static inline void pk_voice_off(pk_voice *v, int n, int note) {
 
 static inline void pk_voice_all_off(pk_voice *v, int n) {
     for (int i = 0; i < n; i++) pk_voice_release(&v[i]);
+}
+
+/* Tuning and per-note bend (PK_EV_TUNE, PK_EV_NOTE_BEND) for an engine
+ * that keeps its own voices rather than a pk_poly: keep a pk_expr, pass
+ * events through pk_expr_event first, call pk_expr_start when a voice
+ * gets a note, and add pk_expr_pitch to the voice's note. */
+#define PK_EXPR_VOICES 16
+typedef struct pk_expr {
+    float tune[128];
+    float vbend[PK_EXPR_VOICES];
+} pk_expr;
+
+static inline int pk_expr_event(pk_expr *x, const pk_voice *v, int n, const pk_event *ev) {
+    if (ev->type == PK_EV_TUNE) {
+        if (ev->note < 0) memset(x->tune, 0, sizeof(x->tune));
+        else if (ev->note < 128) x->tune[ev->note] = ev->value;
+        return 1;
+    }
+    if (ev->type == PK_EV_NOTE_BEND) {
+        for (int i = 0; i < n && i < PK_EXPR_VOICES; i++)
+            if (v[i].note == ev->note && v[i].gate) x->vbend[i] = ev->value;
+        return 1;
+    }
+    return 0;
+}
+
+static inline void pk_expr_start(pk_expr *x, int i) {
+    if (i >= 0 && i < PK_EXPR_VOICES) x->vbend[i] = 0.f;
+}
+
+static inline float pk_expr_pitch(const pk_expr *x, const pk_voice *v, int i) {
+    return x->tune[v[i].note & 127] + (i < PK_EXPR_VOICES ? x->vbend[i] : 0.f);
 }
 
 static inline float pk_note_hz(float note) { return 440.f * powf(2.f, (note - 69.f) / 12.f); }

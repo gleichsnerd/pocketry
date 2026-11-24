@@ -67,11 +67,54 @@ def ScaleLockView():
     pads_from = 60 if mode == "FOLD" else 48
     pads = NotePads(list(range(60, 76)) if mode == "FOLD" else scale_notes(key, scale, pads_from, 16), cols=8,
                     key=f"{key}{scale}{mode}")
-    return Column(Grid(knob("MODE", modes.index(mode) / 2, mode,
+    return Column(Column(Grid(knob("MODE", modes.index(mode) / 2, mode,
                             lambda d: put(m=modes[(modes.index(mode) + d) % 3]), "lock:mode"),
                        knob("KEY", key / 11, _KEYNAMES[key], lambda d: put(k=(key + d) % 12), "lock:key"),
                        knob("SCALE", SCALE_NAMES.index(scale) / (len(SCALE_NAMES) - 1), scale,
                             lambda d: put(s=SCALE_NAMES[(SCALE_NAMES.index(scale) + d) % len(SCALE_NAMES)]),
                             "lock:scale"),
-                       cols=3),
-                  pads, gap="sm")
+                       cols=3), height=78),
+                  Column(pads, flex=1), gap="sm", flex=1)
+
+
+@component
+def TuningView(slot: str):
+    """A slot's tuning: TUNING (equal, the built-in ones, and any .scl loaded
+    by code), ROOT (the key that plays degree 0), MPE (MIDI channels 2-16
+    each bend, press and slide their own note); under them, how far each key
+    of the octave from ROOT sits from equal temperament, and pads to play."""
+    from ...core.ui import KnobCard
+    from ..host.tuning import FACTORY
+    from .views import NotePads
+    audio = use_audio()
+    now = use_watch(lambda: audio.tunings.get(slot))
+    mpe = use_watch(lambda: audio.mpe)
+    name = now[0].name if now else "EQUAL"
+    root = now[1] if now else 60
+    names = list(FACTORY) + ([name] if name not in FACTORY else [])
+
+    def knob(label, value, text, adjust, fid):
+        return KnobCard(label, value, text, False, focusable=True, focus_id=fid, adjust="hold",
+                        on_adjust=lambda steps, fine: adjust(1 if steps > 0 else -1))
+
+    def put(n=name, r=root):
+        if n == name and now is not None:
+            audio.set_tuning(slot, now[0], r)
+        elif n == "EQUAL":
+            audio.set_tuning(slot, None)
+        else:
+            audio.set_tuning(slot, n, r)
+
+    offsets = now[0].offsets(root) if now else [0.0] * 128
+    cents = [round(100 * offsets[root + k]) for k in range(12)]
+    ruler = "  ".join(f"{_KEYNAMES[(root + k) % 12]}{c:+d}" for k, c in enumerate(cents))
+    return Column(Column(Grid(knob("TUNING", names.index(name) / max(1, len(names) - 1), name,
+                            lambda d: put(n=names[(names.index(name) + d) % len(names)]), "tune:name"),
+                       knob("ROOT", (root - 48) / 23, f"{_KEYNAMES[root % 12]}{root // 12 - 1}",
+                            lambda d: put(r=max(48, min(71, root + d))), "tune:root"),
+                       knob("MPE", 1.0 if mpe else 0.0, "ON" if mpe else "OFF",
+                            lambda d: setattr(audio, "mpe", not mpe), "tune:mpe"),
+                       cols=3), height=78),
+                  Text(ruler, style="note"),
+                  Column(NotePads(list(range(root, root + 16)), cols=8, key=f"{name}{root}"), flex=1),
+                  gap="sm", flex=1)
