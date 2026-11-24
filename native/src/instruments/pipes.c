@@ -129,7 +129,7 @@ static void pipes_process(void *self, float *io, int frames) {
         m->bag_wobble += (m->bag_target - m->bag_wobble) * bag_k * 0.5f;
         if (m->bag > 1e-4f) {
             float groan = m->groan;
-            m->groan *= groan_k;
+            m->groan = groan > 1e-5f ? groan * groan_k : 0.f;
             static const float dmul[3] = {1.f, 2.f, 2.f};
             static const float dcents[3] = {0.f, 0.f, 3.f}; /* the tenors a hair apart: a slow beat */
             float d = 0.f;

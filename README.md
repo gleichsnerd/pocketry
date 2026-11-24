@@ -42,7 +42,7 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | Area | Module | What it does |
 |---|---|---|
 | Service | `audio/host/service.py` | `Audio(app)`: owns everything below and plugs it into the app |
-| Audio engine | `native/src/host/engine.c` | Hosts modules on mixer channels, lock-free parameter queue, smoothing, output limiter, meters |
+| Audio engine | `native/src/host/engine.c` | Hosts modules on mixer channels, lock-free parameter queue, smoothing, output limiter, meters; denormals flushed to zero while it renders (x86, ARM) |
 | Mixer | `native/src/host/engine.c`, `audio/host/mixer.py` | 8 channels and 2 send buses with strips (level, pan, mute, solo, sends, output), a master chain, and separate outputs for an external mixer |
 | Control surfaces | `audio/host/surface.py` | MIDI controllers drive the strips, with feedback to motor faders and lights: a generic 8-fader layout and Mackie Control |
 | Module ABI | `native/include/pocketry.h`, `pk_voice.h` | One C struct per module; any library exporting `pk_module_entry` plugs in. Notes arrive as timed events; `pk_voice.h` helps with voices and envelopes |
@@ -120,8 +120,9 @@ and audio with the handheld's libraries; `examples/checklist` gets core
 alone and comes out as `checklist-any.zip`, with no native code in it.
 
 `--with-bench` adds a second entry, "Drift Benchmark". Run it once on a
-new device: it measures startup, engine speed, the audio device at three
-buffer sizes and UI frame times, shows the report and saves it to
+new device: it measures startup, engine speed, every note engine playing an
+eight-note chord (flagging any over 10% of a core, the share each of eight
+players can have), the audio device at three buffer sizes and UI frame times, shows the report and saves it to
 `user/bench.txt`. On any machine: `python3 -m pocketry.bench`.
 
 Environment switches:

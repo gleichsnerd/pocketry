@@ -96,20 +96,24 @@ static void brass_process(void *self, float *io, int frames) {
         if (pk_voice_idle(v)) continue;
         float note = pk_poly_note(&m->poly, vi, PK_POLY_GLIDE(brass, m), frames);
         if (bugle) note = brass_partial(note, key) + m->poly.bend;
+        float g = 0.f, b = 0.f;
         for (int i = 0; i < frames; i++) {
             float e = pk_voice_adsr(v, &env) * (0.25f + 0.75f * v->vel);
             float sc = m->scoop[vi];
-            m->scoop[vi] *= scoop_k;
+            m->scoop[vi] = sc > 1e-5f ? sc * scoop_k : 0.f;
             /* the scoop: starting under the note, the lips finding it */
             float hz = pk_note_hz(note - blat * 0.9f * sc);
             float dt = hz / m->sr;
             m->ph[vi] += dt;
             m->ph[vi] -= floorf(m->ph[vi]);
             float x = pk_saw(m->ph[vi], dt);
-            /* brightness grows faster than loudness: the lips' buzz sharpens as they're driven */
-            float b = e * e * (0.2f + 1.5f * lips) + 0.6f * blat * sc;
-            float cut = hz * (1.2f + 16.f * b);
-            float g = pk_svf_g(fminf(cut, 0.45f * m->sr), m->sr);
+            /* brightness grows faster than loudness: the lips' buzz sharpens as they're driven
+             * (the filter is retuned every eight samples: the tangent is the costly part) */
+            if ((i & 7) == 0) {
+                b = e * e * (0.2f + 1.5f * lips) + 0.6f * blat * sc;
+                float cut = hz * (1.2f + 16.f * b);
+                g = pk_svf_g(fminf(cut, 0.45f * m->sr), m->sr);
+            }
             x = pk_svf_run(&m->lip[vi][0], x, g, lk, NULL, NULL);
             x = pk_svf_run(&m->lip[vi][1], x, g, lk, NULL, NULL);
             x += blat * sc * sc * 0.4f * pk_noise(&m->rng); /* the splat of air on the attack */

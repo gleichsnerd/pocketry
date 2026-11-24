@@ -71,18 +71,22 @@ static void shawm_process(void *self, float *io, int frames) {
         pk_voice *v = &m->poly.v[vi];
         if (pk_voice_idle(v)) continue;
         const float note = pk_poly_note(&m->poly, vi, PK_POLY_GLIDE(shawm, m), frames);
+        float tg = 0.f, hz = pk_note_hz(note), dt = hz / m->sr;
         for (int i = 0; i < frames; i++) {
             float e = pk_voice_adsr(v, &env) * (0.35f + 0.65f * v->vel);
             /* a reed wavers: a slow random drift in pitch, more with BREATH */
             m->jit[vi] += (pk_noise(&m->rng) - m->jit[vi]) * jit_k;
-            float hz = pk_note_hz(note + m->jit[vi] * (0.04f + 0.25f * breath));
-            float dt = hz / m->sr;
+            if ((i & 7) == 0) { /* the pitch and the reed's filter, every eight samples */
+                hz = pk_note_hz(note + m->jit[vi] * (0.04f + 0.25f * breath));
+                dt = hz / m->sr;
+                float bright = hz * (3.f + 22.f * bite * bite + 10.f * e * e);
+                tg = pk_svf_g(fminf(bright, 0.45f * m->sr), m->sr);
+            }
             m->ph[vi] += dt;
             m->ph[vi] -= floorf(m->ph[vi]);
             float x = capped ? pk_pulse(m->ph[vi], dt, 0.5f) : 0.7f * pk_saw(m->ph[vi], dt) + 0.3f * pk_pulse(m->ph[vi], dt, 0.2f);
             /* louder and harder bitten: the reed closes sharper, the top comes up */
-            float bright = hz * (3.f + 22.f * bite * bite + 10.f * e * e);
-            x = pk_svf_run(&m->tone[vi], x, pk_svf_g(fminf(bright, 0.45f * m->sr), m->sr), tk, NULL, NULL);
+            x = pk_svf_run(&m->tone[vi], x, tg, tk, NULL, NULL);
             x += breath * 0.25f * e * pk_noise(&m->rng);
             float y = 0.35f * x;
             for (int k = 0; k < 3; k++) {

@@ -239,7 +239,7 @@ static void field_render(field_mod *m, float *io, int frames) {
         for (int i = 0; i < frames; i++) {
             float body = 0.f;
             float bend = 1.f + h->drop;
-            h->drop *= drop_k;
+            h->drop = h->drop > 1e-6f ? h->drop * drop_k : 0.f;
             for (int k = 0; k < FD_MODES; k++) {
                 /* a rotating phasor per mode; the pitch drop scales its step slightly */
                 float rc = h->rot_c[k], rs = h->rot_s[k] * bend;

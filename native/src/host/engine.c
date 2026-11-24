@@ -1089,9 +1089,44 @@ static inline int route(const pk_slot *s, int pairs) {
     return k > 0 && k < pairs ? k : 0;
 }
 
-/* Render `frames` (<= max_block) frames of `nch` interleaved channels,
- * with `in` (in_ch channels, or NULL) as the device input for those frames. */
-static void render_block(pk_engine *e, float *out, int frames, int nch, const float *in, int in_ch) {
+/* Flush denormals to zero while the engine renders. A decaying filter or
+ * envelope otherwise spends its last moments in subnormal floats, which
+ * cost tens of times more on x86 and on the handheld's Cortex-A53. The
+ * caller's setting comes back afterwards. */
+#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#include <xmmintrin.h>
+typedef unsigned int pk_fpstate;
+static inline pk_fpstate fp_flush_on(void) {
+    pk_fpstate old = _mm_getcsr();
+    _mm_setcsr(old | 0x8040u); /* FTZ and DAZ */
+    return old;
+}
+static inline void fp_restore(pk_fpstate old) { _mm_setcsr(old); }
+#elif defined(__aarch64__)
+typedef unsigned long long pk_fpstate;
+static inline pk_fpstate fp_flush_on(void) {
+    pk_fpstate old;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(old));
+    __asm__ volatile("msr fpcr, %0" ::"r"(old | (1ull << 24))); /* FZ */
+    return old;
+}
+static inline void fp_restore(pk_fpstate old) { __asm__ volatile("msr fpcr, %0" ::"r"(old)); }
+#elif defined(__arm__) && defined(__ARM_FP)
+typedef unsigned int pk_fpstate;
+static inline pk_fpstate fp_flush_on(void) {
+    pk_fpstate old;
+    __asm__ volatile("vmrs %0, fpscr" : "=r"(old));
+    __asm__ volatile("vmsr fpscr, %0" ::"r"(old | (1u << 24))); /* FZ */
+    return old;
+}
+static inline void fp_restore(pk_fpstate old) { __asm__ volatile("vmsr fpscr, %0" ::"r"(old)); }
+#else
+typedef int pk_fpstate;
+static inline pk_fpstate fp_flush_on(void) { return 0; }
+static inline void fp_restore(pk_fpstate old) { (void)old; }
+#endif
+
+static void render_block_inner(pk_engine *e, float *out, int frames, int nch, const float *in, int in_ch) {
     if (!lock_try(e)) {
         memset(out, 0, sizeof(float) * (size_t)nch * (size_t)frames);
         atomic_fetch_add(&e->dropped, 1);
@@ -1177,6 +1212,14 @@ static void render_block(pk_engine *e, float *out, int frames, int nch, const fl
     atomic_store_explicit(&e->frames, e->pos, memory_order_relaxed);
     atomic_store_explicit(&e->beat_now, beat_at(e, e->pos), memory_order_relaxed);
     unlock(e);
+}
+
+/* Render `frames` (<= max_block) frames of `nch` interleaved channels,
+ * with `in` (in_ch channels, or NULL) as the device input for those frames. */
+static void render_block(pk_engine *e, float *out, int frames, int nch, const float *in, int in_ch) {
+    pk_fpstate fp = fp_flush_on();
+    render_block_inner(e, out, frames, nch, in, in_ch);
+    fp_restore(fp);
 }
 
 void pk_engine_render_duplex(pk_engine *e, float *out, int frames, int channels, const float *in,

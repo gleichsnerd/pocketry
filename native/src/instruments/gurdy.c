@@ -143,7 +143,7 @@ static void gurdy_process(void *self, float *io, int frames) {
                     m->coup_env = 1.f;
                 }
                 coup_kick = m->coup_env;
-                m->coup_env *= coup_fall;
+                m->coup_env = m->coup_env > 1e-5f ? m->coup_env * coup_fall : 0.f;
             } else if (coup_inc <= 0.f) {
                 coup_kick = 0.6f; /* no coups: the chien rattles steadily */
             }
