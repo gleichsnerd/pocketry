@@ -73,6 +73,10 @@ class Audio:
         self.key_filter = None    # fn(note, velocity or None for a release) -> True if it took the key (a player)
         self.scale_lock = None    # (key, scale, mode) while keys are held to a scale: see set_scale_lock
         self._locked: dict = {}   # key pressed -> note it played, so its release lets go of the same
+        self.key_zones: list = []  # keys split or layered across slots: see set_key_zones
+        self.chord_keys = "OFF"    # one key, a chord: see set_chord_keys
+        self._fanned: dict = {}    # key pressed -> [(where, note)] it sounded, with zones or chords on
+        self._sustained_fan: list = []
         self.tunings: dict = {}   # slot key -> (Tuning, root): see set_tuning
         self.polyphony: dict = {}  # slot key -> voices it may use: see set_polyphony
         app.settings.define("midi.mpe", False)  # see the mpe property
@@ -116,6 +120,8 @@ class Audio:
         app.project_part("modmatrix", lambda: self.mod.to_dict(), lambda d: self.mod.load(d))
         app.project_part("wavetables", self._dump_wavetables, self._load_wavetables)
         app.project_part("tunings", self._dump_tunings, self._load_tunings)
+        app.project_part("keys", lambda: {"zones": [dict(z) for z in self.key_zones], "chord": self.chord_keys},
+                         self._load_keys)
         app.project_part("polyphony", lambda: dict(self.polyphony), self._load_polyphony)
         app.project_part("scale_lock", lambda: list(self.scale_lock) if self.scale_lock else None,
                          lambda d: self.set_scale_lock(*d) if d else self.set_scale_lock(None))
@@ -857,9 +863,55 @@ class Audio:
         key = slot or self.note_slot
         return {"slot": self.engine.slot(key).index} if key else {}
 
+    # -- keys: zones and chords ----------------------------------------------
+    def set_key_zones(self, zones) -> None:
+        """Split or layer the keys played by hand across slots: a list of
+        (slot, low, high) or (slot, low, high, transpose), or dicts with those
+        names; overlapping zones layer. [] puts every key back on note_slot.
+        Sequenced notes and notes for a slot are not changed."""
+        out = []
+        for z in zones or []:
+            if isinstance(z, dict):
+                slot, lo, hi, tr = z["slot"], z.get("low", 0), z.get("high", 127), z.get("transpose", 0)
+            else:
+                slot, lo, hi, tr = (tuple(z) + (0,))[:4]
+            self.engine.slot(slot)   # an unknown slot fails here, not when a key is played
+            out.append({"slot": slot, "low": max(0, int(lo)), "high": min(127, int(hi)), "transpose": int(tr)})
+        self.key_zones = out
+
+    def set_chord_keys(self, kind: str) -> None:
+        """One key plays a chord: OFF, POWER, OCTAVE, TRIAD, SEVENTH (both in
+        the scale lock's key and scale when it is on), SUS or STACK."""
+        from .scales import CHORDS
+        if kind.upper() not in CHORDS:
+            raise ValueError(f"chord one of {', '.join(CHORDS)}")
+        self.chord_keys = kind.upper()
+
+    def _load_keys(self, d) -> None:
+        d = d or {}
+        try:
+            self.set_key_zones([z for z in d.get("zones", []) if self.engine.has_slot(z.get("slot", ""))])
+            self.set_chord_keys(d.get("chord", "OFF"))
+        except (ValueError, KeyError, TypeError) as exc:
+            log.warning("keys in the project: %s", exc)
+
+    def _fan(self, key: int, note: int) -> list:
+        """[(where, note)] a key sounds with zones and chord keys: each zone
+        holding the key (by the key pressed) gets the chord, transposed."""
+        from .scales import chord
+        lock = self.scale_lock
+        notes = chord(note, self.chord_keys, lock[0] if lock else None, lock[1] if lock else None)
+        zones = [z for z in self.key_zones if z["low"] <= key <= z["high"]]
+        if self.key_zones and not zones:
+            return []
+        wheres = [({"slot": self.engine.slot(z["slot"]).index}, z["transpose"]) for z in zones] or \
+                 [(self._where(), 0)]
+        return [(w, max(0, min(127, n + tr))) for w, tr in wheres for n in notes]
+
     def note_on(self, note: int, velocity: float = 1.0, slot: str | None = None) -> None:
         """Start a note (middle C = 60), for `note_slot` or the given slot.
         Safe from any thread."""
+        key = note
         self._sustained.discard(note)
         if slot is None and self.scale_lock is not None:
             played = self._lock_note(note)
@@ -870,11 +922,26 @@ class Audio:
         kf = self.key_filter
         if slot is None and kf is not None and kf(note, velocity):
             return
-        self.engine.note_on(note, velocity, **self._where(slot))
+        if slot is None and (self.key_zones or self.chord_keys != "OFF"):
+            outs = self._fan(key, note)
+            self._fanned[key] = outs
+            for where, n in outs:
+                self.engine.note_on(n, velocity, **where)
+        else:
+            self.engine.note_on(note, velocity, **self._where(slot))
         for fn in self.note_listeners:
             fn(note, velocity)
 
     def note_off(self, note: int, slot: str | None = None) -> None:
+        if slot is None and note in self._fanned:   # a key that went out to zones or as a chord
+            outs = self._fanned.pop(note)
+            self.held_notes.discard(self._locked.pop(note, note))
+            for where, n in outs:
+                if self._sustain:
+                    self._sustained_fan.append((where, n))
+                else:
+                    self.engine.note_off(n, **where)
+            return
         if slot is None and note in self._locked:
             note = self._locked.pop(note)
             if note in self._locked.values():   # another key still holds the note it snapped to
@@ -907,6 +974,8 @@ class Audio:
         return fold(note, key, scale) if mode == "FOLD" else snap(note, key, scale)
 
     def all_notes_off(self) -> None:
+        self._fanned.clear()
+        self._sustained_fan.clear()
         self._locked.clear()
         self.held_notes.clear()
         self._sustained.clear()
@@ -918,6 +987,9 @@ class Audio:
             for note in list(self._sustained):
                 self.engine.note_off(note, **self._where())
             self._sustained.clear()
+            for where, n in self._sustained_fan:
+                self.engine.note_off(n, **where)
+            self._sustained_fan.clear()
 
     # -- per-note expression (MPE) ---------------------------------------------
     @property

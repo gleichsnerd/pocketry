@@ -1044,6 +1044,16 @@ voice, critter and mouth stop rendering after half a second of silence (they
 cost as much silent as sounding). `python3 tools/cpu_budget.py` times every
 engine with 1 and 8 notes on the machine it runs on; run it on the handheld.
 
+### Splits, layers and chord keys
+
+`audio.set_key_zones([("bass", 0, 59, -12), ("pad", 60, 127)])` splits the
+keys played by hand (pads, keyboard, MIDI) across slots, each zone moved by
+its own transpose; overlapping zones layer. `audio.set_chord_keys("TRIAD")`
+makes one key a chord: POWER, OCTAVE, SUS, STACK, or TRIAD and SEVENTH
+built from the scale lock's key and scale (so every chord fits). A key lets
+go of exactly what it sounded; the pedal holds it all. Kept with the
+project. `KeysView()` sets them up.
+
 ### Dice and morph
 
 `audio.presets.dice("lead", 0.3)` makes a new sound near the one a slot has:
@@ -1195,7 +1205,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 686 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 690 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

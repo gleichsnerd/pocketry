@@ -38,7 +38,7 @@ from pocketry.audio import (RATES, GenerateView, MidiTrackView, Music, PatternRo
 from pocketry.audio import PlayerKnobs, PlayerView, SketchPad, TapeDeck, TapeKnobs  # noqa: E402
 from pocketry.audio import (ChipFace, CritterView, FrogsView, GooseView, OrganView, StruckView,  # noqa: E402
                             PresetBrowser, PunchPads, ScaleLockView, VoiceHead, WaveDrawEditor, ModMatrixView, WavetableView,
-                            TuningView, CpuView, TrackerView, SoundLab)
+                            TuningView, CpuView, TrackerView, SoundLab, KeysView)
 
 KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
 
@@ -349,6 +349,7 @@ def main() -> None:
         lfo_page("lfo1", "LFO"),
         ("MOD", ModMatrixView(), "A+d-pad amount   A source   X remove"),
         ("KEYS", NotePads([36, 38, 41, 43, 46, 48, 55, 58, 60, 62, 65, 67]), "A play"),
+        ("ZONES", KeysView(), "A+d-pad: mode, split, slots, octave, chord   A on a pad plays"),
         ("SCALE", ScaleLockView(), "A+d-pad: mode, key, scale   A on a pad plays"),
         ("TRACK", TrackerView(), "d-pad move  A+d-pad edit  X clear  SELECT groove"),
         ("TUNE", TuningView("string"), "A+d-pad: tuning, root, MPE   A on a pad plays"),

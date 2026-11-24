@@ -39,7 +39,7 @@ from .ui.players import PlayerKnobs, PlayerView, SketchPad, TunerView  # noqa: F
 from .ui.faces import MooView, VoiceHead  # noqa: F401
 from .ui.presets import PresetBrowser, SoundLab  # noqa: F401
 from .ui.tracker import TrackerView  # noqa: F401
-from .ui.perform import CpuView, PunchPads, ScaleLockView, TuningView  # noqa: F401
+from .ui.perform import CpuView, KeysView, PunchPads, ScaleLockView, TuningView  # noqa: F401
 from .host.tuning import Mapping, Tuning  # noqa: F401
 from .ui.modmatrix import ModMatrixView  # noqa: F401
 from .host.modmatrix import ModMatrix, Route  # noqa: F401
@@ -69,4 +69,4 @@ __all__ = ["Audio", "Engine", "NativeError", "ParamStore", "Mixer", "Strip", "fa
            "TapeDeck", "TapeKnobs", "TapeView", "PlayerKnobs", "PlayerView", "SketchPad", "TunerView", "MooView", "VoiceHead",
            "GooseView", "FrogsView", "ChipFace", "CritterView", "OrganView", "StruckView", "WaveDrawEditor", "PresetBrowser", "Preset", "Presets", "PunchPads", "MultiSampleView", "Zone", "root_from_name",
            "ModMatrixView", "ModMatrix", "Route", "MOD_SOURCES", "WavetableView", "factory_tables",
-           "ScaleLockView", "TuningView", "CpuView", "TrackerView", "SoundLab", "Tuning", "Mapping", "snap", "fold", "scale_notes"]
+           "ScaleLockView", "TuningView", "CpuView", "TrackerView", "SoundLab", "KeysView", "Tuning", "Mapping", "snap", "fold", "scale_notes"]

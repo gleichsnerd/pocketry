@@ -47,3 +47,29 @@ def scale_notes(key: int, scale: str, low: int = 48, count: int = 16) -> list:
         n += 1
     return out
 
+
+
+CHORDS = ("OFF", "POWER", "OCTAVE", "TRIAD", "SEVENTH", "SUS", "STACK")
+
+
+def chord(note: int, kind: str, key: int | None = None, scale: str | None = None) -> list:
+    """The notes one key plays with chord keys on. TRIAD and SEVENTH stack
+    scale steps (thirds of `scale` in `key`, so the chord fits; a note out of
+    the scale is snapped first); with no scale, major and dominant shapes.
+    POWER root and fifth, OCTAVE root and octave, SUS root, fourth and fifth,
+    STACK three fourths."""
+    kind = kind.upper()
+    if kind in ("OFF", ""):
+        return [note]
+    fixed = {"POWER": (0, 7), "OCTAVE": (0, 12), "SUS": (0, 5, 7), "STACK": (0, 5, 10)}
+    if kind in fixed:
+        return [min(127, note + i) for i in fixed[kind]]
+    if kind not in ("TRIAD", "SEVENTH"):
+        raise ValueError(f"chord one of {', '.join(CHORDS)}")
+    count = 3 if kind == "TRIAD" else 4
+    if key is None or scale is None or scale == "CHROMATIC":
+        shape = (0, 4, 7, 10)[:count]
+        return [min(127, note + i) for i in shape]
+    root = snap(note, key, scale)
+    run = scale_notes(key, scale, root, 2 * count)
+    return [min(127, n) for n in run[0:2 * count:2]]

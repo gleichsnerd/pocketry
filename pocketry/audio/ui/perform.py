@@ -162,3 +162,62 @@ def CpuView(every: float = 0.5):
                   Text("SLOT · LOAD · VOICES (LEFT/RIGHT)", style="caption"),
                   *[row(s) for s in slots[:12]],
                   gap="sm", flex=1)
+
+
+@component
+def KeysView(slots=None):
+    """How the keys played by hand sound: MODE (ONE: every key to the armed
+    slot; SPLIT: below SPLIT to LOW, from it to HIGH; LAYER: every key to
+    both), SPLIT, LOW and HIGH (slots), LOW OCT (the low part moved by
+    octaves) and CHORD (one key, a chord). Pads under it to try it."""
+    from ...core.ui import KnobCard
+    from ..host.scales import CHORDS
+    from .views import NotePads, note_name
+    audio = use_audio()
+    names = list(slots or [s.key for s in audio.engine.slots if s.module.accepts_notes])
+    zones = use_watch(lambda: tuple(tuple(sorted(z.items())) for z in audio.key_zones))
+    chord_now = use_watch(lambda: audio.chord_keys)
+    zs = [dict(z) for z in zones]
+    if not names:
+        return Text("no slot plays notes", style="note")
+    if len(zs) == 2 and zs[0]["high"] + 1 == zs[1]["low"]:
+        mode, split = "SPLIT", zs[1]["low"]
+    elif len(zs) == 2:
+        mode, split = "LAYER", 60
+    else:
+        mode, split = "ONE", 60
+    low = zs[0]["slot"] if zs else names[0]
+    high = zs[1]["slot"] if len(zs) > 1 else (names[1] if len(names) > 1 else names[0])
+    octs = zs[0]["transpose"] // 12 if zs else 0
+    modes = ("ONE", "SPLIT", "LAYER")
+
+    def put(m=mode, sp=split, lo=low, hi=high, oc=octs):
+        if m == "ONE":
+            audio.set_key_zones([])
+        elif m == "SPLIT":
+            audio.set_key_zones([(lo, 0, sp - 1, 12 * oc), (hi, sp, 127)])
+        else:
+            audio.set_key_zones([(lo, 0, 127, 12 * oc), (hi, 0, 127)])
+
+    def knob(label, value, text, adjust, fid):
+        return KnobCard(label, value, text, False, focusable=True, focus_id=fid, adjust="hold",
+                        on_adjust=lambda steps, fine: adjust(1 if steps > 0 else -1))
+
+    def cycle(seq, now, d):
+        return seq[(seq.index(now) + d) % len(seq)] if now in seq else seq[0]
+
+    return Column(
+        Column(Grid(
+            knob("MODE", modes.index(mode) / 2, mode, lambda d: put(m=cycle(modes, mode, d)), "keys:mode"),
+            knob("SPLIT", (split - 36) / 48, note_name(split), lambda d: put(sp=max(37, min(96, split + d))),
+                 "keys:split"),
+            knob("LOW", names.index(low) / max(1, len(names) - 1) if low in names else 0, low.upper()[:8],
+                 lambda d: put(lo=cycle(names, low, d)), "keys:low"),
+            knob("HIGH", names.index(high) / max(1, len(names) - 1) if high in names else 0, high.upper()[:8],
+                 lambda d: put(hi=cycle(names, high, d)), "keys:high"),
+            knob("LOW OCT", (octs + 2) / 4, f"{octs:+d}", lambda d: put(oc=max(-2, min(2, octs + d))), "keys:oct"),
+            knob("CHORD", CHORDS.index(chord_now) / (len(CHORDS) - 1), chord_now,
+                 lambda d: audio.set_chord_keys(cycle(list(CHORDS), chord_now, d)), "keys:chord"),
+            cols=6), height=78),
+        Column(NotePads(list(range(split - 8, split + 8)), cols=8, key=f"{split}"), flex=1),
+        gap="sm", flex=1)
