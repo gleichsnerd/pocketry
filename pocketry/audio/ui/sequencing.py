@@ -386,3 +386,42 @@ def TransposeView():
                   Column(Grid(*[cell(i) for i in range(PROGRESSION_MAX)], cols=PROGRESSION_MAX), height=48),
                   gap="sm")
 
+
+
+@component
+def GenerateView(track):
+    """Make a pattern for `track`: PULSES and ROTATE with A on EUCLID spreads
+    hits over the track's steps; AMOUNT with A on NOTES, VELOCITY or RHYTHM
+    rolls the dice on the steps there. Each is one undo step."""
+    from ..sequencing.generate import dice_notes, dice_rhythm, dice_velocity, euclid, fill_euclid
+    music = use_music()
+    pulses, set_pulses = use_state(4)
+    rotate, set_rotate = use_state(0)
+    amount, set_amount = use_state(0.5)
+    length = use_watch(lambda: track.length)
+    pulses = min(pulses, length)
+
+    def knob(label, value, text, adjust, fid):
+        return KnobCard(label, value, text, False, focusable=True, focus_id=fid, adjust="hold",
+                        on_adjust=lambda steps, fine: adjust(1 if steps > 0 else -1))
+
+    def button(label, action, fid):
+        return Box(Text(label, style="step.label"), style="step", focusable=True, focus_id=fid,
+                   on_button=lambda ev: ev.kind == "press" and ev.button == "A" and (action() or True), key=fid)
+
+    preview = "".join("x" if h else "." for h in euclid(pulses, length, rotate))
+    return Column(
+        Grid(knob("PULSES", pulses / max(1, length), str(pulses),
+                  lambda d: set_pulses(max(0, min(length, pulses + d))), "gen:pulses"),
+             knob("ROTATE", rotate / max(1, length - 1), str(rotate),
+                  lambda d: set_rotate((rotate + d) % max(1, length)), "gen:rotate"),
+             knob("AMOUNT", amount, f"{int(amount * 100)}%",
+                  lambda d: set_amount(round(max(0.05, min(1.0, amount + 0.05 * d)), 2)), "gen:amount"),
+             cols=3),
+        Text(preview, style="caption"),
+        Column(Grid(button("EUCLID", lambda: fill_euclid(track, pulses, rotate=rotate), "gen:euclid"),
+                    button("NOTES", lambda: dice_notes(track, music.sequencer.transposer, amount), "gen:notes"),
+                    button("VELOCITY", lambda: dice_velocity(track, amount), "gen:velocity"),
+                    button("RHYTHM", lambda: dice_rhythm(track, amount), "gen:rhythm"),
+                    cols=4), height=48),
+        gap="sm")
