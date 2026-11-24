@@ -108,6 +108,7 @@ class Music:
         self.armed = None           # the track recording and the on-screen keys play
         self.players: dict = {}     # kind -> the player of that kind choose_player keeps
         self.recording = False
+        self.count_in = 1           # bars of click before playing starts while REC is on (0: none)
         self.follow_midi = False    # take tempo and start/stop from incoming MIDI clock
         self.send_midi = False      # send MIDI clock while playing
         self._clock_out = None
@@ -151,10 +152,17 @@ class Music:
     def playing(self) -> bool:
         return self.sequencer.playing
 
-    def play(self) -> None:
+    def play(self, count_in: float | None = None) -> None:
+        """Start from the top. `count_in` bars of click come first (by default
+        `self.count_in` bars when recording, none otherwise); with the
+        metronome off it clicks for the count-in only."""
         if self._offline:
             return  # bouncing: playback comes back by itself afterwards
-        self.sequencer.play()
+        bars = count_in if count_in is not None else (self.count_in if self.recording else 0)
+        if bars and self.sequencer.click_slot is None:
+            self.metronome(True)
+            self.sequencer.click_until = 0
+        self.sequencer.play(count_in=4.0 * bars)
         self.sequencer.advance()
         if self.send_midi and self.audio.midi:
             from ..host.midi import ClockOut

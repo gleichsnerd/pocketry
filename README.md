@@ -1125,6 +1125,10 @@ Step entry: with REC on and the sequence stopped, a key played (pads,
 keyboard, MIDI) writes its note and velocity at the tracker's cursor and
 moves a row down.
 
+Count-in: with REC on, play starts after `music.count_in` bars of click (1
+by default; the metronome clicks for the count-in only if it is off);
+`music.play(count_in=2)` asks for it any time.
+
 Pattern moves: `track.shift(1)`, `reverse()`, `double()`, `transpose(12)`,
 each one undo step (Y+d-pad on the tracker; reverse, double and octaves in
 the menu for the armed track).
@@ -1258,7 +1262,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 708 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 710 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

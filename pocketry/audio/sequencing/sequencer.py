@@ -453,6 +453,7 @@ class Sequencer:
         self.midi_out = None          # fn(kind, channel 1-16, note, velocity 0-1, frame): see Music
         self.player = None            # a players.Player turning held keys into notes, or None
         self.click_slot = None        # the metronome's slot index while it is on (a "click" module)
+        self.click_until = None       # a beat the click stops at (a count-in with the metronome off)
         self.click_level = 0.6
         self._click_beat = 0
         self.dropped = 0              # events the engine's queue refused
@@ -613,13 +614,17 @@ class Sequencer:
     def playing(self) -> bool:
         return self.transport.playing
 
-    def play(self, seed: int | None = None) -> None:
+    def play(self, seed: int | None = None, count_in: float = 0.0) -> None:
         """Start from the first step. A `seed` makes step chance repeat
-        exactly (bounces use it so every pass plays the same notes)."""
+        exactly (bounces use it so every pass plays the same notes).
+        `count_in` beats of the metronome come first (the first step after them)."""
         with self._lock:
             if seed is not None:
                 self._rng.seed(seed)
-            start = self.transport.start()
+            lead = max(0.0, float(count_in))
+            start = self.transport.start(beat=-lead) if lead else self.transport.start()
+            if lead:
+                start = self.transport.frame_at(0.0)
             self._horizon = start
             for t in self.tracks:
                 t._next = 0
@@ -632,7 +637,7 @@ class Sequencer:
             if self.player is not None:
                 self.player.stop(self)
                 self.player.start(self, start, 0.0)
-            self._click_beat = 0
+            self._click_beat = -int(lead)
             if self.midi_out:   # external gear: its program and controllers, before the first note
                 for t in self.tracks:
                     if t.midi_channel:
@@ -687,6 +692,9 @@ class Sequencer:
             count = 0
             if self.click_slot is not None:   # the metronome: every beat, the bar's first louder and higher
                 while self.transport.frame_at(self._click_beat) < until:
+                    if self.click_until is not None and self._click_beat >= self.click_until:
+                        self.click_slot, self.click_until = None, None   # a count-in's click: over
+                        break
                     at = self.transport.frame_at(self._click_beat)
                     accent = self._click_beat % 4 == 0
                     note = 84 if accent else 72

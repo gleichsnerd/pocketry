@@ -125,6 +125,18 @@ class Schedule(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.t.double()
 
+    def test_count_in(self):
+        self.t.set(0, 60)
+        self.seq.click_slot = 7
+        self.seq.click_until = 0                                              # a count-in's click only
+        self.seq.play(count_in=4)
+        self.seq.advance(17 * STEP)
+        clicks = [w for _, n, _v, sl, w in self.e.of("on") if sl == 7]
+        notes = [w for _, n, _v, sl, w in self.e.of("on") if sl != 7]
+        self.assertEqual(clicks, [0, 24000, 48000, 72000])                    # a bar of beats
+        self.assertEqual(notes, [96000])                                      # then the first step
+        self.assertIsNone(self.seq.click_slot)                                # and the click is gone
+
     def test_directions(self):
         for i in range(4):
             self.t.set(i, 60 + i)
@@ -234,6 +246,19 @@ class Service(AppCase):
         self.assertEqual(self.lead.chain, [0])
         self.music.play()
         self.draw()
+
+    def test_music_count_in(self):
+        self.audio.load_plugin("pk_fx")
+        self.music.recording = True
+        self.music.play()
+        self.assertEqual(self.music.sequencer.click_until, 0)
+        self.assertLess(self.music.transport.beat_at(self.audio.engine.frames), 0)   # in the count-in
+        self.music.stop()
+        self.music.recording = False
+        self.music.sequencer.click_slot = None
+        self.music.play()
+        self.assertIsNone(self.music.sequencer.click_slot)
+        self.music.stop()
 
     def test_set_direction(self):
         self.music.set_direction(self.lead, "pingpong")
