@@ -109,6 +109,15 @@ class Full(unittest.TestCase):
         s = self.synth(a_warp_mode=0, a_warp2_mode=WARPS.index("SYNC"), a_warp2=0.8, f1_type=0)
         self.finite_and_heard(self.play(s), "second warp")
 
+    def test_a_silent_sub_or_noise_still_drives_a_warp(self):
+        plain = self.play(self.synth(f1_type=0, a_random=0.0, sub_level=0.0, noise_level=0.0), 57, SR // 4)
+        for src in (3, 4):  # SUB, NOISE: out of the mix, but there for the warp
+            s = self.synth(f1_type=0, a_random=0.0, sub_level=0.0, noise_level=0.0,
+                           a_warp_mode=WARPS.index("FM"), a_warp=0.6, a_warp_src=src)
+            x = self.play(s, 57, SR // 4)
+            self.finite_and_heard(x, f"warp from {src}")
+            self.assertGreater(max(abs(a - b) for a, b in zip(x, plain)), 0.01, src)
+
     def test_granular_grains_of_a_sample(self):
         snd = sine(261.63, 2.0)                         # middle C, two seconds
         zone = [7191.0, 0.0, 1.0, 60, 0, 127, 0.0, 1.0, 0, len(snd), SR] + snd
@@ -332,6 +341,17 @@ class Full(unittest.TestCase):
         t = self.synth(f1_type=0, fx12_type=13, fx12_mix=1.0, fx12_a=0.0)          # UTILITY at -24 dB, last slot
         u = self.synth(f1_type=0)
         self.assertLess(rms(self.play(t, 57, SR // 4)), rms(self.play(u, 57, SR // 4)) * 0.2)
+
+    def test_routes_move_the_amp_envelope(self):
+        # VELOCITY -> AMP ATTACK (103): a hard note's attack stretched from 1 ms toward 5 s
+        slow = self.synth(f1_type=0, env_attack=1.0, mod1_source=8, mod1_dest=103, mod1_amount=1.0)
+        fast = self.synth(f1_type=0, env_attack=1.0)
+        a, b = self.play(slow, 57, SR // 10, vel=1.0), self.play(fast, 57, SR // 10, vel=1.0)
+        self.assertLess(rms(a), rms(b) * 0.3)
+        # and AMP SUSTAIN (105) pulled to nothing: a held note dies away
+        gone = self.synth(f1_type=0, env_decay=50.0, env_sustain=1.0, mod1_source=8, mod1_dest=105, mod1_amount=-1.0)
+        x = self.play(gone, 57, SR // 2, vel=1.0)
+        self.assertLess(rms(x[-SR // 10:]), 1e-3)
 
     def test_a_send_bus_rings_on_its_own(self):
         dry = self.synth(f1_type=0, env_release=5.0)

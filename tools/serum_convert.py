@@ -191,7 +191,7 @@ P_DESTS = ("OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|
            "FX 1 MIX|FX 2 MIX|FX 3 MIX|FX 4 MIX|FX 5 MIX|FX 6 MIX|FX 7 MIX|FX 8 MIX|FX 1 A|FX 2 A|FX 3 A|FX 4 A|"
            "FX 5 A|FX 6 A|FX 7 A|FX 8 A|FX 1 B|FX 2 B|FX 3 B|FX 4 B|FX 5 B|FX 6 B|FX 7 B|FX 8 B|"
            "FX 9 MIX|FX 10 MIX|FX 11 MIX|FX 12 MIX|FX 9 A|FX 10 A|FX 11 A|FX 12 A|FX 9 B|FX 10 B|FX 11 B|FX 12 B|"
-           "BUS 1 SEND|BUS 2 SEND").split("|")
+           "BUS 1 SEND|BUS 2 SEND|AMP ATTACK|AMP DECAY|AMP SUSTAIN|AMP RELEASE").split("|")
 FILTER_TYPES = ("OFF|LOW 12|LOW 24|HIGH 12|HIGH 24|BAND|NOTCH|COMB|LOW 6|LOW 18|BAND 24|PEAK|ALLPASS|FORMANT|"
                 "LADDER|COMB-|DIFFUSE").split("|")
 WARPS = ("OFF|BEND|SYNC|PWM|ASYM|MIRROR|FLIP|QUANTIZE|PHASE DIST|SELF FM|FM|AM|RING|FOLD|DRIVE|LOW-PASS|"
@@ -200,6 +200,15 @@ FX_TYPES = ("OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION
             "UTILITY|CONVOLVE").split("|")
 DIVISION_BEATS = [0, 0.125, 1 / 6, 0.25, 1 / 3, 0.375, 0.5, 2 / 3, 0.75, 1, 4 / 3, 1.5, 2, 4, 8, 16]
 ROUTES, FX_SLOTS = 64, 12
+
+
+def fx_address(route: dict) -> tuple:
+    """(rack, index in it) of the effect a route moves: Serum numbers them rack * 100 + index
+    (a destModuleRack, where a preset has one, wins)."""
+    i = route.get("destModuleID") or 0
+    if isinstance(route.get("destModuleRack"), int):
+        return route["destModuleRack"], i
+    return divmod(int(i), 100)
 NOISE_WARP = 0.25  # Serum noise warp -> Prism FM-from-noise depth
 PLACES = ("MAIN", "BUS 1", "BUS 2", "LOW", "MID", "HIGH")
 CUT_LO, CUT_HI = 8.0, 22000.0      # Serum's cutoff knob, 0..1, log between these
@@ -564,9 +573,14 @@ class Convert:
             return
         kind = p.get("kParamType", "kOsc_WT")
         v[f"{w}_level"] = clamp(p["kParamVolume"], 0, 1)
-        v[f"{w}_octave"] = clamp(round(p["kParamOctave"]), -4, 4)
-        v[f"{w}_semi"] = clamp(round(p["kParamSemi"]), -12, 12)
-        v[f"{w}_fine"] = clamp(p["kParamFine"], -100, 100)
+        # Serum 2 keeps semitones as PITCH (whole) and COARSE PITCH (free); 1's SEMI as well:
+        # all of it in octaves, semitones and the cents left over
+        total = 12 * p["kParamOctave"] + p["kParamSemi"] + p.get("kParamPitch", 0.0) + p.get("kParamCoarsePit", 0.0)
+        octave = clamp(round(total / 12), -4, 4)
+        semi = clamp(round(total - 12 * octave), -12, 12)
+        v[f"{w}_octave"] = octave
+        v[f"{w}_semi"] = semi
+        v[f"{w}_fine"] = clamp(p["kParamFine"] + 100 * (total - 12 * octave - semi), -100, 100)
         v[f"{w}_unison"] = clamp(int(round(p["kParamUnison"])), 1, 16)
         v[f"{w}_detune"] = clamp(p["kParamDetune"] * 100, 0, 100)
         v[f"{w}_pan"] = clamp(p["kParamPan"] / 100 if abs(p["kParamPan"]) > 1 else p["kParamPan"], -1, 1)
@@ -600,13 +614,27 @@ class Convert:
             v[f"{w}_warp_mode" if slot == 0 else f"{w}_warp2_mode"] = float(mode)
         self.tables[w] = self.L.table(wt)
 
-    WARP_MENUS = {"kBendPos": "BEND", "kBend": "BEND", "kBendPlus": "BEND", "kBendNeg": "BEND-", "kBendPlusMinus": "BEND",
-                  "kSync": "SYNC", "kSyncWin": "SYNC", "kPWM": "PWM", "kAsymPos": "ASYM", "kAsymNeg": "ASYM-",
-                  "kAsym": "ASYM", "kFlip": "FLIP", "kMirror": "MIRROR", "kQuantize": "QUANTIZE", "kPD_OSC": "PHASE DIST",
-                  "kPD_OSC2": "PHASE DIST", "kSelfPD": "SELF FM", "kFM_OSC": "FM", "kFM_OSC2": "FM", "kAM_OSC": "AM",
-                  "kRM_OSC": "RING", "kPD_NOISE": "FM:NOISE", "kFM_NOISE": "FM:NOISE", "kDistLinFold": "FOLD",
-                  "kDistSinFold": "FOLD", "kDistSoft": "DRIVE", "kDistTube": "DRIVE", "kFilterLPF": "LOW-PASS",
-                  "kFilterHPF": "HIGH-PASS"}
+    # Serum warp menu -> Prism warp, and where a source-driven warp takes its source from.
+    # Names are as Serum 2's factory presets store them. "OSC" is the next oscillator round
+    # (A->B, B->A, C->A, Prism's own default), "OSC2" the other one. Serum's PD from another
+    # source moves this one's phase by it, which is Prism's FM (a phase modulation).
+    WARP_MENUS = {"kBendPos": "BEND", "kBend": "BEND", "kBendPlus": "BEND", "kBendNeg": "BEND-",
+                  "kBendPlusMinus": "BEND", "kBendPosNeg": "BEND", "kSync": "SYNC", "kSyncWin": "SYNC",
+                  "kPWM": "PWM", "kAsymPos": "ASYM", "kASYMPos": "ASYM", "kAsymNeg": "ASYM-", "kASYMNeg": "ASYM-",
+                  "kAsym": "ASYM", "kFlip": "FLIP", "kMirror": "MIRROR", "kQuantize": "QUANTIZE",
+                  "kSelfPD": "SELF FM",
+                  "kPD_OSC": "FM:OSC", "kFM_OSC": "FM:OSC", "kFMX_OSC": "FM:OSC", "kFMP_OSC": "FM:OSC",
+                  "kPD_OSC2": "FM:OSC2", "kFM_OSC2": "FM:OSC2", "kFMX_OSC2": "FM:OSC2", "kFMP_OSC2": "FM:OSC2",
+                  "kPD_SUB": "FM:SUB", "kFM_SUB": "FM:SUB", "kFMX_SUB": "FM:SUB", "kFMP_SUB": "FM:SUB",
+                  "kPD_NOISE": "FM:NOISE", "kFM_NOISE": "FM:NOISE", "kFMX_NOISE": "FM:NOISE", "kFMP_NOISE": "FM:NOISE",
+                  "kAM_OSC": "AM:OSC", "kAM_OSC2": "AM:OSC2", "kAM_SUB": "AM:SUB", "kAM_NOISE": "AM:NOISE",
+                  "kRM_OSC": "RING:OSC", "kRM_OSC2": "RING:OSC2", "kRM_SUB": "RING:SUB", "kRM_NOISE": "RING:NOISE",
+                  "kDistLinFold": "FOLD", "kDistSinFold": "FOLD", "kDistSineShaper": "FOLD",
+                  "kDistSoft": "DRIVE", "kDistSoftClip": "DRIVE", "kDistSoftSat": "DRIVE", "kDistTube": "DRIVE",
+                  "kDistTapeSat": "DRIVE", "kDistDiode1": "DRIVE", "kDistDiode2": "DRIVE", "kDistHardClip": "DRIVE",
+                  "kDistStompBox": "DRIVE", "kDistZeroSquare": "DRIVE", "kDistAsym": "ASYM", "kDistRectify": "MIRROR",
+                  "kFilterLPF": "LOW-PASS", "kFilterHPF": "HIGH-PASS"}
+    WARP_SOURCES = {"OSC": ((1, 0, 0)), "OSC2": ((2, 2, 1)), "SUB": 3, "NOISE": 4}
 
     def warp(self, i, menu, amt, slot):
         """Prism's WARP MODE and amount for a Serum warp."""
@@ -615,25 +643,28 @@ class Convert:
         name = self.WARP_MENUS.get(menu) if menu else "SYNC"
         if menu is None:
             self.note(f"osc {'ABC'[i]}: warp mode not in the preset: taken as SYNC (Serum's own first)")
-        if name is None:
-            self.note(f"osc {'ABC'[i]}: warp {str(menu).replace('k', '', 1)} made BEND")
-            name = "BEND"
+        if name is None:  # one Prism hasn't (from a filter, even/odd, ...): leave it out, not bend
+            self.note(f"osc {'ABC'[i]}: warp {str(menu).replace('k', '', 1)} left out")
+            return (1 if slot == 0 else 0), 0.0
         sign = -1.0 if name.endswith("-") else 1.0
         name = name.rstrip("-")
-        if name == "FM:NOISE":
-            # Serum's noise warps nudge the phase gently; Prism's FM at the same amount
-            # buries the tone in hiss (a 37% PD-from-noise came out ~14 dB under the tone),
-            # so a quarter of it: breath, not static
-            self.values[f"{OSCS[i]}_warp_src"] = 4.0
-            name, amt = "FM", amt * NOISE_WARP
+        if ":" in name:
+            name, src = name.split(":")
+            s = self.WARP_SOURCES[src]
+            self.values[f"{OSCS[i]}_warp_src"] = float(s[i] if isinstance(s, tuple) else s)
+            if src == "NOISE":
+                # Serum's noise warps nudge the phase gently (its factory plucks use 30-70% on
+                # clean tones); Prism's FM at the same amount buries the tone in hiss (a 37%
+                # PD-from-noise came out ~14 dB under the tone), so a quarter of it
+                amt *= NOISE_WARP
         return WARPS.index(name), clamp(sign * amt, -1, 1)
 
     def zone(self, src, root, lo=0, hi=127, vlo=0.0, vhi=1.0, rel=""):
         return {"src": src, "root": int(root), "lo": int(lo), "hi": int(hi), "vlo": float(vlo), "vhi": float(vhi), "rel": rel}
 
     def set_sample(self, i, o, p, mode: str = "Sample"):
-        """SAMPLE, or Prism's GRANULAR or SPECTRAL for Serum's: the same sample, its own controls
-        read by the names Serum's are likeliest to have (none of these presets had one to check)."""
+        """SAMPLE, or Prism's GRANULAR or SPECTRAL for Serum's: the same sample, with its controls
+        read by the names Serum 2's factory presets store them under."""
         v, w = self.values, OSCS[i]
         s = o.get(f"{mode}Osc{i}") or o.get(f"SampleOsc{i}") or {}
         rel = s.get("samplePathRelative") or s.get("relativePathToSample")
@@ -646,25 +677,37 @@ class Convert:
         self.samples[w] = [self.zone(found, -1, rel=str(rel))]  # root: found when it's written
         self.set_loop(w, p, pp(s))
         q = pp(s)
-
-        def first(*names, default=None):
-            return next((q[n] for n in names if n in q), default)
-        pos = first("kParamScanPos", "kParamPosition", "kParamPos", "kParamTablePos")
+        if mode == "Sample":
+            return
+        # where in the sample: Serum's manual POSITION, else where its playhead starts (it then
+        # scans on at SCAN RATE, which Prism's grains and frames don't: they hold their place)
+        pos = p.get("kParamPosition", p.get("kParamStart"))
         if pos is not None:
-            v[f"{w}_position"] = clamp(pos / 100 if pos > 1 else pos, 0, 1)
+            v[f"{w}_position"] = clamp(pos / 100, 0, 1)
+        if p.get("kParamScanRate", 0.0) and "kParamPosition" not in p:
+            self.note(f"osc {'ABC'[i]}: Serum's {mode.lower()} scan through the sample held at its start")
         if mode == "Granular":
-            size = first("kParamGrainSize", "kParamSize", "kParamLength")   # ms, at a guess
-            if size is not None:
-                v[f"{w}_warp"] = clamp(2 * norm_log(size * 1000 if size < 2 else size, 10, 500) - 1, -1, 1)
-            dens = first("kParamDensity", "kParamRate")
+            # GRAIN LENGTH in seconds (beats when LENGTH MODE is BPM: at 120, half a second each);
+            # DENSITY in grains a second; RANDOM OFFSET the spray, in percent
+            ln = q.get("kParamGrainLength")
+            if ln is not None:
+                ln *= 0.5 if q.get("kParamLengthMode") == "kLengthBPM" else 1.0
+                v[f"{w}_warp"] = clamp(2 * norm_log(max(ln * 1000, 10), 10, 500) - 1, -1, 1)
+            dens = q.get("kParamDensity")
             if dens is not None:
-                v[f"{w}_warp2"] = clamp(2 * norm_log(dens if dens > 1 else 2 + 198 * dens, 2, 200) - 1, -1, 1)
-            spray = first("kParamSpray", "kParamPosRand", "kParamRandom")
-            if spray is not None:
-                v[f"{w}_blend"] = clamp(spray / 100 if spray > 1 else spray, 0, 1)
+                v[f"{w}_warp2"] = clamp(2 * norm_log(max(dens, 2), 2, 200) - 1, -1, 1)
+            if "kParamRandomOffset" in q:
+                v[f"{w}_blend"] = clamp(q["kParamRandomOffset"] / 100, 0, 1)
+            if "kParamRandomPan" in q:
+                v[f"{w}_width"] = clamp(q["kParamRandomPan"] / 100, 0, 1)
             v[f"{w}_warp_mode"] = v[f"{w}_warp2_mode"] = 0.0
-        if mode != "Sample":
-            self.note(f"osc {'ABC'[i]}: Serum's {mode.lower()} oscillator as Prism's; its finer controls approximate")
+        else:
+            # the spectral oscillator has the wavetable's warps and some of its own (comb, gate,
+            # shepard, harmonics): the shared ones carry over
+            for slot, (amt_k, menu_k) in enumerate((("kParamWarp", "kParamWarpMenu"), ("kParamWarp2", "kParamWarpMenu2"))):
+                mode_, amt = self.warp(i, q.get(menu_k), q.get(amt_k, 0.0), slot)
+                v[f"{w}_warp" if slot == 0 else f"{w}_warp2"] = amt
+                v[f"{w}_warp_mode" if slot == 0 else f"{w}_warp2_mode"] = float(mode_)
 
     def set_loop(self, w, p, q):
         v = self.values
@@ -883,6 +926,9 @@ class Convert:
             for idx, f in enumerate((d.get(f"FXRack{r}") or {}).get("FX", [])):
                 kind = next((x for x in f if x.startswith("FX")), "?")
                 found.append((r, idx, kind, f.get(kind) or {}))
+        # effects a route moves: kept even when dry now, as a route may open them up
+        moved = {fx_address(m) for k, m in d.items() if k.startswith("ModSlot") and isinstance(m, dict)
+                 and str(m.get("destModuleTypeString", "")).startswith("FX") and pp(m)}
         kept = []
         band_left = []   # after a band splitter: how many modules each band (low, mid, high) still takes
         for r, idx, kind, body in found:
@@ -902,7 +948,7 @@ class Convert:
                 else:
                     self.note(f"FX bus {r}'s band splitter left out")
                 continue
-            if q.get("kParamWet", 1.0) == 0.0 and kind not in ("FXEQ", "FXUtils"):
+            if q.get("kParamWet", 1.0) == 0.0 and kind not in ("FXEQ", "FXUtils") and (r, idx) not in moved:
                 continue   # dry: as good as off
             if kind == "FXFilter" and q.get("kParamEnable", 1.0) < 0.5:
                 continue
@@ -1002,7 +1048,9 @@ class Convert:
             W = "ABC"[i]
             table = {"kParamVolume": (f"{W} LEVEL", 1.0), "kParamPan": (f"{W} PAN", 1.0),
                      "kParamFine": (f"{W} FINE", 1.0), "kParamDetune": (f"{W} DETUNE", 1.0),
-                     "kParamOctave": (f"{W} PITCH", 2.0), "kParamSemi": (f"{W} PITCH", 0.5)}
+                     "kParamOctave": (f"{W} PITCH", 2.0), "kParamSemi": (f"{W} PITCH", 0.5),
+                     "kParamPitch": (f"{W} PITCH", 0.5), "kParamCoarsePit": (f"{W} PITCH", 2.0),
+                     "kParamPosition": (f"{W} POSITION", 1.0), "kParamStart": (f"{W} START", 1.0)}
             return table.get(name) or self._no(f"to oscillator {str(name)[6:].lower()}")
         if kind == "WTOsc" and i in (0, 1, 2):
             W = "ABC"[i]
@@ -1011,6 +1059,15 @@ class Convert:
             return table.get(name) or self._no(f"to {str(name)[6:].lower()}")
         if kind in ("SampleOsc", "MultiSampleOsc") and i in (0, 1, 2) and name in ("kParamStart", "kParamSampleStart"):
             return (f"{'ABC'[i]} START", 1.0)
+        if kind in ("GranularOsc", "SpectralOsc") and i in (0, 1, 2):
+            # grain length and density are Prism's granular WARP and WARP 2; spectral warps are warps
+            W = "ABC"[i]
+            table = {"kParamGrainLength": f"{W} WARP", "kParamDensity": f"{W} WARP 2"} if kind == "GranularOsc" else \
+                {"kParamWarp": f"{W} WARP", "kParamWarp2": f"{W} WARP 2"}
+            return (table[name], 1.0) if name in table else self._no(f"to {kind[:-3].lower()} {str(name)[6:].lower()}")
+        if kind == "RoutingSlot" and name in ("kParamFXBus1Level", "kParamFXBus2Level"):
+            # a source's send: Prism has one send to each bus, for everything
+            return (f"BUS {name[11]} SEND", 1.0)
         if kind == "VoiceFilter" and i in (0, 1):
             if self.values.get(f"f{i + 1}_type", 0) == 0:
                 return self._no("to a filter that's off")
@@ -1024,13 +1081,15 @@ class Convert:
             if name in table:
                 return (f"ENV {i + 1} {table[name]}", 1.0)
             return self._no("to an envelope's " + str(name)[6:].lower())
-        if kind == "Env":
-            return self._no("to the amp envelope")
+        if kind == "Env" and i == 0:
+            table = {"kParamAttack": "ATTACK", "kParamDecay": "DECAY", "kParamSustain": "SUSTAIN", "kParamRelease": "RELEASE"}
+            if name in table:
+                return (f"AMP {table[name]}", 1.0)
+            return self._no("to the amp envelope's " + str(name)[6:].lower())
         if kind == "LFO" and i is not None and 0 <= i < 10 and name == "kParamRate":
             return (f"LFO {i + 1} RATE", 1.0)
         if kind and kind.startswith("FX"):
-            rack = s.get("destModuleRack", 0)
-            at = self.fx_at.get((rack if isinstance(rack, int) else 0, i))
+            at = self.fx_at.get(fx_address(s))
             if at is None:
                 return self._no("to effects left out")
             slot, where = at

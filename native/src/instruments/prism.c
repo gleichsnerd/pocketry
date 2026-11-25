@@ -191,11 +191,11 @@ enum { S_OFF, S_ENV1, S_ENV2, S_ENV3, S_LFO1, S_LFO2, S_LFO3, S_LFO4, S_VEL, S_K
     "FX 1 MIX|FX 2 MIX|FX 3 MIX|FX 4 MIX|FX 5 MIX|FX 6 MIX|FX 7 MIX|FX 8 MIX|FX 1 A|FX 2 A|FX 3 A|FX 4 A|"        \
     "FX 5 A|FX 6 A|FX 7 A|FX 8 A|FX 1 B|FX 2 B|FX 3 B|FX 4 B|FX 5 B|FX 6 B|FX 7 B|FX 8 B|"                        \
     "FX 9 MIX|FX 10 MIX|FX 11 MIX|FX 12 MIX|FX 9 A|FX 10 A|FX 11 A|FX 12 A|FX 9 B|FX 10 B|FX 11 B|FX 12 B|"      \
-    "BUS 1 SEND|BUS 2 SEND"
+    "BUS 1 SEND|BUS 2 SEND|AMP ATTACK|AMP DECAY|AMP SUSTAIN|AMP RELEASE"
 /* destinations keep their numbers (presets store them): ones added later go on the end */
 enum { D_OFF, D_SUB = 15, D_NOISE = 16, D_F1_CUT = 17, D_F2_CUT = 21, D_AMP = 29, D_PAN = 30, D_PITCH = 31,
        D_F1_VAR = 42, D_ENV = 50, D_FX_MIX = 65, D_FX_A = 73, D_FX_B = 81, D_FX9_MIX = 89, D_FX9_A = 93,
-       D_FX9_B = 97, D_BUS = 101, D_COUNT = 103 };
+       D_FX9_B = 97, D_BUS = 101, D_AMPENV = 103, D_COUNT = 107 };
 static inline int d_fx_mix(int s) { return s < 8 ? D_FX_MIX + s : D_FX9_MIX + s - 8; }
 static inline int d_fx_a(int s) { return s < 8 ? D_FX_A + s : D_FX9_A + s - 8; }
 static inline int d_fx_b(int s) { return s < 8 ? D_FX_B + s : D_FX9_B + s - 8; }
@@ -1199,7 +1199,7 @@ static inline float route_value(const route_t *r, const float *src) {
     if (r->aux > S_OFF) v *= src[r->aux];
     return v;
 }
-static inline int dest_is_fx(int d) { return d >= D_FX_MIX && d < D_COUNT; }
+static inline int dest_is_fx(int d) { return d >= D_FX_MIX && d < D_AMPENV; } /* the rack's, sends included */
 
 /* ---- the whole: voices into the mix, then the rack ---------------------------------------------- */
 /* One voice's next `frames` into io (added to). Touches only that voice's own state, the
@@ -1339,11 +1339,15 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
             /* the amp envelope with a hold or curves: worked out per block, like the others, and
              * ramped across it; it keeps the voice's stage, which says when the voice is free */
             const float *aq = m->p + prism_AMPENV;
-            const int curved = aq[AE_HOLD] > 0.f || aq[AE_CA] != 0.f || aq[AE_CD] != 0.f || aq[AE_CR] != 0.f;
+            /* routes to its times or sustain: it's worked out per block too, so they can move it */
+            const int amp_moved = mod[D_AMPENV] != 0.f || mod[D_AMPENV + 1] != 0.f || mod[D_AMPENV + 2] != 0.f ||
+                                  mod[D_AMPENV + 3] != 0.f;
+            const int curved = amp_moved || aq[AE_HOLD] > 0.f || aq[AE_CA] != 0.f || aq[AE_CD] != 0.f || aq[AE_CR] != 0.f;
             float amp0 = v->amp_out, amp1 = 0.f;
             if (curved) {
-                float q[EP_N] = {m->p[prism_COUNT - 6], m->p[prism_COUNT - 5], m->p[prism_COUNT - 4],
-                                 m->p[prism_COUNT - 3], aq[AE_HOLD], aq[AE_CA], aq[AE_CD], aq[AE_CR]};
+                float q[EP_N] = {modded(m, prism_COUNT - 6, mod[D_AMPENV]), modded(m, prism_COUNT - 5, mod[D_AMPENV + 1]),
+                                 modded(m, prism_COUNT - 4, mod[D_AMPENV + 2]), modded(m, prism_COUNT - 3, mod[D_AMPENV + 3]),
+                                 aq[AE_HOLD], aq[AE_CA], aq[AE_CD], aq[AE_CR]};
                 if (pv->stage == PK_ENV_IDLE) v->amp.stage = E_IDLE;
                 amp1 = env_step(&v->amp, pv->gate, q, m->sr, n);
                 v->amp_out = amp1;
@@ -1355,7 +1359,11 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
             /* the block: sub and noise first (anything may take them), then the oscillators, each
              * after the one it takes FM, AM or RING from where they don't take from each other */
             float om[5][CR], ol[NOSC][CR], orr[NOSC][CR], nz[2][CR];
-            if (sub > 0.f) {
+            /* a warp may take the sub or noise as its source while they're silent in the mix */
+            int src_sub = 0, src_nz = 0;
+            for (int w = 0; w < NOSC; w++)
+                if (o[w].n && o[w].needs_src) src_sub |= o[w].src == 3, src_nz |= o[w].src == 4;
+            if (sub > 0.f || src_sub) {
                 for (int i = 0; i < n; i++) {
                     float ph = v->sub_ph, sv;
                     switch (sub_shape) {
@@ -1371,7 +1379,7 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
             } else {
                 memset(om[3], 0, sizeof(float) * (size_t)n);
             }
-            if (noise > 0.f && nz_smp) {
+            if ((noise > 0.f || src_nz) && nz_smp) {
                 for (int i = 0; i < n; i++) {
                     long k = (long)v->nz_pos;
                     float t = (float)(v->nz_pos - (double)k), a, b;
@@ -1387,7 +1395,7 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
                     if (v->nz_pos >= m->nz_frames - 1) v->nz_pos -= m->nz_frames - 1;
                     om[4][i] = x, nz[0][i] = nz[1][i] = x;
                 }
-            } else if (noise > 0.f) {
+            } else if (noise > 0.f || src_nz) {
                 for (int i = 0; i < n; i++) {
                     for (int c = 0; c < 2; c++) {
                         float wn = pk_noise(&v->rng);

@@ -847,7 +847,9 @@ stays on your devices.
 `.SerumPreset` files (a JSON header, then the whole state as zstd-packed
 CBOR: `pip install zstandard`) and writes Prism presets with all of it:
 the three oscillators (wavetables, samples, multisamples from their
-embedded SFZ) with unison, warps, key zones and routing; sub and noise
+embedded SFZ, granular and spectral) with their pitch, unison, warps
+(from the other oscillators, the sub or the noise, which drive a warp
+even when silent), key zones and routing; sub and noise
 (sampled ones too); both filters (key tracking included); the four
 envelopes with hold and curves; ten LFOs (drawn shapes kept as drawn);
 eight macros (named, in "macro_names"); all 64 routes with their aux
@@ -861,8 +863,9 @@ comes from the preset when it embeds it, else from your Serum 2 folder
 by name), else another preset of the batch, else (a table) a stand-in
 drawn from its name; all of it is copied beside the presets ("tables",
 "samples", "irs"), where `presets.load` finds it. What doesn't come across
-(effects past twelve or of kinds Prism lacks, granular and spectral
-oscillators) is listed in the preset's "converted_from" notes and
+(effects past twelve or of kinds Prism lacks, warps of kinds it lacks,
+a granular or spectral scan through its sample, routes from sources it
+lacks) is listed in the preset's "converted_from" notes and
 printed as it goes. Like renders, conversions are yours and stay on
 your devices.
 
@@ -1158,7 +1161,7 @@ HOLD and a curve for each stage, and the amp envelope too; ten LFOs (sine,
 triangle, saws, square, random, smooth, DRAWN, and the chaotic LORENZ and
 ROSSLER; FREE, per NOTE or ONCE; PHASE, RISE, SMOOTH; synced or in Hz);
 eight MACROs; and 64 routes, each a SOURCE, DEST, AMOUNT, an AUX source it
-is multiplied by, a CURVE and BIPOLAR, onto 102 destinations (the effects'
+is multiplied by, a CURVE and BIPOLAR, onto 106 destinations (the amp envelope's times and sustain, the effects'
 knobs and the bus sends among them). After the voices, a rack of twelve
 effects in order, each PLACEd on the main rack, one of two send buses
 (BUS 1 and 2 SEND take the voices before the rack; the buses' effects
@@ -1554,7 +1557,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 891 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 898 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

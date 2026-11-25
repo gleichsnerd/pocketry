@@ -173,7 +173,7 @@ DESTS = ("OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|B 
          "FX 1 MIX|FX 2 MIX|FX 3 MIX|FX 4 MIX|FX 5 MIX|FX 6 MIX|FX 7 MIX|FX 8 MIX|FX 1 A|FX 2 A|FX 3 A|FX 4 A|"
          "FX 5 A|FX 6 A|FX 7 A|FX 8 A|FX 1 B|FX 2 B|FX 3 B|FX 4 B|FX 5 B|FX 6 B|FX 7 B|FX 8 B|"
          "FX 9 MIX|FX 10 MIX|FX 11 MIX|FX 12 MIX|FX 9 A|FX 10 A|FX 11 A|FX 12 A|FX 9 B|FX 10 B|FX 11 B|FX 12 B|"
-         "BUS 1 SEND|BUS 2 SEND").split("|")
+         "BUS 1 SEND|BUS 2 SEND|AMP ATTACK|AMP DECAY|AMP SUSTAIN|AMP RELEASE").split("|")
 OSC = ["level", "octave", "semi", "fine", "position", "warp", "warp_mode", "warp2", "warp2_mode", "warp_src", "unison",
        "detune", "blend", "width", "pan", "phase", "random", "type", "route", "start", "loop", "loop_start", "loop_end",
        "keytrack", "key_lo", "key_hi", "smp_random"]

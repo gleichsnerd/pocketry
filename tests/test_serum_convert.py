@@ -337,21 +337,99 @@ class Converting(unittest.TestCase):
         lib = self.dir / "Serum 2"
         sc.write_table(lib / "Samples/Choir.wav", [math.sin(2 * math.pi * 261.6 * i / 44100) * 0.5 for i in range(44100)], 0)
         doc = preset_doc()
-        doc["Oscillator2"] = {"plainParams": {"kParamEnable": 1.0, "kParamType": "kOsc_Granular", "kParamVolume": 0.5},
-                              "GranularOsc2": {"samplePathRelative": "Samples/Choir.wav",
-                                               "plainParams": {"kParamScanPos": 40.0, "kParamGrainSize": 0.1,
-                                                               "kParamDensity": 20.0, "kParamSpray": 30.0}}}
-        doc["Oscillator1"] = {"plainParams": {"kParamEnable": 1.0, "kParamType": "kOsc_Spectral", "kParamVolume": 0.5},
-                              "SpectralOsc1": {"samplePathRelative": "Samples/Choir.wav"}}
+        doc["Oscillator2"] = {"plainParams": {"kParamEnable": 1.0, "kParamType": "kOsc_Granular", "kParamVolume": 0.5,
+                                              "kParamPosition": 40.0},
+                              "GranularOsc2": {"samplePathRelative": "Samples/Choir.wav",   # as Serum 2 stores them
+                                               "plainParams": {"kParamGrainLength": 0.1, "kParamDensity": 20.0,
+                                                               "kParamRandomOffset": 30.0, "kParamRandomPan": 70.0}}}
+        doc["Oscillator1"] = {"plainParams": {"kParamEnable": 1.0, "kParamType": "kOsc_Spectral", "kParamVolume": 0.5,
+                                              "kParamStart": 25.0, "kParamScanRate": 50.0},
+                              "SpectralOsc1": {"samplePathRelative": "Samples/Choir.wav",
+                                               "plainParams": {"kParamWarp": 0.5, "kParamWarpMenu": "kDistTube",
+                                                               "kParamWarp2": 0.5, "kParamWarpMenu2": "kShepardFilt"}}}
         c = self.convert(doc, [lib])
         v = c.values
         self.assertEqual((v["c_type"], v["b_type"]), (2.0, 3.0))
         self.assertAlmostEqual(v["c_position"], 0.4)
         self.assertAlmostEqual(v["c_blend"], 0.3)
-        self.assertAlmostEqual(v["c_warp"], 2 * sc.norm_log(100, 10, 500) - 1, places=4)   # 100 ms
+        self.assertAlmostEqual(v["c_width"], 0.7)
+        self.assertAlmostEqual(v["c_warp"], 2 * sc.norm_log(100, 10, 500) - 1, places=4)   # 0.1 s
         self.assertAlmostEqual(v["c_warp2"], 2 * sc.norm_log(20, 2, 200) - 1, places=4)    # 20 a second
         self.assertEqual([len(c.samples[w]) for w in "bc"], [1, 1])
-        self.assertIn("osc C: Serum's granular oscillator as Prism's; its finer controls approximate", c.notes)
+        self.assertAlmostEqual(v["b_position"], 0.25)                                       # where its scan starts
+        self.assertEqual((v["b_warp_mode"], v["b_warp2"]), (float(sc.WARPS.index("DRIVE")), 0.0))
+        self.assertIn("osc B: Serum's spectral scan through the sample held at its start", c.notes)
+        self.assertIn("osc B: warp ShepardFilt left out", c.notes)
+
+    def test_serum_2_pitch_and_coarse_pitch(self):
+        doc = preset_doc()
+        doc["Oscillator1"]["plainParams"].update({"kParamOctave": 0.0, "kParamPitch": 7.0})
+        doc["Oscillator2"] = {"plainParams": {"kParamEnable": 1.0, "kParamVolume": 0.5, "kParamCoarsePit": -15.25},
+                              "WTOsc2": {"plainParams": "default", "relativePathToWT": "Analog/SawRounded.wav"}}
+        v = self.convert(doc).values
+        self.assertEqual((v["b_octave"], v["b_semi"], v["b_fine"]), (1.0, -5.0, 0.0))   # a fifth up
+        self.assertEqual((v["c_octave"], v["c_semi"]), (-1.0, -3.0))                       # -15.25: an octave and 3
+        self.assertAlmostEqual(v["c_fine"], -25.0)
+
+    def test_routes_to_grains_spectra_and_bus_sends(self):
+        doc = preset_doc()
+        for k in range(7):
+            doc.pop(f"ModSlot{k}", None)
+        for k, (kind, i, name) in enumerate((("GranularOsc", 2, "kParamDensity"), ("SpectralOsc", 1, "kParamWarp2"),
+                                             ("RoutingSlot", 0, "kParamFXBus2Level"), ("Oscillator", 0, "kParamCoarsePit"))):
+            doc[f"ModSlot{k}"] = {"source": [6, 0], "destModuleTypeString": kind, "destModuleID": i,
+                                  "destModuleParamName": name, "plainParams": {"kParamAmount": 25.0}}
+        v = self.convert(doc).values
+        self.assertEqual([sc.P_DESTS[int(v[f"mod{k}_dest"])] for k in (1, 2, 3, 4)],
+                         ["C WARP 2", "B WARP 2", "BUS 2 SEND", "A PITCH"])
+        self.assertAlmostEqual(v["mod4_amount"], 0.5)   # coarse pitch spans 96 semitones, Prism's PITCH 48
+
+    def test_routes_to_the_amp_envelope(self):
+        doc = preset_doc()
+        for k in range(7):
+            doc.pop(f"ModSlot{k}", None)
+        doc["ModSlot0"] = {"source": [16, 0], "destModuleTypeString": "Env", "destModuleID": 0,
+                           "destModuleParamName": "kParamAttack", "plainParams": {"kParamAmount": 40.0}}
+        doc["ModSlot1"] = {"source": [25, 0], "destModuleTypeString": "Env", "destModuleID": 0,
+                           "destModuleParamName": "kParamCurve2", "plainParams": {"kParamAmount": 40.0}}
+        c = self.convert(doc)
+        self.assertEqual(sc.P_DESTS[int(c.values["mod1_dest"])], "AMP ATTACK")
+        self.assertAlmostEqual(c.values["mod1_amount"], 0.4)
+        self.assertIn("1 route to the amp envelope's curve2", c.notes)
+
+    def test_routes_find_dry_effects_and_ones_on_the_buses(self):
+        doc = preset_doc()
+        doc["FXRack0"] = {"FX": [{"FXReverb": {"plainParams": {"kParamWet": 0.0}}, "type": 6}]}   # dry, opened by a route
+        doc["FXRack2"] = {"FX": [{"FXDelay": {"plainParams": {"kParamWet": 40.0}}, "type": 4},
+                                 {"FXChorus": {"plainParams": {"kParamWet": 50.0}}, "type": 2}]}
+        doc["RoutingSlot0"] = {"plainParams": {"kParamFXBus2Level": 50.0}}
+        for k in range(7):
+            doc.pop(f"ModSlot{k}", None)
+        doc["ModSlot0"] = {"source": [25, 0], "destModuleTypeString": "FXReverb", "destModuleID": 0,
+                           "destModuleParamName": "kParamWet", "plainParams": {"kParamAmount": 60.0}}
+        doc["ModSlot1"] = {"source": [26, 0], "destModuleTypeString": "FXChorus", "destModuleID": 201,  # bus 2's second
+                           "destModuleParamName": "kParamWet", "plainParams": {"kParamAmount": 30.0}}
+        v = self.convert(doc).values
+        kinds = [sc.FX_TYPES[int(v[f"fx{k}_type"])] for k in (1, 2, 3)]
+        self.assertEqual(kinds, ["REVERB", "DELAY", "CHORUS"])
+        self.assertEqual(v["fx1_mix"], 0.0)
+        dests = [sc.P_DESTS[int(v[f"mod{k}_dest"])] for k in (1, 2)]
+        self.assertEqual(dests, ["FX 1 MIX", "FX 3 MIX"])
+
+    def test_warps_from_the_sub_the_other_oscillator_and_distortions(self):
+        doc = preset_doc()
+        doc["Oscillator0"]["WTOsc0"]["plainParams"] = {"kParamTablePos": 128.0, "kParamWarp": 0.5,
+                                                       "kParamWarpMenu": "kFM_SUB", "kParamWarp2": 0.4,
+                                                       "kParamWarpMenu2": "kDistDiode1"}
+        v = self.convert(doc).values
+        self.assertEqual((v["a_warp_mode"], v["a_warp_src"], v["a_warp"]), (float(sc.WARPS.index("FM")), 3.0, 0.5))
+        self.assertEqual(v["a_warp2_mode"], float(sc.WARPS.index("DRIVE")))
+        doc["Oscillator0"]["WTOsc0"]["plainParams"] = {"kParamWarp": 0.5, "kParamWarpMenu": "kRM_OSC2"}
+        v = self.convert(doc).values
+        self.assertEqual((v["a_warp_mode"], v["a_warp_src"]), (float(sc.WARPS.index("RING")), 2.0))   # A's other: C
+        doc["Oscillator0"]["WTOsc0"]["plainParams"] = {"kParamWarp": 0.5, "kParamWarpMenu": "kPD_OSC"}
+        v = self.convert(doc).values
+        self.assertEqual((v["a_warp_mode"], v["a_warp_src"]), (float(sc.WARPS.index("FM")), 1.0))     # PD by B
 
     def test_all_the_way_to_files_and_back_into_prism(self):
         out = self.dir / "out"
