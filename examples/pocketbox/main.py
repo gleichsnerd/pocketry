@@ -38,7 +38,7 @@ from pocketry.audio import (RATES, GenerateView, MidiTrackView, Music, PatternRo
 from pocketry.audio import PlayerKnobs, PlayerView, SketchPad, TapeDeck, TapeKnobs  # noqa: E402
 from pocketry.audio import (ChipFace, CritterView, FrogsView, GooseView, OrganView, StruckView,  # noqa: E402
                             PresetBrowser, PunchPads, ScaleLockView, VoiceHead, WaveDrawEditor, ModMatrixView, MacroKnobs, WavetableView,
-                            TuningView, CpuView, TrackerView, SoundLab, KeysView, SongTimeline, FillPad, ChainRow, LockLane, SessionGrid)
+                            TuningView, CpuView, TrackerView, SoundLab, KeysView, SongTimeline, FillPad, ChainRow, LockLane, SessionGrid, PrismFace, DroneFace)
 
 KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
 
@@ -146,7 +146,17 @@ STRIPS = ((0, "bass"), (1, "lead"), (2, "zoo"), ("a", "echo"), ("b", "room"))
 ZOO = (("chip", "pk_chip", ChipFace), ("organ", "pk_organ", OrganView), ("struck", "pk_struck", StruckView),
        ("wavetable", "pk_wavetable", WavetableView), ("tube", "pk_tube", None), ("bowed", "pk_bowed", None), ("wavedraw", "pk_wavedraw", None),
        ("goose", "pk_goose", GooseView), ("frogs", "pk_frogs", FrogsView),
-       ("critter", "pk_chimera", CritterView), ("mouth", "pk_chimera", VoiceHead))
+       ("critter", "pk_chimera", CritterView), ("mouth", "pk_chimera", VoiceHead),
+       ("prism", "pk_prism", PrismFace), ("drone", "pk_drone", DroneFace),
+       ("brass", "pk_brass", None), ("shawm", "pk_shawm", None), ("carnyx", "pk_carnyx", None),
+       ("pipes", "pk_pipes", None), ("positive", "pk_positive", None), ("gurdy", "pk_gurdy", None),
+       ("harp", "pk_harp", None), ("field", "pk_field", None), ("forge", "pk_forge", None))
+# engines with more controls than a page holds show these on ZOO (the app's own pages show all)
+ZOO_KNOBS = {"prism": ("macro1", "macro2", "macro3", "macro4", "a_position", "a_warp", "b_position",
+                       "f1_cutoff", "f1_reso", "f1_drive", "lfo1_rate", "a_unison", "a_detune", "noise_level"),
+             "drone": ("s1_type", "s2_type", "s3_type", "s4_type", "s1_level", "s2_level", "s3_level",
+                       "s4_level", "grain_size", "grain_density", "comb_mix", "filter_cutoff", "reverb_mix",
+                       "reverb_shimmer")}
 ZOO_FX = (("harmonizer", "harm"), ("graindelay", "grains"), ("shimmer", "shimmer"), ("looper", "looper"))
 ZOO_SOUND = {"harm.mix": 0.0, "grains.mix": 0.0, "shimmer.mix": 0.0, "looper.mix": 0.9, "chip.level": 0.5,
              "chip.arp": 2, "chip.arp_speed": 12.0, "organ.level": 0.5, "zoo.send_a": 0.15, "zoo.send_b": 0.2}
@@ -228,6 +238,8 @@ def ZooView():
 
     ids = [f"{module}.{p.id}" for p in audio.engine.modules[module].params
            if not p.id.startswith("env_") and p.id not in SHAPE_IDS]
+    if module in ZOO_KNOBS:
+        ids = [f"{module}.{k}" for k in ZOO_KNOBS[module]]
     knobs = [_knob("ENGINE", at / max(1, len(names) - 1), module.upper(), pick, "zoo:engine")]
     knobs += [ParamKnob(i, key=i) for i in ids]
     parts = [Column(Grid(*knobs, cols=min(7, len(knobs))), key=f"k-{module}")]

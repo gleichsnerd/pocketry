@@ -358,7 +358,7 @@ Three themes ship as examples: `default`, `amber` (monospaced, square) and
 | `examples/drift` | A slow texture machine: the `grain` module reading a recording or a library sample while LFOs wander its position and filter. Input sampling, the sample library, a sample view |
 | `examples/strings` | The `string` module laid out as engine, envelope, effects and LFO pages, an animated picture of the string drawn with `Draw`, pads. `--render demo.wav` plays a demo without a screen |
 | `examples/fm` | The `fm` module in the same four-part layout, with a diagram of the operator wiring. `--render demo.wav` too |
-| `examples/pocketbox` | The sequencer with three tracks: an FM bass, a string lead, and ZOO, which plays whichever newer engine its ENGINE knob picks (chip, organ, struck, tube, bowed, wavedraw, goose, frogs, CHIMERA's critter and mouth) with its face, through a harmonizer, grain delay, shimmer and looper; Z.ENV, Z.FX, LOOP and DRAW pages. Locks, swing, chance; a project keeps the ZOO engine. `--render demo.wav` plays the pattern |
+| `examples/pocketbox` | The sequencer with three tracks: an FM bass, a string lead, and ZOO, which plays whichever newer engine its ENGINE knob picks (chip, organ, struck, tube, bowed, wavedraw, goose, frogs, CHIMERA's critter and mouth, Prism and Drone with a page of their main controls, and the period instruments: brass, shawm, carnyx, pipes, positive, gurdy, harp, field, forge) with its face, through a harmonizer, grain delay, shimmer and looper; Z.ENV, Z.FX, LOOP and DRAW pages. Locks, swing, chance; a project keeps the ZOO engine. `--render demo.wav` plays the pattern |
 | `examples/checklist` | A core-only app with its own service |
 | `examples/check` | Pocketry Check: measures a new handheld, writes a report and the device profile (see above) |
 
@@ -1144,6 +1144,7 @@ DECAY up to 40 s, DAMP, SHIMMER an octave up) finish it. 112 controls;
 everything on, four keys held: about 10% of a desktop core. Eight factory
 presets: Cathedral, Hurdy drone, Moorland pipes, Frozen choir, Warped
 horror, Glass fields, Night storm, Monastery.
+With no key held, no bed up and its tails a second gone, it does no work at all, so a drone left in a set costs nothing until it plays.
 
 Their screens: `DronePages(slot)` puts a face over every page (the four
 sources as tiles filled to their level, what each is and how it plays, a
@@ -1480,7 +1481,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 830 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 832 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

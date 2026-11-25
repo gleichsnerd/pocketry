@@ -93,6 +93,23 @@ class ZooTrack(unittest.TestCase):
         self.left(SR)
         self.assertGreater(rms(self.left(SR // 2)), 0.001)              # the shimmer's tail rings on
 
+    def test_the_newer_engines_are_on_it_too(self):
+        names = [m for m, _f in self.pb.zoo_engines(self.audio)]
+        for m in ("prism", "drone", "brass", "shawm", "carnyx", "pipes", "positive", "gurdy", "harp", "field", "forge"):
+            self.assertIn(m, names)
+        for module in ("prism", "drone", "harp"):
+            self.zoo.slot = module
+            self.draw()
+            idx = self.audio.engine.slot(module).index
+            self.audio.engine.note_on(60, 0.9, slot=idx)
+            self.assertGreater(rms(self.left(SR // 2)), 0.002, module)
+            self.audio.engine.all_notes_off()
+            self.left(SR)
+        self.zoo.slot = "prism"                                        # a page's worth of its controls, not 125
+        self.draw()
+        self.assertTrue(self.has("param:prism.macro1"))
+        self.assertFalse(self.has("param:prism.mod16_amount"))
+
     def test_envelope_page_follows(self):
         self.zoo.slot = "chip"
         self.press("R1")

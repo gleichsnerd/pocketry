@@ -49,6 +49,19 @@ let p2 = [0, 0, 0, 0];
 for (let i = 0; i < sr * 4 / 128; i++) { const m = c.render(L, R); if (m) m.pk.forEach((p, k) => p2[k] = Math.max(p2[k], p)); for (const v of L) if (!isFinite(v)) throw new Error('nan'); }
 console.log('string/organ peaks', p2.map(p => p.toFixed(3)).join(' '));
 if (p2[2] < 0.01 || p2[3] < 0.01) { console.log('FAIL engines'); process.exit(1); }
+// every engine the ENGINE chips offer plays the chords track
+const ENGINES = new Function(html.slice(html.indexOf('const ENGINES = ['), html.indexOf('];', html.indexOf('const ENGINES = [')) + 2) + '; return ENGINES;')();
+const quiet = [];
+for (const e of ENGINES) {
+  c.on({t: 'play', v: false});
+  msg.song.tracks[3].engine = e; msg.song.tracks[3].def = (presets[e] || []).length ? 0 : -1;
+  c.on(msg); c.on({t: 'play', v: true});
+  let pk = 0;
+  for (let i = 0; i < sr * 3 / 128; i++) { const m = c.render(L, R); if (m) pk = Math.max(pk, m.pk[3]); for (const v of L) if (!isFinite(v)) throw new Error('nan ' + e); }
+  if (pk < 0.005) quiet.push(e);
+}
+console.log(ENGINES.length, 'engines', quiet.length ? 'quiet: ' + quiet.join(' ') : 'all sound');
+if (quiet.length) { console.log('FAIL engines'); process.exit(1); }
 // the song file for Pocketry: written here, read by the Python tests
 const sf = page.slice(page.indexOf("$('json').onclick = () => offer("), page.indexOf("$('mid').onclick"));
 const body = sf.slice(sf.indexOf('new TextEncoder().encode(') + 'new TextEncoder().encode('.length, sf.lastIndexOf(", 'application/json')") - 1);

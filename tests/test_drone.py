@@ -26,6 +26,25 @@ class Drone(unittest.TestCase):
         n = len(x) // k
         return [rms(x[i * n:(i + 1) * n]) for i in range(k)]
 
+    def test_with_nothing_playing_it_does_no_work_until_a_key(self):
+        s = self.synth(reverb_mix=0.4)     # a tail to ring out first
+        self.hold(s, n=SR // 4)
+        s.e.note_off(57)
+        s.render(SR * 12)                  # the reverb dies away, then a second of quiet
+        t = time.perf_counter()
+        quiet = s.render(SR * 4)
+        idle = time.perf_counter() - t
+        self.assertEqual(max(abs(v) for v in quiet), 0.0)
+        s.e.note_on(60, 0.9)
+        self.assertGreater(rms(s.left(SR // 2)[SR // 8:]), 0.005)   # wakes at once
+        t = time.perf_counter()
+        s.render(SR * 4)
+        busy = time.perf_counter() - t
+        self.assertLess(idle, busy / 3)
+        s.e.note_off(60)
+        s2 = self.synth(bed1_level=0.6)    # a bed plays without keys: never idle
+        self.assertGreater(rms(s2.left(SR * 3)[SR * 2:]), 1e-4)
+
     def test_every_source_sounds_and_lets_go(self):
         for t in range(1, 7):
             s = self.synth(s1_type=t, s1_beat=0.0)

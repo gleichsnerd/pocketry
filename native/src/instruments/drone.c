@@ -187,6 +187,8 @@ typedef struct {
     float dl_time, dl_lp[2], rv_lp[RV_LINES], rv_mph, sh_ph, sh_out, wow_ph[2];
     float show[4];
     float buf[2 * CR], beds[2 * CR];
+    float outpk; /* the loudest sample post_run wrote this call */
+    int hush;    /* frames since anything was playing or ringing: past a second, process does nothing */
 } drone;
 
 /* ---- the LFOs ------------------------------------------------------------------------------ */
@@ -826,6 +828,7 @@ static void post_run(drone *m, float *io, const float *dry, const float *beds, i
         }
         io[2 * i] += l;
         io[2 * i + 1] += r;
+        m->outpk = fmaxf(m->outpk, fmaxf(fabsf(l), fabsf(r)));
     }
 }
 
@@ -856,6 +859,14 @@ static void drone_process(void *self, float *io, int frames) {
             for (int c = 0; c < 2; c++) pk_reader_begin(&st->rd[c]), pk_reader_begin(&st->fade[c]);
             for (int k = 0; k < GRAINS; k++) pk_reader_begin(&st->g[k].rd);
         }
+    int busy = 0; /* a voice sounding, or a bed up: beds play with no keys held */
+    for (int vi = 0; vi < PK_POLY_VOICES && !busy; vi++) busy = !pk_voice_idle(&m->poly.v[vi]);
+    for (int b = 0; b < NBED && !busy; b++) busy = m->p[drone_BED + 2 * b] > 0.f;
+    if (!busy && m->hush >= (int)m->sr) { /* silent, its tails rung out: skip the effects too */
+        m->show[0] = 0.f;
+        return;
+    }
+    m->outpk = 0.f;
     const float level = PK_POLY_LEVEL(drone, m) * 0.5f;
     float loud = 0.f;
     for (int at = 0; at < frames; at += CR) {
@@ -930,6 +941,7 @@ static void drone_process(void *self, float *io, int frames) {
     }
     m->show[0] = fminf(1.f, loud * 2.f);
     m->show[1] = m->lfo[0], m->show[2] = m->lfo[1];
+    m->hush = busy || m->outpk > 1e-5f ? 0 : m->hush + frames;
 }
 
 static int drone_load(void *self, const float *data, int frames, float sr) {
