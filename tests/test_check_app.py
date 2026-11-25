@@ -81,6 +81,7 @@ class TheProfile(AppCase):
             self.assertEqual(audio.streams.pool_mb, 48)
             app.settings["chimera.rate"] = "full"                       # the app's own choice wins
             self.assertEqual(audio.chimera_rate, "full")
+            self.assertEqual(audio.sample_rate, 48000)                  # none in the profile: 48 kHz
             audio.close()
             app.close()
             run = checks.Run(quick=True)
@@ -88,6 +89,17 @@ class TheProfile(AppCase):
             checks.write_profile(run)                                   # merged, not replaced
             self.assertEqual(profile.load()["chimera"]["rate"], "third")
             self.assertEqual(profile.load()["audio"]["block"], 256)
+            profile.save({"audio": {"block": 128, "sample_rate": 32000}})
+            app = App("P", Path(d) / "app2")
+            audio = Audio(app, backend="null", midi=False)
+            self.assertEqual((audio.sample_rate, audio.engine.sample_rate), (32000, 32000))
+            audio.close()
+            app.close()
+            app = App("P", Path(d) / "app3")
+            audio = Audio(app, sample_rate=44100, backend="null", midi=False)
+            self.assertEqual(audio.sample_rate, 44100)                  # an app's own rate wins
+            audio.close()
+            app.close()
 
 
 class OnScreen(AppCase):

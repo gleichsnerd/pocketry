@@ -3,8 +3,11 @@ Pocketry Check (examples/check) and read by every Pocketry app as its
 defaults. A JSON file at ~/.pocketry/device.json (POCKETRY_PROFILE moves it):
 
     {"device": "TrimUI Brick", "made": "2026-12-01 20:14",
-     "audio": {"block": 256}, "chimera": {"rate": "half"},
-     "streams": {"pool_mb": 48}}
+     "audio": {"block": 256, "sample_rate": 32000}, "chimera": {"rate": "half"},
+     "streams": {"pool_mb": 48}, "prism": {"threads": 3, "max_unison": 16}}
+
+("sample_rate" only where Check found the device needs the room: 48000
+otherwise.)
 
 An app's own settings still win: the profile only fills in what nobody
 chose.

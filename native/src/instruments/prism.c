@@ -384,7 +384,7 @@ typedef struct prism {
     float split_st[2][4];                             /* per channel: the two crossovers' states */
     int bus_used;                                     /* a slot sits on a bus: its tail rings on */
     int hush;
-    float show[7], show_lfo[NLFO], show_env[4];
+    _Atomic float show[7], show_lfo[NLFO], show_env[4]; /* for the views: written here, read on theirs */
     /* voices over cores (load_sample 7195's fourth number): each round the audio thread posts
      * the voices to play; whoever is free takes the next by ticket (round << 8 | index), the
      * audio thread too, so it only ever waits for a voice already being played */
@@ -989,7 +989,7 @@ static void osc_block(prism *m, pvoice *v, int w, const osc_now *o, int n, const
 /* ---- filters -------------------------------------------------------------------------------- */
 typedef struct {
     int type;
-    float g[2], k, drive, mix, gain, var, a1[2]; /* per channel: g (svf), a1 (one-poles) */
+    float g[2], k, drive, mix, gain, ig, var, a1[2]; /* per channel: g (svf), a1 (one-poles); ig 1/sqrt(gain) */
     int delay[2];
     float fb, damp;
     float fg[3], fk;  /* FORMANT: three bands */
@@ -1008,6 +1008,7 @@ static void filt_setup(prism *m, int which, float note, const float *mod, filt_n
     f->mix = modded(m, base + FL_MIX, mod[dc + 3]);
     f->var = modded(m, base + FL_VAR, mod[D_F1_VAR + which]);
     f->gain = 1.f + f->drive * 7.f;
+    f->ig = 1.f / sqrtf(f->gain);
     float spread = m->p[base + FL_SPREAD];
     for (int c = 0; c < 2; c++) {
         float cc = clampf(cut * powf(2.f, (c ? 1.f : -1.f) * spread), 20.f, m->sr * 0.45f);
@@ -1033,7 +1034,7 @@ static void filt_setup(prism *m, int which, float note, const float *mod, filt_n
 }
 static inline float filt_run(const filt_now *f, pvoice *v, int which, int ch, float x) {
     if (!f->type) return x;
-    float in = f->drive > 0.f && f->type != FT_LADDER ? pk_soft(x * f->gain) / sqrtf(f->gain) : x;
+    float in = f->drive > 0.f && f->type != FT_LADDER ? pk_soft(x * f->gain) * f->ig : x;
     float y, band, high;
     pk_svf *s = v->sv[which][ch];
     float *st = v->st[which][ch];
@@ -1102,7 +1103,7 @@ static inline float filt_run(const filt_now *f, pvoice *v, int which, int ch, fl
             st[i] += (u - st[i]) * a;
             u = pk_soft(st[i]);
         }
-        y = st[3] * (1.f + k4 * 0.25f) / sqrtf(f->gain);
+        y = st[3] * (1.f + k4 * 0.25f) * f->ig;
         break;
     }
     default: {
@@ -1313,9 +1314,9 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
             }
             v->age += (float)n / m->sr;
             if (vi == m->newest) {
-                for (int l = 0; l < NLFO; l++) m->show_lfo[l] = src[lfo_src(l)];
-                m->show_env[0] = src[S_ENV1], m->show_env[1] = src[S_ENV2], m->show_env[2] = src[S_ENV3];
-                m->show_env[3] = src[S_ENV4];
+                for (int l = 0; l < NLFO; l++) SHOW(m->show_lfo[l], src[lfo_src(l)]);
+                SHOW(m->show_env[0], src[S_ENV1]), SHOW(m->show_env[1], src[S_ENV2]);
+                SHOW(m->show_env[2], src[S_ENV3]), SHOW(m->show_env[3], src[S_ENV4]);
             }
             osc_now o[NOSC];
             for (int w = 0; w < NOSC; w++) osc_setup(m, v, w, note, mod, &o[w]);
@@ -1452,9 +1453,9 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
             if (vi == m->newest) {
                 static const int SHOW_POS[NOSC] = {0, 4, 6};
                 for (int w = 0; w < NOSC; w++)
-                    m->show[SHOW_POS[w]] = o[w].kind == 1 && m->frames[w] > 1
-                                               ? clampf(modded(m, prism_A + w * OSC_N + OSC_POS, mod[D_POS[w]]), 0.f, 1.f)
-                                               : 0.f;
+                    SHOW(m->show[SHOW_POS[w]], o[w].kind == 1 && m->frames[w] > 1
+                                                   ? clampf(modded(m, prism_A + w * OSC_N + OSC_POS, mod[D_POS[w]]), 0.f, 1.f)
+                                                   : 0.f);
             }
         }
     }
@@ -1465,7 +1466,9 @@ static int take_voices(prism *m, unsigned gen, float *buf, unsigned *buf_gen, fl
     int took = 0;
     for (;;) {
         unsigned t = atomic_load_explicit(&m->ticket, memory_order_acquire);
-        if ((t >> 8) != (gen & 0xffffffu) || (int)(t & 0xffu) >= m->job_n) return took;
+        /* the ticket holds the round, how many voices it has and the next to take: a worker late
+         * from an earlier round sees its own round's count, never the next round's */
+        if ((t >> 16) != (gen & 0xffffu) || (t & 0xffu) >= ((t >> 8) & 0xffu)) return took;
         if (!atomic_compare_exchange_weak_explicit(&m->ticket, &t, t + 1u, memory_order_acq_rel, memory_order_relaxed))
             continue;
         if (*buf_gen != gen) {
@@ -1535,10 +1538,10 @@ static void play_voices(prism *m, float *io, int frames, const route_t *routes, 
     memcpy(m->job_list, list, sizeof(list));
     m->job_n = nv, m->job_frames = frames, m->job_routes = routes, m->job_nr = nr, m->job_free = free_now;
     pk_lock(&m->mu);
-    unsigned gen = (m->gen + 1u) & 0xffffffu;
+    unsigned gen = (m->gen + 1u) & 0xffffu;
     if (gen == 0) gen = 1;
     atomic_store_explicit(&m->finished, 0u, memory_order_relaxed);
-    atomic_store_explicit(&m->ticket, gen << 8, memory_order_release);
+    atomic_store_explicit(&m->ticket, gen << 16 | (unsigned)nv << 8, memory_order_release);
     m->gen = gen;
     pk_cond_wake_all(&m->go);
     pk_unlock(&m->mu);
@@ -1588,7 +1591,7 @@ static void prism_process(void *self, float *io, int frames) {
     for (int vi = 0; vi < PK_POLY_VOICES && !busy; vi++) busy = !pk_voice_idle(&m->poly.v[vi]);
     for (int s = 0; s < FX_SLOTS; s++) any_fx |= m->p[prism_FX + FP_N * s + FP_TYPE] >= 0.5f;
     if (!busy && (!any_fx || m->hush >= (int)m->sr)) { /* nothing sounding, the tails rung out */
-        m->show[1] = 0.f;
+        SHOW(m->show[1], 0.f);
         return;
     }
     /* the rack follows the newest note's sources (and the shared ones when nothing plays) */
@@ -1637,7 +1640,7 @@ static void prism_process(void *self, float *io, int frames) {
             k[1] = clampf(k[1] + fxmod[d_fx_b(s)], 0.f, 1.f);
             float mix = clampf(q[FP_MIX] + fxmod[d_fx_mix(s)], 0.f, 1.f);
             fx_run(&m->fx[s], type, buf, m->wet, n, k, mix, bpm);
-            if (type != FX_OFF && m->fx[s].pk > fxpk) fxpk = m->fx[s].pk;
+            if (type != FX_OFF && SEEN(m->fx[s].pk) > fxpk) fxpk = SEEN(m->fx[s].pk);
         }
         if (split) merge_bands(m, n);
         for (int b = 0; b < 2; b++) /* the returns: each bus that was filled this block */
@@ -1651,7 +1654,7 @@ static void prism_process(void *self, float *io, int frames) {
         if (pk > fxpk) fxpk = pk;
     }
     m->hush = busy || fxpk > 1e-5f ? 0 : m->hush + frames;
-    m->show[1] = fminf(1.f, loud * 3.f);
+    SHOW(m->show[1], fminf(1.f, loud * 3.f));
 }
 
 /* The built-in table, made once and shared by every oscillator of every Prism until one is
@@ -1888,7 +1891,7 @@ static int prism_load(void *self, const float *data, int frames, float sr) {
 }
 static float prism_readout(void *self, int what) {
     prism *m = (prism *)self;
-    if (what == 0 || what == 1 || what == 4 || what == 6) return m->show[what];
+    if (what == 0 || what == 1 || what == 4 || what == 6) return SEEN(m->show[what]);
     if (what == 2 || what == 3) return (float)m->frames[what - 2];
     if (what >= 26 && what <= 28) return (float)m->spec_frames[what - 26];
     if (what == 25) {
@@ -1898,9 +1901,9 @@ static float prism_readout(void *self, int what) {
     }
     if (what == 5) return (float)m->frames[2];
     if (what >= 7 && what <= 9) return (float)m->smp[what - 7].nz;
-    if (what >= 10 && what < 10 + NLFO) return m->show_lfo[what - 10];
-    if (what >= 21 && what <= 24) return m->show_env[what - 21];
-    if (what >= 30 && what < 30 + FX_SLOTS) return m->fx[what - 30].pk;
+    if (what >= 10 && what < 10 + NLFO) return SEEN(m->show_lfo[what - 10]);
+    if (what >= 21 && what <= 24) return SEEN(m->show_env[what - 21]);
+    if (what >= 30 && what < 30 + FX_SLOTS) return SEEN(m->fx[what - 30].pk);
     if (what >= 100 && what < 100 + 3 * 20000) { /* 64 points of each frame: A from 100, B from 20100, C from 40100 */
         int w = (what - 100) / 20000, k = (what - 100) % 20000, f = k / 64, i = k % 64;
         if (m->mip[w] && f < m->frames[w]) return m->mip[w][(size_t)f * 2 * WT_N + i * (WT_N / 64)];

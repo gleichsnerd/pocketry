@@ -45,7 +45,7 @@ class Audio:
     go to their own outputs (an external mixer); see `mixer`. `inputs` (1 or
     2) opens the device's input as well: see `add_input` and `sample_input`."""
 
-    def __init__(self, app, sample_rate: int = 48000, block: int | None = None, backend: str = "auto",
+    def __init__(self, app, sample_rate: int | None = None, block: int | None = None, backend: str = "auto",
                  midi: bool = True, status="default", outputs: int = 2, inputs: int = 0):
         from ..ui.views import AudioStatus  # here, not at the top: the views import this package
         from . import profile
@@ -53,6 +53,8 @@ class Audio:
         self.profile = profile.load()  # what Pocketry Check measured on this device: defaults, no more
         if block is None:
             block = int(self.profile.get("audio", {}).get("block", 256))
+        if sample_rate is None:  # 48 kHz, or less where Check found the device needs the room (32 kHz)
+            sample_rate = int(self.profile.get("audio", {}).get("sample_rate", 48000))
         self.app = app
         self.sample_rate = sample_rate
         self.engine = Engine(sample_rate, max_block=max(block, 1024))

@@ -33,8 +33,13 @@
 #define PRISM_FX_H
 
 #include <math.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* what the views read while the audio thread writes it: whole floats, no ordering wanted */
+#define SHOW(x, v) atomic_store_explicit(&(x), (v), memory_order_relaxed)
+#define SEEN(x) atomic_load_explicit(&(x), memory_order_relaxed)
 
 #define FX_SLOTS 12
 #define FX_KNOBS 6
@@ -67,7 +72,7 @@ typedef struct {
     pk_svf svf[12];
     fx_bq bq[4];
     fx_conv *cv;           /* CONVOLVE's impulse response, from load_sample */
-    float pk;              /* the loudest wet sample of the last call */
+    _Atomic float pk;      /* the loudest wet sample of the last call (read by the views) */
 } pfx;
 
 static inline float fx_lerp_read(const float *buf, int n, int w, float d) { /* d samples behind w */
@@ -122,7 +127,7 @@ static void fx_clear(pfx *f) {
         memset(f->cv->out, 0, sizeof(f->cv->out));
         f->cv->fill = 0;
     }
-    f->pk = 0.f;
+    SHOW(f->pk, 0.f);
 }
 static int fx_init(pfx *f, float sr) {
     f->sr = sr;
@@ -601,7 +606,7 @@ static void fx_run(pfx *f, int type, float *io, float *wet, int n, const float *
         if (fabsf(w) > pk) pk = fabsf(w);
         io[i] = io[i] * dg + w * wg;
     }
-    f->pk = pk;
+    SHOW(f->pk, pk);
 }
 
 #endif

@@ -1171,7 +1171,9 @@ FILTER, DIMENSION, FREQ SHIFT, UTILITY and CONVOLVE with an impulse
 response, each with a MIX and six knobs A-F (its page says what each does
 for the effect chosen). 718 controls. A wavetable loaded with
 `audio.load_wavetable` is made ready on a thread of its own while the
-old one plays on, then swapped in. Built to fit a handheld: tables are
+old one plays on, then swapped in. `tools/race_prism.c` runs Prism
+under ThreadSanitizer (workers, views reading while it plays, tables
+swapped between blocks): clean. Built to fit a handheld: tables are
 read in fixed point (a shift, a mask and a lerp), each oscillator runs a
 block of 32 samples per copy, a warp's curve is drawn into a table only
 when its amount moves, and the voices are shared among worker threads
@@ -1552,7 +1554,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 889 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 890 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

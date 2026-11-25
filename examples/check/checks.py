@@ -506,14 +506,15 @@ def check_memory(run: Run) -> Result:
 def check_prism(run: Run) -> Result:
     """Prism at full size (three oscillators at sixteen-fold unison, warps, a ladder and four effects,
     eight notes): how many worker threads play it best here, and what unison keeps it under 60% of
-    the audio thread's time. Writes the device profile's "prism" part."""
+    the audio thread's time; past that at 48 kHz, whether 32 kHz brings it back (then the device
+profile's "audio" "sample_rate" says so, and the whole app runs at it). Writes the "prism" part."""
     from pocketry.audio.host.native import Engine
     from pocketry.audio.host.params import ParamStore
     full = dict(a_unison=16, b_level=0.5, b_unison=16, c_level=0.5, c_unison=16, a_warp_mode=10, a_warp=0.5,
                 b_warp2_mode=13, b_warp2=0.5, f2_type=14, fx1_type=1, fx2_type=2, fx3_type=3, fx4_type=7)
 
-    def cost(threads: int, unison: int) -> float:
-        e = Engine(SR, 256)
+    def cost(threads: int, unison: int, rate: int = SR) -> float:
+        e = Engine(rate, 256)
         try:
             e.load_plugin("pk_prism")
             p = ParamStore(e)
@@ -537,15 +538,23 @@ def check_prism(run: Run) -> Result:
         rows[t] = round(100 * cost(t, 16), 1)
     threads = min(rows, key=rows.get)
     unison, at = 16, rows[threads]
+    rate = SR
+    if at > 60:  # a third fewer samples to work out at 32 kHz, and a handheld's speaker can't tell
+        run.say("Prism at 32 kHz")
+        at32 = round(100 * cost(threads, 16, 32000), 1)
+        if at32 < at:
+            rate, at = 32000, at32
+            run.suggest.setdefault("audio", {})["sample_rate"] = 32000
     while at > 60 and unison > 2:
         unison = {16: 12, 12: 8, 8: 6, 6: 4, 4: 2}[unison]
         run.say(f"Prism at {unison}-fold unison")
-        at = round(100 * cost(threads, unison), 1)
+        at = round(100 * cost(threads, unison, rate), 1)
     run.suggest["prism"] = {"threads": threads, "max_unison": unison, "max_ir_seconds": 4.0 if at < 30 else 2.0}
     status = PASS if unison == 16 else MARGINAL
     return Result("Prism", status, f"full size, eight notes: {rows[threads]:.0f}% on {threads + 1} core"
-                  f"{'s' if threads else ''}" + ("" if unison == 16 else f"; unison held to {unison} ({at:.0f}%)"),
-                  {"by_threads": rows, "threads": threads, "max_unison": unison, "at": at})
+                  f"{'s' if threads else ''}" + (" at 32 kHz" if rate != SR else "")
+                  + ("" if unison == 16 else f"; unison held to {unison} ({at:.0f}%)"),
+                  {"by_threads": rows, "threads": threads, "max_unison": unison, "at": at, "sample_rate": rate})
 
 
 AUTOMATIC = [check_system, check_storage, check_audio_out, check_audio_in, check_midi, check_memory,
