@@ -825,12 +825,23 @@ class Tree:
         finally:
             surf.set_clip(old)
 
+    def _ground(self, surf, r, bg) -> None:
+        """What lies under everything: the theme's backdrop picture if it has
+        one (a paper, a texture), otherwise its background colour."""
+        bd = getattr(_theme.current(), "backdrop", None)
+        if bd is None:
+            surf.fill(bg, r)
+            return
+        area = pygame.Rect(r.left - self._rect.left, r.top - self._rect.top, r.width, r.height)
+        surf.fill(bg, r)
+        surf.blit(bd, r.topleft, area)
+
     def _paint(self, surf) -> list:
         bg = _theme.current().color("bg")
         hosts = _collect_hosts([self.root], []) if self.root is not None else []
         if self._full:
             rects = [pygame.Rect(self._rect)]
-            surf.fill(bg, self._rect)
+            self._ground(surf, self._rect, bg)
             for host in hosts:
                 self._paint_node(surf, host, None)
         else:
@@ -838,7 +849,7 @@ class Tree:
             saved = surf.get_clip()
             for r in rects:
                 surf.set_clip(r)
-                surf.fill(bg, r)
+                self._ground(surf, r, bg)
                 for host in hosts:
                     self._paint_node(surf, host, r)
             surf.set_clip(saved)

@@ -228,6 +228,7 @@ class Theme:
                 self.warnings.append(f"font file not found, using the built-in font: {p}")
         self._fonts: dict[int, pygame.font.Font] = {}
         self.styles = merged["styles"]
+        self.backdrop = None   # a pygame Surface the size of the screen, under everything (an app sets it)
         self._merge_styles(style_overrides)
 
     def _merge_styles(self, over) -> None:

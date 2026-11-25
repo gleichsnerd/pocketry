@@ -333,6 +333,13 @@ A theme lists only what it changes:
       "styles": {"param.label": {"upper": true}, "button": {"radius": "sm"}}
     }
 
+For a texture under everything (paper, canvas, a scanline glass), give the
+theme a picture the size of the screen; it is painted where `bg` would be,
+and boxes without a `bg` of their own let it show through:
+
+    from pocketry.core import theme
+    theme.current().backdrop = make_paper()   # a 512x384 pygame Surface
+
 | Group | Contents |
 |---|---|
 | `colors` | `bg`, `surface`, `track`, `text`, `muted`, `accent`, `accent_alt`, `danger`, `on_accent`, plus any names of your own |

@@ -513,3 +513,17 @@ class GalleryTests(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Backdrop(unittest.TestCase):
+    def test_a_theme_backdrop_lies_under_everything(self):
+        t = themes.current()
+        sheet = pygame.Surface((512, 384))
+        sheet.fill((10, 200, 30))
+        t.backdrop = sheet
+        try:
+            surf = pygame.Surface((512, 384))
+            Tree(Column(Text("hello"), width=512, height=384)).frame(surf, pygame.Rect(0, 0, 512, 384))
+            self.assertEqual(tuple(surf.get_at((500, 370)))[:3], (10, 200, 30))
+        finally:
+            t.backdrop = None
