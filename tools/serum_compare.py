@@ -15,7 +15,8 @@ is measured the same way and the presets are listed worst first, each with what'
   envelope  loudness over time, levels evened, mean difference in dB
   attack    time to 90% of the first peak, ms (+: Prism slower)
   decay     time for the tail to fall 20 dB after the notes end, ms (+: Prism longer)
-  noise     spectral flatness 200 Hz-8 kHz, as a ratio in dB (+: Prism noisier)
+  noise     spectral flatness 200 Hz-8 kHz, floored 60 dB under the loudest bin, as a ratio in
+            dB (+: Prism noisier)
   notes     how alike the twelve pitch classes are (1: the same notes)
   width     side against mid, dB (+: Prism wider)
 
@@ -158,7 +159,10 @@ def features(x: np.ndarray, name: str = "") -> dict:
     bands = np.array([spec[(f >= a) & (f < b)].sum() for a, b in zip(edges[:-1], edges[1:])])
     bands_db = _db(bands / bands.sum())
     mid = (f > 200) & (f < 8000)
-    flat = float(np.exp(np.log(spec[mid]).mean()) / spec[mid].mean())
+    # flatness heard, not measured to the last bit: bins more than 60 dB under the loudest count
+    # as 60 dB under it, so two clean tones whose floors differ at -100 dB read as alike
+    heard = np.maximum(spec[mid], spec[mid].max() * 1e-6)
+    flat = float(np.exp(np.log(heard).mean()) / heard.mean())
     pc = np.zeros(12)
     sel = (f > 60) & (f < 5000)
     midi = np.round(69 + 12 * np.log2(f[sel] / 440.0)).astype(int) % 12

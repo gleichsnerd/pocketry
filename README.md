@@ -904,6 +904,11 @@ That is how Serum's decay and release curves were measured: they fall as
 (1 - t)^p, cubic at the default, and the converter now fits Prism's curves
 to them.
 
+For full references (filters, routes and effects included), render inside a DAW
+with Serum's window open: `tools/reaper/serum_reference.lua` sets REAPER up for
+that and renders each preset you load in Serum's browser, with the same notes
+`serum_compare` plays.
+
 **Converting AIR Iona presets.** `tools/iona_convert.py` reads Iona's
 `.xpl` files (XML around JUCE-base64 state: the plugin's 484 controls as
 0..1 floats) and writes Prism presets: saw and pulse on oscillators A and
