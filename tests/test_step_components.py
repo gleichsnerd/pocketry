@@ -66,6 +66,21 @@ class Schedule(unittest.TestCase):
         self.assertEqual([w // (4 * STEP) for n, _v, w in self.ons() if n == 40], [0, 2, 4, 6])
         self.assertEqual([w // (4 * STEP) for n, _v, w in self.ons() if n == 50], [3, 7])
 
+    def test_turns_pick_times_round_in_a_cycle(self):
+        """turns: a mask of the times round a cycle of `cycle` that the step plays."""
+        self.t.set(0, 40)
+        self.t.set(1, 50)
+        self.t.set(2, 60)
+        self.t.set_component(0, "cycle", 3)
+        self.t.set_component(0, "turns", 2)          # only the second time round of three
+        self.t.set_component(1, "cycle", 3)
+        self.t.set_component(1, "turns", 1 | 4)      # the first and the third
+        self.t.set_component(2, "turns", 2)          # cycle defaults to two
+        self.run_bars(6)
+        self.assertEqual([w // (4 * STEP) for n, _v, w in self.ons() if n == 40], [1, 4])
+        self.assertEqual([w // (4 * STEP) for n, _v, w in self.ons() if n == 50], [0, 2, 3, 5])
+        self.assertEqual([w // (4 * STEP) for n, _v, w in self.ons() if n == 60], [1, 3, 5])
+
     def test_octave_wander_pick(self):
         self.t.set(0, [48, 52, 55])
         self.t.set_component(0, "octave", -1)

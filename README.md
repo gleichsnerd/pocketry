@@ -1021,6 +1021,7 @@ screen (Y on a step) they are listed above its locks.
 |---|---|
 | EVERY N | plays on the first of every N times round the pattern |
 | FILL N | plays only on the last of every N times round |
+| TURNS, CYCLE N | plays only on chosen times round a cycle of N (TURNS is a mask: 1 the first, 2 the second, 4 the third ...), so one pattern can hold variations: a player resting the second time, a fill the fourth |
 | OCTAVE | moves the notes by octaves |
 | WANDER N | moves the notes by up to N semitones either way, at random |
 | PICK | plays one note of the chord, chosen each time |

@@ -42,6 +42,9 @@ COMPONENTS = {
     "every": (2, 8, 2, True, "plays on the first of every N times round the pattern"),
     "fill": (2, 8, 4, True, "plays only on the last of every N times round (a fill), or whenever FILL is held"),
     "nofill": (1, 1, 1, True, "rests while FILL is held"),
+    "cycle": (2, 8, 2, True, "with turns: how many times round make one cycle of variations"),
+    "turns": (1, 255, 1, True, "plays only on these times round the cycle: 1 the first, 2 the second, "
+                               "4 the third, 8 the fourth ... added together (with cycle)"),
     "octave": (-2, 2, 1, True, "moves the notes by octaves"),
     "wander": (1, 12, 3, True, "moves the notes by a random amount up to this many semitones, either way"),
     "pick": (1, 1, 1, True, "plays one note of the chord, chosen at random each time"),
@@ -844,6 +847,8 @@ class Sequencer:
             if "nofill" in c and self.filling:
                 return
             if "fill" in c and not self.filling and times_round % int(c["fill"]) != int(c["fill"]) - 1:
+                return
+            if "turns" in c and not (int(c["turns"]) >> (times_round % int(c.get("cycle", 2)))) & 1:
                 return
         if step.chance < 1.0 and self._rng.random() >= step.chance:
             return
