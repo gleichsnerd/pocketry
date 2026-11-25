@@ -60,6 +60,11 @@
  * swaps in every table that is ready (readout 25: how many are still being
  * made). Without threads (the web) it's made at once, as 7178.
  *
+ * TYPE: WAVETABLE; SAMPLE; GRANULAR (grains of the sample: POSITION where, WARP the size,
+ * WARP 2 the density, BLEND the spray, DETUNE and WIDTH the spread); SPECTRAL (a table made of
+ * the sample's spectrum at the harmonics of its root, scanned by POSITION; readouts 26-28 its
+ * frames, 0 when the sample is streamed).
+ *
  * readouts: 0, 4, 6: A's, B's and C's POSITION as heard; 1 the loudest
  * voice's level; 2, 3, 5: their frame counts; 7, 8, 9: their sample zones;
  * 10 + n: LFO n+1's value (the newest voice's); 20 + n: ENV n's level
@@ -129,7 +134,7 @@ enum { R_F1, R_F2, R_BOTH, R_DIRECT };
     {p "_warp2_mode", P " WARP 2 MODE", WARPS, 0.f, W_COUNT - 1.f, W_OFF, PK_PARAM_STEPPED},   \
     {p "_warp_src", P " WARP SOURCE", "A|B|C|SUB|NOISE", 0.f, 4.f, src, PK_PARAM_STEPPED},     \
     {p "_blend", P " BLEND", "", 0.f, 1.f, 0.5f, 0},                                           \
-    {p "_type", P " TYPE", "WAVETABLE|SAMPLE", 0.f, 1.f, 0.f, PK_PARAM_STEPPED},              \
+    {p "_type", P " TYPE", "WAVETABLE|SAMPLE|GRANULAR|SPECTRAL", 0.f, 3.f, 0.f, PK_PARAM_STEPPED}, \
     {p "_route", P " ROUTE", ROUTES, 0.f, 3.f, R_BOTH, PK_PARAM_STEPPED},                     \
     {p "_start", P " START", "", 0.f, 1.f, 0.f, 0},                                            \
     {p "_loop", P " LOOP", "OFF|ON|BOUNCE", 0.f, 2.f, 0.f, PK_PARAM_STEPPED},                 \
@@ -219,6 +224,9 @@ static inline int d_lfo(int l) { return l < 4 ? 25 + l : 44 + (l - 4); }
 #define PLACES "MAIN|BUS 1|BUS 2|LOW|MID|HIGH"
 enum { PL_MAIN, PL_BUS1, PL_BUS2, PL_LOW, PL_MID, PL_HIGH };
 
+enum { T_TABLE, T_SAMPLE, T_GRAIN, T_SPECTRAL }; /* OSC TYPE */
+#define GR_MAX UNI /* grains at once, per oscillator per voice (each with one of the copies' readers) */
+#define SP_FRAMES 64 /* a SPECTRAL table's frames, spread along the sample */
 enum { OSC_LEVEL, OSC_OCTAVE, OSC_SEMI, OSC_FINE, OSC_POS, OSC_WARP, OSC_UNISON, OSC_DETUNE, OSC_WIDTH, OSC_PAN,
        OSC_PHASE, OSC_RANDOM, OSC_WARP_MODE, OSC_WARP2, OSC_WARP2_MODE, OSC_WARP_SRC, OSC_BLEND, OSC_TYPE, OSC_ROUTE,
        OSC_START, OSC_LOOP, OSC_LOOP_START, OSC_LOOP_END, OSC_KEYTRACK, OSC_KEY_LO, OSC_KEY_HI, OSC_SMP_RANDOM, OSC_N };
@@ -332,6 +340,11 @@ typedef struct {
     env amp;        /* the amp envelope, when it has a hold or curves (else pk_voice_adsr runs it) */
     float amp_out;  /* its level at the end of the last block, ramped from */
     float src[S_COUNT];       /* its sources as last worked out: the rack follows the newest's */
+    struct grain {            /* GRANULAR: a grain plays a stretch of the sample through a window */
+        double pos, inc;
+        float age, len, pl, pr; /* samples in, how long, its pan's two gains */
+    } gr[NOSC][GR_MAX];
+    float gr_due[NOSC];       /* samples until the next grain */
 } pvoice;
 typedef struct {
     int src, dst, aux, bip;
@@ -351,6 +364,8 @@ typedef struct prism {
     pk_poly poly;
     float *mip[NOSC];
     int frames[NOSC];
+    float *spec[NOSC];        /* SPECTRAL: the sample's spectrum along it, as a table of its own */
+    int spec_frames[NOSC];
     psample smp[NOSC];
     float *nz_audio;
     int nz_stream, nz_frames;
@@ -527,6 +542,9 @@ typedef struct { /* one oscillator, worked out for a voice's next CR samples */
     const float *lut[2];       /* a warp's curve, when it's one of those (BEND, ASYM, MIRROR, PHASE DIST) */
     float sync[2], pwm[2], flip[2], fm, self_fm;
     int needs_src, outwarp;
+    /* GRANULAR */
+    double g_pos, g_spray, g_ratio; /* where grains start (frames into the zone), how far they wander, pitch */
+    float g_len, g_every, g_detune, g_width; /* grain length and spacing in samples, cents of spread, pan */
 } osc_now;
 
 static inline double warp_phase(int mode, float a, double p, float *mask);
@@ -553,7 +571,8 @@ static void osc_setup(prism *m, pvoice *v, int w, float note, const float *mod, 
     o->n = 0, o->kind = 0;
     if (o->amp <= 0.0001f) return;
     if ((float)v->key < q[OSC_KEY_LO] || (float)v->key > q[OSC_KEY_HI]) return; /* outside its keys */
-    int sample = q[OSC_TYPE] >= 0.5f;
+    const int type = (int)(q[OSC_TYPE] + 0.5f);
+    int sample = type == T_SAMPLE || type == T_GRAIN;
     for (int k = 0; k < 2; k++) {
         o->wm[k] = (int)(q[k ? OSC_WARP2_MODE : OSC_WARP_MODE] + 0.5f);
         o->wa[k] = modded(m, base + (k ? OSC_WARP2 : OSC_WARP), mod[k ? D_WARP2[w] : D_WARP[w]]);
@@ -598,6 +617,23 @@ static void osc_setup(prism *m, pvoice *v, int w, float note, const float *mod, 
         o->ls = a * (o->z->len - 1), o->le = b * (o->z->len - 1);
         if (o->le - o->ls < 16.0) o->le = o->ls + 16.0;
         o->loop = (int)(q[OSC_LOOP] + 0.5f);
+        if (type == T_GRAIN) { /* POSITION where, WARP size, WARP 2 density, BLEND spray, DETUNE and WIDTH spread */
+            const double span = o->le - o->ls;
+            o->g_pos = o->ls + clampf(modded(m, base + OSC_POS, mod[D_POS[w]]), 0.f, 1.f) * span;
+            o->g_spray = clampf(q[OSC_BLEND], 0.f, 1.f) * 0.25 * span;
+            o->g_ratio = ratio;
+            float size = 0.5f * (clampf(o->wa[0], -1.f, 1.f) + 1.f), dens = 0.5f * (clampf(o->wa[1], -1.f, 1.f) + 1.f);
+            o->g_len = fmaxf(16.f, 0.010f * powf(50.f, size) * m->sr);        /* 10-500 ms */
+            o->g_every = fmaxf(8.f, m->sr / (2.f * powf(100.f, dens)));      /* 2-200 grains a second */
+            o->g_detune = det * (uni > 1 ? 1.f : 0.f), o->g_width = width;
+            o->wm[0] = o->wm[1] = W_OFF; /* the warps are the grains' controls here */
+            o->kind = 3;
+            o->n = 1;
+            float a = (pan + 1.f) * 0.25f * (float)M_PI;
+            o->l_amp[0] = cosf(a) * 1.4142f * o->amp, o->r_amp[0] = sinf(a) * 1.4142f * o->amp;
+            o->fm = o->self_fm = 0.f, o->needs_src = o->outwarp = 0;
+            return;
+        }
         for (int u = 0; u < uni; u++) {
             float spread = uni > 1 ? (float)u / (uni - 1) * 2.f - 1.f : 0.f;
             o->inc[u] = ratio * pow(2.0, spread * det / 1200.0);
@@ -606,8 +642,9 @@ static void osc_setup(prism *m, pvoice *v, int w, float note, const float *mod, 
         }
         o->kind = 2;
     } else {
-        if (!m->mip[w]) return;
-        const int frames = m->frames[w];
+        const float *mipw = type == T_SPECTRAL ? m->spec[w] : m->mip[w];
+        if (!mipw) return;
+        const int frames = type == T_SPECTRAL ? m->spec_frames[w] : m->frames[w];
         float pos = modded(m, base + OSC_POS, mod[D_POS[w]]) * (float)(frames - 1);
         int f0 = (int)pos;
         if (f0 > frames - 2) f0 = frames - 2 < 0 ? 0 : frames - 2;
@@ -618,8 +655,8 @@ static void osc_setup(prism *m, pvoice *v, int w, float note, const float *mod, 
             if (o->wm[k] == W_SYNC) top *= 1.f + 15.f * fabsf(o->wa[k]);
         int level = wt_level(top, m->sr);
         o->len = WT_N >> level;
-        o->ta = m->mip[w] + (size_t)f0 * 2 * WT_N + wt_offset(level);
-        o->tb = m->mip[w] + (size_t)f1 * 2 * WT_N + wt_offset(level);
+        o->ta = mipw + (size_t)f0 * 2 * WT_N + wt_offset(level);
+        o->tb = mipw + (size_t)f1 * 2 * WT_N + wt_offset(level);
         for (int u = 0; u < uni; u++) {
             float spread = uni > 1 ? (float)u / (uni - 1) * 2.f - 1.f : 0.f;
             o->inc[u] = hz * powf(2.f, spread * det / 1200.f) / m->sr;
@@ -730,6 +767,42 @@ static inline float smp_read(const prism *m, const psample *s, pk_reader *r, con
     float c1 = 0.5f * (x1 - xm), c2 = xm - 2.5f * x0 + 2.f * x1 - 0.5f * x2, c3 = 0.5f * (x2 - xm) + 1.5f * (x0 - x1);
     return ((c3 * t + c2) * t + c1) * t + x0;
 }
+/* GRANULAR: grains of the zone, each through a raised-cosine window, started every g_every
+ * samples near g_pos (wandering up to g_spray), pitched by the note and spread in pitch and pan */
+static void grain_block(prism *m, pvoice *v, int w, const osc_now *o, int n, float *L, float *R, float *mono) {
+    const psample *sm = &m->smp[w];
+    const float la = o->l_amp[0], ra = o->r_amp[0];
+    for (int i = 0; i < n; i++) {
+        if ((v->gr_due[w] -= 1.f) <= 0.f) { /* a new grain, in the first free place */
+            v->gr_due[w] += o->g_every * (0.75f + 0.5f * urand(&v->rng));
+            for (int g = 0; g < GR_MAX; g++) {
+                struct grain *gr = &v->gr[w][g];
+                if (gr->len > 0.f) continue;
+                double at = o->g_pos + o->g_spray * (2.0 * urand(&v->rng) - 1.0);
+                gr->pos = at < o->ls ? o->ls : (at > o->le - 2 ? o->le - 2 : at);
+                gr->inc = o->g_ratio * pow(2.0, o->g_detune * (2.0 * urand(&v->rng) - 1.0) / 1200.0);
+                gr->age = 0.f, gr->len = o->g_len;
+                float a = (clampf(o->g_width * (2.f * urand(&v->rng) - 1.f), -1.f, 1.f) + 1.f) * 0.25f * (float)M_PI;
+                gr->pl = cosf(a) * 1.4142f, gr->pr = sinf(a) * 1.4142f;
+                break;
+            }
+        }
+        float sl = 0.f, sr = 0.f;
+        for (int g = 0; g < GR_MAX; g++) {
+            struct grain *gr = &v->gr[w][g];
+            if (gr->len <= 0.f) continue;
+            float x = gr->age / gr->len;
+            float h = x * (1.f - x), sn = 16.f * h / (5.f - 4.f * h); /* sin(pi x), Bhaskara's */
+            float win = sn * sn;
+            float s = smp_read(m, sm, &v->rd[w][g], o->z, gr->pos) * win;
+            sl += s * gr->pl, sr += s * gr->pr;
+            gr->pos += gr->inc;
+            if ((gr->age += 1.f) >= gr->len || gr->pos >= o->z->len - 2) gr->len = 0.f;
+        }
+        L[i] += sl * la * 0.5f, R[i] += sr * ra * 0.5f, mono[i] += (sl + sr) * 0.25f * (la + ra) * 0.5f;
+    }
+}
+
 /* One oscillator's next n samples, every copy summed into L and R (added to), and its own mono
  * sum (for others' FM, AM and RING) into mono. src: the block of what FM, AM and RING take. */
 static void osc_block(prism *m, pvoice *v, int w, const osc_now *o, int n, const float *src, float *L, float *R,
@@ -879,6 +952,9 @@ static void osc_block(prism *m, pvoice *v, int w, const osc_now *o, int n, const
                 }
             }
             v->ph32[w][u] = ph;
+        } else if (o->kind == 3) {
+            if (u > 0) break;
+            grain_block(m, v, w, o, n, L, R, mono);
         } else {
             if (v->done[w][u]) continue;
             const psample *sm = &m->smp[w];
@@ -1063,7 +1139,12 @@ static void prism_start(prism *m, int i, int fresh) {
     for (int w = 0; w < NOSC; w++) {
         const float *q = m->p + prism_A + w * OSC_N;
         v->zone[w] = m->smp[w].nz > 0 ? pick_zone(&m->smp[w], pv->note, pv->vel) : -1;
-        if (q[OSC_TYPE] >= 0.5f && v->zone[w] >= 0) { /* a sample starts over, even legato */
+        const int type = (int)(q[OSC_TYPE] + 0.5f);
+        if (type == T_GRAIN && pv->stage == PK_ENV_ATTACK) { /* grains start afresh, the first at once */
+            for (int g = 0; g < GR_MAX; g++) v->gr[w][g].len = 0.f;
+            v->gr_due[w] = 0.f;
+        }
+        if (type == T_SAMPLE && v->zone[w] >= 0) { /* a sample starts over, even legato */
             const pzone *z = &m->smp[w].z[v->zone[w]];
             for (int u = 0; u < UNI; u++) {
                 /* START RANDOM moves each note's start on by up to that share; copies past the
@@ -1444,7 +1525,8 @@ static void play_voices(prism *m, float *io, int frames, const route_t *routes, 
     for (int w = 0; w < NOSC; w++) {
         const float *q = m->p + prism_A + w * OSC_N;
         if (q[OSC_LEVEL] > 0.f) copies += ((int)(q[OSC_UNISON] + 0.5f) < m->max_uni ? (int)(q[OSC_UNISON] + 0.5f) : m->max_uni) *
-                                         (q[OSC_TYPE] >= 0.5f ? 2 : 1);
+                                         ((int)(q[OSC_TYPE] + 0.5f) == T_SAMPLE ? 2 : 1) +
+                                         ((int)(q[OSC_TYPE] + 0.5f) == T_GRAIN ? 8 : 0);
     }
     if (m->nworkers == 0 || nv < 2 || nv * (copies + 2) < SHARE_FROM) {
         for (int k = 0; k < nv; k++) render_voice(m, list[k], io, frames, routes, nr, free_now, loud);
@@ -1594,6 +1676,57 @@ static void free_table(float *t) {
 }
 
 /* ---- loading ---------------------------------------------------------------------------------- */
+/* SPECTRAL: SP_FRAMES moments spread along a sound, each one's spectrum read at the harmonics
+ * of its root note and made into one cycle (fixed, scattered phases), then into a table that
+ * plays at any pitch: POSITION scans through the sound, its pitch left behind. A sound held in
+ * memory only (a streamed one plays nothing in this mode). */
+static float *spectral_table(const float *x, int len, float rate, float root, int *count) {
+    enum { FN = 4096 };
+    if (!x || len < 64) return NULL;
+    float *raw = (float *)malloc(sizeof(float) * (2 + (size_t)SP_FRAMES * WT_N));
+    float *re = (float *)malloc(sizeof(float) * FN), *im = (float *)malloc(sizeof(float) * FN);
+    float *cr = (float *)malloc(sizeof(float) * WT_N), *ci = (float *)malloc(sizeof(float) * WT_N);
+    float *mip = NULL;
+    if (raw && re && im && cr && ci) {
+        raw[0] = MAGIC_A, raw[1] = (float)WT_N;
+        const float f0 = 440.f * powf(2.f, (root - 69.f) / 12.f);
+        uint32_t seed = 0x2545f491u;
+        float phase[WT_N / 2];
+        for (int h = 0; h < WT_N / 2; h++) phase[h] = 6.2831853f * urand(&seed);
+        float peak = 1e-9f;
+        for (int f = 0; f < SP_FRAMES; f++) {
+            int at = len > FN ? (int)((double)(len - FN) * f / (SP_FRAMES - 1)) : 0;
+            for (int i = 0; i < FN; i++) {
+                float wv = 0.5f - 0.5f * cosf(6.2831853f * (float)i / (float)FN);
+                re[i] = (at + i < len ? x[at + i] : 0.f) * wv, im[i] = 0.f;
+            }
+            wt_fft(re, im, FN, 0);
+            for (int i = 0; i < WT_N; i++) cr[i] = ci[i] = 0.f;
+            for (int h = 1; h < WT_N / 2; h++) {
+                float hz = f0 * (float)h;
+                if (hz >= rate * 0.5f) break;
+                float bin = hz * (float)FN / rate;
+                int b = (int)bin;
+                if (b + 1 >= FN / 2) break;
+                float t = bin - (float)b;
+                float m0 = sqrtf(re[b] * re[b] + im[b] * im[b]), m1 = sqrtf(re[b + 1] * re[b + 1] + im[b + 1] * im[b + 1]);
+                float a = m0 + (m1 - m0) * t;
+                cr[h] = a * cosf(phase[h]), ci[h] = a * sinf(phase[h]);
+                cr[WT_N - h] = cr[h], ci[WT_N - h] = -ci[h];
+            }
+            wt_fft(cr, ci, WT_N, 1);
+            float *fr = raw + 2 + (size_t)f * WT_N;
+            for (int i = 0; i < WT_N; i++) {
+                fr[i] = cr[i];
+                if (fabsf(cr[i]) > peak) peak = fabsf(cr[i]);
+            }
+        }
+        for (int i = 0; i < SP_FRAMES * WT_N; i++) raw[2 + i] /= peak;
+        mip = wt_load_table(raw, 2 + SP_FRAMES * WT_N, count);
+    }
+    free(raw), free(re), free(im), free(cr), free(ci);
+    return mip;
+}
 static int load_zones(prism *m, const float *data, int frames) {
     int w = (int)data[1], n = (int)data[2];
     if (w < 0 || w >= NOSC || n < 0 || n > MAX_ZONES) return -1;
@@ -1626,6 +1759,8 @@ static int load_zones(prism *m, const float *data, int frames) {
     memcpy(s->z, z, sizeof(pzone) * (size_t)n);
     for (int i = 0; i < PK_POLY_VOICES; i++) m->v[i].zone[w] = -1; /* nothing plays from the old zones */
     pk_poly_reset(&m->poly);
+    free_table(m->spec[w]), m->spec[w] = NULL, m->spec_frames[w] = 0;
+    if (copy && n > 0) m->spec[w] = spectral_table(copy + z[0].start, z[0].len, z[0].sr, z[0].root, &m->spec_frames[w]);
     return 0;
 }
 static void *table_builder(void *arg) {
@@ -1755,6 +1890,7 @@ static float prism_readout(void *self, int what) {
     prism *m = (prism *)self;
     if (what == 0 || what == 1 || what == 4 || what == 6) return m->show[what];
     if (what == 2 || what == 3) return (float)m->frames[what - 2];
+    if (what >= 26 && what <= 28) return (float)m->spec_frames[what - 26];
     if (what == 25) {
         int k = 0;
         for (int w = 0; w < NOSC; w++) k += atomic_load_explicit(&m->bld[w].state, memory_order_acquire) == 1;
@@ -1775,7 +1911,7 @@ static void prism_destroy(void *self) {
     prism *m = (prism *)self;
     if (!m) return;
     workers_stop(m);
-    for (int w = 0; w < NOSC; w++) table_drop(&m->bld[w]);
+    for (int w = 0; w < NOSC; w++) table_drop(&m->bld[w]), free_table(m->spec[w]);
     pk_cond_free(&m->go);
     pk_mutex_free(&m->mu);
     for (int w = 0; w < NOSC; w++) free_table(m->mip[w]), free(m->smp[w].audio);

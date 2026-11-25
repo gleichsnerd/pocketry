@@ -19,8 +19,8 @@ multisample) with unison, two warps and their routing; sub and noise
 (sampled too); two filters; four envelopes; ten LFOs (drawn shapes kept);
 eight macros; an effects rack of twelve with two send buses; and 64
 routes. The converter maps all of it, and says what it couldn't: effects
-past twelve or of kinds Prism lacks, granular and spectral oscillators
-(played as their tables). FX buses become Prism's two send buses (each
+past twelve or of kinds Prism lacks; granular and spectral oscillators
+come over as Prism's own, their finer controls approximate. FX buses become Prism's two send buses (each
 fed by the most any playing source sends it); the band splitter's bands
 become slots placed LOW, MID and HIGH.
 
@@ -580,6 +580,9 @@ class Convert:
         if kind == "kOsc_Sample":
             self.set_sample(i, o, p)
             return
+        if kind in ("kOsc_Granular", "kOsc_Spectral"):
+            self.set_sample(i, o, p, "Granular" if kind == "kOsc_Granular" else "Spectral")
+            return
         if kind not in ("kOsc_WT", "kOsc_Wavetable"):
             self.note(f"osc {'ABC'[i]} is a {kind.replace('kOsc_', '').lower()} oscillator: played as its table")
         v[f"{w}_type"] = 0.0
@@ -624,18 +627,40 @@ class Convert:
     def zone(self, src, root, lo=0, hi=127, vlo=0.0, vhi=1.0, rel=""):
         return {"src": src, "root": int(root), "lo": int(lo), "hi": int(hi), "vlo": float(vlo), "vhi": float(vhi), "rel": rel}
 
-    def set_sample(self, i, o, p):
+    def set_sample(self, i, o, p, mode: str = "Sample"):
+        """SAMPLE, or Prism's GRANULAR or SPECTRAL for Serum's: the same sample, its own controls
+        read by the names Serum's are likeliest to have (none of these presets had one to check)."""
         v, w = self.values, OSCS[i]
-        s = o.get(f"SampleOsc{i}") or {}
+        s = o.get(f"{mode}Osc{i}") or o.get(f"SampleOsc{i}") or {}
         rel = s.get("samplePathRelative") or s.get("relativePathToSample")
         found = self.L.find(rel)
         if not found:
             v[f"{w}_level"] = 0.0
             self.note(f"osc {'ABC'[i]}'s sample '{Path(str(rel or '?')).name}' not found: give --serum your Serum folder")
             return
-        v[f"{w}_type"] = 1.0
+        v[f"{w}_type"] = {"Sample": 1.0, "Granular": 2.0, "Spectral": 3.0}[mode]
         self.samples[w] = [self.zone(found, -1, rel=str(rel))]  # root: found when it's written
         self.set_loop(w, p, pp(s))
+        q = pp(s)
+
+        def first(*names, default=None):
+            return next((q[n] for n in names if n in q), default)
+        pos = first("kParamScanPos", "kParamPosition", "kParamPos", "kParamTablePos")
+        if pos is not None:
+            v[f"{w}_position"] = clamp(pos / 100 if pos > 1 else pos, 0, 1)
+        if mode == "Granular":
+            size = first("kParamGrainSize", "kParamSize", "kParamLength")   # ms, at a guess
+            if size is not None:
+                v[f"{w}_warp"] = clamp(2 * norm_log(size * 1000 if size < 2 else size, 10, 500) - 1, -1, 1)
+            dens = first("kParamDensity", "kParamRate")
+            if dens is not None:
+                v[f"{w}_warp2"] = clamp(2 * norm_log(dens if dens > 1 else 2 + 198 * dens, 2, 200) - 1, -1, 1)
+            spray = first("kParamSpray", "kParamPosRand", "kParamRandom")
+            if spray is not None:
+                v[f"{w}_blend"] = clamp(spray / 100 if spray > 1 else spray, 0, 1)
+            v[f"{w}_warp_mode"] = v[f"{w}_warp2_mode"] = 0.0
+        if mode != "Sample":
+            self.note(f"osc {'ABC'[i]}: Serum's {mode.lower()} oscillator as Prism's; its finer controls approximate")
 
     def set_loop(self, w, p, q):
         v = self.values

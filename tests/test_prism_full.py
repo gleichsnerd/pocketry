@@ -39,6 +39,15 @@ DESTS = ("OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|B 
 QUIET_FX = {f"fx{n}_type": 0 for n in range(1, 9)}
 
 
+def tone_at(x, hz, sr=SR):
+    """How much of x is at hz (Goertzel), as an amplitude."""
+    k = 2 * math.cos(2 * math.pi * hz / sr)
+    a = b = 0.0
+    for v in x:
+        a, b = v + k * a - b, a
+    return math.sqrt(max(0.0, a * a + b * b - k * a * b)) / len(x)
+
+
 def sine(hz, seconds, sr=SR, amp=0.8):
     return [amp * math.sin(2 * math.pi * hz * i / sr) for i in range(int(seconds * sr))]
 
@@ -99,6 +108,35 @@ class Full(unittest.TestCase):
                 self.assertGreater(max(abs(a - b) for a, b in zip(x, base)), 0.01, WARPS[mode])
         s = self.synth(a_warp_mode=0, a_warp2_mode=WARPS.index("SYNC"), a_warp2=0.8, f1_type=0)
         self.finite_and_heard(self.play(s), "second warp")
+
+    def test_granular_grains_of_a_sample(self):
+        snd = sine(261.63, 2.0)                         # middle C, two seconds
+        zone = [7191.0, 0.0, 1.0, 60, 0, 127, 0.0, 1.0, 0, len(snd), SR] + snd
+        s = self.synth(a_type=2, a_level=0.8, f1_type=0, a_position=0.5, a_warp=0.0, a_warp2=0.4)
+        self.load(s, zone)
+        x = self.play(s, 72, SR)                        # an octave up, the grains as long as it's held
+        self.finite_and_heard(x[SR // 2:], "grains, long after the sample would have ended at this speed")
+        self.assertAlmostEqual(peak_hz(x[SR // 4:], 300, 800), 523.25, delta=10)
+        sparse = self.synth(a_type=2, a_level=0.8, f1_type=0, a_warp=-1.0, a_warp2=-1.0)   # 10 ms, 2 a second
+        self.load(sparse, zone)
+        y = self.play(sparse, 60, SR)
+        blocks = [rms(y[i:i + 480]) for i in range(0, len(y) - 480, 480)]
+        self.assertGreater(sum(b < 1e-4 for b in blocks) / len(blocks), 0.8)    # mostly gaps between grains
+
+    def test_spectral_plays_a_sound_at_any_pitch(self):
+        low = sine(220.0, 1.0)                          # its first half A3 ...
+        both = [a + 0.5 * math.sin(2 * math.pi * 660.0 * i / SR) * (i > len(low) // 2) for i, a in enumerate(low)]
+        s = self.synth(a_type=3, a_level=0.8, f1_type=0, a_position=0.0)   # ... the second adds the fifth up an octave
+        self.load(s, [7191.0, 0.0, 1.0, 57, 0, 127, 0.0, 1.0, 0, len(both), SR] + both)
+        self.assertEqual(s.e.readout(s.slot.index, 26), 64.0)
+        x = self.play(s, 69, SR // 2)                   # 440 Hz: the sound's own pitch left behind
+        self.assertAlmostEqual(peak_hz(x[SR // 10:], 300, 1000), 440.0, delta=8)
+        thirds = lambda v: tone_at(v, 1320.0)           # noqa: E731
+        s.e.all_notes_off()
+        s.left(SR // 4)
+        s.set(a_position=1.0)
+        y = self.play(s, 69, SR // 2)
+        self.assertGreater(thirds(y[SR // 10:]), 3 * thirds(x[SR // 10:]))       # the scan reaches the added harmonic
 
     def test_a_sample_on_an_oscillator(self):
         s = self.synth(a_type=1, a_level=0.8, f1_type=0, a_loop=0)

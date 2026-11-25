@@ -317,6 +317,26 @@ class Converting(unittest.TestCase):
         self.assertEqual(d["samples"]["c"][0]["root"], 60)              # its pitch, found
         self.assertTrue((out / d["samples"]["b"][1]["path"]).is_file())
 
+    def test_granular_and_spectral_oscillators_come_over_as_prisms(self):
+        lib = self.dir / "Serum 2"
+        sc.write_table(lib / "Samples/Choir.wav", [math.sin(2 * math.pi * 261.6 * i / 44100) * 0.5 for i in range(44100)], 0)
+        doc = preset_doc()
+        doc["Oscillator2"] = {"plainParams": {"kParamEnable": 1.0, "kParamType": "kOsc_Granular", "kParamVolume": 0.5},
+                              "GranularOsc2": {"samplePathRelative": "Samples/Choir.wav",
+                                               "plainParams": {"kParamScanPos": 40.0, "kParamGrainSize": 0.1,
+                                                               "kParamDensity": 20.0, "kParamSpray": 30.0}}}
+        doc["Oscillator1"] = {"plainParams": {"kParamEnable": 1.0, "kParamType": "kOsc_Spectral", "kParamVolume": 0.5},
+                              "SpectralOsc1": {"samplePathRelative": "Samples/Choir.wav"}}
+        c = self.convert(doc, [lib])
+        v = c.values
+        self.assertEqual((v["c_type"], v["b_type"]), (2.0, 3.0))
+        self.assertAlmostEqual(v["c_position"], 0.4)
+        self.assertAlmostEqual(v["c_blend"], 0.3)
+        self.assertAlmostEqual(v["c_warp"], 2 * sc.norm_log(100, 10, 500) - 1, places=4)   # 100 ms
+        self.assertAlmostEqual(v["c_warp2"], 2 * sc.norm_log(20, 2, 200) - 1, places=4)    # 20 a second
+        self.assertEqual([len(c.samples[w]) for w in "bc"], [1, 1])
+        self.assertIn("osc C: Serum's granular oscillator as Prism's; its finer controls approximate", c.notes)
+
     def test_all_the_way_to_files_and_back_into_prism(self):
         out = self.dir / "out"
         (name, jp, notes), = sc.convert_all([self.src], out, defaults=self.defaults, log=lambda *_: None)
