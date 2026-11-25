@@ -17,7 +17,7 @@ extern "C" {
 #define PK_ABI_VERSION 3
 
 /* The most controls a module may have (a kit of 16 pads needs over 100). */
-#define PK_MAX_PARAMS 512
+#define PK_MAX_PARAMS 1024
 
 #if defined(_WIN32)
 #define PK_EXPORT __declspec(dllexport)

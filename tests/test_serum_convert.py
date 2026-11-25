@@ -247,8 +247,35 @@ class Converting(unittest.TestCase):
         doc["Global0"]["plainParams"]["kParamFXBus1Vol"] = 0.5
         c = self.convert(doc)
         self.assertEqual(sc.FX_TYPES[int(c.values["fx3_type"])], "REVERB")
-        self.assertAlmostEqual(c.values["fx3_mix"], 0.25)              # a send: half of what it sends
-        self.assertIn("FX bus 1's eq left out", " | ".join(c.notes))
+        self.assertEqual(sc.PLACES[int(c.values["fx3_place"])], "BUS 1")   # on bus 1, and the EQ after it
+        self.assertEqual(sc.FX_TYPES[int(c.values["fx4_type"])], "EQ")
+        self.assertEqual(sc.PLACES[int(c.values["fx4_place"])], "BUS 1")
+        self.assertAlmostEqual(c.values["fx3_mix"], 1.0)                # all wet: it's a return
+        self.assertEqual(c.values["bus1_send"], 0.0)                    # but nothing sends to it
+        self.assertIn("nothing sends to it", " | ".join(c.notes))
+        doc["RoutingSlot0"] = {"plainParams": {"kParamFXBus1Level": 80.0}}
+        c = self.convert(doc)
+        self.assertAlmostEqual(c.values["bus1_send"], 0.4)              # A sends 80%, the bus at half
+
+    def test_the_band_splitter(self):
+        doc = preset_doc()
+        doc["FXRack0"] = {"FX": [
+            {"FXSplit3": {"plainParams": {"kParamFreq": 180.0, "kParamFreq2": 1200.0, "kParamModuleCount1": 1.0,
+                                          "kParamModuleCount2": 0.0, "kParamModuleCount3": 1.0}}, "type": 14},
+            {"FXComp": {"plainParams": {"kParamWet": 50.0}}, "type": 5},
+            {"FXDistortion": {"plainParams": {"kParamWet": 30.0}}, "type": 0},
+            {"FXReverb": {"plainParams": {"kParamWet": 20.0}}, "type": 6}]}
+        v = self.convert(doc).values
+        self.assertEqual((v["split_low"], v["split_high"]), (180.0, 1200.0))
+        self.assertEqual([sc.PLACES[int(v[f"fx{n}_place"])] for n in (1, 2, 3)], ["LOW", "HIGH", "MAIN"])
+
+    def test_the_amp_envelope_keeps_its_curves(self):
+        doc = preset_doc()
+        doc["Env0"] = {"plainParams": {"kParamHold": 0.25, "kParamCurve1": 80.0}}
+        v = self.convert(doc).values
+        self.assertEqual(v["amp_hold"], 250.0)
+        self.assertGreater(v["amp_curve_a"], 0.5)
+        self.assertEqual(v["amp_curve_d"], 0.0)
 
     def test_lfos_and_noise(self):
         doc = preset_doc()

@@ -171,11 +171,14 @@ DESTS = ("OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|B 
          "LFO 9 RATE|LFO 10 RATE|ENV 2 ATTACK|ENV 2 DECAY|ENV 2 SUSTAIN|ENV 2 RELEASE|ENV 3 ATTACK|ENV 3 DECAY|"
          "ENV 3 SUSTAIN|ENV 3 RELEASE|ENV 4 ATTACK|ENV 4 DECAY|ENV 4 SUSTAIN|ENV 4 RELEASE|A START|B START|C START|"
          "FX 1 MIX|FX 2 MIX|FX 3 MIX|FX 4 MIX|FX 5 MIX|FX 6 MIX|FX 7 MIX|FX 8 MIX|FX 1 A|FX 2 A|FX 3 A|FX 4 A|"
-         "FX 5 A|FX 6 A|FX 7 A|FX 8 A|FX 1 B|FX 2 B|FX 3 B|FX 4 B|FX 5 B|FX 6 B|FX 7 B|FX 8 B").split("|")
+         "FX 5 A|FX 6 A|FX 7 A|FX 8 A|FX 1 B|FX 2 B|FX 3 B|FX 4 B|FX 5 B|FX 6 B|FX 7 B|FX 8 B|"
+         "FX 9 MIX|FX 10 MIX|FX 11 MIX|FX 12 MIX|FX 9 A|FX 10 A|FX 11 A|FX 12 A|FX 9 B|FX 10 B|FX 11 B|FX 12 B|"
+         "BUS 1 SEND|BUS 2 SEND").split("|")
 OSC = ["level", "octave", "semi", "fine", "position", "warp", "warp_mode", "warp2", "warp2_mode", "warp_src", "unison",
        "detune", "blend", "width", "pan", "phase", "random", "type", "route", "start", "loop", "loop_start", "loop_end",
        "keytrack", "key_lo", "key_hi", "smp_random"]
-ROUTES = 32
+ROUTES = 64
+FX_SLOTS = 12
 FX_TYPES = "OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|UTILITY|CONVOLVE".split("|")
 # what each effect's six knobs do (prism_fx.h)
 FX_KNOBS = {
@@ -298,8 +301,8 @@ def FxSlots(slot: str, first: int = 1, count: int = 2):
         kind = FX_TYPES[ty] if ty < len(FX_TYPES) else "?"
         help_ = "   ".join(f"{k}:{w}" for k, w in zip("ABCDEF", FX_KNOBS.get(kind, "- - - - - -").split()) if w != "-")
         parts.append(Text(f"FX {n}  {kind}   {help_}" if ty else f"FX {n}  OFF", style="caption", key=f"h{n}"))
-        parts.append(Grid(*[ParamKnob(f"{slot}.fx{n}_{k}", key=f"{n}{k}") for k in ("type", "mix", "a", "b", "c", "d", "e", "f")],
-                          cols=8))
+        parts.append(Grid(*[ParamKnob(f"{slot}.fx{n}_{k}", key=f"{n}{k}")
+                            for k in ("type", "place", "mix", "a", "b", "c", "d", "e", "f")], cols=9))
     return Column(*parts, gap="sm")
 
 
@@ -322,10 +325,12 @@ def prism_pages(slot: str) -> list:
         ("LFO 7-9", lfo((7, 8, 9)), "knobs"),
         ("LFO 10", lfo((10,)), "knobs"),
         ("MACROS", _ids(slot, [f"macro{n}" for n in range(1, 9)]), "knobs"),
-        *[(f"ROUTES {a}-{a + 5 if a + 5 <= ROUTES else ROUTES}", RouteList(slot, a, min(6, ROUTES - a + 1)), hint)
-          for a in range(1, ROUTES + 1, 6)],
-        *[(f"FX {a}-{a + 1}", FxSlots(slot, a, 2), "knobs") for a in (1, 3, 5, 7)],
-        ("AMP", _ids(slot, ["level", "glide", "play_mode"]), "knobs"),
+        *[(f"ROUTES {a}-{min(a + 5, ROUTES)}", RouteList(slot, a, min(6, ROUTES - a + 1)), hint)
+          for a in range(1, ROUTES + 1, 6)],                       # six rows fit the screen
+        *[(f"FX {a}-{a + 1}", FxSlots(slot, a, 2), "knobs") for a in range(1, FX_SLOTS + 1, 2)],
+        ("BUSES+SPLIT", _ids(slot, ["bus1_send", "bus2_send", "split_low", "split_high"]), "knobs"),
+        ("AMP", _ids(slot, ["level", "glide", "play_mode", "amp_hold", "amp_curve_a", "amp_curve_d", "amp_curve_r"]),
+         "knobs"),
     ]
 
 

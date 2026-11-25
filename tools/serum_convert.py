@@ -17,11 +17,12 @@ what didn't come across.
 Prism has what Serum's voice has: three oscillators (wavetable, sample or
 multisample) with unison, two warps and their routing; sub and noise
 (sampled too); two filters; four envelopes; ten LFOs (drawn shapes kept);
-eight macros; and an effects rack of eight. The converter maps all of it,
-and says what it couldn't: routes past Prism's 32 (Serum has 64), effects
-past eight or of kinds Prism lacks (the band splitter), Serum's FX buses
-(folded into the one rack), granular and spectral oscillators (played as
-their tables), the amp envelope's curves.
+eight macros; an effects rack of twelve with two send buses; and 64
+routes. The converter maps all of it, and says what it couldn't: effects
+past twelve or of kinds Prism lacks, granular and spectral oscillators
+(played as their tables). FX buses become Prism's two send buses (each
+fed by the most any playing source sends it); the band splitter's bands
+become slots placed LOW, MID and HIGH.
 
 What a preset plays comes from, in order: the preset itself (tables and
 noises it embeds), --serum (your Serum 2 folder: its Tables, Noises,
@@ -188,7 +189,9 @@ P_DESTS = ("OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|
            "LFO 9 RATE|LFO 10 RATE|ENV 2 ATTACK|ENV 2 DECAY|ENV 2 SUSTAIN|ENV 2 RELEASE|ENV 3 ATTACK|ENV 3 DECAY|"
            "ENV 3 SUSTAIN|ENV 3 RELEASE|ENV 4 ATTACK|ENV 4 DECAY|ENV 4 SUSTAIN|ENV 4 RELEASE|A START|B START|C START|"
            "FX 1 MIX|FX 2 MIX|FX 3 MIX|FX 4 MIX|FX 5 MIX|FX 6 MIX|FX 7 MIX|FX 8 MIX|FX 1 A|FX 2 A|FX 3 A|FX 4 A|"
-           "FX 5 A|FX 6 A|FX 7 A|FX 8 A|FX 1 B|FX 2 B|FX 3 B|FX 4 B|FX 5 B|FX 6 B|FX 7 B|FX 8 B").split("|")
+           "FX 5 A|FX 6 A|FX 7 A|FX 8 A|FX 1 B|FX 2 B|FX 3 B|FX 4 B|FX 5 B|FX 6 B|FX 7 B|FX 8 B|"
+           "FX 9 MIX|FX 10 MIX|FX 11 MIX|FX 12 MIX|FX 9 A|FX 10 A|FX 11 A|FX 12 A|FX 9 B|FX 10 B|FX 11 B|FX 12 B|"
+           "BUS 1 SEND|BUS 2 SEND").split("|")
 FILTER_TYPES = ("OFF|LOW 12|LOW 24|HIGH 12|HIGH 24|BAND|NOTCH|COMB|LOW 6|LOW 18|BAND 24|PEAK|ALLPASS|FORMANT|"
                 "LADDER|COMB-|DIFFUSE").split("|")
 WARPS = ("OFF|BEND|SYNC|PWM|ASYM|MIRROR|FLIP|QUANTIZE|PHASE DIST|SELF FM|FM|AM|RING|FOLD|DRIVE|LOW-PASS|"
@@ -196,7 +199,8 @@ WARPS = ("OFF|BEND|SYNC|PWM|ASYM|MIRROR|FLIP|QUANTIZE|PHASE DIST|SELF FM|FM|AM|R
 FX_TYPES = ("OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|"
             "UTILITY|CONVOLVE").split("|")
 DIVISION_BEATS = [0, 0.125, 1 / 6, 0.25, 1 / 3, 0.375, 0.5, 2 / 3, 0.75, 1, 4 / 3, 1.5, 2, 4, 8, 16]
-ROUTES, FX_SLOTS = 32, 8
+ROUTES, FX_SLOTS = 64, 12
+PLACES = ("MAIN", "BUS 1", "BUS 2", "LOW", "MID", "HIGH")
 CUT_LO, CUT_HI = 8.0, 22000.0      # Serum's cutoff knob, 0..1, log between these
 CUT_MOD = math.log(CUT_HI / CUT_LO) / math.log(20000.0 / 20.0)   # its range in Prism's
 OSCS = "abc"
@@ -500,6 +504,7 @@ class Convert:
         self.values = dict(defaults or {})
         self.tables, self.samples, self.noise, self.lfo_shapes, self.irs = {}, {}, None, {}, {}
         self.notes, self.macro_names = [], [""] * 8
+        self.bus_send = [0.0, 0.0]   # the most any playing source sends to FX bus 1 and 2
         self.name = str(doc.get("presetName") or "Serum preset").replace("_", " ")
         self._dropped = {}
         self.fx_at = {}   # (rack, index in it) -> (our slot 0-7, Serum control -> knob)
@@ -517,6 +522,9 @@ class Convert:
         p = {**OSC_DEFAULT, **pp(o)}
         on = i == 0 if "kParamEnable" not in pp(o) else pp(o)["kParamEnable"] >= 0.5
         return o, p, on
+
+    def source_on(self, i) -> bool:
+        return self.osc(i)[2]
 
     def run(self):
         for i in range(3):
@@ -538,8 +546,10 @@ class Convert:
     def route_of(self, i: int) -> float:
         q = pp(self.doc.get(f"RoutingSlot{i}"))
         dest = q.get("kParamRoutingDest", ROUTE_DEFAULT.get(i, "kRoutingDestFilter"))
-        if q.get("kParamFXBus1Level", 0) > 0:
-            self.note(f"{'ABC'[i] if i < 3 else ('noise', 'sub')[i - 3]}'s send to an FX bus folded into the rack")
+        for b in (1, 2):
+            lvl = q.get(f"kParamFXBus{b}Level", 0.0) / 100
+            if lvl > 0 and self.source_on(i):
+                self.bus_send[b - 1] = max(self.bus_send[b - 1], clamp(lvl, 0, 1))
         if dest == "kRoutingDestDirect":
             return 3.0
         bal = q.get("kParamFilterBalance", 50.0)
@@ -747,8 +757,10 @@ class Convert:
         v["env_decay"] = clamp(e["kParamDecay"] * 1000, 5, 10000)
         v["env_sustain"] = clamp(e["kParamSustain"], 0, 1)
         v["env_release"] = clamp(e["kParamRelease"] * 1000, 5, 10000)
-        if e["kParamHold"] > 0 or abs(e["kParamCurve2"] - 66.6) > 5 or abs(e["kParamCurve1"] - 50) > 5:
-            self.note("amp envelope: its hold and curves left out (Prism's amp envelope is the plain one)")
+        v["amp_hold"] = clamp(e["kParamHold"] * 1000, 0, 5000)
+        v["amp_curve_a"] = self.curve(e["kParamCurve1"], 50.0)
+        v["amp_curve_d"] = self.curve(e["kParamCurve2"], 66.6)
+        v["amp_curve_r"] = self.curve(e["kParamCurve3"], 66.6)
         for k in (1, 2, 3):
             e = {**ENV_DEFAULT, **pp(self.doc.get(f"Env{k}"))}
             n = f"env{k + 1}"
@@ -839,10 +851,23 @@ class Convert:
                 kind = next((x for x in f if x.startswith("FX")), "?")
                 found.append((r, idx, kind, f.get(kind) or {}))
         kept = []
+        band_left = []   # after a band splitter: how many modules each band (low, mid, high) still takes
         for r, idx, kind, body in found:
             q = pp(body)
+            place = PLACES.index("BUS 1") + r - 1 if r > 0 else 0
+            if r == 0 and band_left:
+                while band_left and band_left[0][1] == 0:
+                    band_left.pop(0)
+                if band_left:
+                    place = PLACES.index(band_left[0][0])
+                    band_left[0][1] -= 1
             if kind == "FXSplit3":
-                self.note("the band splitter left out (its bands' effects run on the whole sound)")
+                if r == 0:
+                    v["split_low"] = clamp(q.get("kParamFreq", 200.0), 40, 2000)
+                    v["split_high"] = clamp(q.get("kParamFreq2", 3000.0), 500, 16000)
+                    band_left = [[b, int(q.get(f"kParamModuleCount{k}", 0))] for k, b in ((1, "LOW"), (2, "MID"), (3, "HIGH"))]
+                else:
+                    self.note(f"FX bus {r}'s band splitter left out")
                 continue
             if q.get("kParamWet", 1.0) == 0.0 and kind not in ("FXEQ", "FXUtils"):
                 continue   # dry: as good as off
@@ -854,27 +879,30 @@ class Convert:
                 self.note(n_)
             if not name:
                 continue
-            if r > 0 and name not in SPACE_FX:
-                self.note(f"FX bus {r}'s {name.lower()} left out (a bus is a send: only its time effects come across)")
-                continue
-            kept.append((r, idx, name, knobs, where, q, body))
-        if any(r > 0 for r, *_ in kept):
-            self.note("Serum's FX buses folded into the one rack, after the main effects")
+            kept.append((r, idx, name, knobs, where, q, body, place))
+        for i in range(5, 8):   # the routing slots past the sources (the filters'): their sends count too
+            q = pp(d.get(f"RoutingSlot{i}"))
+            for b in (1, 2):
+                self.bus_send[b - 1] = max(self.bus_send[b - 1], clamp(q.get(f"kParamFXBus{b}Level", 0.0) / 100, 0, 1))
+        for b in (1, 2):   # a bus: what the sources send it, at the bus's own volume
+            if any(r == b for r, *_ in kept):
+                vol = clamp(pp(d.get("Global0")).get(f"kParamFXBus{b}Vol", 0.7), 0, 1)
+                v[f"bus{b}_send"] = round(self.bus_send[b - 1] * vol, 4)
+                if self.bus_send[b - 1] == 0:
+                    self.note(f"FX bus {b}: nothing sends to it, so its effects stay quiet (as in Serum)")
         if len(kept) > FX_SLOTS:
-            self.note(f"{len(kept) - FX_SLOTS} effects past Prism's eight left out: "
+            self.note(f"{len(kept) - FX_SLOTS} effects past Prism's {FX_SLOTS} left out: "
                       + ", ".join(k[2].lower() for k in kept[FX_SLOTS:]))
             kept = kept[:FX_SLOTS]
         for s in range(FX_SLOTS):
             v[f"fx{s + 1}_type"] = 0.0
-        for s, (r, idx, name, knobs, where, q, body) in enumerate(kept):
+            v[f"fx{s + 1}_place"] = 0.0
+        for s, (r, idx, name, knobs, where, q, body, place) in enumerate(kept):
             n = f"fx{s + 1}"
             v[f"{n}_type"] = float(FX_TYPES.index(name))
+            v[f"{n}_place"] = float(place)
             wet = q.get("kParamWet")
-            if r > 0:   # a send: dry + wet x send, as near as one in the chain gets (mix = s / (1 + s))
-                bus = pp(d.get("Global0")).get(f"kParamFXBus{r}Vol", 0.7)
-                send = clamp((wet if wet is not None else 100.0) / 100, 0, 1) * clamp(bus, 0, 1)
-                v[f"{n}_mix"] = round(send / 2, 4)   # up to half MIX a time effect keeps the dry whole: a send
-            elif name in ("COMP", "MULTIBAND", "EQ", "DISTORTION", "FILTER", "UTILITY"):
+            if name in ("COMP", "MULTIBAND", "EQ", "DISTORTION", "FILTER", "UTILITY"):
                 v[f"{n}_mix"] = clamp((wet if wet is not None else 100.0) / 100, 0, 1)
             else:
                 v[f"{n}_mix"] = clamp(wet / 100, 0, 1) if wet is not None else FX_MIX_DEFAULT.get(name, 0.3)

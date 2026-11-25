@@ -95,7 +95,7 @@
 #define NLFO 10
 #define NENV 3 /* ENV 2-4 */
 #define NMAC 8
-#define NMOD 32
+#define NMOD 64
 #define CR 32         /* samples between modulation updates */
 #define COMB_MAX 4096 /* the comb's longest delay: below 12 Hz at 48 kHz */
 #define LFO_TAB 256
@@ -184,9 +184,16 @@ enum { S_OFF, S_ENV1, S_ENV2, S_ENV3, S_LFO1, S_LFO2, S_LFO3, S_LFO4, S_VEL, S_K
     "LFO 9 RATE|LFO 10 RATE|ENV 2 ATTACK|ENV 2 DECAY|ENV 2 SUSTAIN|ENV 2 RELEASE|ENV 3 ATTACK|ENV 3 DECAY|"       \
     "ENV 3 SUSTAIN|ENV 3 RELEASE|ENV 4 ATTACK|ENV 4 DECAY|ENV 4 SUSTAIN|ENV 4 RELEASE|A START|B START|C START|"   \
     "FX 1 MIX|FX 2 MIX|FX 3 MIX|FX 4 MIX|FX 5 MIX|FX 6 MIX|FX 7 MIX|FX 8 MIX|FX 1 A|FX 2 A|FX 3 A|FX 4 A|"        \
-    "FX 5 A|FX 6 A|FX 7 A|FX 8 A|FX 1 B|FX 2 B|FX 3 B|FX 4 B|FX 5 B|FX 6 B|FX 7 B|FX 8 B"
+    "FX 5 A|FX 6 A|FX 7 A|FX 8 A|FX 1 B|FX 2 B|FX 3 B|FX 4 B|FX 5 B|FX 6 B|FX 7 B|FX 8 B|"                        \
+    "FX 9 MIX|FX 10 MIX|FX 11 MIX|FX 12 MIX|FX 9 A|FX 10 A|FX 11 A|FX 12 A|FX 9 B|FX 10 B|FX 11 B|FX 12 B|"      \
+    "BUS 1 SEND|BUS 2 SEND"
+/* destinations keep their numbers (presets store them): ones added later go on the end */
 enum { D_OFF, D_SUB = 15, D_NOISE = 16, D_F1_CUT = 17, D_F2_CUT = 21, D_AMP = 29, D_PAN = 30, D_PITCH = 31,
-       D_F1_VAR = 42, D_ENV = 50, D_FX_MIX = 65, D_FX_A = 73, D_FX_B = 81, D_COUNT = 89 };
+       D_F1_VAR = 42, D_ENV = 50, D_FX_MIX = 65, D_FX_A = 73, D_FX_B = 81, D_FX9_MIX = 89, D_FX9_A = 93,
+       D_FX9_B = 97, D_BUS = 101, D_COUNT = 103 };
+static inline int d_fx_mix(int s) { return s < 8 ? D_FX_MIX + s : D_FX9_MIX + s - 8; }
+static inline int d_fx_a(int s) { return s < 8 ? D_FX_A + s : D_FX9_A + s - 8; }
+static inline int d_fx_b(int s) { return s < 8 ? D_FX_B + s : D_FX9_B + s - 8; }
 static const int D_LEVEL[NOSC] = {1, 8, 32}, D_OPITCH[NOSC] = {2, 9, 33}, D_FINE[NOSC] = {3, 10, 34},
                  D_POS[NOSC] = {4, 11, 35}, D_WARP[NOSC] = {5, 12, 36}, D_DETUNE[NOSC] = {6, 13, 37},
                  D_OPAN[NOSC] = {7, 14, 38}, D_WARP2[NOSC] = {39, 40, 41}, D_START[NOSC] = {62, 63, 64};
@@ -206,7 +213,11 @@ static inline int d_lfo(int l) { return l < 4 ? 25 + l : 44 + (l - 4); }
     {"fx" #n "_c", "FX " #n " C", "", 0.f, 1.f, 0.5f, 0},                                         \
     {"fx" #n "_d", "FX " #n " D", "", 0.f, 1.f, 0.5f, 0},                                         \
     {"fx" #n "_e", "FX " #n " E", "", 0.f, 1.f, 0.5f, 0},                                         \
-    {"fx" #n "_f", "FX " #n " F", "", 0.f, 1.f, 0.5f, 0}
+    {"fx" #n "_f", "FX " #n " F", "", 0.f, 1.f, 0.5f, 0},                                         \
+    {"fx" #n "_place", "FX " #n " PLACE", PLACES, 0.f, 5.f, 0.f, PK_PARAM_STEPPED}
+/* where an effect slot runs: the main rack, a send bus, or one band of the main rack split in three */
+#define PLACES "MAIN|BUS 1|BUS 2|LOW|MID|HIGH"
+enum { PL_MAIN, PL_BUS1, PL_BUS2, PL_LOW, PL_MID, PL_HIGH };
 
 enum { OSC_LEVEL, OSC_OCTAVE, OSC_SEMI, OSC_FINE, OSC_POS, OSC_WARP, OSC_UNISON, OSC_DETUNE, OSC_WIDTH, OSC_PAN,
        OSC_PHASE, OSC_RANDOM, OSC_WARP_MODE, OSC_WARP2, OSC_WARP2_MODE, OSC_WARP_SRC, OSC_BLEND, OSC_TYPE, OSC_ROUTE,
@@ -215,11 +226,14 @@ enum { FL_TYPE, FL_CUT, FL_RES, FL_DRV, FL_KEY, FL_MIX, FL_VAR, FL_SPREAD, FL_N 
 enum { EP_A, EP_D, EP_S, EP_R, EP_H, EP_CA, EP_CD, EP_CR, EP_N };
 enum { LP_RATE, LP_SYNC, LP_SHAPE, LP_MODE, LP_PHASE, LP_RISE, LP_SMOOTH, LP_N };
 enum { MP_SRC, MP_DST, MP_AMT, MP_AUX, MP_CURVE, MP_BIP, MP_N };
-enum { FP_TYPE, FP_MIX, FP_K, FP_N = FP_K + FX_KNOBS };
+enum { FP_TYPE, FP_MIX, FP_K, FP_PLACE = FP_K + FX_KNOBS, FP_N };
+enum { BS_SEND1, BS_SEND2, BS_SPLIT_LO, BS_SPLIT_HI, BS_N };
+enum { AE_HOLD, AE_CA, AE_CD, AE_CR, AE_N };
 enum { prism_A = 0, prism_SUB = NOSC * OSC_N, prism_NOISE = prism_SUB + 4, prism_F1 = prism_NOISE + 7,
        prism_F2 = prism_F1 + FL_N, prism_ROUTE = prism_F2 + FL_N, prism_ENV = prism_ROUTE + 1,
        prism_LFO = prism_ENV + NENV * EP_N, prism_MACRO = prism_LFO + NLFO * LP_N, prism_MOD = prism_MACRO + NMAC,
-       prism_FX = prism_MOD + NMOD * MP_N, prism_LEVEL = prism_FX + FX_SLOTS * FP_N,
+       prism_FX = prism_MOD + NMOD * MP_N, prism_BUS = prism_FX + FX_SLOTS * FP_N, prism_AMPENV = prism_BUS + BS_N,
+       prism_LEVEL = prism_AMPENV + AE_N,
        prism_COUNT = prism_LEVEL + PK_POLY_COUNT };
 enum { SB_LEVEL, SB_OCTAVE, SB_SHAPE, SB_ROUTE };
 enum { NZ_LEVEL, NZ_COLOR, NZ_TYPE, NZ_PITCH, NZ_ROUTE, NZ_PHASE, NZ_RANDOM };
@@ -257,8 +271,22 @@ static const pk_param_info prism_params[prism_COUNT] = {
     MOD_PARAMS(8), MOD_PARAMS(9), MOD_PARAMS(10), MOD_PARAMS(11), MOD_PARAMS(12), MOD_PARAMS(13), MOD_PARAMS(14),
     MOD_PARAMS(15), MOD_PARAMS(16), MOD_PARAMS(17), MOD_PARAMS(18), MOD_PARAMS(19), MOD_PARAMS(20), MOD_PARAMS(21),
     MOD_PARAMS(22), MOD_PARAMS(23), MOD_PARAMS(24), MOD_PARAMS(25), MOD_PARAMS(26), MOD_PARAMS(27), MOD_PARAMS(28),
-    MOD_PARAMS(29), MOD_PARAMS(30), MOD_PARAMS(31), MOD_PARAMS(32),
+    MOD_PARAMS(29), MOD_PARAMS(30), MOD_PARAMS(31), MOD_PARAMS(32), MOD_PARAMS(33), MOD_PARAMS(34), MOD_PARAMS(35),
+    MOD_PARAMS(36), MOD_PARAMS(37), MOD_PARAMS(38), MOD_PARAMS(39), MOD_PARAMS(40), MOD_PARAMS(41), MOD_PARAMS(42),
+    MOD_PARAMS(43), MOD_PARAMS(44), MOD_PARAMS(45), MOD_PARAMS(46), MOD_PARAMS(47), MOD_PARAMS(48), MOD_PARAMS(49),
+    MOD_PARAMS(50), MOD_PARAMS(51), MOD_PARAMS(52), MOD_PARAMS(53), MOD_PARAMS(54), MOD_PARAMS(55), MOD_PARAMS(56),
+    MOD_PARAMS(57), MOD_PARAMS(58), MOD_PARAMS(59), MOD_PARAMS(60), MOD_PARAMS(61), MOD_PARAMS(62), MOD_PARAMS(63),
+    MOD_PARAMS(64),
     FX_PARAMS(1), FX_PARAMS(2), FX_PARAMS(3), FX_PARAMS(4), FX_PARAMS(5), FX_PARAMS(6), FX_PARAMS(7), FX_PARAMS(8),
+    FX_PARAMS(9), FX_PARAMS(10), FX_PARAMS(11), FX_PARAMS(12),
+    {"bus1_send", "BUS 1 SEND", "", 0.f, 1.f, 0.f, 0},
+    {"bus2_send", "BUS 2 SEND", "", 0.f, 1.f, 0.f, 0},
+    {"split_low", "SPLIT LOW", "Hz", 40.f, 2000.f, 200.f, PK_PARAM_LOG},
+    {"split_high", "SPLIT HIGH", "Hz", 500.f, 16000.f, 3000.f, PK_PARAM_LOG},
+    {"amp_hold", "HOLD", "ms", 0.f, 5000.f, 0.f, 0},
+    {"amp_curve_a", "CURVE A", "", -1.f, 1.f, 0.f, 0},
+    {"amp_curve_d", "CURVE D", "", -1.f, 1.f, 0.f, 0},
+    {"amp_curve_r", "CURVE R", "", -1.f, 1.f, 0.f, 0},
     PK_POLY_PARAMS(2.f, 400.f, 0.8f, 300.f),
 };
 
@@ -301,6 +329,8 @@ typedef struct {
     float lfo_ph[NLFO], lfo_held[NLFO], lfo_prev[NLFO], lfo_sm[NLFO], lfo_x[NLFO][3];
     float age;                /* seconds since the note began: the LFOs' RISE */
     float rnd, rnd2, press, slide;
+    env amp;        /* the amp envelope, when it has a hold or curves (else pk_voice_adsr runs it) */
+    float amp_out;  /* its level at the end of the last block, ramped from */
     float src[S_COUNT];       /* its sources as last worked out: the rack follows the newest's */
 } pvoice;
 typedef struct {
@@ -335,6 +365,9 @@ typedef struct prism {
     float max_ir;
     pfx fx[FX_SLOTS];
     float mixbuf[2 * CHUNK], wet[2 * CHUNK];
+    float busbuf[2][2 * CHUNK], band[3][2 * CHUNK]; /* the send buses; the main rack split low, mid, high */
+    float split_st[2][4];                             /* per channel: the two crossovers' states */
+    int bus_used;                                     /* a slot sits on a bus: its tail rings on */
     int hush;
     float show[7], show_lfo[NLFO], show_env[4];
     /* voices over cores (load_sample 7195's fourth number): each round the audio thread posts
@@ -1025,6 +1058,8 @@ static void prism_start(prism *m, int i, int fresh) {
     for (int e = 0; e < NENV; e++) v->e[e].stage = E_ATTACK, v->e[e].x = 0.f, v->e[e].from = fresh ? 0.f : v->e[e].level;
     pk_voice *pv = &m->poly.v[i];
     v->key = pv->note;
+    if (pv->stage == PK_ENV_ATTACK) /* a fresh attack, not a legato move */
+        v->amp.stage = E_ATTACK, v->amp.x = 0.f, v->amp.from = fresh ? 0.f : v->amp.level, v->amp_out = v->amp.from;
     for (int w = 0; w < NOSC; w++) {
         const float *q = m->p + prism_A + w * OSC_N;
         v->zone[w] = m->smp[w].nz > 0 ? pick_zone(&m->smp[w], pv->note, pv->vel) : -1;
@@ -1087,6 +1122,37 @@ static inline int dest_is_fx(int d) { return d >= D_FX_MIX && d < D_COUNT; }
 /* ---- the whole: voices into the mix, then the rack ---------------------------------------------- */
 /* One voice's next `frames` into io (added to). Touches only that voice's own state, the
  * module's controls (read) and the readouts if it is the newest: voices can run side by side. */
+/* The main rack into three bands that add back up to it exactly: low below SPLIT LOW, high
+ * above SPLIT HIGH (each a 12 dB state-variable filter), mid what's left between. */
+static void split_bands(prism *m, int n) {
+    const float *bq = m->p + prism_BUS;
+    float lo_hz = bq[BS_SPLIT_LO], hi_hz = fmaxf(bq[BS_SPLIT_HI], lo_hz * 1.25f);
+    float g1 = tanf((float)M_PI * fminf(lo_hz, m->sr * 0.45f) / m->sr), g2 = tanf((float)M_PI * fminf(hi_hz, m->sr * 0.45f) / m->sr);
+    const float k = 1.41421356f; /* Butterworth */
+    float a1 = 1.f / (1.f + g1 * (g1 + k)), b1 = 1.f / (1.f + g2 * (g2 + k));
+    for (int c = 0; c < 2; c++) {
+        float *st = m->split_st[c];
+        for (int i = 0; i < n; i++) {
+            float x = m->mixbuf[2 * i + c];
+            float hp = (x - (g1 + k) * st[0] - st[1]) * a1;
+            float bp = g1 * hp + st[0];
+            float lp = g1 * bp + st[1];
+            st[0] = g1 * hp + bp, st[1] = g1 * bp + lp;
+            float rest = x - lp;
+            float hp2 = (rest - (g2 + k) * st[2] - st[3]) * b1;
+            float bp2 = g2 * hp2 + st[2];
+            float lp2 = g2 * bp2 + st[3];
+            st[2] = g2 * hp2 + bp2, st[3] = g2 * bp2 + lp2;
+            m->band[0][2 * i + c] = lp;
+            m->band[2][2 * i + c] = hp2;
+            m->band[1][2 * i + c] = rest - hp2;
+        }
+    }
+}
+static void merge_bands(prism *m, int n) {
+    for (int i = 0; i < 2 * n; i++) m->mixbuf[i] = m->band[0][i] + m->band[1][i] + m->band[2][i];
+}
+
 static void render_voice(prism *m, int vi, float *io, int frames, const route_t *routes, int nr, const float *free_now,
                          float *loud) {
     PK_POLY_ENV(prism, m, ampenv);
@@ -1188,6 +1254,22 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
             int oroute[NOSC];
             for (int w = 0; w < NOSC; w++) oroute[w] = (int)(m->p[prism_A + w * OSC_N + OSC_ROUTE] + 0.5f);
             const float amp_mod = clampf(1.f + mod[D_AMP], 0.f, 2.f);
+            /* the amp envelope with a hold or curves: worked out per block, like the others, and
+             * ramped across it; it keeps the voice's stage, which says when the voice is free */
+            const float *aq = m->p + prism_AMPENV;
+            const int curved = aq[AE_HOLD] > 0.f || aq[AE_CA] != 0.f || aq[AE_CD] != 0.f || aq[AE_CR] != 0.f;
+            float amp0 = v->amp_out, amp1 = 0.f;
+            if (curved) {
+                float q[EP_N] = {m->p[prism_COUNT - 6], m->p[prism_COUNT - 5], m->p[prism_COUNT - 4],
+                                 m->p[prism_COUNT - 3], aq[AE_HOLD], aq[AE_CA], aq[AE_CD], aq[AE_CR]};
+                if (pv->stage == PK_ENV_IDLE) v->amp.stage = E_IDLE;
+                amp1 = env_step(&v->amp, pv->gate, q, m->sr, n);
+                v->amp_out = amp1;
+                pv->env = amp1;
+                pv->stage = v->amp.stage == E_IDLE ? PK_ENV_IDLE
+                            : v->amp.stage == E_RELEASE ? PK_ENV_RELEASE
+                            : v->amp.stage == E_ATTACK ? PK_ENV_ATTACK : PK_ENV_DECAY;
+            }
             /* the block: sub and noise first (anything may take them), then the oscillators, each
              * after the one it takes FM, AM or RING from where they don't take from each other */
             float om[5][CR], ol[NOSC][CR], orr[NOSC][CR], nz[2][CR];
@@ -1280,7 +1362,8 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
                     int t = w ? f2.type : f1.type;
                     if (t == FT_COMB || t == FT_COMBN || t == FT_DIFFUSE) v->comb_at[w] = (v->comb_at[w] + 1) % COMB_MAX;
                 }
-                float e = pk_voice_adsr(pv, &ampenv) * pv->vel * level * amp_mod;
+                float e = (curved ? amp0 + (amp1 - amp0) * (float)(i + 1) / (float)n : pk_voice_adsr(pv, &ampenv)) *
+                          pv->vel * level * amp_mod;
                 io[2 * i] += y[0] * e;
                 io[2 * i + 1] += y[1] * e;
                 if (e > *loud) *loud = e;
@@ -1415,6 +1498,11 @@ static void prism_process(void *self, float *io, int frames) {
         lfo_advance(m, &m->rng, l, &m->lfo_ph[l], &m->lfo_held[l], &m->lfo_prev[l], m->lfo_x[l], lfo_hz(m, l, 0.f) * (float)frames / m->sr, 0);
     }
     int busy = 0, any_fx = 0;
+    m->bus_used = 0;
+    for (int s = 0; s < FX_SLOTS; s++) {
+        int pl = (int)(m->p[prism_FX + FP_N * s + FP_PLACE] + 0.5f);
+        m->bus_used |= (pl == PL_BUS1 || pl == PL_BUS2) && m->p[prism_FX + FP_N * s + FP_TYPE] >= 0.5f;
+    }
     for (int vi = 0; vi < PK_POLY_VOICES && !busy; vi++) busy = !pk_voice_idle(&m->poly.v[vi]);
     for (int s = 0; s < FX_SLOTS; s++) any_fx |= m->p[prism_FX + FP_N * s + FP_TYPE] >= 0.5f;
     if (!busy && (!any_fx || m->hush >= (int)m->sr)) { /* nothing sounding, the tails rung out */
@@ -1438,18 +1526,41 @@ static void prism_process(void *self, float *io, int frames) {
         int n = frames - at < CHUNK ? frames - at : CHUNK;
         memset(m->mixbuf, 0, sizeof(float) * 2 * (size_t)n);
         if (busy) play_voices(m, m->mixbuf, n, routes, nr, free_now, &loud);
+        /* the sends take the voices before the main rack */
+        const float *bq = m->p + prism_BUS;
+        float send[2] = {clampf(bq[BS_SEND1] + fxmod[D_BUS], 0.f, 1.f), clampf(bq[BS_SEND2] + fxmod[D_BUS + 1], 0.f, 1.f)};
+        for (int b = 0; b < 2; b++) {
+            if (send[b] > 0.f)
+                for (int i = 0; i < 2 * n; i++) m->busbuf[b][i] = m->mixbuf[i] * send[b];
+            else if (m->bus_used)
+                memset(m->busbuf[b], 0, sizeof(float) * 2 * (size_t)n);
+        }
+        int split = 0; /* whether the main rack is in three bands just now */
         for (int s = 0; s < FX_SLOTS; s++) {
             const float *q = m->p + prism_FX + FP_N * s;
-            int type = (int)(q[FP_TYPE] + 0.5f);
+            int type = (int)(q[FP_TYPE] + 0.5f), place = (int)(q[FP_PLACE] + 0.5f);
             if (type == FX_OFF && m->fx[s].type == FX_OFF) continue;
+            float *buf = m->mixbuf;
+            if (place == PL_BUS1 || place == PL_BUS2) {
+                buf = m->busbuf[place - PL_BUS1];
+            } else if (place >= PL_LOW && place <= PL_HIGH) {
+                if (!split) split_bands(m, n), split = 1;
+                buf = m->band[place - PL_LOW];
+            } else if (split) {
+                merge_bands(m, n), split = 0;
+            }
             float k[FX_KNOBS];
             for (int i = 0; i < FX_KNOBS; i++) k[i] = q[FP_K + i];
-            k[0] = clampf(k[0] + fxmod[D_FX_A + s], 0.f, 1.f);
-            k[1] = clampf(k[1] + fxmod[D_FX_B + s], 0.f, 1.f);
-            float mix = clampf(q[FP_MIX] + fxmod[D_FX_MIX + s], 0.f, 1.f);
-            fx_run(&m->fx[s], type, m->mixbuf, m->wet, n, k, mix, bpm);
+            k[0] = clampf(k[0] + fxmod[d_fx_a(s)], 0.f, 1.f);
+            k[1] = clampf(k[1] + fxmod[d_fx_b(s)], 0.f, 1.f);
+            float mix = clampf(q[FP_MIX] + fxmod[d_fx_mix(s)], 0.f, 1.f);
+            fx_run(&m->fx[s], type, buf, m->wet, n, k, mix, bpm);
             if (type != FX_OFF && m->fx[s].pk > fxpk) fxpk = m->fx[s].pk;
         }
+        if (split) merge_bands(m, n);
+        for (int b = 0; b < 2; b++) /* the returns: each bus that was filled this block */
+            if (send[b] > 0.f || m->bus_used)
+                for (int i = 0; i < 2 * n; i++) m->mixbuf[i] += m->busbuf[b][i];
         float pk = 0.f;
         for (int i = 0; i < 2 * n; i++) {
             io[2 * at + i] += m->mixbuf[i];

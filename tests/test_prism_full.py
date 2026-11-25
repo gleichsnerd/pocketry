@@ -273,6 +273,55 @@ class Full(unittest.TestCase):
         self.finite_and_heard(self.play(s, 57, SR // 4), "wakes")
 
 
+    # -- the amp envelope's hold and curves ----------------------------------------------
+    def test_the_amp_envelope_holds_and_curves(self):
+        plain = self.synth(f1_type=0, env_attack=200.0, env_sustain=1.0, env_release=50.0)
+        curved = self.synth(f1_type=0, env_attack=200.0, env_sustain=1.0, env_release=50.0, amp_curve_a=0.8)
+        early_plain = rms(self.play(plain, 57, SR // 20))
+        early_curved = rms(self.play(curved, 57, SR // 20))
+        self.assertGreater(early_curved, early_plain * 1.5)           # a curved-up attack rises sooner
+        held = self.synth(f1_type=0, env_attack=1.0, env_decay=20.0, env_sustain=0.0, amp_hold=300.0)
+        x = self.play(held, 57, SR // 4)
+        self.assertGreater(rms(x[int(SR * 0.2):]), 0.01)              # still up 200 ms in: the hold
+        held.e.note_off(57)
+        held.left(SR // 2)
+        self.assertEqual(held.e.readout(held.slot.index, 1), 0.0)     # and the voice comes free after
+
+    # -- 64 routes, 12 effect slots, the buses and the splitter ---------------------------
+    def test_route_64_and_slot_12_work(self):
+        s = self.synth(f1_type=0, mod64_source=8, mod64_dest=29, mod64_amount=-1.0)   # VELOCITY -> AMP, all down
+        self.assertLess(rms(self.play(s, 57, SR // 4, vel=1.0)), 1e-4)
+        t = self.synth(f1_type=0, fx12_type=13, fx12_mix=1.0, fx12_a=0.0)          # UTILITY at -24 dB, last slot
+        u = self.synth(f1_type=0)
+        self.assertLess(rms(self.play(t, 57, SR // 4)), rms(self.play(u, 57, SR // 4)) * 0.2)
+
+    def test_a_send_bus_rings_on_its_own(self):
+        dry = self.synth(f1_type=0, env_release=5.0)
+        sent = self.synth(f1_type=0, env_release=5.0, bus1_send=1.0, fx1_type=2, fx1_place=1, fx1_mix=1.0,
+                          fx1_a=0.6, fx1_b=0.6, fx1_c=0.6, fx1_f=0.0)                 # a delay on bus 1
+        for s in (dry, sent):
+            self.play(s, 57, SR // 10)
+            s.e.note_off(57)
+            s.left(SR // 10)                                                        # the note itself gone
+        self.assertLess(rms(dry.left(SR // 2)), 1e-4)
+        self.finite_and_heard(sent.left(SR // 2), "the echoes, after the note")
+        quiet = self.synth(f1_type=0, env_release=5.0, fx1_type=2, fx1_place=1, fx1_mix=1.0, fx1_f=0.0)
+        self.play(quiet, 57, SR // 10)
+        quiet.e.note_off(57)
+        quiet.left(SR // 10)
+        self.assertLess(rms(quiet.left(SR // 2)), 1e-4)                             # nothing sent: no echo
+
+    def test_the_split_bands_add_back_up(self):
+        whole = self.synth(f1_type=0, a_position=0.5)
+        bands = self.synth(f1_type=0, a_position=0.5, fx1_type=13, fx1_place=4, fx1_mix=1.0, fx1_a=0.5)  # 0 dB on mid
+        a, b = self.play(whole, 45, SR // 4), self.play(bands, 45, SR // 4)
+        self.assertLess(max(abs(p - q) for p, q in zip(a, b)), 1e-3)
+        lows_off = self.synth(f1_type=0, a_position=0.5, fx1_type=13, fx1_place=3, fx1_mix=1.0, fx1_a=0.0,
+                              split_low=400.0)
+        c = self.play(lows_off, 45, SR // 4)[SR // 10:]                              # 110 Hz: mostly lows
+        self.assertLess(rms(c), rms(a[SR // 10:]) * 0.7)
+        self.assertGreater(peak_hz(c, 300, 3000), 300)                              # what's left is higher up
+
     def test_a_table_made_off_to_the_side_plays_on_until_swapped(self):
         s = self.synth(a_level=1.0)
         self.addCleanup(s.close)

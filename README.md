@@ -850,16 +850,19 @@ the three oscillators (wavetables, samples, multisamples from their
 embedded SFZ) with unison, warps, key zones and routing; sub and noise
 (sampled ones too); both filters (key tracking included); the four
 envelopes with hold and curves; ten LFOs (drawn shapes kept as drawn);
-eight macros (named, in "macro_names"); 32 routes with their aux sources;
-and the effects rack, in order, with Serum's FX buses folded in as sends.
+eight macros (named, in "macro_names"); all 64 routes with their aux
+sources; and the effects rack, in order: Serum's FX buses on Prism's
+buses (sent what the sources and filters send them, at the bus's volume;
+a bus nothing sends to stays quiet, as it does in Serum), and the band
+splitter's modules on the LOW, MID and HIGH bands.
 Then it evens out how loud each plays by its LEVEL. What a preset plays
 comes from the preset when it embeds it, else from your Serum 2 folder
 (`--serum`: tables, noises, samples and impulse responses, by path, then
 by name), else another preset of the batch, else (a table) a stand-in
 drawn from its name; all of it is copied beside the presets ("tables",
 "samples", "irs"), where `presets.load` finds it. What doesn't come across
-(routes past 32, effects past eight or of kinds Prism lacks, the amp
-envelope's curves) is listed in the preset's "converted_from" notes and
+(effects past twelve or of kinds Prism lacks, granular and spectral
+oscillators) is listed in the preset's "converted_from" notes and
 printed as it goes. Like renders, conversions are yours and stay on
 your devices.
 
@@ -1144,17 +1147,24 @@ following the key or not), each routed too. Two filters of sixteen kinds
 (LOW 6/12/18/24, HIGH 12/24, BAND 12/24, NOTCH, PEAK, ALLPASS, FORMANT
 with a vowel, LADDER, COMB+ and COMB-, DIFFUSE) with CUTOFF, RESO, DRIVE,
 KEY, MIX, VAR and a left/right SPREAD, in SERIAL or PARALLEL. ENV 2-4 with
-HOLD and a curve for each stage beside the amp envelope; ten LFOs (sine,
+HOLD and a curve for each stage, and the amp envelope too; ten LFOs (sine,
 triangle, saws, square, random, smooth, DRAWN, and the chaotic LORENZ and
 ROSSLER; FREE, per NOTE or ONCE; PHASE, RISE, SMOOTH; synced or in Hz);
-eight MACROs; and 32 routes, each a SOURCE, DEST, AMOUNT, an AUX source it
-is multiplied by, a CURVE and BIPOLAR, onto 88 destinations (the effects'
-knobs among them). After the voices, a rack of eight effects in order:
+eight MACROs; and 64 routes, each a SOURCE, DEST, AMOUNT, an AUX source it
+is multiplied by, a CURVE and BIPOLAR, onto 102 destinations (the effects'
+knobs and the bus sends among them). After the voices, a rack of twelve
+effects in order, each PLACEd on the main rack, one of two send buses
+(BUS 1 and 2 SEND take the voices before the rack; the buses' effects
+run on what they're sent and come back after it), or one of three bands
+the main rack splits into at SPLIT LOW and SPLIT HIGH (they add back up
+exactly, at the next MAIN slot or the end):
 REVERB, DELAY (stereo, ping-pong, mono; synced), CHORUS, FLANGER, PHASER,
 COMP, MULTIBAND (the "OTT" squeeze), EQ, DISTORTION (nine shapes),
 FILTER, DIMENSION, FREQ SHIFT, UTILITY and CONVOLVE with an impulse
 response, each with a MIX and six knobs A-F (its page says what each does
-for the effect chosen). 474 controls. Built to fit a handheld: tables are
+for the effect chosen). 718 controls. A wavetable loaded with
+`audio.load_wavetable` is made ready on a thread of its own while the
+old one plays on, then swapped in. Built to fit a handheld: tables are
 read in fixed point (a shift, a mask and a lerp), each oscillator runs a
 block of 32 samples per copy, a warp's curve is drawn into a table only
 when its amount moves, and the voices are shared among worker threads
@@ -1535,7 +1545,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 878 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 886 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
