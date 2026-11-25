@@ -8,6 +8,7 @@ import ctypes as C
 import json
 import math
 import tempfile
+import time
 import unittest
 import wave
 from pathlib import Path
@@ -270,6 +271,38 @@ class Full(unittest.TestCase):
         s.left(SR * 25)                                   # the tail dies (decay at its middle: a few seconds)
         self.assertEqual(max(abs(v) for v in s.left(SR // 2)), 0.0)
         self.finite_and_heard(self.play(s, 57, SR // 4), "wakes")
+
+
+    def test_a_table_made_off_to_the_side_plays_on_until_swapped(self):
+        s = self.synth(a_level=1.0)
+        self.addCleanup(s.close)
+        n, count = 2048, 200
+        frames = [math.sin(2 * math.pi * (i % n) / n * (1 + (i // n) % 5)) for i in range(n * count)]
+        buf = (C.c_float * (2 + len(frames)))(7197.0, float(n), *frames)
+        s.e.note_on(57, 0.8)
+        s.e.load_sample(s.slot.index, buf, len(buf), float(SR))
+        self.assertEqual(s.e.readout(s.slot.index, 2), 64.0)              # the built-in table, still
+        self.finite_and_heard(s.left(SR // 10), "plays on while the new one is made")
+        for _ in range(5000):
+            if s.e.readout(s.slot.index, 25) == 0:
+                break
+            time.sleep(0.002)
+        self.assertEqual(s.e.readout(s.slot.index, 2), 64.0)              # ready, not yet swapped
+        s.e.load_sample(s.slot.index, (C.c_float * 2)(7196.0, 0.0), 2, float(SR))
+        self.assertEqual(s.e.readout(s.slot.index, 2), float(count))
+        self.finite_and_heard(s.left(SR // 10), "the new one")
+
+    def test_a_second_table_before_the_first_is_ready_wins(self):
+        s = self.synth()
+        self.addCleanup(s.close)
+        for count in (100, 7):
+            frames = [math.sin(2 * math.pi * (i % 256) / 256) for i in range(256 * count)]
+            buf = (C.c_float * (2 + len(frames)))(7198.0, 256.0, *frames)
+            s.e.load_sample(s.slot.index, buf, len(buf), float(SR))
+        while s.e.readout(s.slot.index, 25) > 0:
+            time.sleep(0.002)
+        s.e.load_sample(s.slot.index, (C.c_float * 2)(7196.0, 0.0), 2, float(SR))
+        self.assertEqual(s.e.readout(s.slot.index, 3), 7.0)
 
 
 class InTheApp(AppCase):

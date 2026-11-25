@@ -20,6 +20,7 @@ import logging
 import os
 import re
 import threading
+import ctypes as C
 import time
 from pathlib import Path
 
@@ -512,9 +513,20 @@ class Audio:
         path = wt.resolve(table)
         sample = load_sample(path)
         buf, n, count = wt.pack(sample, frame or wt.frame_length(path))
-        if osc in ("b", "c"):
-            buf[0] = wt.MAGIC + (1.0 if osc == "b" else 12.0)   # prism's second (7179) and third (7190) tables
-        self.engine.load_sample(self.engine.slot(slot_key).index, buf, n, float(sample.sample_rate))
+        slot = self.engine.slot(slot_key)
+        if slot.module.id == "prism":
+            # made ready off to the side (7197-7199) while the old table plays on, then swapped in (7196)
+            buf[0] = {"a": 7197.0, "b": 7198.0, "c": 7199.0}[osc]
+            self.engine.load_sample(slot.index, buf, n, float(sample.sample_rate))
+            deadline = time.monotonic() + 30.0
+            while self.engine.readout(slot.index, 25) > 0 and time.monotonic() < deadline:
+                time.sleep(0.002)
+            commit = (C.c_float * 2)(7196.0, 0.0)
+            self.engine.load_sample(slot.index, commit, 2, float(sample.sample_rate))
+        else:
+            if osc in ("b", "c"):
+                buf[0] = wt.MAGIC + (1.0 if osc == "b" else 12.0)
+            self.engine.load_sample(slot.index, buf, n, float(sample.sample_rate))
         self.wavetables[slot_key if osc == "a" else f"{slot_key}:{osc}"] = str(path)
         return count
 

@@ -55,7 +55,10 @@
  * response for an effect slot [7194, slot, channels, rate, samples...];
  * 7195: this device's limits [7195, most unison voices, longest impulse
  * response in seconds, worker threads to play voices on beside the audio
- * thread (0: none)].
+ * thread (0: none)]; 7197, 7198, 7199: a table for A, B or C made ready
+ * off to the side: the oscillator plays its old one until 7196 [7196]
+ * swaps in every table that is ready (readout 25: how many are still being
+ * made). Without threads (the web) it's made at once, as 7178.
  *
  * readouts: 0, 4, 6: A's, B's and C's POSITION as heard; 1 the loudest
  * voice's level; 2, 3, 5: their frame counts; 7, 8, 9: their sample zones;
@@ -85,6 +88,8 @@
 #define MAGIC_LFO 7193.f
 #define MAGIC_IR 7194.f
 #define MAGIC_LIMITS 7195.f
+#define MAGIC_COMMIT 7196.f
+#define MAGIC_LATER_A 7197.f /* B 7198, C 7199 */
 #define NOSC 3
 #define UNI 16
 #define NLFO 10
@@ -344,6 +349,13 @@ typedef struct prism {
     int job_list[PK_POLY_VOICES], job_n, job_frames, job_nr;
     const route_t *job_routes;
     const float *job_free;
+    struct tbuild { /* a table made ready on its own thread, while the old one plays */
+        pk_thread th;
+        int started;
+        float *data, *result;
+        int frames, count;
+        atomic_int state; /* 0 nothing, 1 being made, 2 ready, 3 failed */
+    } bld[NOSC];
 } prism;
 
 static float urand(uint32_t *s) {
@@ -1505,10 +1517,65 @@ static int load_zones(prism *m, const float *data, int frames) {
     pk_poly_reset(&m->poly);
     return 0;
 }
+static void *table_builder(void *arg) {
+    struct tbuild *b = (struct tbuild *)arg;
+    int count = 0;
+    b->result = wt_load_table(b->data, b->frames, &count);
+    b->count = count;
+    free(b->data);
+    b->data = NULL;
+    atomic_store_explicit(&b->state, b->result ? 2 : 3, memory_order_release);
+    return NULL;
+}
+static void table_settle(struct tbuild *b) { /* the thread done with; what it made still kept */
+    if (b->started) pk_thread_join(b->th), b->started = 0;
+}
+static void table_drop(struct tbuild *b) {
+    table_settle(b);
+    free(b->data), b->data = NULL;
+    free_table(b->result), b->result = NULL;
+    atomic_store(&b->state, 0);
+}
 static int prism_load(void *self, const float *data, int frames, float sr) {
     prism *m = (prism *)self;
     if (frames < 2) return -1;
     float magic = data[0];
+    if (magic >= MAGIC_LATER_A && magic <= MAGIC_LATER_A + 2.f) {
+        int w = (int)(magic - MAGIC_LATER_A);
+        struct tbuild *b = &m->bld[w];
+        table_drop(b); /* one still being made for this oscillator: superseded */
+        b->data = (float *)malloc(sizeof(float) * (size_t)frames);
+        if (!b->data) return -1;
+        memcpy(b->data, data, sizeof(float) * (size_t)frames);
+        b->frames = frames;
+        atomic_store(&b->state, 1);
+        if (pk_thread_start(&b->th, table_builder, b) == 0) {
+            b->started = 1;
+            return 0;
+        }
+        table_builder(b); /* no threads: made now, swapped in now */
+        if (atomic_load(&b->state) != 2) return table_drop(b), -1;
+        free_table(m->mip[w]);
+        m->mip[w] = b->result, m->frames[w] = b->count, b->result = NULL;
+        atomic_store(&b->state, 0);
+        return 0;
+    }
+    if (magic == MAGIC_COMMIT) {
+        int bad = 0;
+        for (int w = 0; w < NOSC; w++) {
+            struct tbuild *b = &m->bld[w];
+            int st = atomic_load_explicit(&b->state, memory_order_acquire);
+            if (st == 2) {
+                table_settle(b);
+                free_table(m->mip[w]);
+                m->mip[w] = b->result, m->frames[w] = b->count, b->result = NULL;
+                atomic_store(&b->state, 0);
+            } else if (st == 3) {
+                table_drop(b), bad = 1;
+            }
+        }
+        return bad ? -1 : 0;
+    }
     if (magic == MAGIC_A || magic == MAGIC_B || magic == MAGIC_C) {
         int w = magic == MAGIC_A ? 0 : magic == MAGIC_B ? 1 : 2, count = 0;
         float *mip = wt_load_table(data, frames, &count);
@@ -1577,6 +1644,11 @@ static float prism_readout(void *self, int what) {
     prism *m = (prism *)self;
     if (what == 0 || what == 1 || what == 4 || what == 6) return m->show[what];
     if (what == 2 || what == 3) return (float)m->frames[what - 2];
+    if (what == 25) {
+        int k = 0;
+        for (int w = 0; w < NOSC; w++) k += atomic_load_explicit(&m->bld[w].state, memory_order_acquire) == 1;
+        return (float)k;
+    }
     if (what == 5) return (float)m->frames[2];
     if (what >= 7 && what <= 9) return (float)m->smp[what - 7].nz;
     if (what >= 10 && what < 10 + NLFO) return m->show_lfo[what - 10];
@@ -1592,6 +1664,7 @@ static void prism_destroy(void *self) {
     prism *m = (prism *)self;
     if (!m) return;
     workers_stop(m);
+    for (int w = 0; w < NOSC; w++) table_drop(&m->bld[w]);
     pk_cond_free(&m->go);
     pk_mutex_free(&m->mu);
     for (int w = 0; w < NOSC; w++) free_table(m->mip[w]), free(m->smp[w].audio);
