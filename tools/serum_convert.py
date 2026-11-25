@@ -162,10 +162,12 @@ def read(path) -> dict:
 # -- what Serum's controls mean ----------------------------------------------------------
 # Where a preset leaves a control at its default Serum 2 doesn't write it;
 # these are those defaults, as far as the presets themselves show them.
+# Serum's sub sine sits 3.2 dB under a wavetable sine at the same VOLUME (measured)
+SUB_GAIN = 0.69
 OSC_DEFAULT = {"kParamVolume": 0.75, "kParamOctave": 0.0, "kParamSemi": 0.0, "kParamFine": 0.0,
                "kParamUnison": 1.0, "kParamDetune": 0.25, "kParamPan": 0.0}
 ENV_DEFAULT = {"kParamAttack": 0.0005, "kParamHold": 0.0, "kParamDecay": 1.0, "kParamSustain": 1.0,
-               "kParamRelease": 0.015, "kParamCurve1": 50.0, "kParamCurve2": 66.6, "kParamCurve3": 66.6}
+               "kParamRelease": 0.015, "kParamCurve1": 66.6, "kParamCurve2": 66.6, "kParamCurve3": 66.6}
 FILTER_DEFAULT = {"kParamType": "L12", "kParamFreq": 0.5, "kParamReso": 10.0, "kParamDrive": 0.0,
                   "kParamWet": 100.0, "kParamVar": 50.0}
 # the routing slots: A and the sub go through the filter unless told otherwise, B and C and the noise straight out
@@ -330,6 +332,25 @@ class Library:
 
 
 Tables = Library  # the old name
+
+
+def table_frames(data, flen: int) -> int:
+    """How many frames a table has: samples, or a WAV file, cut into frames flen long."""
+    if isinstance(data, (list, tuple)):
+        return len(data) // flen
+    try:
+        b = Path(data).read_bytes()
+        i, ch, bits = 12, 1, 16
+        while i + 8 <= len(b):
+            cid, size = b[i:i + 4], struct.unpack("<I", b[i + 4:i + 8])[0]
+            if cid == b"fmt ":
+                ch, bits = struct.unpack("<H", b[i + 10:i + 12])[0], struct.unpack("<H", b[i + 22:i + 24])[0]
+            elif cid == b"data":
+                return size // (bits // 8) // max(ch, 1) // flen
+            i += 8 + size + (size & 1)
+    except (OSError, struct.error):
+        pass
+    return 0
 
 
 def stand_in(rel: str, n: int = 2048) -> list:
@@ -616,8 +637,9 @@ class Convert:
             v[f"{w}_stack"] = 2.0 if "Fifth" in stack else 1.0 if stack.startswith(("kOctave", "kCenter")) else 0.0
         v[f"{w}_detune"] = clamp(p["kParamDetune"] * 100, 0, 100)
         v[f"{w}_pan"] = clamp(p["kParamPan"] / 100 if abs(p["kParamPan"]) > 1 else p["kParamPan"], -1, 1)
-        if "kParamUnisonStereo" in p:
-            v[f"{w}_width"] = clamp(p["kParamUnisonStereo"] / 100, 0, 1)
+        # Serum spreads unison wide by default: every other copy hard left and right (measured),
+        # Prism's WIDTH 2
+        v[f"{w}_width"] = clamp(p.get("kParamUnisonStereo", 100.0) / 50, 0, 2)
         v[f"{w}_key_lo"] = float(clamp(int(p.get("kParamKeyZoneMin", 0)), 0, 127))
         v[f"{w}_key_hi"] = float(clamp(int(p.get("kParamKeyZoneMax", 127)), 0, 127))
         v[f"{w}_route"] = self.route_of(i)
@@ -642,6 +664,10 @@ class Convert:
             v[f"{w}_random"] = clamp(q["kParamRandomPhase"] / 100, 0, 1)
         self.set_warps(i, q)
         self.tables[w] = self.L.table(wt)
+        n = table_frames(*self.tables[w][:2])
+        if n > 1:  # Serum plays the frame the knob is in, not a blend: 0-256 cut into n equal steps
+            f = min(int(q.get("kParamTablePos", 0.0) / 256.0 * n), n - 1)
+            v[f"{w}_position"] = f / (n - 1)
 
     # Serum warp menu -> Prism warp, and where a source-driven warp takes its source from.
     # Names are as Serum 2's factory presets store them. "OSC" is the next oscillator round
@@ -826,7 +852,7 @@ class Convert:
             v["noise_level"] = 0.0
         o, p, on = self.osc(4)
         if on:   # even at no level: a route may bring it up
-            v["sub_level"] = clamp(p["kParamVolume"], 0, 1)
+            v["sub_level"] = clamp(p["kParamVolume"], 0, 1) * SUB_GAIN
             # Serum's sub octave less osc A's (Serum renders bear it out); Prism's counts from the note
             v["sub_octave"] = clamp(round(p["kParamOctave"] - v.get("a_octave", 0.0)) + 2, 0, 4)
             v["sub_route"] = self.route_of(4)
@@ -863,29 +889,34 @@ class Convert:
         v[f"{n}_cutoff"] = clamp(v[f"{n}_cutoff"] * 2 ** (5 * kt), 20, 20000)
 
     @staticmethod
-    def curve(v: float, default: float) -> float:
-        """A Serum envelope curve (0-100) as Prism's (-1..1, 0 its default shape)."""
-        return clamp((v - default) / (100 - default) if v > default else (v - default) / default, -1, 1)
+    def bend(v: float) -> float:
+        """How hard a Serum envelope curve (0-100) bends a stage, as k in (1 - e^-kx) / (1 - e^-k).
+        Measured from Serum: straight at 50, k 2.1 at its default 66.6, 5.4 at 75 and -5.4 at 25
+        (slow first) the same for attacks, decays and releases."""
+        d = v - 50.0
+        return math.copysign(0.548 * (math.exp(abs(d) / 10.48) - 1.0), d)
 
     def rise_curve(self, v: float) -> float:
-        """A Serum attack curve (0-100) as Prism's. Serum's straight-looking default (50) rises a
-        little fast at first; Prism's 0.2 tracks it best over the 20 measured presets."""
-        return clamp(self.curve(v, 50.0) + 0.2, -1, 1)
+        """A Serum attack curve as Prism's: Prism bends a rise by k = +-(67^|c| - 1)."""
+        k = self.bend(v)
+        return clamp(math.copysign(math.log1p(abs(k)) / math.log(67.0), k), -1, 1)
 
-    @staticmethod
-    def fall_curve(v: float) -> float:
-        """A Serum decay or release curve (0-100) as Prism's. Measured from Serum: it falls as
-        (1 - t)^p, p about 2^((v - 50) / 10) (cubic at its default 66.6, straight at 50); Prism's
-        fall is exponential, exp(-k t) with k = 6.9 * 4^c, which tracks (1 - t)^p best at k = 1.33 p."""
-        p = 2.0 ** ((v - 50.0) / 10.0)
-        return clamp(math.log(1.33 * p / 6.9078) / math.log(4.0), -1, 1)
+    @classmethod
+    def fall_curve(cls, v: float) -> float:
+        """A Serum decay or release curve as Prism's: Prism's fall is k = 6.9 * 4^c from c = 0 up,
+        and below 0 runs log(1 + k) straight down to k = -66 at -1."""
+        k = cls.bend(v)
+        if k >= 6.9078:
+            return clamp(math.log(k / 6.9078) / math.log(4.0), -1, 1)
+        g = math.copysign(math.log1p(abs(k)), k)
+        return clamp((g - 2.0677) / 6.2724, -1, 1)
 
     def set_envs(self):
         v = self.values
         e = {**ENV_DEFAULT, **pp(self.doc.get("Env0"))}
         v["env_attack"] = clamp(e["kParamAttack"] * 1000, 0.5, 5000)
         v["env_decay"] = clamp(e["kParamDecay"] * 1000, 5, 10000)
-        v["env_sustain"] = clamp(e["kParamSustain"], 0, 1)
+        v["env_sustain"] = clamp(e["kParamSustain"], 0, 1) ** 2  # Serum's amp sustain is a level in dB: 0.5 is -12
         v["env_release"] = clamp(e["kParamRelease"] * 1000, 5, 10000)
         v["amp_hold"] = clamp(e["kParamHold"] * 1000, 0, 5000)
         v["amp_curve_a"] = self.rise_curve(e["kParamCurve1"])
@@ -1078,7 +1109,7 @@ class Convert:
         part = amt * 60 / 127
         head, _sp, what = dname.partition(" ")
         if dname in ("SUB LEVEL", "NOISE LEVEL"):
-            k, scale = ("sub_level" if dname[0] == "S" else "noise_level"), 1.0
+            k, scale = ("sub_level", SUB_GAIN) if dname[0] == "S" else ("noise_level", 1.0)
         elif what in self.BASE and head in ("A", "B", "C", "F1", "F2"):
             k = f"{head.lower()}_" + self.BASE[what][0]
             scale = self.BASE[what][1]

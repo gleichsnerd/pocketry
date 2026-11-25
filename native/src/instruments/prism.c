@@ -136,7 +136,7 @@ enum { R_F1, R_F2, R_BOTH, R_DIRECT };
     {p "_warp", P " WARP", "", -1.f, 1.f, 0.f, 0},                                             \
     {p "_unison", P " UNISON", "", 1.f, 16.f, 1.f, PK_PARAM_STEPPED},                          \
     {p "_detune", P " DETUNE", "ct", 0.f, 100.f, 15.f, 0},                                     \
-    {p "_width", P " WIDTH", "", 0.f, 1.f, 0.8f, 0},                                           \
+    {p "_width", P " WIDTH", "", 0.f, 2.f, 0.8f, 0},                                           \
     {p "_pan", P " PAN", "", -1.f, 1.f, 0.f, 0},                                               \
     {p "_phase", P " PHASE", "", 0.f, 1.f, 0.f, 0},                                            \
     {p "_random", P " RANDOM", "", 0.f, 1.f, 1.f, 0},                                          \
@@ -459,10 +459,18 @@ static float modded(const prism *m, int param, float mod) {
 }
 
 /* ---- envelopes and LFOs ------------------------------------------------------------------------ */
-static inline float curve_up(float x, float c) { return c == 0.f ? x : powf(x, powf(4.f, -c)); }
-static inline float curve_down(float x, float c) { /* 0 -> 1 over the stage, fast first (c = 0: the old exponential) */
-    float k = 6.9078f * powf(4.f, c);
-    return (1.f - expf(-k * x)) / (1.f - expf(-k));
+/* Stage curves, c in -1..1. A rise is straight at c = 0 and bends as (1 - e^-kx) / (1 - e^-k), k up to
+ * +-66 at the ends (fast first above 0, slow first below). A fall is the old exponential at c = 0
+ * (k = 6.9), steeper up to k = 27.6 at +1, and below 0 eases through straight (c about -0.33)
+ * to slow first, k = -66 at -1. */
+static inline float bend(float x, float k) { return fabsf(k) < 1e-4f ? x : (1.f - expf(-k * x)) / (1.f - expf(-k)); }
+static inline float curve_up(float x, float c) {
+    return c == 0.f ? x : bend(x, (c < 0.f ? -1.f : 1.f) * (powf(67.f, fabsf(c)) - 1.f));
+}
+static inline float curve_down(float x, float c) { /* 0 -> 1 over the stage */
+    if (c >= 0.f) return bend(x, 6.9078f * powf(4.f, c));
+    float g = 2.0677f + c * 6.2724f; /* log(1 + 6.9078) down to -log(1 + 66) */
+    return bend(x, (g < 0.f ? -1.f : 1.f) * (expf(fabsf(g)) - 1.f));
 }
 static float env_step(env *e, int gate, const float *q, float sr, int n) {
     float ms = (float)n / sr * 1000.f;
@@ -751,8 +759,11 @@ static void osc_setup(prism *m, pvoice *v, int w, float note, const float *mod, 
     o->plain = o->fm == 0.f && o->self_fm == 0.f && o->eo == 0.f && !o->outwarp && !o->lut[0] && !o->lut[1] && o->sync[0] == 0.f &&
                o->sync[1] == 0.f && o->pwm[0] == 0.f && o->pwm[1] == 0.f && o->flip[0] == 0.f && o->flip[1] == 0.f;
     for (int u = 0; u < uni; u++) {
+        /* copies spread evenly from left to right; WIDTH past 1 moves them out to the sides,
+         * every other one left and right, all the way at 2 */
         float spread = uni > 1 ? (float)u / (uni - 1) * 2.f - 1.f : 0.f;
-        float p = clampf(pan + spread * width, -1.f, 1.f);
+        if (uni > 1 && width > 1.f) spread += (width - 1.f) * ((u & 1 ? 1.f : -1.f) - spread);
+        float p = clampf(pan + spread * fminf(width, 1.f), -1.f, 1.f);
         float a = (p + 1.f) * 0.25f * (float)M_PI; /* equal power */
         o->l_amp[u] = cosf(a) * 1.4142f * norm * wt[u] * o->amp;
         o->r_amp[u] = sinf(a) * 1.4142f * norm * wt[u] * o->amp;

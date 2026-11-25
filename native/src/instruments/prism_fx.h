@@ -440,7 +440,7 @@ static inline float fx_shape(int mode, float v, float bias) {
         return (t < 2.f ? t - 1.f : 3.f - t);
     }
     case 5: return sinf(v * 1.5707963f);                                 /* sine fold */
-    case 6: return v > 0.f ? pk_soft(v) : pk_soft(v * 0.3f);            /* asym */
+    case 6: return v > 0.f ? pk_soft(v) : 0.5f * pk_soft(2.f * v);      /* asym: the low side clips at half */
     case 7: return v;                                                    /* crush: by rate, below */
     default: return v;                                                   /* bits: below */
     }

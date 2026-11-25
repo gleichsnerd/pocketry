@@ -134,10 +134,11 @@ def features(x: np.ndarray, name: str = "") -> dict:
     """What `compare` compares, from one (channels, frames) render."""
     if x.ndim == 1:
         x = x[None, :]
+    # heard as two ears, not summed to mono: copies of a voice panned apart don't cancel
     mono = x.mean(axis=0)
     _, total, notes_end = notes_for(name)
     n = len(mono) // FRAME
-    env = _db((mono[: n * FRAME].reshape(n, FRAME) ** 2).mean(axis=1))          # dB per 20 ms
+    env = _db((x[:, : n * FRAME].reshape(x.shape[0], n, FRAME) ** 2).mean(axis=(0, 2)))   # dB per 20 ms
     top = env.max() if n else -90.0
     first = env[: min(n, 25)]                                                     # the first half second
     peak_at = int(np.argmax(first)) if len(first) else 0
@@ -149,10 +150,10 @@ def features(x: np.ndarray, name: str = "") -> dict:
     below = np.nonzero(tail <= ref - 20)[0]
     decay = float(below[0] if len(below) else len(tail)) * FRAME / SR * 1000
     # the spectrum, from where the notes sound
-    seg = mono[: int(min(notes_end, total) * SR)]
-    w = np.hanning(len(seg))
-    spec = np.abs(np.fft.rfft(seg * w)) ** 2 + 1e-20
-    f = np.fft.rfftfreq(len(seg), 1 / SR)
+    seg = x[:, : int(min(notes_end, total) * SR)]
+    w = np.hanning(seg.shape[1])
+    spec = (np.abs(np.fft.rfft(seg * w, axis=1)) ** 2).mean(axis=0) + 1e-20
+    f = np.fft.rfftfreq(seg.shape[1], 1 / SR)
     band = (f > 40) & (f < 18000)
     centroid = float((f[band] * spec[band]).sum() / spec[band].sum())
     edges = 20 * 2 ** (np.arange(0, 30) / 3)                                      # third octaves from 20 Hz
@@ -173,7 +174,7 @@ def features(x: np.ndarray, name: str = "") -> dict:
         width = float(max(_db((s ** 2).mean(), 1e-20) - _db((m ** 2).mean(), 1e-20), -40.0))   # mono: -40
     else:
         width = -40.0
-    return {"level": float(_db((mono ** 2).mean())), "env": env, "attack": attack, "decay": decay,
+    return {"level": float(_db((x ** 2).mean())), "env": env, "attack": attack, "decay": decay,
             "centroid": centroid, "bands": bands_db, "flat": flat, "pc": pc, "width": width}
 
 

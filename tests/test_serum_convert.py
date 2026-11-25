@@ -204,20 +204,21 @@ class Converting(unittest.TestCase):
         c = self.convert()
         v = c.values
         self.assertEqual(c.name, "pad test one")
-        self.assertEqual((v["a_unison"], v["a_detune"], v["a_position"]), (12, 20.0, 0.5))
+        self.assertEqual((v["a_unison"], v["a_detune"]), (12, 20.0))
+        self.assertIn(v["a_position"], (0.0, 1.0))       # half way: a whole frame, not a blend
         self.assertEqual(v["a_warp_mode"], sc.WARPS.index("FM"))
         self.assertAlmostEqual(v["a_warp"], 0.3)
         self.assertEqual((v["b_level"], v["b_octave"]), (0.4, -1))
         self.assertEqual(v["c_level"], 0.0)                          # its sample isn't here
         self.assertIn("osc C's sample", " | ".join(c.notes))
-        self.assertEqual((v["sub_level"], v["sub_octave"]), (0.3, 0))
+        self.assertEqual((round(v["sub_level"], 4), v["sub_octave"]), (round(0.3 * sc.SUB_GAIN, 4), 0))   # 3.2 dB under, as Serum
         self.assertEqual(v["f2_type"], sc.FILTER_TYPES.index("ALLPASS"))
         self.assertEqual(v["a_route"], 2.0)                          # A: through the filters
         self.assertEqual(v["b_route"], 3.0)                          # B: straight out, as Serum has it
 
     def test_envelopes_voice_and_filter(self):
         v = self.convert().values
-        self.assertEqual((v["env_attack"], v["env_decay"], v["env_sustain"], v["env_release"]), (500.0, 2000.0, 0.8, 3000.0))
+        self.assertEqual((v["env_attack"], v["env_decay"], round(v["env_sustain"], 4), v["env_release"]), (500.0, 2000.0, 0.64, 3000.0))
         self.assertEqual((v["env2_decay"], v["env2_sustain"]), (200.0, 0.0))
         self.assertEqual(v["play_mode"], 1.0)
         self.assertAlmostEqual(v["glide"], 100.0)
@@ -322,18 +323,35 @@ class Converting(unittest.TestCase):
         v = self.convert(doc).values
         self.assertEqual(v["a_octave"], 3.0)                                        # 0.8 of +-4 octaves
 
-    def test_decays_and_releases_fall_as_serum_does(self):
-        """Serum (measured): a fall goes as (1 - t)^p, p = 2^((curve - 50) / 10), cubic at its
-        default; Prism's exponential fall with the converted curve stays within a few dB of it over the
-        first half, the part heard (past it both are 15-30 dB down)."""
-        for v in (55.0, 66.6, 75.0):
-            p = 2 ** ((v - 50) / 10)
-            k = 6.9078 * 4 ** sc.Convert.fall_curve(v)
-            for t in (0.1, 0.25, 0.5):
-                serum = 20 * math.log10((1 - t) ** p)
-                prism = 20 * math.log10((math.exp(-k * t) - math.exp(-k)) / (1 - math.exp(-k)))
-                self.assertLess(abs(serum - prism), 4.5, (v, t, serum, prism))
-        self.assertLess(sc.Convert.fall_curve(66.6), -0.3)   # gentler than Prism's own default
+    def test_envelopes_bend_as_serum_does(self):
+        """Measured in Serum: every stage bends as (1 - e^-kx) / (1 - e^-k), straight at curve 50,
+        k 2.1 at the default 66.6, +-5.4 at 75 and 25; Prism's converted curves give the same k."""
+        bend = lambda x, k: x if abs(k) < 1e-6 else (1 - math.exp(-k * x)) / (1 - math.exp(-k))   # noqa: E731
+        for v, k in ((50.0, 0.0), (66.6, 2.12), (75.0, 5.4), (25.0, -5.4)):
+            self.assertAlmostEqual(sc.Convert.bend(v), k, delta=0.15)
+            c = sc.Convert.rise_curve(sc.Convert, v)
+            kp = 0.0 if c == 0 else math.copysign(67 ** abs(c) - 1, c)
+            c = sc.Convert.fall_curve(v)
+            g = 2.0677 + c * 6.2724
+            kd = 6.9078 * 4 ** c if c >= 0 else math.copysign(math.exp(abs(g)) - 1, g)
+            for x in (0.1, 0.3, 0.6):
+                self.assertAlmostEqual(bend(x, kp), bend(x, k), delta=0.02)
+                self.assertAlmostEqual(bend(x, kd), bend(x, k), delta=0.02)
+
+    def test_sustain_width_and_table_frames_as_serum_has_them(self):
+        """Measured in Serum: the amp sustain is a level in dB (0.5 is -12 dB); unison spreads every
+        other copy hard left and right by default; a table plays the frame POSITION is in, unblended."""
+        doc = preset_doc()
+        doc["Env0"] = {"plainParams": {"kParamSustain": 0.5}}
+        doc["Oscillator0"]["plainParams"]["kParamUnison"] = 4.0
+        doc["Oscillator0"]["WTOsc0"] = {"plainParams": {"kParamTablePos": 256 * 0.75 / 7 * 6 / 6},
+                                        "embeddedWTData": [0.0] * (2048 * 7)}
+        v = self.convert(doc).values
+        self.assertAlmostEqual(v["env_sustain"], 0.25)
+        self.assertEqual(v["a_width"], 2.0)
+        self.assertEqual(v["a_position"], 0.0)          # frame 0.75 of 7 by 0-256 cut in 7: frame 0
+        doc["Oscillator0"]["WTOsc0"]["plainParams"]["kParamTablePos"] = 256 * 5.5 / 6
+        self.assertEqual(self.convert(doc).values["a_position"], 1.0)   # frame 6.4: the last
 
     def test_lfos_and_noise(self):
         doc = preset_doc()
