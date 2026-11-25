@@ -175,7 +175,10 @@ ROUTE_DEFAULT = {0: "kRoutingDestFilter", 1: "kRoutingDestDirect", 2: "kRoutingD
 # mod sources: Serum's numbers
 SRC_LFO = range(6, 16)            # LFO 1-10
 SRC_VEL, SRC_NOTE = 16, 17
-SRC_RANDOM = {20, 21, 22, 59}     # per-note random values
+# Serum sources that sit still while notes are just played (references rendered in Serum show
+# routes from them doing nothing: a pan route from them leaves the sound mono): MIDI
+# controllers such as the mod wheel and aftertouch. Routes from them are left out.
+SRC_CONTROLLER = {20, 21, 22, 59}
 SRC_MACRO = range(25, 33)         # macros 1-8
 
 # Prism's (native/src/instruments/prism.c)
@@ -559,14 +562,14 @@ class Convert:
         self.set_fx()
         self.set_routes()
         # routes that do nothing in Serum either, and ones kept without their aux, aren't losses
-        idle = sum(self._dropped.pop(k, 0) for k in ("switched off", "to a filter that's off"))
+        idle = sum(self._dropped.pop(k, 0) for k in ("switched off", "to a filter that's off", "to an oscillator that's off"))
         unscaled = self._dropped.pop("unscaled", 0)
         for kind, n in self._dropped.items():
             self.note(f"{n} route{'s' if n > 1 else ''} {kind}")
         if unscaled:
             self.note(f"kept without the aux that scales them (a source Prism lacks): {unscaled} route{'s' if unscaled > 1 else ''}")
         if idle:
-            self.note(f"skipped, as they do nothing in Serum either (off, or to a filter that's off): {idle}")
+            self.note(f"skipped, as they do nothing in Serum either (off, or to a filter or oscillator that's off): {idle}")
 
     # -- oscillators ----------------------------------------------------------------------
     def route_of(self, i: int) -> float:
@@ -668,9 +671,9 @@ class Convert:
         """Prism's WARP MODE and amount for a Serum warp."""
         if not amt:
             return (1 if slot == 0 else 0), 0.0  # BEND at nothing / OFF: as Prism starts
-        name = self.WARP_MENUS.get(menu) if menu else "SYNC"
-        if menu is None:
-            self.note(f"osc {'ABC'[i]}: warp mode not in the preset: taken as SYNC (Serum's own first)")
+        if menu is None:   # Serum 2's warp menus start at OFF (its init patch shows it): an amount alone does nothing
+            return (1 if slot == 0 else 0), 0.0
+        name = self.WARP_MENUS.get(menu)
         if name is None:  # one Prism hasn't (from a filter, even/odd, ...): leave it out, not bend
             self.note(f"osc {'ABC'[i]}: warp {str(menu).replace('k', '', 1)} left out")
             return (1 if slot == 0 else 0), 0.0
@@ -822,9 +825,10 @@ class Convert:
         else:
             v["noise_level"] = 0.0
         o, p, on = self.osc(4)
-        if on and p["kParamVolume"] > 0:
+        if on:   # even at no level: a route may bring it up
             v["sub_level"] = clamp(p["kParamVolume"], 0, 1)
-            v["sub_octave"] = clamp(round(p["kParamOctave"] - v.get("a_octave", 0.0)) + 2, 0, 2)
+            # Serum's sub octave less osc A's (Serum renders bear it out); Prism's counts from the note
+            v["sub_octave"] = clamp(round(p["kParamOctave"] - v.get("a_octave", 0.0)) + 2, 0, 4)
             v["sub_route"] = self.route_of(4)
         else:
             v["sub_level"] = 0.0
@@ -863,6 +867,11 @@ class Convert:
         """A Serum envelope curve (0-100) as Prism's (-1..1, 0 its default shape)."""
         return clamp((v - default) / (100 - default) if v > default else (v - default) / default, -1, 1)
 
+    def rise_curve(self, v: float) -> float:
+        """A Serum attack curve (0-100) as Prism's. Serum's straight-looking default (50) rises a
+        little fast at first; Prism's 0.2 tracks it best over the 20 measured presets."""
+        return clamp(self.curve(v, 50.0) + 0.2, -1, 1)
+
     @staticmethod
     def fall_curve(v: float) -> float:
         """A Serum decay or release curve (0-100) as Prism's. Measured from Serum: it falls as
@@ -879,7 +888,7 @@ class Convert:
         v["env_sustain"] = clamp(e["kParamSustain"], 0, 1)
         v["env_release"] = clamp(e["kParamRelease"] * 1000, 5, 10000)
         v["amp_hold"] = clamp(e["kParamHold"] * 1000, 0, 5000)
-        v["amp_curve_a"] = self.curve(e["kParamCurve1"], 50.0)
+        v["amp_curve_a"] = self.rise_curve(e["kParamCurve1"])
         v["amp_curve_d"] = self.fall_curve(e["kParamCurve2"])
         v["amp_curve_r"] = self.fall_curve(e["kParamCurve3"])
         for k in (1, 2, 3):
@@ -890,7 +899,7 @@ class Convert:
             v[f"{n}_decay"] = clamp(e["kParamDecay"] * 1000, 5, 20000)
             v[f"{n}_sustain"] = clamp(e["kParamSustain"], 0, 1)
             v[f"{n}_release"] = clamp(e["kParamRelease"] * 1000, 5, 20000)
-            v[f"{n}_curve_a"] = self.curve(e["kParamCurve1"], 50.0)
+            v[f"{n}_curve_a"] = self.rise_curve(e["kParamCurve1"])
             v[f"{n}_curve_d"] = self.fall_curve(e["kParamCurve2"])
             v[f"{n}_curve_r"] = self.fall_curve(e["kParamCurve3"])
 
@@ -1057,8 +1066,6 @@ class Convert:
             return "VELOCITY"
         if src == SRC_NOTE:
             return "KEY"
-        if src in SRC_RANDOM:
-            return "NOTE RANDOM" if src in (20, 21) else "NOTE RANDOM 2"
         return None
 
     BASE = {"CUTOFF": ("cutoff", "log"), "RESO": ("reso", 1.0), "DRIVE": ("drive", 1.0), "MIX": ("mix", 1.0),
@@ -1095,6 +1102,8 @@ class Convert:
             return table.get(name) or self._no(f"to global {str(name)[6:].lower()}")
         if kind == "NoiseOsc":
             return ("NOISE COLOR", 1.0) if name == "kParamColor" else self._no("to the noise's " + str(name)[6:].lower())
+        if kind in ("Oscillator", "SubOsc") and i in (0, 1, 2, 3, 4) and not self.source_on(i):
+            return self._no("to an oscillator that's off")
         if kind in ("Oscillator", "SubOsc") and i in (3, 4):
             noise = i == 3
             table = {"kParamVolume": ("NOISE LEVEL" if noise else "SUB LEVEL", 1.0),
@@ -1178,6 +1187,26 @@ class Convert:
         self.drop(why)
         return None
 
+    def stepped(self, s, sname, aname, dname, a, bip) -> bool:
+        """A macro moving an oscillator's OCTAVE or SEMI moves it in whole steps (Serum's are
+        switches): at the macro's setting that is a fixed shift, so the oscillator takes it and the
+        route goes. True if the route was taken up so."""
+        name = s.get("destModuleParamName")
+        if s.get("destModuleTypeString") != "Oscillator" or name not in ("kParamOctave", "kParamSemi", "kParamCoarsePit"):
+            return False
+        if not sname.startswith("MACRO") or aname or not dname.endswith(" PITCH") or dname[0] not in "ABC":
+            return False
+        m = self.values.get(f"macro{sname.split()[1]}", 0.0)
+        semis = a * ((2 * m - 1) if bip else m) * 48            # a PITCH route spans 48 semitones
+        step = 12 if name == "kParamOctave" else 1
+        semis = round(semis / step) * step
+        w = dname[0].lower()
+        total = 12 * self.values.get(f"{w}_octave", 0.0) + self.values.get(f"{w}_semi", 0.0) + semis
+        octave = clamp(round(total / 12), -4, 4)
+        self.values[f"{w}_octave"], self.values[f"{w}_semi"] = float(octave), float(clamp(total - 12 * octave, -12, 12))
+        self.drop(f"from a macro to an oscillator's octave or semitone switch: set at the macro's step")
+        return True
+
     def set_routes(self):
         v, d = self.values, self.doc
         out, feeds = [], {}   # feeds: macro (0-7) -> the routes into it
@@ -1190,6 +1219,9 @@ class Convert:
                 continue
             src = (s.get("source") or [0, 0])
             sname = self.src_name(src[0], 0)
+            if src[0] in SRC_CONTROLLER:
+                self.drop("from MIDI controllers (still unless played)")
+                continue
             if sname is None:
                 self.drop("from sources Prism lacks")
                 continue
@@ -1206,6 +1238,8 @@ class Convert:
                 continue
             dname, scale = dest
             a = clamp(amt * scale, -1, 1)
+            if self.stepped(s, sname, aname, dname, a, bip):
+                continue
             if sname == "KEY":
                 self.recentre(dname, a)
                 a = clamp(a * 60 / 127, -1, 1)

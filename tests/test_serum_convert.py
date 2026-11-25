@@ -284,6 +284,44 @@ class Converting(unittest.TestCase):
         self.assertGreater(v["amp_curve_a"], 0.5)
         self.assertAlmostEqual(v["amp_curve_d"], sc.Convert.fall_curve(66.6))
 
+    def test_what_serum_renders_showed(self):
+        """Rules read off presets rendered in Serum itself."""
+        doc = preset_doc()
+        doc["Macro2"] = {"plainParams": {"kParamValue": 52.4}}
+        doc["Oscillator4"] = {"plainParams": {"kParamEnable": 1.0, "kParamVolume": 0.0, "kParamOctave": 1.0}}
+        doc["Oscillator2"] = {"plainParams": {"kParamVolume": 0.5}}                 # C: off
+        doc["Oscillator1"]["WTOsc1"]["plainParams"] = {"kParamWarp": 0.4}          # an amount, no menu
+        slots = {
+            # a macro on osc A's octave switch, bipolar, just past half way: no whole step, no shift
+            "ModSlot10": {"source": [27, 0], "destModuleTypeString": "Oscillator", "destModuleID": 0,
+                          "destModuleParamName": "kParamOctave", "plainParams": {"kParamAmount": 100.0, "kParamBipolar": 1.0}},
+            # a MIDI controller: still while notes are just played
+            "ModSlot11": {"source": [21, 0], "destModuleTypeString": "Oscillator", "destModuleID": 0,
+                          "destModuleParamName": "kParamPan", "plainParams": {"kParamAmount": 100.0, "kParamBipolar": 1.0}},
+            # into the sub at no level: kept, it brings the sub up
+            "ModSlot12": {"source": [16, 0], "destModuleTypeString": "Oscillator", "destModuleID": 4,
+                          "destModuleParamName": "kParamVolume", "plainParams": {"kParamAmount": 50.0}},
+            # into an oscillator that's off: nothing, as in Serum
+            "ModSlot13": {"source": [16, 0], "destModuleTypeString": "Oscillator", "destModuleID": 2,
+                          "destModuleParamName": "kParamVolume", "plainParams": {"kParamAmount": 50.0}},
+        }
+        doc.update(slots)
+        c = self.convert(doc)
+        v = c.values
+        r = self.routes(v)
+        self.assertEqual(v["a_octave"], 0.0)
+        self.assertFalse([x for x in r if x[1] == "A PITCH" and x[0] == "MACRO 3"])
+        self.assertFalse([x for x in r if x[1] == "A PAN"])
+        self.assertIn(("VELOCITY", "SUB LEVEL"), [(x[0], x[1]) for x in r])
+        self.assertFalse([x for x in r if x[1] == "C LEVEL"])
+        self.assertEqual(v["sub_octave"], 3.0)                                      # +1, from the note
+        self.assertEqual(v["b_warp"], 0.0)                                          # warp menu at OFF
+        self.assertIn("MIDI controllers", " | ".join(c.notes))
+        # a macro far enough over moves it a whole octave, into the oscillator itself
+        doc["Macro2"] = {"plainParams": {"kParamValue": 90.0}}
+        v = self.convert(doc).values
+        self.assertEqual(v["a_octave"], 3.0)                                        # 0.8 of +-4 octaves
+
     def test_decays_and_releases_fall_as_serum_does(self):
         """Serum (measured): a fall goes as (1 - t)^p, p = 2^((curve - 50) / 10), cubic at its
         default; Prism's exponential fall with the converted curve stays within a few dB of it over the

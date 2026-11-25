@@ -278,7 +278,7 @@ static const pk_param_info prism_params[prism_COUNT] = {
     OSC_PARAMS("b", "B", 0.f, 0.f), /* B and C start silent */
     OSC_PARAMS("c", "C", 0.f, 0.f),
     {"sub_level", "SUB LEVEL", "", 0.f, 1.f, 0.f, 0},
-    {"sub_octave", "SUB OCTAVE", "-2|-1|0", 0.f, 2.f, 1.f, PK_PARAM_STEPPED},
+    {"sub_octave", "SUB OCTAVE", "-2|-1|0|+1|+2", 0.f, 4.f, 1.f, PK_PARAM_STEPPED},
     {"sub_shape", "SUB SHAPE", "SINE|TRIANGLE|SAW|SQUARE", 0.f, 3.f, 0.f, PK_PARAM_STEPPED},
     {"sub_route", "SUB ROUTE", ROUTES, 0.f, 3.f, R_BOTH, PK_PARAM_STEPPED},
     {"sub_balance", "SUB BALANCE", "", 0.f, 1.f, 0.5f, 0},
