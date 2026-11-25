@@ -843,6 +843,23 @@ SAMPLE source. Presets come from files the plugin loads (`--presets
 preset there, close it, name the take). What you render is yours, and
 stays on your devices.
 
+**Converting Serum 2 presets.** `tools/serum_convert.py` reads
+`.SerumPreset` files (a JSON header, then the whole state as zstd-packed
+CBOR: `pip install zstandard`) and writes Prism presets: the two loudest
+table oscillators with their unison, pitch, position and phase-distortion
+warp, the sub and noise, both filters (key tracking included), the amp
+envelope and the two others, four LFOs, four macros (named, in the
+preset's "macro_names") and the 16 busiest routes, then evens out how
+loud each plays by its LEVEL. Tables come from the preset when it embeds
+them, else from your Serum 2 Tables folder (`--tables`), else from
+another preset of the batch that embeds the same one, else a stand-in
+drawn from the table's name; they're written into a "tables" folder
+beside the presets, which `presets.load` looks in. What doesn't come
+across (sample oscillators, the effects rack, warps Prism lacks, routes
+past its counts) is listed in the preset's "converted_from" notes and
+printed as it goes. Like renders, conversions are yours and stay on
+your devices.
+
 **Streams.** A long sound needn't sit in memory. `audio.streams.open(path)`
 decodes it once, a piece at a time, into a raw file in the user folder's
 cache (named for the file's path, size and time: the next load decodes
@@ -1463,7 +1480,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 817 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 830 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

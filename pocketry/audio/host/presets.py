@@ -124,7 +124,12 @@ class Presets:
                     unknown.append(pid)
         for osc, table in (doc.get("wavetables") or {}).items():   # prism: {"a": "Formant", "b": "tables/x.wav"}
             try:
-                path = table if "/" not in table and "\\" not in table else self.audio.app.resolve(table)
+                if "/" not in table and "\\" not in table:
+                    path = table                                    # a factory table, by name
+                elif (preset.path.parent / table).is_file():
+                    path = preset.path.parent / table               # beside the preset (tools/serum_convert.py)
+                else:
+                    path = self.audio.app.resolve(table)
                 self.audio.load_wavetable(slot_key, path, osc=osc)
             except (OSError, ValueError, KeyError, EOFError) as exc:
                 unknown.append(f"wavetable {osc}: {exc}")

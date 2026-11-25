@@ -157,3 +157,19 @@ class PrismInTheApp(AppCase):
             self.assertEqual(self.audio.presets.load("pad", Preset("t", "prism", path, False)), [])
         self.assertEqual(sorted(self.audio.wavetables), ["pad", "pad:b"])
         self.assertEqual(self.audio.params["pad.a_level"].value, 0.5)
+
+    def test_a_presets_own_tables_sit_beside_it(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        from pocketry.audio.host import wavetables as wt
+        from pocketry.audio.host.presets import Preset
+        with tempfile.TemporaryDirectory() as d:
+            src = wt.resolve("Bell")
+            (Path(d) / "tables").mkdir()
+            (Path(d) / "tables" / "mine.wav").write_bytes(Path(src).read_bytes())
+            path = Path(d) / "t.json"
+            path.write_text(json.dumps({"version": 1, "module": "prism", "name": "t", "values": {},
+                                        "wavetables": {"b": "tables/mine.wav"}}))
+            self.assertEqual(self.audio.presets.load("pad", Preset("t", "prism", path, False)), [])
+            self.assertEqual(self.audio.wavetables["pad:b"], str(Path(d) / "tables" / "mine.wav"))
