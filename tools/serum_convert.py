@@ -200,6 +200,7 @@ FX_TYPES = ("OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION
             "UTILITY|CONVOLVE").split("|")
 DIVISION_BEATS = [0, 0.125, 1 / 6, 0.25, 1 / 3, 0.375, 0.5, 2 / 3, 0.75, 1, 4 / 3, 1.5, 2, 4, 8, 16]
 ROUTES, FX_SLOTS = 64, 12
+NOISE_WARP = 0.25  # Serum noise warp -> Prism FM-from-noise depth
 PLACES = ("MAIN", "BUS 1", "BUS 2", "LOW", "MID", "HIGH")
 CUT_LO, CUT_HI = 8.0, 22000.0      # Serum's cutoff knob, 0..1, log between these
 CUT_MOD = math.log(CUT_HI / CUT_LO) / math.log(20000.0 / 20.0)   # its range in Prism's
@@ -620,8 +621,11 @@ class Convert:
         sign = -1.0 if name.endswith("-") else 1.0
         name = name.rstrip("-")
         if name == "FM:NOISE":
+            # Serum's noise warps nudge the phase gently; Prism's FM at the same amount
+            # buries the tone in hiss (a 37% PD-from-noise came out ~14 dB under the tone),
+            # so a quarter of it: breath, not static
             self.values[f"{OSCS[i]}_warp_src"] = 4.0
-            name = "FM"
+            name, amt = "FM", amt * NOISE_WARP
         return WARPS.index(name), clamp(sign * amt, -1, 1)
 
     def zone(self, src, root, lo=0, hi=127, vlo=0.0, vhi=1.0, rel=""):

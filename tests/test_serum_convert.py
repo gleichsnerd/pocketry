@@ -299,6 +299,14 @@ class Converting(unittest.TestCase):
         self.assertEqual((v["noise_type"], v["noise_level"]), (1.0, 0.5))
         self.assertEqual(len(c.noise[0]), 100)
 
+    def test_noise_warps_are_gentle_fm_from_the_noise(self):
+        doc = preset_doc()
+        doc["Oscillator0"]["WTOsc0"]["plainParams"] = {"kParamTablePos": 128.0, "kParamWarp2": 0.4,
+                                                       "kParamWarpMenu2": "kPD_NOISE"}
+        v = self.convert(doc).values
+        self.assertEqual((v["a_warp2_mode"], v["a_warp_src"]), (float(sc.WARPS.index("FM")), 4.0))
+        self.assertAlmostEqual(v["a_warp2"], 0.4 * sc.NOISE_WARP)
+
     def test_samples_and_multisamples_from_your_serum_folder(self):
         lib = self.dir / "Serum 2"
         for rel in ("Samples/Strings.wav", "Wurli Samples/W C2.wav", "Wurli Samples/W C4.wav"):
