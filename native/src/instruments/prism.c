@@ -74,6 +74,7 @@
 #include "pk_table.h"
 #include "prism_fx.h"
 #include "pk_threads.h"
+#include "pk_simd.h"
 #include <stdatomic.h>
 
 #define MAGIC_A 7178.f
@@ -699,7 +700,29 @@ static void osc_block(prism *m, pvoice *v, int w, const osc_now *o, int n, const
             const uint32_t msk = (1u << lg) - 1u, inc = o->inc32[u];
             uint32_t ph = v->ph32[w][u];
             if (o->plain) { /* the common case: straight reads */
-                for (int i = 0; i < n; i++) {
+                int i = 0;
+#if PK_SIMD
+                { /* four samples at once: four phases a step apart, the reads lane by lane */
+                    const pk_v4u step = pk_v4u_splat(inc * 4u), m4 = pk_v4u_splat(msk), one = pk_v4u_splat(1u);
+                    const pk_v4f vff = pk_v4f_splat(ff), vla = pk_v4f_splat(la), vra = pk_v4f_splat(ra),
+                                 vma = pk_v4f_splat(ma), vsc = pk_v4f_splat(scale);
+                    pk_v4u p4 = pk_v4u_splat(ph) + (pk_v4u){0u, inc, 2u * inc, 3u * inc};
+                    for (; i + 4 <= n; i += 4) {
+                        pk_v4u i0 = p4 >> sh, i1 = (i0 + one) & m4;
+                        pk_v4f fr = pk_v4u_to_f((p4 << lg) >> 8) * vsc;
+                        pk_v4f a0 = pk_v4f_gather(ta, i0), a1 = pk_v4f_gather(ta, i1);
+                        pk_v4f b0 = pk_v4f_gather(tb, i0), b1 = pk_v4f_gather(tb, i1);
+                        pk_v4f a = a0 + (a1 - a0) * fr, b = b0 + (b1 - b0) * fr;
+                        pk_v4f s = a + (b - a) * vff;
+                        pk_v4f_add_to(L + i, s * vla);
+                        pk_v4f_add_to(R + i, s * vra);
+                        pk_v4f_add_to(mono + i, s * vma);
+                        p4 += step;
+                    }
+                    ph += inc * (uint32_t)i;
+                }
+#endif
+                for (; i < n; i++) {
                     uint32_t i0 = ph >> sh, i1 = (i0 + 1u) & msk;
                     float fr = (float)((ph << lg) >> 8) * scale;
                     float a = ta[i0] + (ta[i1] - ta[i0]) * fr, b = tb[i0] + (tb[i1] - tb[i0]) * fr;
@@ -709,7 +732,70 @@ static void osc_block(prism *m, pvoice *v, int w, const osc_now *o, int n, const
                 }
             } else {
                 const float len = (float)(1 << lg);
-                for (int i = 0; i < n; i++) {
+                int i = 0;
+#if PK_SIMD
+                /* four at once unless a sample needs the one before it: SELF FM, or a LOW/HIGH-PASS out */
+                const int stateful = o->self_fm != 0.f || (o->outwarp && (o->wm[0] == W_LP || o->wm[0] == W_HP ||
+                                                                          o->wm[1] == W_LP || o->wm[1] == W_HP));
+                if (!stateful) {
+                    const pk_v4u step = pk_v4u_splat(inc * 4u), m4 = pk_v4u_splat(msk), one = pk_v4u_splat(1u);
+                    const pk_v4f vff = pk_v4f_splat(ff), vla = pk_v4f_splat(la), vra = pk_v4f_splat(ra),
+                                 vma = pk_v4f_splat(ma), vsc = pk_v4f_splat(scale), vlen = pk_v4f_splat(len),
+                                 zero = pk_v4f_splat(0.f), vone = pk_v4f_splat(1.f);
+                    const pk_v4u lut_top = pk_v4u_splat(LUT_N - 1);
+                    pk_v4u p4 = pk_v4u_splat(ph) + (pk_v4u){0u, inc, 2u * inc, 3u * inc};
+                    for (; i + 4 <= n; i += 4) {
+                        pk_v4u qq = p4;
+                        if (o->fm != 0.f) { /* the phase moved by src, as a share of a cycle wrapped to 0..1 */
+                            pk_v4f f = pk_v4f_splat(o->fm) * pk_v4f_load(src + i) + pk_v4f_splat(64.f);
+                            f -= pk_v4u_to_f(pk_v4f_to_u(f));
+                            qq += pk_v4f_to_u(f * pk_v4f_splat(4294967040.f));
+                        }
+                        pk_v4f q = pk_v4u_to_f(qq >> 8) * vsc, mask = vone;
+                        for (int k = 0; k < 2; k++) {
+                            if (o->lut[k]) {
+                                pk_v4f x = q * pk_v4f_splat((float)LUT_N);
+                                pk_v4u j = pk_v4f_to_u(x);
+                                j = (pk_v4u)pk_v4f_select((pk_v4i)(j > lut_top), (pk_v4f)lut_top, (pk_v4f)j);
+                                pk_v4f l0 = pk_v4f_gather(o->lut[k], j), l1 = pk_v4f_gather(o->lut[k], j + one);
+                                q = l0 + (l1 - l0) * (x - pk_v4u_to_f(j));
+                            } else if (o->sync[k] != 0.f) {
+                                q *= pk_v4f_splat(o->sync[k]);
+                                q -= pk_v4u_to_f(pk_v4f_to_u(q));
+                            } else if (o->pwm[k] != 0.f) {
+                                pk_v4i in = q < pk_v4f_splat(o->pwm[k]);
+                                q = pk_v4f_select(in, q / pk_v4f_splat(o->pwm[k]), zero);
+                                mask = pk_v4f_select(in, mask, zero);
+                            } else if (o->flip[k] != 0.f) {
+                                mask = pk_v4f_select(q > pk_v4f_splat(o->flip[k]), -mask, mask);
+                            }
+                        }
+                        pk_v4f x = q * vlen;
+                        pk_v4u ix = pk_v4f_to_u(x), i0 = ix & m4, i1 = (i0 + one) & m4;
+                        pk_v4f fr = x - pk_v4u_to_f(ix);
+                        pk_v4f a0 = pk_v4f_gather(ta, i0), a1 = pk_v4f_gather(ta, i1);
+                        pk_v4f b0 = pk_v4f_gather(tb, i0), b1 = pk_v4f_gather(tb, i1);
+                        pk_v4f a = a0 + (a1 - a0) * fr, b = b0 + (b1 - b0) * fr;
+                        pk_v4f s = (a + (b - a) * vff) * mask;
+                        if (o->outwarp) {
+                            float t[4];
+                            pk_v4f_store(t, s);
+                            for (int k = 0; k < 4; k++) {
+                                t[k] = warp_out(o->wm[0], o->wa[0], t[k], src[i + k], &ws[0], o->lp_a);
+                                t[k] = warp_out(o->wm[1], o->wa[1], t[k], src[i + k], &ws[0], o->lp_a);
+                            }
+                            s = pk_v4f_load(t);
+                        }
+                        ws[1] = s[3];
+                        pk_v4f_add_to(L + i, s * vla);
+                        pk_v4f_add_to(R + i, s * vra);
+                        pk_v4f_add_to(mono + i, s * vma);
+                        p4 += step;
+                    }
+                    ph += inc * (uint32_t)i;
+                }
+#endif
+                for (; i < n; i++) {
                     uint32_t qq = ph; /* FM in fixed point: the wrap comes free */
                     if (o->fm != 0.f) qq += (uint32_t)(int64_t)(o->fm * src[i] * 4294967296.f);
                     if (o->self_fm != 0.f) qq += (uint32_t)(int64_t)(o->self_fm * ws[1] * 4294967296.f);
@@ -995,6 +1081,11 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
     const float level = PK_POLY_LEVEL(prism, m) * 0.35f;
     const int serial = m->p[prism_ROUTE] < 0.5f;
     const float bend = m->poly.bend / 12.f;
+    /* the sources some route reads: an envelope or LFO no route reads isn't worked out (the
+     * newest voice works all of them out, for the views) */
+    uint32_t used = 0;
+    for (int r = 0; r < nr; r++) used |= 1u << routes[r].src | 1u << routes[r].aux;
+    if (vi == m->newest) used = ~0u;
     {
         pk_voice *pv = &m->poly.v[vi];
         pvoice *v = &m->v[vi];
@@ -1018,6 +1109,7 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
             for (int pass = 0; pass < 3; pass++) {
                 if (pass == 1) { /* envelopes, with what moves their times */
                     for (int e = 0; e < NENV; e++) {
+                        if (!(used >> (e == 0 ? S_ENV2 : e == 1 ? S_ENV3 : S_ENV4) & 1u)) continue;
                         float q[EP_N];
                         const int b = prism_ENV + EP_N * e;
                         for (int k = 0; k < EP_N; k++) q[k] = m->p[b + k];
@@ -1031,6 +1123,7 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
                 }
                 if (pass == 2) { /* LFOs, with what moves their rates */
                     for (int l = 0; l < NLFO; l++) {
+                        if (!(used >> lfo_src(l) & 1u)) continue;
                         const float *lq = m->p + prism_LFO + LP_N * l;
                         int mode = (int)(lq[LP_MODE] + 0.5f);
                         float val;
