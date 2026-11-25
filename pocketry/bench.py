@@ -108,6 +108,59 @@ def bench_engine(seconds: float, sr: int = 48000) -> dict:
     return {"sample_rate": sr, "results": out}
 
 
+# A note engine should leave room for a band: with eight players and their
+# effects sharing one core, each gets about this much of it at the worst.
+ENGINE_BUDGET_PERCENT = 10.0
+
+
+def bench_engines(seconds: float, sr: int = 48000, chord=(36, 43, 48, 55, 60, 64, 67, 72)) -> dict:
+    """Every note engine built here, playing a full eight-note chord (its
+    worst case) on its own: how much of a core each one takes. Engines over
+    ENGINE_BUDGET_PERCENT are flagged."""
+    from .audio.host.native import Engine, native_dir
+    from .audio.host.params import ParamStore
+    from .audio.host.native import lib_ext
+
+    out = []
+    ext = lib_ext()
+    for lib_path in sorted(native_dir().glob(f"libpk_*{ext}")):
+        lib = lib_path.name[3:-len(ext)]
+        if lib in ("pk_audio",):
+            continue
+        probe = Engine(sr, 1024)
+        try:
+            ids = probe.load_plugin(lib)
+        except Exception:  # noqa: BLE001 -- a library for another machine, or not a module library
+            probe.close()
+            continue
+        notes = [m for m in ids if probe.modules[m].accepts_notes and probe.modules[m].kind == 0]
+        probe.close()
+        for module in notes:
+            e = Engine(sr, 1024)
+            e.load_plugin(lib)
+            store = ParamStore(e)
+            store.register_slot(e.add(module, "m"))
+            if "m.play_mode" in store:
+                store.set("m.play_mode", 0)  # every voice, not one
+            for n in chord:
+                e.note_on(n, 0.9)
+            buf = (C.c_int16 * 2048)()
+            e.render_s16(buf, 1024)
+            frames = int(seconds * sr)
+            t0 = time.perf_counter()
+            done = 0
+            while done < frames:
+                e.render_s16(buf, 256)
+                done += 256
+            dt = time.perf_counter() - t0
+            e.close()
+            pct = 100.0 * dt / seconds
+            out.append({"module": module, "library": lib, "core_percent": pct,
+                        "over_budget": pct > ENGINE_BUDGET_PERCENT})
+    out.sort(key=lambda r: -r["core_percent"])
+    return {"sample_rate": sr, "budget_percent": ENGINE_BUDGET_PERCENT, "chord": list(chord), "results": out}
+
+
 def bench_audio(seconds: float, sr: int = 48000) -> dict:
     """Open the real audio device if there is one (else the null device) and
     let the C callback run for a while at a few block sizes."""
@@ -242,6 +295,13 @@ def report(data: dict) -> str:
     L.append(f"Engine at {data['engine']['sample_rate']} Hz (higher is better; below 1x cannot play)")
     for r in data["engine"]["results"]:
         L.append(f"  {r['patch']:36s} {r['x_realtime']:7.1f}x real time   {r['core_percent']:5.1f}% of a core")
+    if "engines" in data:
+        en = data["engines"]
+        L.append("")
+        L.append(f"Each note engine with an eight-note chord (budget {en['budget_percent']:.0f}% of a core each)")
+        for r in en["results"]:
+            flag = "  OVER BUDGET" if r["over_budget"] else ""
+            L.append(f"  {r['module']:14s} {r['core_percent']:5.1f}% of a core{flag}")
     L.append("")
     L.append("Audio device, driven from C")
     for r in data["audio"]["results"]:
@@ -279,6 +339,7 @@ def main(argv=None) -> int:
     data = {"system": {"pocketry": __version__, "machine": platform.machine(), "system": platform.platform(),
                        "python": platform.python_version(), "cpus": os.cpu_count()}}
     for name, fn in (("startup", bench_startup), ("engine", lambda: bench_engine(args.seconds)),
+                     ("engines", lambda: bench_engines(min(args.seconds, 2.0))),
                      ("audio", lambda: bench_audio(args.seconds)), ("ui", lambda: bench_ui(args.frames))):
         print(f"measuring {name}...", flush=True)
         data[name] = fn()

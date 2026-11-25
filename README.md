@@ -16,7 +16,7 @@ core alone and runs on any processor, an instrument adds audio.
 
 An app is a folder plus a launcher script in the firmware's `ports` directory.
 
-Status: 0.16, written from scratch. Tested on desktop Linux (x86_64) with a
+Status: 0.25, written from scratch. Tested on desktop Linux (x86_64) with a
 headless display and a null audio device. **Not yet run on a handheld.** See
 "What has and hasn't been tested" below.
 
@@ -42,7 +42,7 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | Area | Module | What it does |
 |---|---|---|
 | Service | `audio/host/service.py` | `Audio(app)`: owns everything below and plugs it into the app |
-| Audio engine | `native/src/host/engine.c` | Hosts modules on mixer channels, lock-free parameter queue, smoothing, output limiter, meters |
+| Audio engine | `native/src/host/engine.c` | Hosts modules on mixer channels, lock-free parameter queue, smoothing, output limiter, meters; denormals flushed to zero while it renders (x86, ARM) |
 | Mixer | `native/src/host/engine.c`, `audio/host/mixer.py` | 8 channels and 2 send buses with strips (level, pan, mute, solo, sends, output), a master chain, and separate outputs for an external mixer |
 | Control surfaces | `audio/host/surface.py` | MIDI controllers drive the strips, with feedback to motor faders and lights: a generic 8-fader layout and Mackie Control |
 | Module ABI | `native/include/pocketry.h`, `pk_voice.h` | One C struct per module; any library exporting `pk_module_entry` plugs in. Notes arrive as timed events; `pk_voice.h` helps with voices and envelopes |
@@ -120,8 +120,9 @@ and audio with the handheld's libraries; `examples/checklist` gets core
 alone and comes out as `checklist-any.zip`, with no native code in it.
 
 `--with-bench` adds a second entry, "Drift Benchmark". Run it once on a
-new device: it measures startup, engine speed, the audio device at three
-buffer sizes and UI frame times, shows the report and saves it to
+new device: it measures startup, engine speed, every note engine playing an
+eight-note chord (flagging any over 10% of a core, the share each of eight
+players can have), the audio device at three buffer sizes and UI frame times, shows the report and saves it to
 `user/bench.txt`. On any machine: `python3 -m pocketry.bench`.
 
 **Pocketry Check** (`examples/check`, packaged as
@@ -459,7 +460,7 @@ Beyond the guide, more engines of our own design, one library each:
 | Module | Library | Controls |
 |---|---|---|
 | `chip` | `pk_chip` | WAVE (THIN, PULSE, SQUARE, TRI, NOISE, SHORT noise), ARP (OFF, OCT, MAJ, MIN, PWR, 7TH) and ARP SPEED, SWEEP and SWEEP TIME (a pitch slide into each note), CRUNCH (fewer levels, lower rate) |
-| `struck` | `pk_struck` | MATERIAL (wood, metal, glass: eight modes each), HARDNESS of the mallet, SIZE (how long it rings), POSITION (centre to edge changes which modes sound) |
+| `struck` | `pk_struck` | MATERIAL (wood, metal, glass: eight modes each), HARDNESS of the mallet, SIZE (how long it rings), POSITION (centre to edge changes which modes sound). Metal and glass are cast: each note's overtones sit a little off ideal, the same every stroke, and beat slowly like a real bell; no two strokes land on quite the same spot |
 | `tube` | `pk_tube` | MOUTHPIECE (REED, a clarinet-like bore; JET, a flute-like one), BREATH, STIFFNESS, NOISE |
 | `bowed` | `pk_bowed` | BOW PRESSURE, BOW SPEED, POSITION, BODY: a stick-slip string that sustains while held |
 | `wavedraw` | `pk_wavedraw` | four drawn single-cycle waves: MORPH between them, SMOOTH (lines between the 256 points, or down to 8 hard steps), DETUNE, FILTER. Draw them with `WaveDrawEditor` |
@@ -577,6 +578,39 @@ when cargo is installed (cross builds need `rustup target add` and
 **Input.** `amp` shapes what comes in, and `audio.start_tuner()` listens
 to the input and returns a Tuner: read `tuner.pitch` (a name and cents)
 as often as the screen wants. It shares the input with a recording.
+
+### Period engines
+
+Instruments from before the microphone: a medieval band, a 1916
+regiment, an elven court and a dwarven forge. Each is its own library; all
+of them are original designs. The winds are waveguides (`pk_wave.h`): the
+shawm, crumhorn and pipes are reeds on bores (after STK's Saxofony and
+Clarinet), and the bugle and carnyx are lips buzzing into tubes that ring
+and bloom. Every one has a player's drift and vibrato, and the drums vary a
+little from stroke to stroke.
+
+| Module | Library | Controls |
+|---|---|---|
+| `gurdy` | `pk_gurdy` | WHEEL, ROSIN, DRONES, DRONE NOTE, BUZZ, COUP, ACTION. A hurdy-gurdy: friction strings on a wheel (the bowed engine's stick and slip), a bourdon and mouche droning while any key is held, and the trompette's buzzing bridge, jerked in time (COUP follows the tempo), and the machine itself: rosin hiss under a not-quite-round wheel and the tangents clacking onto the string (ACTION) |
+| `pipes` | `pk_pipes` | CHANTER, DRONES, DRONE NOTE, GRACE, BAG. War pipes: a double-reed chanter over three cylinder drones (two tenors beating slowly), a high-G gracenote cutting each new note, the bag's wavering pressure and the drones groaning up into tune. LEGATO by default. Striking in from an empty bag, the first note squeals an octave high before the pressure settles (longer with a looser BAG) |
+| `shawm` | `pk_shawm` | BORE (SHAWM, CRUMHORN), BITE, SIZE, BREATH, TONGUE. The double reeds: an open cone (every harmonic, loud) or a capped cylinder (odd harmonics, a soft buzz), brighter as they're played harder. TONGUE: each note begun with the tongue's release, a push and a spit (slurred LEGATO notes are not tongued) |
+| `brass` | `pk_brass` | PITCHES (BUGLE, VALVES), KEY, LIPS, BLAT, MUTE. A lip reed. BUGLE holds every key to the natural harmonics of KEY, as nature tunes them (the 7th well flat); louder is much brighter; BLAT scoops up into the note with a splat of air |
+| `field` | `pk_field` | DRUM (SNARE, TABOR, BASS, TIMPANI, FRAME, KIT), TENSION, SNARES, MUFFLE, ROLL, FLAM, ACTION. Membranes at their modal ratios with stick noise and snare wires. A held key ROLLs (alternating hands); FLAM adds a grace stroke; MUFFLE is the cloth of a funeral march. KIT: C2 bass, C#2 frame, D2 and E2 snare, D#2 tabor, F2 to G3 timpani at pitch, frame above. ACTION: the stick's click as it lands (wood, felt or palm) and the snares buzzing in sympathy with the other drums |
+| `harp` | `pk_harp` | TONE, DECAY, BODY, SHIMMER, RUN, ACTION. Gut strings plucked over a soundboard; SHIMMER lets the open fifth and octaves ring along, RUN sweeps a pentatonic glissando up into each note. ACTION: the finger's snap leaving the string (flesh or nail, with TONE) and the palm stopping a string let go |
+| `carnyx` | `pk_carnyx` | GROWL, RATTLE, HEAD, BLARE, TONGUE. A bronze war horn with a beast's-head bell: the lips falling into the octave below (GROWL), the loose tongue buzzing in the jaws (RATTLE). TONGUE: each blast begun on the tongue, a harder push with air and spit (slurs untongued). The bugle's own BLAT does that job for brass |
+| `forge` | `pk_forge` | STRIKE (ANVIL, HAMMER, CHAIN, QUENCH, BELLOWS, KIT), METAL, WEIGHT, DAMP. The smithy as a kit: an anvil's inharmonic clang tuned by the keys, a sledge on stone, a dropped chain's links, a quench's hiss and crackle, the bellows' breath. An anvil's modes beat as it rings (the same anvil the same way each time), and each blow lands on a different spot of the face |
+| `positive` | `pk_positive` | STOPS (FLUTE, PRINCIPAL, REGAL, PLENUM), CHIFF, WIND, TREMULANT, ACTION. A carried chamber organ: flue pipes that spit as they speak (their upper harmonics first), bellows that hiss and sag under many notes, every pipe tuned a hair from its neighbours. ACTION: the keys knocking down and ticking up, and the wind chest's thump as a pallet opens |
+| `gramophone` | `pk_gramophone` | MEDIUM (CYLINDER, DISC, WIRELESS), WEAR, WOW, HORN, MIX. An acoustic recording: the narrow band, mono, the horn's honk, hiss, crackle and the scratch once a turn, the motor wavering; WIRELESS fades and whistles |
+| `stage` | `pk_stage` | DISTANCE, SIDE, WALLS. Where a player stands in the hall, on a channel after its instrument: further back is quieter, duller and narrower, with the first echoes off floor and walls arriving sooner and nearly as loud; SIDE places by the arrival time and level at each ear; the direct sound is never delayed, so players at different distances stay in time |
+| `ensemble` | `pk_ensemble` | PLAYERS, SPREAD, LOOSE. One voice made a section: each extra player comes in a few milliseconds early or late, sits a few cents off and wanders, plays a little louder or softer, brighter or duller, and stands elsewhere across the stage. No regular sweep, so not a chorus. Balanced to sound as loud as the soloist; PLAYERS 1 passes the voice through untouched |
+| `hall` | `pk_hall` | SIZE, DAMP, PREDELAY, WIDTH, MIX. A large room's long tail: four diffusing allpasses into an eight-line feedback delay network (Householder mixing, highs lost on each pass, two lines gently moving so it never rings metallic). SIZE runs from about 0.8 s to 6 s |
+
+Factory presets: Village dance and Lament (gurdy), Highland and Lament at
+dawn (pipes), Town wait, Crumhorn consort and Great bass (shawm),
+Reveille, Last post and Muted cornet (brass), Regimental kit, Snare roll,
+Funeral drum and Timpani (field), Elven court and Glissando (harp), War horn and
+Deep hall (carnyx), Smithy, Ringing anvil and Sledge (forge), Chapel, Stopped flute, Regal and Full
+plenum (positive).
 
 ### Both engines
 
@@ -1006,7 +1040,7 @@ parts now carry mutes too). `SceneRow()`: A recall, Y store, X clear, SELECT
 add to the song.
 
 **The transposer** moves every following track together, in key: KEY,
-SCALE (major, minor, dorian, mixolydian, harmonic minor, two pentatonics,
+SCALE (major, minor, dorian, mixolydian, harmonic minor, phrygian, lydian, two pentatonics,
 chromatic), SHIFT in steps of the scale, and a progression of up to eight
 parts, BARS long each, following the transport. Notes move within the
 scale, so a shifted phrase never lands off it. Set `track.follow = False`
@@ -1023,7 +1057,7 @@ ringing), with AMOUNT against the dry sound. None of it goes into undo.
 **Presets** keep one engine's sound: `audio.presets.save("lead", "Glass
 bell")` writes user/presets/<module>/Glass bell.json, `audio.presets.load(slot,
 name)` puts it into any slot of that module as one undo step, `list(module)`
-gives the factory ones (23, for ten engines) then yours. `PresetBrowser(slot)`:
+gives the factory ones (48, for nineteen engines) then yours. `PresetBrowser(slot)`:
 A load, SELECT save, X delete one of yours. Wavedraw presets keep the drawings.
 
 **The multisampler**: `audio.load_multisample("piano", folder_or_files)`
@@ -1429,7 +1463,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 778 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 816 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -1539,7 +1573,7 @@ Tested here (desktop Linux, x86_64, no sound card), 778 automated tests; CI runs
   untouched when none is held, REPEAT and REVERSE holding the past, ROLL,
   STOP silent within a beat, LOW and HIGH sweeping, GATE chopping, SLOW an
   octave down, THROW leaving the echo, letting go coming back, pads with
-  nothing in undo. Presets: all 23 factory ones loading exactly, saving,
+  nothing in undo. Presets: all 48 factory ones loading exactly, saving,
   ordering, loading by name into another slot as one undo step, mismatches
   refused, drawings kept, deleting. The multisampler: roots from names and
   pitch, key and velocity mapping, every key in tune within 5 cents from

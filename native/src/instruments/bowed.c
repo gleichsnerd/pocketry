@@ -10,11 +10,15 @@
  * sul ponticello) to over the fingerboard (soft). BODY is the wooden box's
  * resonance.
  *
+ * A player's left hand is never still: each note drifts a little and grows
+ * a slow vibrato after its first quarter second (pk_wave.h's player).
+ *
  * readouts: 0 how fast the loudest voice's bow moves (0..1), 1 its level.
  */
 #include "pocketry.h"
 #include "pk_dsp.h"
 #include "pk_poly.h"
+#include "pk_wave.h"
 
 #define BOW_LEN 4096
 enum { bowed_PRESSURE, bowed_SPEED, bowed_POSITION, bowed_BODY, bowed_LEVEL, bowed_A, bowed_D, bowed_S, bowed_R,
@@ -34,6 +38,7 @@ typedef struct {
     int w[PK_POLY_VOICES];
     float lp[PK_POLY_VOICES];
     pk_svf body[3][2];
+    pk_drift drift[PK_POLY_VOICES];
     float show[2];
 } bowed;
 static void bowed_init(bowed *m) {
@@ -45,6 +50,7 @@ static void bowed_init(bowed *m) {
     m->show[0] = m->show[1] = 0.f;
 }
 static void bowed_start(bowed *m, int i, int fresh) {
+    pk_drift_start(&m->drift[i], 0xB0E5u * (uint32_t)(i + 1));
     if (fresh) {
         memset(m->neck[i], 0, sizeof(m->neck[i]));
         memset(m->bridge[i], 0, sizeof(m->bridge[i]));
@@ -73,7 +79,9 @@ static void bowed_process(void *self, float *io, int frames) {
         for (int vi = 0; vi < PK_POLY_VOICES; vi++) {
             pk_voice *v = &m->poly.v[vi];
             if (pk_voice_idle(v)) continue;
-            const float hz = pk_note_hz(pk_poly_note(&m->poly, vi, PK_POLY_GLIDE(bowed, m), n));
+            float hand = 0.f;
+            for (int k = 0; k < n; k++) hand = pk_drift_step(&m->drift[vi], m->sr, 0.3f, 0.1f, 5.3f);
+            const float hz = pk_note_hz(pk_poly_note(&m->poly, vi, PK_POLY_GLIDE(bowed, m), n) + hand);
             float total = clampf(m->sr / hz - 2.f, 8.f, (float)BOW_LEN - 4.f);
             float lb = clampf(total * beta, 1.f, total - 1.f), ln = total - lb;
             for (int i = 0; i < n; i++) {

@@ -30,7 +30,7 @@ static double pk_seconds(void) {
 }
 #endif
 
-#define PK_MAX_SLOTS 32
+#define PK_MAX_SLOTS 64
 #define PK_RING 1024 /* power of two */
 #define PK_CHUNK 64  /* control-rate granularity in frames */
 
@@ -1396,6 +1396,15 @@ static pk_fpmode fp_flush(void) {
     return old;
 }
 static void fp_restore(pk_fpmode old) { __asm__ volatile("msr fpcr, %0" ::"r"(old)); }
+#elif defined(__arm__) && defined(__ARM_FP)
+typedef unsigned int pk_fpmode;
+static pk_fpmode fp_flush(void) {
+    pk_fpmode old;
+    __asm__ volatile("vmrs %0, fpscr" : "=r"(old));
+    __asm__ volatile("vmsr fpscr, %0" ::"r"(old | (1u << 24))); /* FZ */
+    return old;
+}
+static void fp_restore(pk_fpmode old) { __asm__ volatile("vmsr fpscr, %0" ::"r"(old)); }
 #else
 typedef int pk_fpmode;
 static pk_fpmode fp_flush(void) { return 0; }
