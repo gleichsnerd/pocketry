@@ -143,7 +143,8 @@ enum { R_F1, R_F2, R_BOTH, R_DIRECT };
     {p "_keytrack", P " KEYTRACK", "OFF|ON", 0.f, 1.f, 1.f, PK_PARAM_STEPPED},                \
     {p "_key_lo", P " KEY LOW", "note", 0.f, 127.f, 0.f, PK_PARAM_STEPPED},                   \
     {p "_key_hi", P " KEY HIGH", "note", 0.f, 127.f, 127.f, PK_PARAM_STEPPED},                \
-    {p "_smp_random", P " START RANDOM", "", 0.f, 1.f, 0.f, 0}
+    {p "_smp_random", P " START RANDOM", "", 0.f, 1.f, 0.f, 0},                               \
+    {p "_scan", P " SCAN", "x", -2.f, 2.f, 0.f, 0}
 #define FILTER_TYPES "OFF|LOW 12|LOW 24|HIGH 12|HIGH 24|BAND|NOTCH|COMB|LOW 6|LOW 18|BAND 24|PEAK|ALLPASS|FORMANT|LADDER|COMB-|DIFFUSE"
 enum { FT_OFF, FT_LP12, FT_LP24, FT_HP12, FT_HP24, FT_BAND, FT_NOTCH, FT_COMB, FT_LP6, FT_LP18, FT_BAND24, FT_PEAK,
        FT_ALLPASS, FT_FORMANT, FT_LADDER, FT_COMBN, FT_DIFFUSE, FT_COUNT };
@@ -191,14 +192,20 @@ enum { S_OFF, S_ENV1, S_ENV2, S_ENV3, S_LFO1, S_LFO2, S_LFO3, S_LFO4, S_VEL, S_K
     "FX 1 MIX|FX 2 MIX|FX 3 MIX|FX 4 MIX|FX 5 MIX|FX 6 MIX|FX 7 MIX|FX 8 MIX|FX 1 A|FX 2 A|FX 3 A|FX 4 A|"        \
     "FX 5 A|FX 6 A|FX 7 A|FX 8 A|FX 1 B|FX 2 B|FX 3 B|FX 4 B|FX 5 B|FX 6 B|FX 7 B|FX 8 B|"                        \
     "FX 9 MIX|FX 10 MIX|FX 11 MIX|FX 12 MIX|FX 9 A|FX 10 A|FX 11 A|FX 12 A|FX 9 B|FX 10 B|FX 11 B|FX 12 B|"      \
-    "BUS 1 SEND|BUS 2 SEND|AMP ATTACK|AMP DECAY|AMP SUSTAIN|AMP RELEASE"
+    "BUS 1 SEND|BUS 2 SEND|AMP ATTACK|AMP DECAY|AMP SUSTAIN|AMP RELEASE|"                                        \
+    "FX 1 C|FX 2 C|FX 3 C|FX 4 C|FX 5 C|FX 6 C|FX 7 C|FX 8 C|FX 9 C|FX 10 C|FX 11 C|FX 12 C|FX 1 D|FX 2 D|FX 3 D|FX 4 D|FX 5 D|FX 6 D|FX 7 D|FX 8 D|FX 9 D|FX 10 D|FX 11 D|FX 12 D|FX 1 E|FX 2 E|FX 3 E|FX 4 E|FX 5 E|FX 6 E|FX 7 E|FX 8 E|FX 9 E|FX 10 E|FX 11 E|FX 12 E|FX 1 F|FX 2 F|FX 3 F|FX 4 F|FX 5 F|FX 6 F|FX 7 F|FX 8 F|FX 9 F|FX 10 F|FX 11 F|FX 12 F|"   \
+    "F1 LEVEL|F2 LEVEL|NOISE COLOR|NOISE PAN|SUB PAN|SUB PITCH|A WIDTH|B WIDTH|C WIDTH|A SCAN|B SCAN|C SCAN|"   \
+    "LFO 1 SMOOTH|LFO 2 SMOOTH|LFO 3 SMOOTH|LFO 4 SMOOTH|LFO 5 SMOOTH|LFO 6 SMOOTH|LFO 7 SMOOTH|LFO 8 SMOOTH|LFO 9 SMOOTH|LFO 10 SMOOTH|LFO 1 PHASE|LFO 2 PHASE|LFO 3 PHASE|LFO 4 PHASE|LFO 5 PHASE|LFO 6 PHASE|LFO 7 PHASE|LFO 8 PHASE|LFO 9 PHASE|LFO 10 PHASE"
 /* destinations keep their numbers (presets store them): ones added later go on the end */
 enum { D_OFF, D_SUB = 15, D_NOISE = 16, D_F1_CUT = 17, D_F2_CUT = 21, D_AMP = 29, D_PAN = 30, D_PITCH = 31,
        D_F1_VAR = 42, D_ENV = 50, D_FX_MIX = 65, D_FX_A = 73, D_FX_B = 81, D_FX9_MIX = 89, D_FX9_A = 93,
-       D_FX9_B = 97, D_BUS = 101, D_AMPENV = 103, D_COUNT = 107 };
+       D_FX9_B = 97, D_BUS = 101, D_AMPENV = 103, D_FX_C = 107 /* C-F, 12 slots each */, D_F_LEVEL = 155,
+       D_NZ_COLOR = 157, D_NZ_PAN = 158, D_SUB_PAN = 159, D_SUB_PITCH = 160, D_WIDTH0 = 161, D_SCAN0 = 164,
+       D_LFO_SMOOTH0 = 167, D_LFO_PHASE0 = 177, D_COUNT = 187 };
 static inline int d_fx_mix(int s) { return s < 8 ? D_FX_MIX + s : D_FX9_MIX + s - 8; }
 static inline int d_fx_a(int s) { return s < 8 ? D_FX_A + s : D_FX9_A + s - 8; }
 static inline int d_fx_b(int s) { return s < 8 ? D_FX_B + s : D_FX9_B + s - 8; }
+static inline int d_fx_knob(int s, int k) { return k == 0 ? d_fx_a(s) : k == 1 ? d_fx_b(s) : D_FX_C + 12 * (k - 2) + s; }
 static const int D_LEVEL[NOSC] = {1, 8, 32}, D_OPITCH[NOSC] = {2, 9, 33}, D_FINE[NOSC] = {3, 10, 34},
                  D_POS[NOSC] = {4, 11, 35}, D_WARP[NOSC] = {5, 12, 36}, D_DETUNE[NOSC] = {6, 13, 37},
                  D_OPAN[NOSC] = {7, 14, 38}, D_WARP2[NOSC] = {39, 40, 41}, D_START[NOSC] = {62, 63, 64};
@@ -229,7 +236,7 @@ enum { T_TABLE, T_SAMPLE, T_GRAIN, T_SPECTRAL }; /* OSC TYPE */
 #define SP_FRAMES 64 /* a SPECTRAL table's frames, spread along the sample */
 enum { OSC_LEVEL, OSC_OCTAVE, OSC_SEMI, OSC_FINE, OSC_POS, OSC_WARP, OSC_UNISON, OSC_DETUNE, OSC_WIDTH, OSC_PAN,
        OSC_PHASE, OSC_RANDOM, OSC_WARP_MODE, OSC_WARP2, OSC_WARP2_MODE, OSC_WARP_SRC, OSC_BLEND, OSC_TYPE, OSC_ROUTE,
-       OSC_START, OSC_LOOP, OSC_LOOP_START, OSC_LOOP_END, OSC_KEYTRACK, OSC_KEY_LO, OSC_KEY_HI, OSC_SMP_RANDOM, OSC_N };
+       OSC_START, OSC_LOOP, OSC_LOOP_START, OSC_LOOP_END, OSC_KEYTRACK, OSC_KEY_LO, OSC_KEY_HI, OSC_SMP_RANDOM, OSC_SCAN, OSC_N };
 enum { FL_TYPE, FL_CUT, FL_RES, FL_DRV, FL_KEY, FL_MIX, FL_VAR, FL_SPREAD, FL_N };
 enum { EP_A, EP_D, EP_S, EP_R, EP_H, EP_CA, EP_CD, EP_CR, EP_N };
 enum { LP_RATE, LP_SYNC, LP_SHAPE, LP_MODE, LP_PHASE, LP_RISE, LP_SMOOTH, LP_N };
@@ -345,6 +352,7 @@ typedef struct {
         float age, len, pl, pr; /* samples in, how long, its pan's two gains */
     } gr[NOSC][GR_MAX];
     float gr_due[NOSC];       /* samples until the next grain */
+    double scan[NOSC];        /* GRANULAR, SPECTRAL: seconds of the sample SCAN has moved through */
 } pvoice;
 typedef struct {
     int src, dst, aux, bip;
@@ -366,6 +374,7 @@ typedef struct prism {
     int frames[NOSC];
     float *spec[NOSC];        /* SPECTRAL: the sample's spectrum along it, as a table of its own */
     int spec_frames[NOSC];
+    float spec_secs[NOSC];    /* how long the sample its frames came from is */
     psample smp[NOSC];
     float *nz_audio;
     int nz_stream, nz_frames;
@@ -564,7 +573,7 @@ static int pick_zone(const psample *s, int note, float vel) {
     }
     return best;
 }
-static void osc_setup(prism *m, pvoice *v, int w, float note, const float *mod, osc_now *o) {
+static void osc_setup(prism *m, pvoice *v, int w, float note, const float *mod, int n, osc_now *o) {
     const int base = prism_A + w * OSC_N;
     const float *q = m->p + base;
     o->amp = modded(m, base + OSC_LEVEL, mod[D_LEVEL[w]]);
@@ -593,7 +602,7 @@ static void osc_setup(prism *m, pvoice *v, int w, float note, const float *mod, 
     if (uni < 1) uni = 1;
     if (uni > m->max_uni) uni = m->max_uni;
     float det = modded(m, base + OSC_DETUNE, mod[D_DETUNE[w]]);
-    float width = q[OSC_WIDTH], blend = q[OSC_BLEND];
+    float width = modded(m, base + OSC_WIDTH, mod[D_WIDTH0 + w]), blend = q[OSC_BLEND];
     float pan = clampf(modded(m, base + OSC_PAN, mod[D_OPAN[w]]) + mod[D_PAN], -1.f, 1.f);
     float wt[UNI], sum = 0.f;
     for (int u = 0; u < uni; u++) {
@@ -619,7 +628,11 @@ static void osc_setup(prism *m, pvoice *v, int w, float note, const float *mod, 
         o->loop = (int)(q[OSC_LOOP] + 0.5f);
         if (type == T_GRAIN) { /* POSITION where, WARP size, WARP 2 density, BLEND spray, DETUNE and WIDTH spread */
             const double span = o->le - o->ls;
-            o->g_pos = o->ls + clampf(modded(m, base + OSC_POS, mod[D_POS[w]]), 0.f, 1.f) * span;
+            /* SCAN moves the grains on through the sample (1: as fast as it was recorded), round the loop */
+            double at = clampf(modded(m, base + OSC_POS, mod[D_POS[w]]), 0.f, 1.f);
+            if (v->scan[w] != 0.0) at += v->scan[w] * o->z->sr / (span > 1.0 ? span : 1.0), at -= floor(at);
+            o->g_pos = o->ls + at * span;
+            v->scan[w] += (double)modded(m, base + OSC_SCAN, mod[D_SCAN0 + w]) * n / m->sr;
             o->g_spray = clampf(q[OSC_BLEND], 0.f, 1.f) * 0.25 * span;
             o->g_ratio = ratio;
             float size = 0.5f * (clampf(o->wa[0], -1.f, 1.f) + 1.f), dens = 0.5f * (clampf(o->wa[1], -1.f, 1.f) + 1.f);
@@ -645,7 +658,12 @@ static void osc_setup(prism *m, pvoice *v, int w, float note, const float *mod, 
         const float *mipw = type == T_SPECTRAL ? m->spec[w] : m->mip[w];
         if (!mipw) return;
         const int frames = type == T_SPECTRAL ? m->spec_frames[w] : m->frames[w];
-        float pos = modded(m, base + OSC_POS, mod[D_POS[w]]) * (float)(frames - 1);
+        float at = modded(m, base + OSC_POS, mod[D_POS[w]]);
+        if (type == T_SPECTRAL && m->spec_secs[w] > 0.f) { /* SCAN: on through the frames, round again at the end */
+            if (v->scan[w] != 0.0) at += (float)(v->scan[w] / m->spec_secs[w]), at -= floorf(at);
+            v->scan[w] += (double)modded(m, base + OSC_SCAN, mod[D_SCAN0 + w]) * n / m->sr;
+        }
+        float pos = at * (float)(frames - 1);
         int f0 = (int)pos;
         if (f0 > frames - 2) f0 = frames - 2 < 0 ? 0 : frames - 2;
         int f1 = frames > 1 ? f0 + 1 : f0;
@@ -1166,6 +1184,7 @@ static void prism_start(prism *m, int i, int fresh) {
     float nr = m->p[prism_NOISE + NZ_RANDOM] * urand(&m->rng);
     v->nz_pos = m->nz_frames > 0 ? fmodf(m->p[prism_NOISE + NZ_PHASE] + nr, 1.f) * (m->nz_frames - 1) : 0.0;
     v->age = 0.f;
+    for (int w = 0; w < NOSC; w++) v->scan[w] = 0.0;
     for (int l = 0; l < NLFO; l++) {
         const float *lq = m->p + prism_LFO + LP_N * l;
         if (fresh || (int)(lq[LP_MODE] + 0.5f) == 2) v->lfo_ph[l] = lq[LP_PHASE];
@@ -1199,7 +1218,9 @@ static inline float route_value(const route_t *r, const float *src) {
     if (r->aux > S_OFF) v *= src[r->aux];
     return v;
 }
-static inline int dest_is_fx(int d) { return d >= D_FX_MIX && d < D_AMPENV; } /* the rack's, sends included */
+static inline int dest_is_fx(int d) { /* the rack's, sends included */
+    return (d >= D_FX_MIX && d < D_AMPENV) || (d >= D_FX_C && d < D_F_LEVEL);
+}
 
 /* ---- the whole: voices into the mix, then the rack ---------------------------------------------- */
 /* One voice's next `frames` into io (added to). Touches only that voice's own state, the
@@ -1291,14 +1312,17 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
                             val = free_now[l];
                         } else {
                             float hz = lfo_hz(m, l, mod[d_lfo(l)]);
-                            val = lfo_value(m, l, v->lfo_ph[l] >= 1.f ? 0.9999f : v->lfo_ph[l], v->lfo_held[l],
+                            float ph = v->lfo_ph[l] >= 1.f ? 0.9999f : v->lfo_ph[l];
+                            if (mod[D_LFO_PHASE0 + l] != 0.f) ph += mod[D_LFO_PHASE0 + l], ph -= floorf(ph);
+                            val = lfo_value(m, l, ph, v->lfo_held[l],
                                             v->lfo_prev[l], v->lfo_x[l]);
                             lfo_advance(m, &v->rng, l, &v->lfo_ph[l], &v->lfo_held[l], &v->lfo_prev[l], v->lfo_x[l],
                                         hz * (float)n / m->sr, mode == 2);
                         }
                         if (lq[LP_RISE] > 0.f) val *= clampf(v->age * 1000.f / lq[LP_RISE], 0.f, 1.f);
-                        if (lq[LP_SMOOTH] > 0.f) {
-                            float a = 1.f - expf(-(float)n / (m->sr * 0.25f * lq[LP_SMOOTH] * lq[LP_SMOOTH] + 1e-6f));
+                        const float smooth = modded(m, prism_LFO + LP_N * l + LP_SMOOTH, mod[D_LFO_SMOOTH0 + l]);
+                        if (smooth > 0.f) {
+                            float a = 1.f - expf(-(float)n / (m->sr * 0.25f * smooth * smooth + 1e-6f));
                             v->lfo_sm[l] += (val - v->lfo_sm[l]) * a;
                             val = v->lfo_sm[l];
                         }
@@ -1319,17 +1343,23 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
                 SHOW(m->show_env[2], src[S_ENV3]), SHOW(m->show_env[3], src[S_ENV4]);
             }
             osc_now o[NOSC];
-            for (int w = 0; w < NOSC; w++) osc_setup(m, v, w, note, mod, &o[w]);
+            for (int w = 0; w < NOSC; w++) osc_setup(m, v, w, note, mod, n, &o[w]);
             filt_now f1, f2;
             filt_setup(m, 0, note, mod, &f1);
             filt_setup(m, 1, note, mod, &f2);
             const float *sq = m->p + prism_SUB, *nq = m->p + prism_NOISE;
             const float sub = modded(m, prism_SUB + SB_LEVEL, mod[D_SUB]);
             const int sub_shape = (int)(sq[SB_SHAPE] + 0.5f), sub_route = (int)(sq[SB_ROUTE] + 0.5f);
-            const float sub_inc = pk_note_hz(note + 48.f * mod[D_PITCH] + 12.f * (roundf(sq[SB_OCTAVE]) - 2.f) +
+            const float sub_inc = pk_note_hz(note + 48.f * (mod[D_PITCH] + mod[D_SUB_PITCH]) + 12.f * (roundf(sq[SB_OCTAVE]) - 2.f) +
                                              12.f * roundf(m->p[prism_A + OSC_OCTAVE]) + roundf(m->p[prism_A + OSC_SEMI])) / m->sr;
             const float noise = modded(m, prism_NOISE + NZ_LEVEL, mod[D_NOISE]);
-            const float color = nq[NZ_COLOR];
+            const float color = modded(m, prism_NOISE + NZ_COLOR, mod[D_NZ_COLOR]);
+            /* the sub and noise sit in the middle; routes may pan them (a balance: the far side dips) */
+            const float sp = clampf(mod[D_SUB_PAN], -1.f, 1.f), np = clampf(mod[D_NZ_PAN], -1.f, 1.f);
+            const float sub_g[2] = {sub * fminf(1.f, 1.f - sp), sub * fminf(1.f, 1.f + sp)};
+            const float nz_g[2] = {noise * fminf(1.f, 1.f - np), noise * fminf(1.f, 1.f + np)};
+            /* the filters' output levels, as routes move them */
+            const float flev[2] = {clampf(1.f + mod[D_F_LEVEL], 0.f, 2.f), clampf(1.f + mod[D_F_LEVEL + 1], 0.f, 2.f)};
             const float nlp = color < 0.f ? 0.02f + 0.98f * (1.f + color) : 1.f;
             const int nz_route = (int)(nq[NZ_ROUTE] + 0.5f), nz_smp = nq[NZ_TYPE] >= 0.5f && m->nz_frames > 1;
             const double nz_inc = nz_smp ? (double)m->nz_rate / m->sr * (nq[NZ_PITCH] >= 0.5f ? pow(2.0, (note - 60.f) / 12.0) : 1.0) : 0.0;
@@ -1435,16 +1465,17 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
                 float bus[4][2] = {{0}}; /* F1, F2, FILTERS, DIRECT */
                 for (int w = 0; w < NOSC; w++)
                     if (o[w].n) bus[oroute[w]][0] += ol[w][j], bus[oroute[w]][1] += orr[w][j];
-                if (sub > 0.f) bus[sub_route][0] += om[3][j] * sub, bus[sub_route][1] += om[3][j] * sub;
-                if (noise > 0.f) bus[nz_route][0] += nz[0][j] * noise, bus[nz_route][1] += nz[1][j] * noise;
+                if (sub > 0.f) bus[sub_route][0] += om[3][j] * sub_g[0], bus[sub_route][1] += om[3][j] * sub_g[1];
+                if (noise > 0.f) bus[nz_route][0] += nz[0][j] * nz_g[0], bus[nz_route][1] += nz[1][j] * nz_g[1];
                 float y[2];
                 for (int c = 0; c < 2; c++) {
                     float both = bus[R_BOTH][c], x;
                     if (!serial && f1.type && f2.type) {
-                        x = filt_run(&f1, v, 0, c, 0.5f * both + bus[R_F1][c]) + filt_run(&f2, v, 1, c, 0.5f * both + bus[R_F2][c]);
+                        x = flev[0] * filt_run(&f1, v, 0, c, 0.5f * both + bus[R_F1][c]) +
+                            flev[1] * filt_run(&f2, v, 1, c, 0.5f * both + bus[R_F2][c]);
                     } else {
-                        x = filt_run(&f1, v, 0, c, both + bus[R_F1][c]);
-                        x = filt_run(&f2, v, 1, c, x + bus[R_F2][c]);
+                        x = flev[0] * filt_run(&f1, v, 0, c, both + bus[R_F1][c]);
+                        x = flev[1] * filt_run(&f2, v, 1, c, x + bus[R_F2][c]);
                     }
                     y[c] = x + bus[R_DIRECT][c];
                 }
@@ -1644,8 +1675,7 @@ static void prism_process(void *self, float *io, int frames) {
             }
             float k[FX_KNOBS];
             for (int i = 0; i < FX_KNOBS; i++) k[i] = q[FP_K + i];
-            k[0] = clampf(k[0] + fxmod[d_fx_a(s)], 0.f, 1.f);
-            k[1] = clampf(k[1] + fxmod[d_fx_b(s)], 0.f, 1.f);
+            for (int i = 0; i < FX_KNOBS && i < 6; i++) k[i] = clampf(k[i] + fxmod[d_fx_knob(s, i)], 0.f, 1.f);
             float mix = clampf(q[FP_MIX] + fxmod[d_fx_mix(s)], 0.f, 1.f);
             fx_run(&m->fx[s], type, buf, m->wet, n, k, mix, bpm);
             if (type != FX_OFF && SEEN(m->fx[s].pk) > fxpk) fxpk = SEEN(m->fx[s].pk);
@@ -1772,6 +1802,7 @@ static int load_zones(prism *m, const float *data, int frames) {
     pk_poly_reset(&m->poly);
     free_table(m->spec[w]), m->spec[w] = NULL, m->spec_frames[w] = 0;
     if (copy && n > 0) m->spec[w] = spectral_table(copy + z[0].start, z[0].len, z[0].sr, z[0].root, &m->spec_frames[w]);
+    m->spec_secs[w] = copy && n > 0 && z[0].sr > 0.f ? (float)z[0].len / z[0].sr : 0.f;
     return 0;
 }
 static void *table_builder(void *arg) {

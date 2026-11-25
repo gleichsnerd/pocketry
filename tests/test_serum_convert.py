@@ -338,7 +338,7 @@ class Converting(unittest.TestCase):
         sc.write_table(lib / "Samples/Choir.wav", [math.sin(2 * math.pi * 261.6 * i / 44100) * 0.5 for i in range(44100)], 0)
         doc = preset_doc()
         doc["Oscillator2"] = {"plainParams": {"kParamEnable": 1.0, "kParamType": "kOsc_Granular", "kParamVolume": 0.5,
-                                              "kParamPosition": 40.0},
+                                              "kParamPosition": 40.0, "kParamManualPositionMode": 1.0},
                               "GranularOsc2": {"samplePathRelative": "Samples/Choir.wav",   # as Serum 2 stores them
                                                "plainParams": {"kParamGrainLength": 0.1, "kParamDensity": 20.0,
                                                                "kParamRandomOffset": 30.0, "kParamRandomPan": 70.0}}}
@@ -358,7 +358,7 @@ class Converting(unittest.TestCase):
         self.assertEqual([len(c.samples[w]) for w in "bc"], [1, 1])
         self.assertAlmostEqual(v["b_position"], 0.25)                                       # where its scan starts
         self.assertEqual((v["b_warp_mode"], v["b_warp2"]), (float(sc.WARPS.index("DRIVE")), 0.0))
-        self.assertIn("osc B: Serum's spectral scan through the sample held at its start", c.notes)
+        self.assertEqual((v["b_scan"], v["c_scan"]), (0.5, 0.0))   # B scans at half speed; C's position is manual
         self.assertIn("osc B: warp ShepardFilt left out", c.notes)
 
     def test_serum_2_pitch_and_coarse_pitch(self):
@@ -383,6 +383,29 @@ class Converting(unittest.TestCase):
         self.assertEqual([sc.P_DESTS[int(v[f"mod{k}_dest"])] for k in (1, 2, 3, 4)],
                          ["C WARP 2", "B WARP 2", "BUS 2 SEND", "A PITCH"])
         self.assertAlmostEqual(v["mod4_amount"], 0.5)   # coarse pitch spans 96 semitones, Prism's PITCH 48
+
+    def test_routes_to_any_effect_knob(self):
+        doc = preset_doc()
+        doc["FXRack0"] = {"FX": [{"FXEQ": {"plainParams": {"kParamGain2": 3.0}}, "type": 9}]}
+        for k in range(7):
+            doc.pop(f"ModSlot{k}", None)
+        doc["ModSlot0"] = {"source": [6, 0], "destModuleTypeString": "FXEQ", "destModuleID": 0,
+                           "destModuleParamName": "kParamReso2", "plainParams": {"kParamAmount": 50.0}}
+        v = self.convert(doc).values
+        self.assertEqual(sc.P_DESTS[int(v["mod1_dest"])], "FX 1 F")   # the EQ's second Q
+
+    def test_a_route_into_a_macro_moves_what_the_macro_moves(self):
+        doc = preset_doc()
+        for k in range(7):
+            doc.pop(f"ModSlot{k}", None)
+        doc["ModSlot0"] = {"source": [6, 0], "destModuleTypeString": "Macro", "destModuleID": 1,     # LFO 1 -> macro 2
+                           "destModuleParamName": "kParamValue", "plainParams": {"kParamAmount": 50.0}}
+        doc["ModSlot1"] = {"source": [26, 0], "destModuleTypeString": "VoiceFilter", "destModuleID": 0,  # macro 2 -> F1 res
+                           "destModuleParamName": "kParamReso", "plainParams": {"kParamAmount": 80.0}}
+        v = self.convert(doc).values
+        routes = [(sc.P_SOURCES[int(v[f"mod{k}_source"])], sc.P_DESTS[int(v[f"mod{k}_dest"])], v[f"mod{k}_amount"])
+                  for k in (1, 2)]
+        self.assertEqual(routes, [("MACRO 2", "F1 RESO", 0.8), ("LFO 1", "F1 RESO", 0.4)])
 
     def test_routes_to_the_amp_envelope(self):
         doc = preset_doc()

@@ -147,6 +147,18 @@ class Full(unittest.TestCase):
         y = self.play(s, 69, SR // 2)
         self.assertGreater(thirds(y[SR // 10:]), 3 * thirds(x[SR // 10:]))       # the scan reaches the added harmonic
 
+    def test_scan_moves_grains_and_frames_through_the_sample(self):
+        low = sine(220.0, 1.0)                          # A3, then the fifth up an octave joins half way
+        both = [a + 0.5 * math.sin(2 * math.pi * 660.0 * i / SR) * (i > len(low) // 2) for i, a in enumerate(low)]
+        for kind in (3, 2):                             # SPECTRAL, GRANULAR
+            held = self.synth(a_type=kind, a_level=0.8, f1_type=0, a_position=0.0)
+            moving = self.synth(a_type=kind, a_level=0.8, f1_type=0, a_position=0.0, a_scan=1.0)
+            for s in (held, moving):
+                self.load(s, [7191.0, 0.0, 1.0, 57, 0, 127, 0.0, 1.0, 0, len(both), SR] + both)
+            x, y = self.play(held, 57, SR), self.play(moving, 57, SR)
+            late = slice(int(0.7 * SR), SR)              # by now a real-time scan is in the second half
+            self.assertGreater(tone_at(y[late], 660.0), 3 * tone_at(x[late], 660.0), kind)
+
     def test_a_sample_on_an_oscillator(self):
         s = self.synth(a_type=1, a_level=0.8, f1_type=0, a_loop=0)
         snd = sine(261.63, 0.5)                         # middle C, half a second
@@ -352,6 +364,33 @@ class Full(unittest.TestCase):
         gone = self.synth(f1_type=0, env_decay=50.0, env_sustain=1.0, mod1_source=8, mod1_dest=105, mod1_amount=-1.0)
         x = self.play(gone, 57, SR // 2, vel=1.0)
         self.assertLess(rms(x[-SR // 10:]), 1e-3)
+
+    def test_routes_reach_every_effect_knob_and_the_new_places(self):
+        def lr(s):
+            s.e.note_on(57, 1.0)
+            x = s.render(SR // 4)
+            return rms(x[0::2]), rms(x[1::2])
+        # VELOCITY -> FX 1 C (107): a UTILITY's pan, all the way right
+        l, r = lr(self.synth(f1_type=0, fx1_type=13, fx1_mix=1.0, mod1_source=8, mod1_dest=107, mod1_amount=0.5))
+        self.assertLess(l, r * 0.2)
+        # SUB PAN (159) and NOISE PAN (158) to the left; F1 LEVEL (155) to nothing
+        l, r = lr(self.synth(a_level=0.0, sub_level=0.8, f1_type=0, mod1_source=8, mod1_dest=159, mod1_amount=-1.0))
+        self.assertLess(r, l * 0.05)
+        l, r = lr(self.synth(a_level=0.0, noise_level=0.8, f1_type=0, mod1_source=8, mod1_dest=158, mod1_amount=-1.0))
+        self.assertLess(r, l * 0.05)
+        self.assertLess(lr(self.synth(f1_type=1, mod1_source=8, mod1_dest=155, mod1_amount=-1.0))[0], 1e-4)
+        # SUB PITCH (160): up an octave
+        x = self.play(self.synth(a_level=0.0, sub_level=0.8, sub_octave=2, f1_type=0, mod1_source=8, mod1_dest=160,
+                                 mod1_amount=0.25), 57, SR // 2, vel=1.0)[SR // 10:]
+        self.assertAlmostEqual(peak_hz(x, 100, 1200), 440.0, delta=10)
+
+    def test_routes_move_an_lfos_phase_and_smoothing(self):
+        base = dict(f1_type=0, lfo1_rate=4.0, lfo1_shape=3, lfo1_mode=1, mod1_source=4, mod1_dest=31, mod1_amount=0.05)
+        plain = self.play(self.synth(**base), 57, SR // 4, vel=1.0)
+        for dest, amt in ((177, 0.5), (167, 1.0)):      # LFO 1 PHASE half a cycle on; LFO 1 SMOOTH all the way
+            x = self.play(self.synth(**base, mod2_source=8, mod2_dest=dest, mod2_amount=amt), 57, SR // 4, vel=1.0)
+            self.finite_and_heard(x, dest)
+            self.assertGreater(max(abs(a - b) for a, b in zip(x, plain)), 0.01, dest)
 
     def test_a_send_bus_rings_on_its_own(self):
         dry = self.synth(f1_type=0, env_release=5.0)
