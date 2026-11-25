@@ -710,6 +710,10 @@ class Convert:
         o, p, on = self.osc(3)
         n = o.get("NoiseOsc3") or {}
         q = pp(n)
+        # its colour, kept even when it's silent (a warp may still read it): Serum's PINK and BROWN
+        # noises as white darkened, and its COLOR knob (half way: as is) on top
+        base = {"pink": -0.6, "brown": -0.85}.get(str(q.get("kParamNoiseType", "")).lower(), 0.0)
+        v["noise_color"] = clamp(base + 2 * (q.get("kParamColor", 0.5) - 0.5), -1, 1)
         if on and p["kParamVolume"] > 0:
             v["noise_level"] = clamp(p["kParamVolume"], 0, 1)
             v["noise_route"] = self.route_of(3)

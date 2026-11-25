@@ -269,6 +269,13 @@ class Converting(unittest.TestCase):
         self.assertEqual((v["split_low"], v["split_high"]), (180.0, 1200.0))
         self.assertEqual([sc.PLACES[int(v[f"fx{n}_place"])] for n in (1, 2, 3)], ["LOW", "HIGH", "MAIN"])
 
+    def test_pink_noise_stays_pink(self):
+        doc = preset_doc()
+        doc["Oscillator3"] = {"plainParams": {"kParamEnable": 1.0, "kParamVolume": 0.0},
+                              "NoiseOsc3": {"plainParams": {"kParamNoiseType": "Pink", "kParamColor": 0.6}}}
+        v = self.convert(doc).values
+        self.assertAlmostEqual(v["noise_color"], -0.4)        # darkened even though silent: a warp may read it
+
     def test_the_amp_envelope_keeps_its_curves(self):
         doc = preset_doc()
         doc["Env0"] = {"plainParams": {"kParamHold": 0.25, "kParamCurve1": 80.0}}
