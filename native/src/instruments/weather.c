@@ -242,7 +242,7 @@ static void weather_process(void *self, float *io, int frames) {
                     float band;
                     pk_svf_run(&m->wind[c], pink, g_wind, k_wind, &band, NULL);
                     float gust = m->gust * m->gust;
-                    y[c] += band * 1.1f * wind * (0.2f + gust);
+                    y[c] += band * 0.75f * wind * (0.2f + gust);
                     if (wind > 0.4f) { /* through the wire, when it blows */
                         float wb;
                         pk_svf_run(&m->whistle[c], w, g_whis, k_whis, &wb, NULL);
