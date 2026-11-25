@@ -688,7 +688,7 @@ class Convert:
             key = r.get("key")
             lo = sfz_note(r.get("lokey", key or "0"))
             hi = sfz_note(r.get("hikey", key or "127"))
-            root = sfz_note(r.get("pitch_keycenter", key or str(lo)))
+            root = sfz_note(r.get("pitch_keycenter", key or "60"))  # SFZ default keycenter is 60
             zones.append(self.zone(found, root, lo, hi, int(r.get("lovel", 1)) / 127, int(r.get("hivel", 127)) / 127, rel))
         if not zones:
             v[f"{w}_level"] = 0.0

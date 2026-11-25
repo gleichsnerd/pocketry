@@ -309,12 +309,13 @@ class Converting(unittest.TestCase):
                               "SampleOsc2": {"samplePathRelative": "Samples/Strings.wav"}}
         doc["Oscillator1"] = {"plainParams": {"kParamEnable": 1.0, "kParamType": "kOsc_MultiSample", "kParamVolume": 0.5},
                               "MultiSampleOsc1": {"embedded_sfz": "<region> hikey=50 pitch_keycenter=36 sample=Wurli Samples/W C2.wav\n"
-                                                                  "<region> lokey=51 pitch_keycenter=60 sample=Wurli Samples/W C4.wav\n"}}
+                                                                  "<region> lokey=51 hikey=62 sample=Wurli Samples/W C4.wav\n"   # no keycenter: SFZ says 60
+                                                                  "<region> lokey=63 pitch_keycenter=65 sample=Wurli Samples/W C4.wav\n"}}
         c = self.convert(doc, [lib])
         v = c.values
         self.assertEqual((v["c_type"], v["c_loop"], v["c_loop_start"], v["c_loop_end"], v["c_smp_random"]),
                          (1.0, 1.0, 0.2, 0.8, 0.1))
-        self.assertEqual([(z["root"], z["lo"], z["hi"]) for z in c.samples["b"]], [(36, 0, 50), (60, 51, 127)])
+        self.assertEqual([(z["root"], z["lo"], z["hi"]) for z in c.samples["b"]], [(36, 0, 50), (60, 51, 62), (65, 63, 127)])
         out = self.dir / "out"
         write_preset(self.dir / "s.SerumPreset", doc)
         (name, jp, notes), = sc.convert_all([self.dir / "s.SerumPreset"], out, [lib], defaults=self.defaults,
