@@ -10,7 +10,7 @@ from pathlib import Path
 from test_screens import AppCase
 from test_views import texts
 
-from pocketry.audio.ui.deep import DronePages, PrismPages, drone_pages, prism_pages
+from pocketry.audio.ui.deep import DroneFace, DronePages, PrismPages, drone_pages, prism_pages
 from pocketry.core.input import InputEvent
 
 SR = 48000
@@ -148,3 +148,19 @@ class DeepViews(AppCase):
 if __name__ == "__main__":
     import unittest
     unittest.main()
+
+
+class Overflow(AppCase):
+    def test_what_spills_out_of_a_box_is_cut_the_same_both_ways(self):
+        """A page too tall for the screen: its last row spills past the box
+        that holds it. A repaint that misses the box must agree with a full
+        redraw (self.draw checks), so both cut the spill at the box."""
+        from pocketry.audio import ParamPages
+        for lib in ("pk_drone",):
+            self.audio.load_plugin(lib)
+        self.audio.add("drone", "dr")
+        self.audio.backend.stop()
+        self.app.push(ParamPages(drone_pages("dr"), view=DroneFace("dr"), cols=4))   # four rows: too tall
+        self.draw()
+        for _ in range(9):
+            self.press("R1")

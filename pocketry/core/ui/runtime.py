@@ -779,11 +779,16 @@ class Tree:
         self.stats["painted"] += 1
         t = _theme.current()
         s = n.style
-        if n.type == "text":
+        if n.type == "text":  # clipped to its own rect too: a squeezed label mustn't spill where it's never repainted
             pt, pr, pb, pl = n.pad
-            paint.label(surf, n.element.args[0], (r.left + pl, r.top + pt, r.width - pl - pr, r.height - pt - pb),
-                        s.get("font", "md"), s.get("color", "text"), s.get("text_align", "left"),
-                        upper=bool(s.get("upper")))
+            old = surf.get_clip()
+            surf.set_clip(r.clip(old) if old else r)
+            try:
+                paint.label(surf, n.element.args[0], (r.left + pl, r.top + pt, r.width - pl - pr, r.height - pt - pb),
+                            s.get("font", "md"), s.get("color", "text"), s.get("text_align", "left"),
+                            upper=bool(s.get("upper")))
+            finally:
+                surf.set_clip(old)
             return
         if n.type == "draw":  # clipped to its own rect: a stray pixel cannot outlive a repaint
             old = surf.get_clip()
@@ -805,8 +810,20 @@ class Tree:
                 pygame.draw.rect(surf, t.color(s["border"]), r, bw, border_radius=radius)
         if s.get("underline") is not None:
             pygame.draw.rect(surf, t.color(s["underline"]), (r.left, r.bottom - 2, r.width, 2))
-        for k in n.hosts:
-            self._paint_node(surf, k, clip)
+        if not n.hosts:
+            return
+        # children are kept inside their box: what overflows it is cut, the same in a repaint and a full redraw
+        # (a repaint skips a box its damage misses, and with it anything that spilled out of it)
+        inner = r if clip is None else r.clip(clip)
+        if inner.width <= 0 or inner.height <= 0:
+            return
+        old = surf.get_clip()
+        surf.set_clip(inner.clip(old) if old else inner)
+        try:
+            for k in n.hosts:
+                self._paint_node(surf, k, inner)
+        finally:
+            surf.set_clip(old)
 
     def _paint(self, surf) -> list:
         bg = _theme.current().color("bg")

@@ -1463,7 +1463,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 816 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 817 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
@@ -1615,7 +1615,9 @@ Tested here (desktop Linux, x86_64, no sound card), 816 automated tests; CI runs
   the screen test to the report. Drone and Prism screens: every page
   drawing (and repainting exactly as a full redraw), every drone control
   on a page, the face following, a sample picked from the library, routes
-  edited in place and cleared, B's table readable. Packs: what names say
+  edited in place and cleared, B's table readable, and a page too tall
+  for the screen cut at its box the same in a repaint as in a full
+  redraw. Packs: what names say
   (and that words aren't keys), a pack read with loops paired to their
   MIDI and a song starter grouped, keys that fit, a loop sliced on its own
   grid at the song's tempo with its MIDI on a prism, a one-shot rooted by
