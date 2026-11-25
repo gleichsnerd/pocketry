@@ -112,15 +112,19 @@ def main() -> None:
     ext = lib_ext(args.target)
     windows = args.target.startswith("windows")
     cc = compiler(args.target, host)
-    flags = ["-O2", "-s", "-std=c11", "-shared", "-fvisibility=hidden", "-Wall", "-Wextra",
+    flags = ["-O2", "-s", "-fno-math-errno", "-fno-trapping-math", "-std=c11", "-shared", "-fvisibility=hidden", "-Wall", "-Wextra",
              "-Wno-unused-parameter", "-I", str(ROOT / "native" / "include")]
     if not windows:
         flags.append("-fPIC")
+    if args.target == "linux-aarch64":  # tuned for the handhelds' cores (Cortex-A53/A55); runs on any ARMv8-A
+        flags.append("-mcpu=cortex_a53" if "ziglang" in " ".join(cc) else "-mtune=cortex-a53")
     math = [] if windows else ["-lm"]
     src = ROOT / "native" / "src"
     # (name, source, extra flags, libraries, required)
     jobs = [("pocketry", src / "host" / "engine.c", [], math, True)]
-    jobs += [(f"pk_{c.stem}", c, [], math, True) for c in sorted((src / "instruments").glob("*.c"))]
+    threads = [] if windows else ["-lpthread"]  # prism plays its voices on worker threads
+    jobs += [(f"pk_{c.stem}", c, [], math + (threads if c.stem == "prism" else []), True)
+             for c in sorted((src / "instruments").glob("*.c"))]
     jobs += [(f"pk_{c.stem}", c, [], math, True) for c in sorted((src / "effects").glob("*.c"))]
     jobs += [("pk_audio", src / "host" / "audio.c", ["-w", "-std=gnu11"],  # third-party header: quiet, and needs POSIX
              [] if windows or args.target.startswith("darwin") else ["-ldl", "-lpthread", "-lm"], False)]

@@ -14,11 +14,16 @@ threshold, or a multisample past 16 MB, plays from disk. A project keeps
 all of it (by path), and so do presets saved from the slot. The device
 profile's "prism" part sets the limits a handheld needs:
 
-    {"prism": {"max_unison": 6, "max_ir_seconds": 1.5}}
+    {"prism": {"threads": 3, "max_unison": 16, "max_ir_seconds": 2.0}}
+
+THREADS is how many worker threads each Prism may play its voices on
+beside the audio thread (Pocketry Check finds the best for the device);
+left out, it's one less than the cores, up to three.
 """
 from __future__ import annotations
 
 import ctypes as C
+import os
 from pathlib import Path
 
 MAGIC_TABLE = {"a": 7178.0, "b": 7179.0, "c": 7190.0}
@@ -27,10 +32,11 @@ OSCS = ("a", "b", "c")
 PIN_SECONDS = 0.5
 
 
-def limits(profile: dict) -> tuple[int, float]:
-    """(most unison voices, longest impulse response in seconds) for this device."""
+def limits(profile: dict) -> tuple[int, float, int]:
+    """(most unison voices, longest impulse response in seconds, worker threads) for this device."""
     p = (profile or {}).get("prism", {})
-    return int(p.get("max_unison", 16)), float(p.get("max_ir_seconds", 4.0))
+    auto = max(0, min(3, (os.cpu_count() or 1) - 1))
+    return int(p.get("max_unison", 16)), float(p.get("max_ir_seconds", 4.0)), int(p.get("threads", auto))
 
 
 class PrismParts:
@@ -51,9 +57,9 @@ class PrismParts:
         return self.held.setdefault(slot_key, {})
 
     def apply_limits(self, slot_key: str) -> None:
-        uni, ir = limits(self.audio.profile)
-        buf = (C.c_float * 3)(MAGIC_LIMITS, float(uni), float(ir))
-        self.audio.engine.load_sample(self._slot(slot_key).index, buf, 3, float(self.audio.engine.sample_rate))
+        uni, ir, threads = limits(self.audio.profile)
+        buf = (C.c_float * 4)(MAGIC_LIMITS, float(uni), float(ir), float(threads))
+        self.audio.engine.load_sample(self._slot(slot_key).index, buf, 4, float(self.audio.engine.sample_rate))
 
     # -- an oscillator's sample -----------------------------------------------------
     def load_sample(self, slot_key: str, osc: str, files, roots: dict | None = None, zones: list | None = None) -> list:
@@ -205,7 +211,7 @@ class PrismParts:
             self._part(slot_key).get("irs", {}).pop(str(fx), None)
             return 0.0
         path = str(Path(path).expanduser())
-        _uni, most = limits(self.audio.profile)
+        _uni, most, _threads = limits(self.audio.profile)
         s = load_sample(path, most + 0.1)
         buf = (C.c_float * (4 + s.frames))()
         buf[0], buf[1], buf[2], buf[3] = MAGIC_IR, float(fx - 1), 1.0, float(s.sample_rate)

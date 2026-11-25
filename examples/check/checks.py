@@ -503,8 +503,53 @@ def check_memory(run: Run) -> Result:
                                                                    "total_mb": mem.get("MemTotal")})
 
 
+def check_prism(run: Run) -> Result:
+    """Prism at full size (three oscillators at sixteen-fold unison, warps, a ladder and four effects,
+    eight notes): how many worker threads play it best here, and what unison keeps it under 60% of
+    the audio thread's time. Writes the device profile's "prism" part."""
+    from pocketry.audio.host.native import Engine
+    from pocketry.audio.host.params import ParamStore
+    full = dict(a_unison=16, b_level=0.5, b_unison=16, c_level=0.5, c_unison=16, a_warp_mode=10, a_warp=0.5,
+                b_warp2_mode=13, b_warp2=0.5, f2_type=14, fx1_type=1, fx2_type=2, fx3_type=3, fx4_type=7)
+
+    def cost(threads: int, unison: int) -> float:
+        e = Engine(SR, 256)
+        try:
+            e.load_plugin("pk_prism")
+            p = ParamStore(e)
+            slot = e.add("prism", "m")
+            p.register_slot(slot)
+            for k, v in full.items():
+                p.set(f"m.{k}", v)
+            buf = (C.c_float * 4)(7195.0, float(unison), 4.0, float(threads))
+            e.load_sample(slot.index, buf, 4, float(SR))
+            for n in (48, 52, 55, 60, 64, 67, 71, 72):
+                e.note_on(n, 0.8)
+            return _cost(e, run.secs(1.0, 0.1))
+        finally:
+            e.close()
+    if "pk_prism" not in _plugins():
+        return Result("Prism", SKIP, "not built for this machine")
+    cores = os.cpu_count() or 1
+    rows = {}
+    for t in range(0, min(3, cores - 1) + 1):
+        run.say(f"Prism on {t + 1} core{'s' if t else ''}")
+        rows[t] = round(100 * cost(t, 16), 1)
+    threads = min(rows, key=rows.get)
+    unison, at = 16, rows[threads]
+    while at > 60 and unison > 2:
+        unison = {16: 12, 12: 8, 8: 6, 6: 4, 4: 2}[unison]
+        run.say(f"Prism at {unison}-fold unison")
+        at = round(100 * cost(threads, unison), 1)
+    run.suggest["prism"] = {"threads": threads, "max_unison": unison, "max_ir_seconds": 4.0 if at < 30 else 2.0}
+    status = PASS if unison == 16 else MARGINAL
+    return Result("Prism", status, f"full size, eight notes: {rows[threads]:.0f}% on {threads + 1} core"
+                  f"{'s' if threads else ''}" + ("" if unison == 16 else f"; unison held to {unison} ({at:.0f}%)"),
+                  {"by_threads": rows, "threads": threads, "max_unison": unison, "at": at})
+
+
 AUTOMATIC = [check_system, check_storage, check_audio_out, check_audio_in, check_midi, check_memory,
-             check_engines, check_chimera, check_heavy, check_streams, check_sustained]
+             check_engines, check_chimera, check_heavy, check_prism, check_streams, check_sustained]
 
 
 def run_all(run: Run, checks=None) -> list:

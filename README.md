@@ -1143,9 +1143,21 @@ REVERB, DELAY (stereo, ping-pong, mono; synced), CHORUS, FLANGER, PHASER,
 COMP, MULTIBAND (the "OTT" squeeze), EQ, DISTORTION (nine shapes),
 FILTER, DIMENSION, FREQ SHIFT, UTILITY and CONVOLVE with an impulse
 response, each with a MIX and six knobs A-F (its page says what each does
-for the effect chosen). 474 controls. On one desktop core: a held chord
-about 2%, eight voices of three oscillators at sixteen-fold unison 15%,
-with warps, a ladder and four effects 28%. The extras go in with
+for the effect chosen). 474 controls. Built to fit a handheld: tables are
+read in fixed point (a shift, a mask and a lerp), each oscillator runs a
+block of 32 samples per copy, a warp's curve is drawn into a table only
+when its amount moves, and the voices are shared among worker threads
+beside the audio thread (each takes the next voice by ticket, the audio
+thread too, so it never waits on a worker that hasn't woken; the device
+profile's `"threads"`, else one less than the cores, up to three). On one
+desktop core, eight notes: a held chord about 1.4%, three oscillators at
+sixteen-fold unison 7%, with FM, a fold, a ladder and four effects 20%
+(13% with one worker beside it); the twenty Serum presets converted here
+3% on average, 7% at most. `tools/bench_prism.py` measures any patch or
+folder of presets, with `--threads` and an estimate for a Cortex-A53
+(`--a53`: about 4.5x a desktop core); Pocketry Check measures Prism on
+the device itself and writes the threads and unison it can carry into
+the profile. The extras go in with
 `audio.load_wavetable(slot, table, osc="c")`, `audio.load_prism_sample(slot,
 "b", file_or_folder)`, `audio.load_prism_noise(slot, path)`,
 `audio.set_prism_lfo_shape(slot, lfo, points)` and `audio.load_prism_ir(slot,
@@ -1512,7 +1524,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 861 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 863 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

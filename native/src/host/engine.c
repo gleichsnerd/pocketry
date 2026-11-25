@@ -505,6 +505,7 @@ int pk_engine_stream_add(pk_engine *e, const char *path, int frames, int pinned)
             return -2;
         }
         atomic_flag_clear(&p->busy);
+        for (int i = 0; i < ST_WANTS; i++) atomic_store(&p->want[i], -1); /* empty: nothing asked yet */
         atomic_store_explicit(&e->streams, p, memory_order_release);
     }
     st_lock(p);
@@ -638,7 +639,9 @@ int pk_engine_stream_service(pk_engine *e, int budget) {
     while (done < budget) {
         unsigned t = atomic_load_explicit(&p->want_tail, memory_order_relaxed);
         if (t == atomic_load_explicit(&p->want_head, memory_order_acquire)) break;
-        int w = atomic_load_explicit(&p->want[t % ST_WANTS], memory_order_relaxed);
+        int w = atomic_load_explicit(&p->want[t % ST_WANTS], memory_order_acquire);
+        if (w < 0) break; /* claimed, not filled in yet: next time */
+        atomic_store_explicit(&p->want[t % ST_WANTS], -1, memory_order_relaxed);
         atomic_store_explicit(&p->want_tail, t + 1, memory_order_release);
         int si = w / 1048576, b = w % 1048576;
         st_stream *s = &p->s[si];

@@ -49,14 +49,18 @@ static void st_want(st_pool *p, int stream, int block) {
     if (block < 0 || block >= s->nblocks) return;
     if (atomic_load_explicit(&s->slot_of[block], memory_order_acquire) >= 0) return;
     if (atomic_exchange_explicit(&s->asked[block], 1, memory_order_acq_rel)) return; /* already asked */
+    /* any number of audio-side threads may ask (a module may render its voices on several):
+     * each claims an entry, then fills it; the loader stops at one not filled yet (-1) */
     unsigned h = atomic_load_explicit(&p->want_head, memory_order_relaxed);
-    unsigned t = atomic_load_explicit(&p->want_tail, memory_order_acquire);
-    if (h - t >= ST_WANTS) { /* full: forget it, it will be asked for again */
-        atomic_store_explicit(&s->asked[block], 0, memory_order_release);
-        return;
-    }
-    atomic_store_explicit(&p->want[h % ST_WANTS], stream * 1048576 + block, memory_order_relaxed);
-    atomic_store_explicit(&p->want_head, h + 1, memory_order_release);
+    do {
+        unsigned t = atomic_load_explicit(&p->want_tail, memory_order_acquire);
+        if (h - t >= ST_WANTS) { /* full: forget it, it will be asked for again */
+            atomic_store_explicit(&s->asked[block], 0, memory_order_release);
+            return;
+        }
+    } while (!atomic_compare_exchange_weak_explicit(&p->want_head, &h, h + 1, memory_order_acq_rel,
+                                                    memory_order_relaxed));
+    atomic_store_explicit(&p->want[h % ST_WANTS], stream * 1048576 + block, memory_order_release);
 }
 
 static int st_alloc(st_pool *p, int nslots) {

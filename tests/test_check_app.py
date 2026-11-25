@@ -42,16 +42,17 @@ class Headless(unittest.TestCase):
                                  capture_output=True, text=True, env=env, timeout=600)
             self.assertIn("Pocketry Check", out.stdout, out.stderr[-2000:])
             for name in ("System", "Storage", "Engines", "CHIMERA", "Heavy patches", "Streams", "Held load",
-                         "Memory", "MIDI", "Audio out", "Audio in"):
+                         "Memory", "MIDI", "Audio out", "Audio in", "Prism"):
                 self.assertIn(f"] {name}:", out.stdout)
             self.assertNotIn("[ERR ]", out.stdout)
             report = json.loads(next(Path(d).glob("check-*.json")).read_text())
-            self.assertEqual(len(report["results"]), 11)
+            self.assertEqual(len(report["results"]), 12)
             engines = next(r for r in report["results"] if r["name"] == "Engines")["data"]["modules"]
             self.assertIn("drone", {m.get("module") for m in engines})
             profile = json.loads((Path(d) / "device.json").read_text())
             self.assertIn("pool_mb", profile["streams"])
             self.assertIn(profile["chimera"]["rate"], ("full", "half", "third"))
+            self.assertIn("threads", profile["prism"])                      # what Prism plays its voices on
 
     def test_a_broken_check_is_written_down(self):
         run = checks.Run(quick=True)

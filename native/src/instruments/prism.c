@@ -54,7 +54,8 @@
  * stream]; 7193: a drawn LFO [7193, lfo (0-9), points...]; 7194: an impulse
  * response for an effect slot [7194, slot, channels, rate, samples...];
  * 7195: this device's limits [7195, most unison voices, longest impulse
- * response in seconds].
+ * response in seconds, worker threads to play voices on beside the audio
+ * thread (0: none)].
  *
  * readouts: 0, 4, 6: A's, B's and C's POSITION as heard; 1 the loudest
  * voice's level; 2, 3, 5: their frame counts; 7, 8, 9: their sample zones;
@@ -72,6 +73,8 @@
 #include "pk_poly.h"
 #include "pk_table.h"
 #include "prism_fx.h"
+#include "pk_threads.h"
+#include <stdatomic.h>
 
 #define MAGIC_A 7178.f
 #define MAGIC_B 7179.f
@@ -90,8 +93,11 @@
 #define CR 32         /* samples between modulation updates */
 #define COMB_MAX 4096 /* the comb's longest delay: below 12 Hz at 48 kHz */
 #define LFO_TAB 256
+#define LUT_N 256    /* a phase warp, as a curve this many steps long */
 #define MAX_ZONES 64
 #define CHUNK 512     /* the rack runs on this many frames at a time */
+#define MAX_WORKERS 7 /* threads beside the audio thread that may take voices */
+#define SHARE_FROM 40 /* voices x (copies + 2) from which the workers are woken */
 
 #define WARPS "OFF|BEND|SYNC|PWM|ASYM|MIRROR|FLIP|QUANTIZE|PHASE DIST|SELF FM|FM|AM|RING|FOLD|DRIVE|LOW-PASS|HIGH-PASS"
 enum { W_OFF, W_BEND, W_SYNC, W_PWM, W_ASYM, W_MIRROR, W_FLIP, W_QUANT, W_PD, W_SELFFM, W_FM, W_AM, W_RING, W_FOLD,
@@ -266,13 +272,17 @@ typedef struct {
 } env;
 enum { E_ATTACK, E_HOLD, E_DECAY, E_SUSTAIN, E_RELEASE, E_IDLE };
 typedef struct {
-    double ph[NOSC][UNI];     /* table phase, or sample position (frames into the zone) */
+    double ph[NOSC][UNI];     /* a sample's position (frames into the zone) */
+    uint32_t ph32[NOSC][UNI]; /* a table's phase: the whole cycle is 2^32 */
+    float lut[NOSC][2][LUT_N + 1], lut_amt[NOSC][2]; /* each warp's shape, made when its amount moves */
+    int lut_mode[NOSC][2];
+    float prev[NOSC][CR];     /* each oscillator's last block: FM from one not worked out yet */
+    uint32_t rng;
     signed char dir[NOSC][UNI];
     unsigned char done[NOSC][UNI];
     pk_reader rd[NOSC][UNI];
     int zone[NOSC];
     float wst[NOSC][UNI][2];  /* per copy: the warp filter's state, its last sample (SELF FM) */
-    float last[5];            /* A, B, C, SUB, NOISE: their last sample, for FM, AM and RING */
     float sub_ph;
     double nz_pos;
     pk_reader nz_rd;
@@ -288,6 +298,18 @@ typedef struct {
     float src[S_COUNT];       /* its sources as last worked out: the rack follows the newest's */
 } pvoice;
 typedef struct {
+    int src, dst, aux, bip;
+    float amt, curve;
+} route_t;
+struct prism;
+typedef struct { /* a thread that takes voices when there are some to take */
+    struct prism *m;
+    int id;
+    pk_thread th;
+    float buf[2 * CHUNK], loud;
+    unsigned buf_gen; /* the round its buffer holds */
+} pworker;
+typedef struct prism {
     const pk_ctx *ctx;
     float sr, p[prism_COUNT];
     pk_poly poly;
@@ -309,6 +331,18 @@ typedef struct {
     float mixbuf[2 * CHUNK], wet[2 * CHUNK];
     int hush;
     float show[7], show_lfo[NLFO], show_env[4];
+    /* voices over cores (load_sample 7195's fourth number): each round the audio thread posts
+     * the voices to play; whoever is free takes the next by ticket (round << 8 | index), the
+     * audio thread too, so it only ever waits for a voice already being played */
+    int nworkers, quit;
+    pworker wk[MAX_WORKERS];
+    pk_mutex mu;
+    pk_cond go;
+    unsigned gen;
+    atomic_uint ticket, finished;
+    int job_list[PK_POLY_VOICES], job_n, job_frames, job_nr;
+    const route_t *job_routes;
+    const float *job_free;
 } prism;
 
 static float urand(uint32_t *s) {
@@ -397,10 +431,10 @@ static float lfo_value(const prism *m, int l, float ph, float held, float prev, 
     }
 }
 /* Move an LFO on by `cycles` of its own: phase, random steps and chaos (ONCE: stop at the end). */
-static void lfo_advance(prism *m, int l, float *ph, float *held, float *prev, float *x, float cycles, int once) {
+static void lfo_advance(prism *m, uint32_t *rng, int l, float *ph, float *held, float *prev, float *x, float cycles, int once) {
     int shape = (int)(m->p[prism_LFO + LP_N * l + LP_SHAPE] + 0.5f);
     if (shape == LS_LORENZ || shape == LS_ROSSLER) {
-        if (x[0] == 0.f && x[1] == 0.f && x[2] == 0.f) x[0] = 0.1f + urand(&m->rng), x[1] = 0.f, x[2] = 0.f;
+        if (x[0] == 0.f && x[1] == 0.f && x[2] == 0.f) x[0] = 0.1f + urand(rng), x[1] = 0.f, x[2] = 0.f;
         float t = cycles * (shape == LS_LORENZ ? 1.5f : 6.f);
         int steps = (int)ceilf(t / 0.004f);
         if (steps > 64) steps = 64;
@@ -423,7 +457,7 @@ static void lfo_advance(prism *m, int l, float *ph, float *held, float *prev, fl
         }
         *ph -= floorf(*ph);
         *prev = *held;
-        *held = urand(&m->rng) * 2.f - 1.f;
+        *held = urand(rng) * 2.f - 1.f;
     }
 }
 
@@ -441,8 +475,17 @@ typedef struct { /* one oscillator, worked out for a voice's next CR samples */
     const pzone *z;
     double ls, le;
     int loop;
+    /* a table, in fixed point: the read is a shift, a mask and a lerp */
+    uint32_t inc32[UNI];
+    int lenlog, plain;         /* plain: no warp touches the phase or the sample */
+    const float *lut[2];       /* a warp's curve, when it's one of those (BEND, ASYM, MIRROR, PHASE DIST) */
+    float sync[2], pwm[2], flip[2], fm, self_fm;
+    int needs_src, outwarp;
 } osc_now;
 
+static inline double warp_phase(int mode, float a, double p, float *mask);
+static inline int lut_warp(int w) { return w == W_BEND || w == W_ASYM || w == W_MIRROR || w == W_PD; }
+static inline int out_warp(int w) { return w >= W_QUANT && w != W_PD && w != W_SELFFM && w != W_FM && w != W_OFF; }
 static inline int phase_warp(int w) {
     return w == W_BEND || w == W_SYNC || w == W_PWM || w == W_ASYM || w == W_MIRROR || w == W_FLIP || w == W_PD || w == W_SELFFM;
 }
@@ -534,9 +577,35 @@ static void osc_setup(prism *m, pvoice *v, int w, float note, const float *mod, 
         for (int u = 0; u < uni; u++) {
             float spread = uni > 1 ? (float)u / (uni - 1) * 2.f - 1.f : 0.f;
             o->inc[u] = hz * powf(2.f, spread * det / 1200.f) / m->sr;
+            o->inc32[u] = (uint32_t)(o->inc[u] * 4294967296.0);
         }
+        o->lenlog = 11 - level;
         o->kind = 1;
     }
+    o->fm = o->self_fm = 0.f;
+    o->needs_src = o->outwarp = 0;
+    for (int k = 0; k < 2; k++) {
+        int md = o->wm[k];
+        float a = o->wa[k], aa = fabsf(a);
+        o->lut[k] = NULL, o->sync[k] = o->pwm[k] = o->flip[k] = 0.f;
+        if (md == W_FM) o->fm += a * 0.5f, o->needs_src = 1;
+        else if (md == W_SELFFM) o->self_fm += a * 0.5f;
+        else if (md == W_AM || md == W_RING) o->needs_src = 1;
+        if (md == W_SYNC) o->sync[k] = 1.f + 15.f * aa;
+        if (md == W_PWM) o->pwm[k] = 1.f - 0.98f * aa;
+        if (md == W_FLIP) o->flip[k] = 1.f - 0.5f * aa;
+        if (lut_warp(md) && o->kind == 1 && a != 0.f) {
+            if (v->lut_mode[w][k] != md || v->lut_amt[w][k] != a) { /* moved: draw its curve again */
+                float dummy = 1.f;
+                for (int i = 0; i <= LUT_N; i++) v->lut[w][k][i] = (float)warp_phase(md, a, (double)i / LUT_N, &dummy);
+                v->lut_mode[w][k] = md, v->lut_amt[w][k] = a;
+            }
+            o->lut[k] = v->lut[w][k];
+        }
+        if (out_warp(md) && a != 0.f) o->outwarp = 1;
+    }
+    o->plain = o->fm == 0.f && o->self_fm == 0.f && !o->outwarp && !o->lut[0] && !o->lut[1] && o->sync[0] == 0.f &&
+               o->sync[1] == 0.f && o->pwm[0] == 0.f && o->pwm[1] == 0.f && o->flip[0] == 0.f && o->flip[1] == 0.f;
     for (int u = 0; u < uni; u++) {
         float spread = uni > 1 ? (float)u / (uni - 1) * 2.f - 1.f : 0.f;
         float p = clampf(pan + spread * width, -1.f, 1.f);
@@ -582,15 +651,17 @@ static inline double warp_phase(int mode, float a, double p, float *mask) {
 static inline float warp_out(int mode, float a, float s, float src, float *lp, float lpa) {
     float aa = fabsf(a);
     switch (mode) {
-    case W_QUANT: {
-        float steps = powf(2.f, 1.f + (1.f - aa) * 11.f);
-        return roundf(s * steps) / steps;
+    case W_QUANT: { /* steps: 2^(1 + 11 (1 - |a|)), rounded by truncation from the half */
+        float steps = (float)(2 << (int)((1.f - aa) * 11.f));
+        float x = s * steps;
+        return (float)(int)(x + (x >= 0.f ? 0.5f : -0.5f)) / steps;
     }
     case W_AM: return s * (1.f - aa + aa * (0.5f + 0.5f * src));
     case W_RING: return s * (1.f - aa) + s * src * aa;
-    case W_FOLD: {
-        float t = fmodf(fabsf(s * (1.f + 7.f * aa) + 1.f), 4.f);
-        return t < 2.f ? t - 1.f : 3.f - t;
+    case W_FOLD: { /* a triangle fold of period 4: 1 - 4 |frac((x + 1) / 4) - 1/2| */
+        float u = (s * (1.f + 7.f * aa) + 1.f) * 0.25f + 64.f;
+        u -= (float)(int)u;
+        return 1.f - 4.f * fabsf(u - 0.5f);
     }
     case W_DRIVE: return pk_soft(s * (1.f + 15.f * aa)) / (1.f + aa);
     case W_LP: return *lp += (s - *lp) * lpa;
@@ -613,49 +684,99 @@ static inline float smp_read(const prism *m, const psample *s, pk_reader *r, con
     float c1 = 0.5f * (x1 - xm), c2 = xm - 2.5f * x0 + 2.f * x1 - 0.5f * x2, c3 = 0.5f * (x2 - xm) + 1.5f * (x0 - x1);
     return ((c3 * t + c2) * t + c1) * t + x0;
 }
-/* One oscillator's next sample, every copy of it summed into l and r; returns its mono sum. */
-static inline float osc_run(prism *m, pvoice *v, int w, const osc_now *o, float *l, float *r) {
-    float src = v->last[o->src], ml = 0.f, mr = 0.f;
+/* One oscillator's next n samples, every copy summed into L and R (added to), and its own mono
+ * sum (for others' FM, AM and RING) into mono. src: the block of what FM, AM and RING take. */
+static void osc_block(prism *m, pvoice *v, int w, const osc_now *o, int n, const float *src, float *L, float *R,
+                      float *mono) {
+    const float scale = 1.f / 16777216.f; /* 2^-24: the top 24 bits of a phase as 0..1 */
+    for (int i = 0; i < n; i++) mono[i] = 0.f;
     for (int u = 0; u < o->n; u++) {
-        float *ws = v->wst[w][u], s, mask = 1.f;
+        float *ws = v->wst[w][u];
+        const float la = o->l_amp[u], ra = o->r_amp[u], ma = 0.5f * (la + ra);
         if (o->kind == 1) {
-            double p = v->ph[w][u], q = p;
-            for (int k = 0; k < 2; k++) {
-                if (o->wm[k] == W_FM) q += o->wa[k] * src * 0.5f;
-                else if (o->wm[k] == W_SELFFM) q += o->wa[k] * ws[1] * 0.5f;
+            const float *ta = o->ta, *tb = o->tb, ff = o->ff;
+            const int lg = o->lenlog, sh = 32 - lg;
+            const uint32_t msk = (1u << lg) - 1u, inc = o->inc32[u];
+            uint32_t ph = v->ph32[w][u];
+            if (o->plain) { /* the common case: straight reads */
+                for (int i = 0; i < n; i++) {
+                    uint32_t i0 = ph >> sh, i1 = (i0 + 1u) & msk;
+                    float fr = (float)((ph << lg) >> 8) * scale;
+                    float a = ta[i0] + (ta[i1] - ta[i0]) * fr, b = tb[i0] + (tb[i1] - tb[i0]) * fr;
+                    float s = a + (b - a) * ff;
+                    L[i] += s * la, R[i] += s * ra, mono[i] += s * ma;
+                    ph += inc;
+                }
+            } else {
+                const float len = (float)(1 << lg);
+                for (int i = 0; i < n; i++) {
+                    uint32_t qq = ph; /* FM in fixed point: the wrap comes free */
+                    if (o->fm != 0.f) qq += (uint32_t)(int64_t)(o->fm * src[i] * 4294967296.f);
+                    if (o->self_fm != 0.f) qq += (uint32_t)(int64_t)(o->self_fm * ws[1] * 4294967296.f);
+                    float q = (float)(qq >> 8) * scale, mask = 1.f;
+                    for (int k = 0; k < 2; k++) {
+                        if (o->lut[k]) {
+                            float x = q * LUT_N;
+                            int j = (int)x;
+                            if (j >= LUT_N) j = LUT_N - 1;
+                            q = o->lut[k][j] + (o->lut[k][j + 1] - o->lut[k][j]) * (x - (float)j);
+                        } else if (o->sync[k] != 0.f) {
+                            q *= o->sync[k];
+                            q -= (float)(int)q;
+                        } else if (o->pwm[k] != 0.f) {
+                            if (q < o->pwm[k]) q /= o->pwm[k];
+                            else mask = 0.f, q = 0.f;
+                        } else if (o->flip[k] != 0.f && q > o->flip[k]) {
+                            mask = -mask;
+                        }
+                    }
+                    float s = 0.f;
+                    if (mask != 0.f) {
+                        float x = q * len;
+                        uint32_t ix = (uint32_t)x, i0 = ix & msk, i1 = (i0 + 1u) & msk;
+                        float fr = x - (float)ix;
+                        float a = ta[i0] + (ta[i1] - ta[i0]) * fr, b = tb[i0] + (tb[i1] - tb[i0]) * fr;
+                        s = (a + (b - a) * ff) * mask;
+                    }
+                    if (o->outwarp) {
+                        s = warp_out(o->wm[0], o->wa[0], s, src[i], &ws[0], o->lp_a);
+                        s = warp_out(o->wm[1], o->wa[1], s, src[i], &ws[0], o->lp_a);
+                    }
+                    ws[1] = s;
+                    L[i] += s * la, R[i] += s * ra, mono[i] += s * ma;
+                    ph += inc;
+                }
             }
-            q -= floor(q);
-            q = warp_phase(o->wm[0], o->wa[0], q, &mask);
-            q = warp_phase(o->wm[1], o->wa[1], q, &mask);
-            s = mask == 0.f ? 0.f : (wt_read(o->ta, o->len, q) * (1.f - o->ff) + wt_read(o->tb, o->len, q) * o->ff) * mask;
-            p += o->inc[u];
-            v->ph[w][u] = p - floor(p);
+            v->ph32[w][u] = ph;
         } else {
             if (v->done[w][u]) continue;
             const psample *sm = &m->smp[w];
             double p = v->ph[w][u];
-            s = smp_read(m, sm, &v->rd[w][u], o->z, p);
-            double inc = o->inc[u];
-            for (int k = 0; k < 2; k++)
-                if (o->wm[k] == W_FM) inc *= 1.0 + o->wa[k] * src;
-            p += v->dir[w][u] >= 0 ? inc : -inc;
-            if (o->loop == 1 && p >= o->le) {
-                p -= o->le - o->ls;
-            } else if (o->loop == 2) {
-                if (p >= o->le) p = o->le - (p - o->le), v->dir[w][u] = -1;
-                else if (p <= o->ls && v->dir[w][u] < 0) p = o->ls + (o->ls - p), v->dir[w][u] = 1;
-            } else if (p >= o->z->len - 1) {
-                v->done[w][u] = 1;
+            for (int i = 0; i < n; i++) {
+                float s = smp_read(m, sm, &v->rd[w][u], o->z, p);
+                double inc = o->inc[u];
+                if (o->fm != 0.f) inc *= 1.0 + 2.0 * o->fm * src[i];
+                p += v->dir[w][u] >= 0 ? inc : -inc;
+                if (o->loop == 1 && p >= o->le) {
+                    p -= o->le - o->ls;
+                } else if (o->loop == 2) {
+                    if (p >= o->le) p = o->le - (p - o->le), v->dir[w][u] = -1;
+                    else if (p <= o->ls && v->dir[w][u] < 0) p = o->ls + (o->ls - p), v->dir[w][u] = 1;
+                } else if (p >= o->z->len - 1) {
+                    v->done[w][u] = 1;
+                    break;
+                }
+                if (o->outwarp) {
+                    s = warp_out(o->wm[0], o->wa[0], s, src[i], &ws[0], o->lp_a);
+                    s = warp_out(o->wm[1], o->wa[1], s, src[i], &ws[0], o->lp_a);
+                }
+                L[i] += s * la, R[i] += s * ra, mono[i] += s * ma;
             }
             v->ph[w][u] = p;
         }
-        s = warp_out(o->wm[0], o->wa[0], s, src, &ws[0], o->lp_a);
-        s = warp_out(o->wm[1], o->wa[1], s, src, &ws[0], o->lp_a);
-        ws[1] = s;
-        ml += s * o->l_amp[u], mr += s * o->r_amp[u];
     }
-    *l += ml, *r += mr;
-    return o->amp > 0.f ? 0.5f * (ml + mr) / o->amp : 0.f;
+    if (o->amp > 0.f)
+        for (int i = 0; i < n; i++) mono[i] /= o->amp;
 }
 
 /* ---- filters -------------------------------------------------------------------------------- */
@@ -823,6 +944,7 @@ static void prism_start(prism *m, int i, int fresh) {
             for (int u = 0; u < UNI; u++) {
                 float r = q[OSC_RANDOM] * urand(&m->rng), p = q[OSC_PHASE] + r;
                 v->ph[w][u] = p - floorf(p);
+                v->ph32[w][u] = (uint32_t)((double)v->ph[w][u] * 4294967295.0);
             }
         }
     }
@@ -840,7 +962,7 @@ static void prism_start(prism *m, int i, int fresh) {
     memset(v->sv, 0, sizeof(v->sv));
     memset(v->st, 0, sizeof(v->st));
     memset(v->wst, 0, sizeof(v->wst));
-    memset(v->last, 0, sizeof(v->last));
+    memset(v->prev, 0, sizeof(v->prev));
     memset(v->lfo_x, 0, sizeof(v->lfo_x));
     memset(v->lfo_sm, 0, sizeof(v->lfo_sm));
     v->noise_lp[0] = v->noise_lp[1] = 0.f;
@@ -854,10 +976,6 @@ static inline int unipolar(int s) {
 static inline int lfo_src(int l) { return l < 4 ? S_LFO1 + l : S_LFO5 + (l - 4); }
 static inline int macro_src(int k) { return k < 4 ? S_MACRO1 + k : S_MACRO5 + (k - 4); }
 
-typedef struct {
-    int src, dst, aux, bip;
-    float amt, curve;
-} route_t;
 static inline float route_value(const route_t *r, const float *src) {
     float s = src[r->src];
     if (r->bip && unipolar(r->src)) s = 2.f * s - 1.f;
@@ -869,15 +987,16 @@ static inline float route_value(const route_t *r, const float *src) {
 static inline int dest_is_fx(int d) { return d >= D_FX_MIX && d < D_COUNT; }
 
 /* ---- the whole: voices into the mix, then the rack ---------------------------------------------- */
-static void render_voices(prism *m, float *io, int frames, const route_t *routes, int nr, const float *free_now,
-                          float *loud) {
+/* One voice's next `frames` into io (added to). Touches only that voice's own state, the
+ * module's controls (read) and the readouts if it is the newest: voices can run side by side. */
+static void render_voice(prism *m, int vi, float *io, int frames, const route_t *routes, int nr, const float *free_now,
+                         float *loud) {
     PK_POLY_ENV(prism, m, ampenv);
     const float level = PK_POLY_LEVEL(prism, m) * 0.35f;
     const int serial = m->p[prism_ROUTE] < 0.5f;
     const float bend = m->poly.bend / 12.f;
-    for (int vi = 0; vi < PK_POLY_VOICES; vi++) {
+    {
         pk_voice *pv = &m->poly.v[vi];
-        if (pk_voice_idle(pv)) continue;
         pvoice *v = &m->v[vi];
         const float note = pk_poly_note(&m->poly, vi, PK_POLY_GLIDE(prism, m), frames);
         for (int at = 0; at < frames; at += CR) {
@@ -921,7 +1040,7 @@ static void render_voices(prism *m, float *io, int frames, const route_t *routes
                             float hz = lfo_hz(m, l, mod[d_lfo(l)]);
                             val = lfo_value(m, l, v->lfo_ph[l] >= 1.f ? 0.9999f : v->lfo_ph[l], v->lfo_held[l],
                                             v->lfo_prev[l], v->lfo_x[l]);
-                            lfo_advance(m, l, &v->lfo_ph[l], &v->lfo_held[l], &v->lfo_prev[l], v->lfo_x[l],
+                            lfo_advance(m, &v->rng, l, &v->lfo_ph[l], &v->lfo_held[l], &v->lfo_prev[l], v->lfo_x[l],
                                         hz * (float)n / m->sr, mode == 2);
                         }
                         if (lq[LP_RISE] > 0.f) val *= clampf(v->age * 1000.f / lq[LP_RISE], 0.f, 1.f);
@@ -964,56 +1083,83 @@ static void render_voices(prism *m, float *io, int frames, const route_t *routes
             int oroute[NOSC];
             for (int w = 0; w < NOSC; w++) oroute[w] = (int)(m->p[prism_A + w * OSC_N + OSC_ROUTE] + 0.5f);
             const float amp_mod = clampf(1.f + mod[D_AMP], 0.f, 2.f);
-            for (int i = at; i < at + n; i++) {
-                float bus[4][2] = {{0}}; /* F1, F2, FILTERS, DIRECT */
-                for (int w = 0; w < NOSC; w++) {
-                    if (!o[w].n) {
-                        v->last[w] = 0.f;
-                        continue;
-                    }
-                    float l = 0.f, r = 0.f;
-                    v->last[w] = osc_run(m, v, w, &o[w], &l, &r);
-                    bus[oroute[w]][0] += l, bus[oroute[w]][1] += r;
-                }
-                if (sub > 0.f) {
-                    float ph = v->sub_ph, s;
+            /* the block: sub and noise first (anything may take them), then the oscillators, each
+             * after the one it takes FM, AM or RING from where they don't take from each other */
+            float om[5][CR], ol[NOSC][CR], orr[NOSC][CR], nz[2][CR];
+            if (sub > 0.f) {
+                for (int i = 0; i < n; i++) {
+                    float ph = v->sub_ph, sv;
                     switch (sub_shape) {
-                    case 1: s = ph < 0.5f ? 4.f * ph - 1.f : 3.f - 4.f * ph; break;
-                    case 2: s = pk_saw(ph, sub_inc); break;
-                    case 3: s = pk_pulse(ph, sub_inc, 0.5f); break;
-                    default: s = sinf(2.f * (float)M_PI * ph); break;
+                    case 1: sv = ph < 0.5f ? 4.f * ph - 1.f : 3.f - 4.f * ph; break;
+                    case 2: sv = pk_saw(ph, sub_inc); break;
+                    case 3: sv = pk_pulse(ph, sub_inc, 0.5f); break;
+                    default: sv = sinf(2.f * (float)M_PI * ph); break;
                     }
-                    v->last[3] = s;
-                    bus[sub_route][0] += s * sub, bus[sub_route][1] += s * sub;
+                    om[3][i] = sv;
                     v->sub_ph += sub_inc;
                     if (v->sub_ph >= 1.f) v->sub_ph -= 1.f;
                 }
-                if (noise > 0.f) {
-                    if (nz_smp) {
-                        long k = (long)v->nz_pos;
-                        float t = (float)(v->nz_pos - (double)k), a, b;
-                        if (m->nz_audio) {
-                            a = m->nz_audio[k], b = m->nz_audio[k + 1 < m->nz_frames ? k + 1 : 0];
-                        } else {
-                            v->nz_rd.stream = m->nz_stream;
-                            a = pk_reader_at(&v->nz_rd, m->ctx, k);
-                            b = pk_reader_at(&v->nz_rd, m->ctx, k + 1 < m->nz_frames ? k + 1 : 0);
-                        }
-                        float x = a + (b - a) * t;
-                        v->nz_pos += nz_inc;
-                        if (v->nz_pos >= m->nz_frames - 1) v->nz_pos -= m->nz_frames - 1;
-                        v->last[4] = x;
-                        bus[nz_route][0] += x * noise, bus[nz_route][1] += x * noise;
+            } else {
+                memset(om[3], 0, sizeof(float) * (size_t)n);
+            }
+            if (noise > 0.f && nz_smp) {
+                for (int i = 0; i < n; i++) {
+                    long k = (long)v->nz_pos;
+                    float t = (float)(v->nz_pos - (double)k), a, b;
+                    if (m->nz_audio) {
+                        a = m->nz_audio[k], b = m->nz_audio[k + 1 < m->nz_frames ? k + 1 : 0];
                     } else {
-                        for (int c = 0; c < 2; c++) {
-                            float wn = pk_noise(&m->rng);
-                            v->noise_lp[c] += (wn - v->noise_lp[c]) * nlp;
-                            float x = color > 0.f ? wn + (wn - v->noise_lp[c]) * color : v->noise_lp[c];
-                            v->last[4] = x;
-                            bus[nz_route][c] += x * noise * 0.5f;
-                        }
+                        v->nz_rd.stream = m->nz_stream;
+                        a = pk_reader_at(&v->nz_rd, m->ctx, k);
+                        b = pk_reader_at(&v->nz_rd, m->ctx, k + 1 < m->nz_frames ? k + 1 : 0);
                     }
+                    float x = a + (b - a) * t;
+                    v->nz_pos += nz_inc;
+                    if (v->nz_pos >= m->nz_frames - 1) v->nz_pos -= m->nz_frames - 1;
+                    om[4][i] = x, nz[0][i] = nz[1][i] = x;
                 }
+            } else if (noise > 0.f) {
+                for (int i = 0; i < n; i++) {
+                    for (int c = 0; c < 2; c++) {
+                        float wn = pk_noise(&v->rng);
+                        v->noise_lp[c] += (wn - v->noise_lp[c]) * nlp;
+                        nz[c][i] = (color > 0.f ? wn + (wn - v->noise_lp[c]) * color : v->noise_lp[c]) * 0.5f;
+                    }
+                    om[4][i] = nz[0][i] + nz[1][i];
+                }
+            } else {
+                memset(om[4], 0, sizeof(float) * (size_t)n);
+            }
+            int order[NOSC] = {0, 1, 2}, done_[NOSC] = {0, 0, 0};
+            for (int pass = 0; pass < 2; pass++)
+                for (int k = 0; k + 1 < NOSC; k++) {
+                    int a = order[k], b = order[k + 1];
+                    int a_needs_b = o[a].n && o[a].needs_src && o[a].src == b;
+                    int b_needs_a = o[b].n && o[b].needs_src && o[b].src == a;
+                    if (a_needs_b && !b_needs_a) order[k] = b, order[k + 1] = a;
+                }
+            for (int k = 0; k < NOSC; k++) {
+                int w = order[k];
+                memset(ol[w], 0, sizeof(float) * (size_t)n);
+                memset(orr[w], 0, sizeof(float) * (size_t)n);
+                if (!o[w].n) {
+                    memset(om[w], 0, sizeof(float) * (size_t)n);
+                    done_[w] = 1;
+                    continue;
+                }
+                int sidx = o[w].src;
+                const float *srcbuf = sidx >= NOSC || done_[sidx] ? om[sidx] : v->prev[sidx];
+                osc_block(m, v, w, &o[w], n, srcbuf, ol[w], orr[w], om[w]);
+                done_[w] = 1;
+            }
+            for (int w = 0; w < NOSC; w++) memcpy(v->prev[w], om[w], sizeof(float) * (size_t)n);
+            for (int j = 0; j < n; j++) {
+                const int i = at + j;
+                float bus[4][2] = {{0}}; /* F1, F2, FILTERS, DIRECT */
+                for (int w = 0; w < NOSC; w++)
+                    if (o[w].n) bus[oroute[w]][0] += ol[w][j], bus[oroute[w]][1] += orr[w][j];
+                if (sub > 0.f) bus[sub_route][0] += om[3][j] * sub, bus[sub_route][1] += om[3][j] * sub;
+                if (noise > 0.f) bus[nz_route][0] += nz[0][j] * noise, bus[nz_route][1] += nz[1][j] * noise;
                 float y[2];
                 for (int c = 0; c < 2; c++) {
                     float both = bus[R_BOTH][c], x;
@@ -1045,6 +1191,100 @@ static void render_voices(prism *m, float *io, int frames, const route_t *routes
     }
 }
 
+/* Take voices of round `gen` while there are any; each into buf (cleared first if it held an older round). */
+static int take_voices(prism *m, unsigned gen, float *buf, unsigned *buf_gen, float *loud) {
+    int took = 0;
+    for (;;) {
+        unsigned t = atomic_load_explicit(&m->ticket, memory_order_acquire);
+        if ((t >> 8) != (gen & 0xffffffu) || (int)(t & 0xffu) >= m->job_n) return took;
+        if (!atomic_compare_exchange_weak_explicit(&m->ticket, &t, t + 1u, memory_order_acq_rel, memory_order_relaxed))
+            continue;
+        if (*buf_gen != gen) {
+            memset(buf, 0, sizeof(float) * 2 * (size_t)m->job_frames);
+            *buf_gen = gen;
+        }
+        render_voice(m, m->job_list[t & 0xffu], buf, m->job_frames, m->job_routes, m->job_nr, m->job_free, loud);
+        atomic_fetch_add_explicit(&m->finished, 1u, memory_order_acq_rel);
+        took++;
+    }
+}
+static void *worker_main(void *arg) {
+    pworker *w = (pworker *)arg;
+    prism *m = w->m;
+    pk_thread_rt();
+    unsigned seen = 0;
+    for (;;) {
+        pk_lock(&m->mu);
+        while (!m->quit && m->gen == seen) pk_cond_wait(&m->go, &m->mu);
+        if (m->quit) {
+            pk_unlock(&m->mu);
+            return NULL;
+        }
+        seen = m->gen;
+        pk_unlock(&m->mu);
+        take_voices(m, seen, w->buf, &w->buf_gen, &w->loud);
+    }
+}
+static void workers_stop(prism *m) {
+    if (!m->nworkers) return;
+    pk_lock(&m->mu);
+    m->quit = 1;
+    pk_cond_wake_all(&m->go);
+    pk_unlock(&m->mu);
+    for (int i = 0; i < m->nworkers; i++) pk_thread_join(m->wk[i].th);
+    m->nworkers = 0;
+    m->quit = 0;
+}
+static void workers_start(prism *m, int n) {
+    workers_stop(m);
+    if (n > MAX_WORKERS) n = MAX_WORKERS;
+    for (int i = 0; i < n; i++) {
+        pworker *w = &m->wk[i];
+        w->m = m, w->id = i, w->buf_gen = 0;
+        if (pk_thread_start(&w->th, worker_main, w) != 0) break;
+        m->nworkers = i + 1;
+    }
+}
+/* Every playing voice into io: on the workers too when there are some and more than one voice. */
+static void play_voices(prism *m, float *io, int frames, const route_t *routes, int nr, const float *free_now, float *loud) {
+    int list[PK_POLY_VOICES], nv = 0;
+    for (int vi = 0; vi < PK_POLY_VOICES; vi++)
+        if (!pk_voice_idle(&m->poly.v[vi])) list[nv++] = vi;
+    /* waking a worker costs more than a light voice: share only when there's work worth it
+     * (the copies the voices play, a sample's read counting double) */
+    int copies = 0;
+    for (int w = 0; w < NOSC; w++) {
+        const float *q = m->p + prism_A + w * OSC_N;
+        if (q[OSC_LEVEL] > 0.f) copies += ((int)(q[OSC_UNISON] + 0.5f) < m->max_uni ? (int)(q[OSC_UNISON] + 0.5f) : m->max_uni) *
+                                         (q[OSC_TYPE] >= 0.5f ? 2 : 1);
+    }
+    if (m->nworkers == 0 || nv < 2 || nv * (copies + 2) < SHARE_FROM) {
+        for (int k = 0; k < nv; k++) render_voice(m, list[k], io, frames, routes, nr, free_now, loud);
+        return;
+    }
+    memcpy(m->job_list, list, sizeof(list));
+    m->job_n = nv, m->job_frames = frames, m->job_routes = routes, m->job_nr = nr, m->job_free = free_now;
+    pk_lock(&m->mu);
+    unsigned gen = (m->gen + 1u) & 0xffffffu;
+    if (gen == 0) gen = 1;
+    atomic_store_explicit(&m->finished, 0u, memory_order_relaxed);
+    atomic_store_explicit(&m->ticket, gen << 8, memory_order_release);
+    m->gen = gen;
+    pk_cond_wake_all(&m->go);
+    pk_unlock(&m->mu);
+    unsigned mine = gen; /* io is the audio thread's own, already cleared: it's this round's */
+    take_voices(m, gen, io, &mine, loud);
+    while ((int)atomic_load_explicit(&m->finished, memory_order_acquire) < nv) { /* only voices under way */
+    }
+    for (int i = 0; i < m->nworkers; i++) {
+        pworker *w = &m->wk[i];
+        if (w->buf_gen != gen) continue;
+        for (int j = 0; j < 2 * frames; j++) io[j] += w->buf[j];
+        if (w->loud > *loud) *loud = w->loud;
+        w->loud = 0.f;
+    }
+}
+
 static void prism_process(void *self, float *io, int frames) {
     prism *m = (prism *)self;
     for (int vi = 0; vi < PK_POLY_VOICES; vi++) { /* a streamed block is good for one call only */
@@ -1067,7 +1307,7 @@ static void prism_process(void *self, float *io, int frames) {
         const float *lq = m->p + prism_LFO + LP_N * l;
         float ph = m->lfo_ph[l] + lq[LP_PHASE];
         free_now[l] = lfo_value(m, l, ph - floorf(ph), m->lfo_held[l], m->lfo_prev[l], m->lfo_x[l]);
-        lfo_advance(m, l, &m->lfo_ph[l], &m->lfo_held[l], &m->lfo_prev[l], m->lfo_x[l], lfo_hz(m, l, 0.f) * (float)frames / m->sr, 0);
+        lfo_advance(m, &m->rng, l, &m->lfo_ph[l], &m->lfo_held[l], &m->lfo_prev[l], m->lfo_x[l], lfo_hz(m, l, 0.f) * (float)frames / m->sr, 0);
     }
     int busy = 0, any_fx = 0;
     for (int vi = 0; vi < PK_POLY_VOICES && !busy; vi++) busy = !pk_voice_idle(&m->poly.v[vi]);
@@ -1092,7 +1332,7 @@ static void prism_process(void *self, float *io, int frames) {
     for (int at = 0; at < frames; at += CHUNK) {
         int n = frames - at < CHUNK ? frames - at : CHUNK;
         memset(m->mixbuf, 0, sizeof(float) * 2 * (size_t)n);
-        if (busy) render_voices(m, m->mixbuf, n, routes, nr, free_now, &loud);
+        if (busy) play_voices(m, m->mixbuf, n, routes, nr, free_now, &loud);
         for (int s = 0; s < FX_SLOTS; s++) {
             const float *q = m->p + prism_FX + FP_N * s;
             int type = (int)(q[FP_TYPE] + 0.5f);
@@ -1114,6 +1354,27 @@ static void prism_process(void *self, float *io, int frames) {
     }
     m->hush = busy || fxpk > 1e-5f ? 0 : m->hush + frames;
     m->show[1] = fminf(1.f, loud * 3.f);
+}
+
+/* The built-in table, made once and shared by every oscillator of every Prism until one is
+ * given its own: a megabyte and an FFT pass saved each time (a fifth of a second on a handheld). */
+static float *g_builtin;
+static int g_builtin_frames = -1;
+static atomic_flag g_builtin_lock = ATOMIC_FLAG_INIT;
+static const float *builtin_table(int *frames) {
+    while (atomic_flag_test_and_set_explicit(&g_builtin_lock, memory_order_acquire)) {
+    }
+    if (!g_builtin) {
+        float *t = (float *)calloc((size_t)64 * 2 * WT_N, sizeof(float));
+        if (t && (g_builtin_frames = wt_builtin(t)) >= 0) g_builtin = t;
+        else free(t);
+    }
+    atomic_flag_clear_explicit(&g_builtin_lock, memory_order_release);
+    *frames = g_builtin_frames;
+    return g_builtin;
+}
+static void free_table(float *t) {
+    if (t != g_builtin) free(t);
 }
 
 /* ---- loading ---------------------------------------------------------------------------------- */
@@ -1159,7 +1420,7 @@ static int prism_load(void *self, const float *data, int frames, float sr) {
         int w = magic == MAGIC_A ? 0 : magic == MAGIC_B ? 1 : 2, count = 0;
         float *mip = wt_load_table(data, frames, &count);
         if (!mip) return -1;
-        free(m->mip[w]);
+        free_table(m->mip[w]);
         m->mip[w] = mip;
         m->frames[w] = count;
         return 0;
@@ -1214,6 +1475,7 @@ static int prism_load(void *self, const float *data, int frames, float sr) {
         int u = (int)data[1];
         m->max_uni = u < 1 ? 1 : (u > UNI ? UNI : u);
         if (frames >= 3 && data[2] > 0.f) m->max_ir = data[2];
+        if (frames >= 4 && (int)data[3] != m->nworkers) workers_start(m, (int)data[3] < 0 ? 0 : (int)data[3]);
         return 0;
     }
     return -1;
@@ -1236,7 +1498,10 @@ static float prism_readout(void *self, int what) {
 static void prism_destroy(void *self) {
     prism *m = (prism *)self;
     if (!m) return;
-    for (int w = 0; w < NOSC; w++) free(m->mip[w]), free(m->smp[w].audio);
+    workers_stop(m);
+    pk_cond_free(&m->go);
+    pk_mutex_free(&m->mu);
+    for (int w = 0; w < NOSC; w++) free_table(m->mip[w]), free(m->smp[w].audio);
     free(m->nz_audio);
     free(m->combs);
     for (int s = 0; s < FX_SLOTS; s++) fx_free(&m->fx[s]);
@@ -1247,6 +1512,8 @@ static void *prism_create(const pk_ctx *ctx) {
     if (!m) return NULL;
     m->ctx = ctx;
     m->sr = ctx->sample_rate;
+    pk_mutex_init(&m->mu);
+    pk_cond_init(&m->go);
     for (int i = 0; i < prism_COUNT; i++) m->p[i] = prism_params[i].def;
     m->rng = 0x9e3779b9u;
     m->max_uni = UNI;
@@ -1254,9 +1521,11 @@ static void *prism_create(const pk_ctx *ctx) {
     m->nz_stream = -1;
     m->combs = (float *)calloc((size_t)PK_POLY_VOICES * 2 * 2 * COMB_MAX, sizeof(float));
     int ok = m->combs != NULL;
+    int bf = -1;
+    const float *bt = builtin_table(&bf);
     for (int w = 0; w < NOSC; w++) {
-        m->mip[w] = (float *)calloc((size_t)64 * 2 * WT_N, sizeof(float));
-        m->frames[w] = m->mip[w] ? wt_builtin(m->mip[w]) : -1;
+        m->mip[w] = (float *)bt; /* never written: a table of its own replaces it */
+        m->frames[w] = bt ? bf : -1;
         ok &= m->frames[w] >= 0;
         m->smp[w].stream = -1;
     }
@@ -1274,6 +1543,8 @@ static void *prism_create(const pk_ctx *ctx) {
         for (int w = 0; w < 2; w++) m->v[i].comb[w] = m->combs + ((size_t)i * 2 + w) * 2 * COMB_MAX;
         for (int w = 0; w < NOSC; w++) m->v[i].zone[w] = -1;
         for (int e = 0; e < NENV; e++) m->v[i].e[e].stage = E_IDLE;
+        m->v[i].rng = 0x2545F491u * (uint32_t)(i + 1);
+        for (int w = 0; w < NOSC; w++) m->v[i].lut_mode[w][0] = m->v[i].lut_mode[w][1] = -1;
     }
     pk_poly_init(&m->poly, m->sr);
     return m;

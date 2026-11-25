@@ -141,6 +141,26 @@ class Full(unittest.TestCase):
         x = self.play(s, 72, SR // 2)                   # NOISE PITCH: up an octave with the key
         self.assertAlmostEqual(peak_hz(x[2400:], 200, 2000), 1400.0, delta=20)
 
+    def test_voices_on_worker_threads_sound_the_same(self):
+        patch = dict(a_unison=12, b_level=0.5, b_unison=8, c_level=0.4, c_warp_mode=WARPS.index("FM"), c_warp=0.4,
+                     noise_level=0.2, f1_type=FILTERS.index("LADDER"), fx1_type=FX.index("REVERB"))
+        outs = []
+        for workers in (0, 3, 1):
+            s = self.synth(**patch)
+            if workers:
+                self.load(s, [7195.0, 16.0, 4.0, float(workers)])
+            for n in (48, 52, 55, 59, 62, 66):
+                s.e.note_on(n, 0.8)
+            outs.append(s.render(SR // 2))
+        for other in outs[1:]:
+            self.assertLess(max(abs(a - b) for a, b in zip(outs[0], other)), 1e-4)
+        self.assertGreater(rms(outs[0]), 0.01)
+        s = self.synth(**patch)                                      # workers come and go while it plays
+        for workers in (2, 0, 4, 1):
+            self.load(s, [7195.0, 16.0, 4.0, float(workers)])
+            s.e.note_on(50 + workers, 0.8)
+            self.finite_and_heard(s.left(SR // 8), f"{workers} workers")
+
     # -- filters, envelopes, LFOs, routes ---------------------------------------------------
     def test_every_filter_kind(self):
         outs = {}
@@ -308,8 +328,29 @@ class InTheApp(AppCase):
 
     def test_the_device_profile_limits_unison(self):
         from pocketry.audio.host import prism_parts
-        self.assertEqual(prism_parts.limits({"prism": {"max_unison": 4, "max_ir_seconds": 1.5}}), (4, 1.5))
-        self.assertEqual(prism_parts.limits({}), (16, 4.0))
+        self.assertEqual(prism_parts.limits({"prism": {"max_unison": 4, "max_ir_seconds": 1.5, "threads": 2}}), (4, 1.5, 2))
+        uni, ir, threads = prism_parts.limits({})
+        self.assertEqual((uni, ir), (16, 4.0))
+        self.assertTrue(0 <= threads <= 3)                          # one less than the cores, at most three
+
+    def test_streamed_voices_on_workers(self):
+        a = self.audio
+        a.load_prism_sample("pad", "a", self.wav("long.wav", 220.0, 12.0))
+        for k, v in (("a_type", 1), ("f1_type", 0), ("a_unison", 16)):
+            a.params.set(f"pad.{k}", v)
+        idx = a.engine.slot("pad").index
+        buf4 = (C.c_float * 4)(7195.0, 16.0, 4.0, 3.0)
+        a.engine.load_sample(idx, buf4, 4, float(SR))
+        for n in (45, 52, 57, 64):
+            a.engine.note_on(n, 0.9, slot=idx)
+        buf = (C.c_float * 2048)()
+        out = array.array("f")
+        for _ in range(int(SR * 1.0) // 1024):
+            a.engine.render_multi(buf, 1024, 2)
+            out.extend(array.array("f", bytes(buf)))
+            a.streams.service(64)
+        self.assertTrue(all(math.isfinite(v) for v in out))
+        self.assertGreater(rms(out[0::2][SR // 2:]), 0.02)
 
     def test_a_long_sample_streams(self):
         a = self.audio
