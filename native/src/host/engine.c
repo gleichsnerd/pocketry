@@ -546,6 +546,7 @@ int pk_engine_stream_add(pk_engine *e, const char *path, int frames, int pinned)
         if (st_fill(p, id, b, slot, now) != 0) break;
         p->pinned[slot] = 1;
         s->pinned++;
+        s->head = b + 1;
     }
     atomic_store_explicit(&s->live, 1, memory_order_release);
     st_unlock(p);
@@ -585,6 +586,25 @@ int pk_engine_stream_pin(pk_engine *e, int stream, int first, int frames) {
         for (int b = b0; b <= b1; b++) {
             if (!st_pin_block(e, p, stream, b)) break;
             done++;
+        }
+    }
+    st_unlock(p);
+    return done;
+}
+
+int pk_engine_stream_unpin(pk_engine *e, int stream, int first, int frames) {
+    st_pool *p = e ? atomic_load(&e->streams) : NULL;
+    if (!p || stream < 0 || stream >= ST_MAX || frames < 1) return 0;
+    st_lock(p);
+    st_stream *s = &p->s[stream];
+    int done = 0;
+    if (s->file) {
+        int b0 = first < 0 ? 0 : first / ST_BLOCK, b1 = (first + frames - 1) / ST_BLOCK;
+        if (b0 < s->head) b0 = s->head; /* the start stays */
+        if (b1 >= s->nblocks) b1 = s->nblocks - 1;
+        for (int b = b0; b <= b1; b++) {
+            int slot = atomic_load(&s->slot_of[b]);
+            if (slot >= 0 && p->pinned[slot]) p->pinned[slot] = 0, s->pinned--, done++; /* in memory until wanted elsewhere */
         }
     }
     st_unlock(p);

@@ -285,6 +285,7 @@ PK_EXPORT void pk_engine_stream_remove(pk_engine *e, int stream);
 /* Keep frames [first, first + frames) of a stream in memory too, as its start
  * is (a multisample's every zone starts at once). Returns the blocks pinned. */
 PK_EXPORT int pk_engine_stream_pin(pk_engine *e, int stream, int first, int frames);
+PK_EXPORT int pk_engine_stream_unpin(pk_engine *e, int stream, int first, int frames); /* not the start */
 PK_EXPORT int pk_engine_stream_service(pk_engine *e, int budget);
 /* [0] blocks in the pool, [1] in use, [2] reads asked for that weren't in, [3] blocks read */
 PK_EXPORT void pk_engine_stream_stats(pk_engine *e, int *out4);

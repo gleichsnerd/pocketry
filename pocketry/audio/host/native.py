@@ -186,6 +186,7 @@ def _load_core() -> C.CDLL:
         "pk_engine_stream_add": (C.c_int, [vp, C.c_char_p, C.c_int, C.c_int]),
         "pk_engine_stream_remove": (None, [vp, C.c_int]),
         "pk_engine_stream_pin": (C.c_int, [vp, C.c_int, C.c_int, C.c_int]),
+        "pk_engine_stream_unpin": (C.c_int, [vp, C.c_int, C.c_int, C.c_int]),
         "pk_engine_stream_service": (C.c_int, [vp, C.c_int]),
         "pk_engine_stream_stats": (None, [vp, C.POINTER(C.c_int)]),
         "pk_engine_send_event": (C.c_int, [vp, C.c_int, C.POINTER(_Event), C.c_uint64]),
@@ -544,6 +545,10 @@ class Engine:
     def stream_pin(self, stream: int, first: int, frames: int) -> int:
         """Keep frames [first, first + frames) in memory too. Returns the blocks pinned."""
         return self.lib.pk_engine_stream_pin(self._h, int(stream), int(first), int(frames))
+
+    def stream_unpin(self, stream: int, first: int, frames: int) -> int:
+        """Let go of what stream_pin kept (never the stream's start). Returns the blocks let go."""
+        return self.lib.pk_engine_stream_unpin(self._h, int(stream), int(first), int(frames))
 
     def stream_remove(self, stream: int) -> None:
         self.lib.pk_engine_stream_remove(self._h, int(stream))

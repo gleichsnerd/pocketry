@@ -24,6 +24,7 @@
 typedef struct {
     FILE *file;
     int frames, nblocks, pinned; /* pinned: blocks */
+    int head;                    /* the blocks pinned when it was added: its start, never let go */
     _Atomic int *slot_of;        /* per block: the pool slot holding it, or -1 */
     atomic_char *asked;          /* per block: wanted and not yet read */
     atomic_int live;

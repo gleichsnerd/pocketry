@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -104,7 +105,9 @@ class Audio:
         self.drone_samples: dict = {}  # "<drone slot>:<n>" -> (path, root)
         self._drone_streams: dict = {}  # "<drone slot>:<n>" -> the stream it plays
         self._sample_streams: dict = {}  # slot -> the stream its sampler or multisample plays
+        self._start_pins: dict = {}      # slot -> the frames pinned where its START and pads begin
         self._streams = None
+        self.params.on_change(self._start_moved)
         from .presets import Presets
         from .modmatrix import ModMatrix
         self.presets = Presets(self)   # one engine's sound by name: see host/presets.py
@@ -507,6 +510,37 @@ class Audio:
         return self._streams
 
     STREAM_SECONDS = 8.0  # longer sounds are streamed from disk rather than held in memory
+    STREAM_BLOCK = 16384     # frames: the engine's stream block (ST_BLOCK)
+    START_PIN_SECONDS = 0.5  # held in memory where a streamed sample's START and pads begin
+
+    def _pin_starts(self, slot_key: str) -> None:
+        """Keep in memory half a second from wherever a streamed sampler starts
+        playing (START, LOOP START and each pad's) and before where it ends, so
+        a note there begins at once: a stream otherwise holds only the file's
+        own start. Where one moved off is let go (the file's start never is)."""
+        sid, sample = self._sample_streams.get(slot_key), self.samples.get(slot_key)
+        if sid is None or sample is None or not hasattr(sample, "raw_path"):
+            return
+        block, span = self.STREAM_BLOCK, int(self.START_PIN_SECONDS * sample.sample_rate)
+        want = set()  # by block, as the engine pins: two starts may share one
+        for pid in self.params.ids():
+            key, _dot, name = pid.partition(".")
+            if key != slot_key or not (name in ("start", "end", "loop_start") or re.fullmatch(r"p\d+_(start|end)", name)):
+                continue
+            at = int(min(1.0, max(0.0, self.params[pid].value)) * (sample.frames - 1))
+            if name.endswith("end"):  # a voice reads up to its end ahead of time, for the fade out of it
+                at = max(0, at - span)
+            want.update(range(at // block, min(sample.frames - 1, at + span - 1) // block + 1))
+        have = self._start_pins.get(slot_key, set())
+        for b in have - want:
+            self.engine.stream_unpin(sid, b * block, 1)
+        for b in sorted(want - have):
+            self.engine.stream_pin(sid, b * block, 1)
+        self._start_pins[slot_key] = want
+
+    def _start_moved(self, p) -> None:
+        if p.spec.id.endswith(("start", "end")) and p.slot.key in self._sample_streams and p.slot.key in self._start_pins:
+            self._pin_starts(p.slot.key)
 
     # -- the drone's samples ------------------------------------------------------------
     def load_drone_sample(self, slot_key: str, path, which: int = 1, root: int | None = None,
@@ -736,6 +770,9 @@ class Audio:
                     self.streams.close(sid)
                     raise
                 self._sample_streams[slot_key] = sid
+                self._start_pins.pop(slot_key, None)
+                self.samples[slot_key] = sample
+                self._pin_starts(slot_key)
             else:
                 sample = load_sample(path)
                 self.engine.load_sample(slot.index, sample.data, sample.frames, sample.sample_rate)

@@ -876,8 +876,12 @@ limit; the sampler's `samples[slot]` is then a `StreamedSample`, whose
 `data` is a memory map of the cached file (overviews and chops read it
 from disk through the page cache). A multisample whose files add up to
 more than 16 MB goes as one stream, every zone's first half second kept
-in memory so each key speaks at once (`pk_engine_stream_pin`). Projects
-remember which.
+in memory so each key speaks at once (`pk_engine_stream_pin`). A
+streamed sampler likewise keeps half a second in memory from its START,
+LOOP START and each pad's start, and before each end (the voice reads
+ahead there to fade out); move one and the old place is let go
+(`pk_engine_stream_unpin`, which never lets go of the file's own start).
+Projects remember which.
 
 **The sample library** (`audio.library`) indexes every WAV, FLAC and MP3
 in the factory, samples, recordings and bounces folders, subfolders
@@ -1481,7 +1485,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 832 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 833 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

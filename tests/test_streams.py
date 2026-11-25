@@ -267,6 +267,31 @@ class SamplerStreams(AppCase):
         self.assertNotIn("s", self.audio._sample_streams)
         self.assertNotIn(sid, self.audio.streams.open_streams)
 
+    def test_a_moved_start_is_held_in_memory_too(self):
+        self.audio.add("sampler", "s")
+        self.audio.params.set("s.root", 57)
+        for k in range(1, 17):                                               # pads, by default spread over the
+            self.audio.params.set(f"s.p{k}_start", 0.0)                      # whole file, out of the way
+            self.audio.params.set(f"s.p{k}_end", 1.0)
+        self.audio.load_sample("s", self.wav("long.wav", 14.0, 220.0))
+        sid = self.audio._sample_streams["s"]
+        self.assertLess(len(self.audio._start_pins["s"]), 8)                 # the head, and before the end
+        self.audio.params.set("s.start", 0.6)                                # well past the pinned head
+        buf = (C.c_float * 8192)()
+        self.audio.engine.render_multi(buf, 4096, 2)                         # the knob settles (it glides)
+        before = self.audio.engine.stream_stats()["misses"]
+        x = self.play("s", 57, 0.3, service=False)                           # no loader: only what's pinned
+        self.assertEqual(self.audio.engine.stream_stats()["misses"], before)
+        self.assertGreater(max(abs(v) for v in x), 0.05)
+        self.audio.engine.note_off(57, slot=self.audio.engine.slot("s").index)
+        held = set(self.audio._start_pins["s"])
+        at = int(0.6 * (14 * SR - 1))
+        self.assertIn(at // 16384, held)
+        self.audio.params.set("s.start", 0.2)                                # moved again: the old place let go
+        self.assertNotIn(at // 16384, self.audio._start_pins["s"])
+        self.assertEqual(self.audio.engine.stream_unpin(sid, at, 1), 0)      # already let go
+        self.assertEqual(self.audio.engine.stream_unpin(sid, 0, 1), 0)       # the file's start never is
+
     def test_sampler_stretch_streamed(self):
         self.audio.add("sampler", "s")
         self.audio.load_sample("s", self.wav("long.wav", 12.0, 220.0))
