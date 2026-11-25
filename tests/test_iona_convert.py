@@ -113,11 +113,11 @@ class Converting(unittest.TestCase):
         c = self.convert(cutoff=0.5, reso=1.0, env_amount=0.6, lfo_cutoff=0.5, key=1.0, attack=0.0, decay=1.0)
         v = c.v
         self.assertEqual(ic.FILTER_TYPES[int(v["f1_type"])], "LADDER")
-        self.assertAlmostEqual(v["f1_cutoff"], 20 * 1000 ** 0.5, places=2)
+        self.assertAlmostEqual(v["f1_cutoff"], 30 * (20000 / 30) ** 0.5 * 4, places=2)   # key 1: two octaves up
         self.assertEqual((v["f1_reso"], v["f1_key"]), (0.98, 1.0))
         r = self.routes(c)
-        self.assertAlmostEqual(r[("ENV 2", "F1 CUTOFF")], 0.45)
-        self.assertAlmostEqual(r[("LFO 1", "F1 CUTOFF")], 0.2)
+        self.assertAlmostEqual(r[("ENV 2", "F1 CUTOFF")], 0.54)
+        self.assertAlmostEqual(r[("LFO 1", "F1 CUTOFF")], 0.125)
         self.assertEqual((v["env2_attack"], v["env2_decay"]), (v["env_attack"], v["env_decay"]))
         self.assertAlmostEqual(v["env_decay"], 10000.0, places=2)
 

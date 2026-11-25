@@ -207,13 +207,15 @@ class Convert:
         if sub == 0 and q["sub"] > 0.01:
             self.note("narrow sub pulse played as a square")
         v.update({"noise_level": clamp(q["noise"], 0, 1), "noise_type": 0.0, "noise_route": 0.0, "noise_color": 0.0})
-        # the filter: a ladder, its cutoff 20 Hz..20 kHz
-        v.update({"f1_type": float(FILTER_TYPES.index("LADDER")), "f1_cutoff": exp_range(q["cutoff"], 20, 20000),
+        # the filter: a ladder, its cutoff 30 Hz..20 kHz at the keyboard's low C (36); Prism
+        # tracks the keys from middle C, two octaves up
+        cut = exp_range(q["cutoff"], 30, 20000) * 2 ** (2 * clamp(q["key"], 0, 1))
+        v.update({"f1_type": float(FILTER_TYPES.index("LADDER")), "f1_cutoff": clamp(cut, 20, 20000),
                   "f1_reso": clamp(q["reso"] * 0.98, 0, 1), "f1_key": clamp(q["key"], 0, 1), "f1_mix": 1.0,
                   "f1_drive": 0.1, "f2_type": 0.0, "route": 0.0})
         # the envelope (ms): SH-style ranges, tapered
-        a, d = taper(q["attack"], 1.5, 4000), taper(q["decay"], 2, 10000)
-        s, r = clamp(q["sustain"], 0, 1), taper(q["release"], 2, 10000)
+        a, d = taper(q["attack"], 1.5, 4000, 2), taper(q["decay"], 2, 10000, 2)
+        s, r = clamp(q["sustain"], 0, 1), taper(q["release"], 2, 10000, 2)
         self.env = (a, d, s, r)
         if pick(q["vca_mode"], 2) == 1:                    # ENV
             v.update({"env_attack": clamp(a, 0.5, 5000), "env_decay": clamp(d, 5, 10000), "env_sustain": s,
@@ -235,7 +237,7 @@ class Convert:
         a, d, s, r = self.env
         self.v.update({"env2_attack": clamp(a, 0.5, 10000), "env2_decay": clamp(d, 5, 20000), "env2_sustain": s,
                        "env2_release": clamp(r, 5, 20000), "env2_hold": 0.0})
-        self.route("ENV 2", "F1 CUTOFF", 0.75 * self.q["env_amount"])
+        self.route("ENV 2", "F1 CUTOFF", 0.9 * self.q["env_amount"])
 
     def lfo(self) -> None:
         q, v = self.q, self.v
@@ -250,7 +252,7 @@ class Convert:
             v["lfo1_sync"] = 0.0
             v["lfo1_rate"] = clamp(exp_range(q["lfo_speed"], 0.1, 30), 0.02, 40)
         self.route("LFO 1", "PITCH", 0.25 * q["lfo_pitch"], bipolar=True)
-        self.route("LFO 1", "F1 CUTOFF", 0.4 * q["lfo_cutoff"], bipolar=True)
+        self.route("LFO 1", "F1 CUTOFF", 0.25 * q["lfo_cutoff"], bipolar=True)
 
     def slot(self, kind: str, mix: float, knobs) -> None:
         self.fx += 1
