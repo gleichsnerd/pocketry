@@ -47,21 +47,32 @@ def _fast(surf, alpha: bool = False):
 
 
 def label(surf, s: str, rect, size="md", color="text", align: str = "left", valign: str = "center",
-          upper: bool = False) -> pygame.Rect:
-    """Draw text inside `rect`. Text that is too wide is shortened with '..'."""
+          upper: bool = False, family: str | None = None, glow=None) -> pygame.Rect:
+    """Draw text inside `rect`. Text that is too wide is shortened with '..'. `family` picks a
+    face from the theme's font.families; `glow` (a colour) puts a soft halo round it."""
     t = _t()
     rect = pygame.Rect(rect)
-    f = t.font(size)
+    f = t.font(size, family)
     if upper:
         s = s.upper()
     s = _fit(f, s, rect.width)
     rgb = t.color(color)
-    key = (_theme.generation, size, s, rgb)
+    halo = t.color(glow) if glow is not None else None
+    key = (_theme.generation, size, family, s, rgb, halo)
     img = _text_cache.get(key)
     if img is None:  # rendering glyphs is the slow part; a blit of the kept picture is not
         if len(_text_cache) > 600:
             _text_cache.clear()
-        img = _text_cache[key] = _fast(f.render(s, t.antialias, rgb), alpha=True)
+        text = f.render(s, t.antialias, rgb)
+        if halo is not None:  # the glyphs in the halo's colour, faint, nudged round them: kept with the text
+            soft = f.render(s, t.antialias, halo)
+            soft.set_alpha(46)
+            out = pygame.Surface(text.get_size(), pygame.SRCALPHA)
+            for dx, dy in ((-2, 0), (2, 0), (0, -2), (0, 2), (-1, -1), (1, 1), (-1, 1), (1, -1)):
+                out.blit(soft, (dx, dy))
+            out.blit(text, (0, 0))
+            text = out
+        img = _text_cache[key] = _fast(text, alpha=True)
     r = img.get_rect()
     r.centery = rect.centery if valign == "center" else r.centery
     if valign == "top":

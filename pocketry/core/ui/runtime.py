@@ -42,7 +42,7 @@ from ..theme import STYLE_KEYS
 
 W, H = 512, 384
 DIRECTIONS = ("UP", "DOWN", "LEFT", "RIGHT")
-_PAINT_KEYS = ("bg", "border", "border_width", "radius", "underline")
+_PAINT_KEYS = ("bg", "border", "border_width", "radius", "underline", "corners", "corner_len", "glow")
 
 
 # ---------------------------------------------------------------------------
@@ -615,7 +615,7 @@ class Tree:
         pt, pr, pb, pl = n.pad
         if n.type == "text":
             txt = n.element.args[0]
-            w, h = t.font(s.get("font", "md")).size(txt.upper() if s.get("upper") else txt)
+            w, h = t.font(s.get("font", "md"), s.get("family")).size(txt.upper() if s.get("upper") else txt)
         elif n.type == "draw":
             w = h = 0
         else:
@@ -786,7 +786,7 @@ class Tree:
             try:
                 paint.label(surf, n.element.args[0], (r.left + pl, r.top + pt, r.width - pl - pr, r.height - pt - pb),
                             s.get("font", "md"), s.get("color", "text"), s.get("text_align", "left"),
-                            upper=bool(s.get("upper")))
+                            upper=bool(s.get("upper")), family=s.get("family"), glow=s.get("glow"))
             finally:
                 surf.set_clip(old)
             return
@@ -810,6 +810,10 @@ class Tree:
                 pygame.draw.rect(surf, t.color(s["border"]), r, bw, border_radius=radius)
         if s.get("underline") is not None:
             pygame.draw.rect(surf, t.color(s["underline"]), (r.left, r.bottom - 2, r.width, 2))
+        if s.get("glow") is not None:  # a soft light just inside the edge (inside: what spills out isn't repainted)
+            _glow_box(surf, r, t.color(s["glow"]))
+        if s.get("corners") is not None:
+            _corners(surf, r, t.color(s["corners"]), t.dim(s.get("corner_len"), 10), max(1, t.dim(s.get("border_width"), 2)))
         if not n.hosts:
             return
         # children are kept inside their box: what overflows it is cut, the same in a repaint and a full redraw
@@ -826,11 +830,13 @@ class Tree:
             surf.set_clip(old)
 
     def _paint(self, surf) -> list:
-        bg = _theme.current().color("bg")
+        t = _theme.current()
+        bg = t.color("bg")
+        back = t.backdrop_image(surf.get_size()) if t.backdrop is not None else None
         hosts = _collect_hosts([self.root], []) if self.root is not None else []
         if self._full:
             rects = [pygame.Rect(self._rect)]
-            surf.fill(bg, self._rect)
+            _ground(surf, self._rect, bg, back)
             for host in hosts:
                 self._paint_node(surf, host, None)
         else:
@@ -838,7 +844,7 @@ class Tree:
             saved = surf.get_clip()
             for r in rects:
                 surf.set_clip(r)
-                surf.fill(bg, r)
+                _ground(surf, r, bg, back)
                 for host in hosts:
                     self._paint_node(surf, host, r)
             surf.set_clip(saved)
@@ -1011,3 +1017,39 @@ def _padding(t, v) -> tuple:
     if len(v) == 4:
         return tuple(t.dim(x) for x in v)
     raise ValueError(f"padding takes 1, 2 or 4 values, got {v!r}")
+
+
+def _ground(surf, r, bg, back) -> None:
+    """What lies under everything in `r`: the theme's backdrop, else its flat background."""
+    if back is None:
+        surf.fill(bg, r)
+    else:
+        surf.blit(back, r, area=r)
+
+
+def _corners(surf, r, rgb, arm: int, width: int) -> None:
+    """Four L-shaped brackets on a box's corners (a frame that only marks them)."""
+    arm = max(2, min(arm, r.width // 2, r.height // 2))
+    for x, y, dx, dy in ((r.left, r.top, 1, 1), (r.right - 1, r.top, -1, 1),
+                         (r.left, r.bottom - 1, 1, -1), (r.right - 1, r.bottom - 1, -1, -1)):
+        hx = x if dx > 0 else x - arm + 1
+        vy = y if dy > 0 else y - arm + 1
+        pygame.draw.rect(surf, rgb, (hx, y if dy > 0 else y - width + 1, arm, width))
+        pygame.draw.rect(surf, rgb, (x if dx > 0 else x - width + 1, vy, width, arm))
+
+
+_glow_cache: dict = {}
+
+
+def _glow_box(surf, r, rgb) -> None:
+    """Three faint rings inside a box's edge, brightest at the edge."""
+    key = (r.width, r.height, rgb)
+    img = _glow_cache.get(key)
+    if img is None:
+        if len(_glow_cache) > 64:
+            _glow_cache.clear()
+        img = pygame.Surface((r.width, r.height), pygame.SRCALPHA)
+        for i, a in enumerate((70, 38, 18)):
+            pygame.draw.rect(img, (*rgb, a), (i, i, r.width - 2 * i, r.height - 2 * i), 1)
+        _glow_cache[key] = img
+    surf.blit(img, r)

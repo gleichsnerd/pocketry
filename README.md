@@ -336,9 +336,10 @@ A theme lists only what it changes:
 | Group | Contents |
 |---|---|
 | `colors` | `bg`, `surface`, `track`, `text`, `muted`, `accent`, `accent_alt`, `danger`, `on_accent`, plus any names of your own |
-| `font` | `file` (TTF/OTF, relative to the theme file), `antialias`, `sizes` (`xs` `sm` `md` `lg` `xl`) |
+| `font` | `file` (TTF/OTF, relative to the theme file), `families` (more faces by name, `{"display": "fonts/X.ttf"}`, picked per class by `family`), `antialias`, `sizes` (`xs` `sm` `md` `lg` `xl`) |
+| `backdrop` | Drawn once behind everything in place of a flat `bg`: `haze` (soft light from points: `color`, `x`, `y` as shares of the screen, `radius`, `alpha`), `rain` (slanting streaks, 0-255) and `scanlines` (0-255) |
 | `space`, `radius`, `size` | Spacing steps, corner radii, and component sizes (`header`, `row`, `knob`, ...) |
-| `styles` | Style classes. Layout: `direction` `gap` `padding` `width` `height` `max_width` `max_height` `flex` `align` `justify`. Paint: `bg` `border` `border_width` `radius` `underline` `color` `font` `text_align` `upper` |
+| `styles` | Style classes. Layout: `direction` `gap` `padding` `width` `height` `max_width` `max_height` `flex` `align` `justify`. Paint: `bg` `border` `border_width` `radius` `underline` `corners` (four corner brackets in a colour) `corner_len` `glow` (a soft halo: round text, inside a box's edge) `color` `font` `family` `text_align` `upper` |
 
 `themes/default.json` lists every token and class with its default. Classes
 merge property by property, and `null` removes a property. A bad value is
@@ -347,8 +348,11 @@ logs why. Preview a theme and check its text contrast with:
 
     python3 -m pocketry.core.gallery themes/paper.json out.png
 
-Three themes ship as examples: `default`, `amber` (monospaced, square) and
-`paper` (light).
+Four themes ship as examples: `default`, `amber` (monospaced, square),
+`paper` (light) and `dust` (amber readouts in a rainy neon night: VT323 for
+values, Rajdhani for labels, Share Tech Mono for data, magenta corner
+brackets on what has focus, a hazy backdrop; the fonts are under the SIL
+Open Font License, their licences beside them in `themes/fonts`).
 
 ## The example apps
 
@@ -1589,7 +1593,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 919 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 920 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

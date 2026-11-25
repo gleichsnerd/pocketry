@@ -1,0 +1,250 @@
+{
+  "name": "dust",
+  "colors": {
+    "bg": "#0a0605",
+    "surface": "#170f09",
+    "track": "#3a281b",
+    "text": "#f3e2c7",
+    "muted": "#b39c7a",
+    "accent": "#ff3d7f",
+    "accent_alt": "#ffb347",
+    "danger": "#ff5a3c",
+    "on_accent": "#0a0605",
+    "live": "#5ff3ff",
+    "lock": "#2b0d18",
+    "frame": "#8a5e34"
+  },
+  "font": {
+    "file": "fonts/Rajdhani-SemiBold.ttf",
+    "families": {
+      "display": "fonts/VT323-Regular.ttf",
+      "mono": "fonts/ShareTechMono-Regular.ttf",
+      "bold": "fonts/Rajdhani-Bold.ttf"
+    },
+    "sizes": {
+      "xs": 16,
+      "sm": 18,
+      "md": 21,
+      "lg": 28,
+      "xl": 72
+    }
+  },
+  "radius": {
+    "sm": 0,
+    "md": 0,
+    "lg": 0
+  },
+  "border": 2,
+  "backdrop": {
+    "haze": [
+      {
+        "color": "#ff8c28",
+        "x": 0.9,
+        "y": -0.1,
+        "radius": 0.75,
+        "alpha": 150
+      },
+      {
+        "color": "accent",
+        "x": 0.0,
+        "y": 1.1,
+        "radius": 0.6,
+        "alpha": 80
+      }
+    ],
+    "rain": 14,
+    "scanlines": 42
+  },
+  "styles": {
+    "screen": {
+      "bg": null
+    },
+    "header": {
+      "bg": null,
+      "underline": "frame"
+    },
+    "header.name": {
+      "family": "display",
+      "font": "lg",
+      "color": "accent_alt",
+      "glow": "accent_alt",
+      "upper": true
+    },
+    "header.title": {
+      "family": "display",
+      "font": "lg",
+      "color": "accent_alt"
+    },
+    "header.load": {
+      "family": "mono",
+      "color": "muted"
+    },
+    "footer": {
+      "family": "mono",
+      "color": "muted"
+    },
+    "tab": {
+      "underline": "track"
+    },
+    "tab:active": {
+      "underline": "accent_alt"
+    },
+    "tab.label": {
+      "family": "bold",
+      "upper": true,
+      "color": "muted"
+    },
+    "tab.label:active": {
+      "color": "accent_alt",
+      "glow": "accent_alt"
+    },
+    "param": {
+      "bg": "surface",
+      "corners": "frame",
+      "corner_len": 8
+    },
+    "param:focus": {
+      "bg": "lock",
+      "border": null,
+      "corners": "accent",
+      "corner_len": 12,
+      "glow": "accent"
+    },
+    "param.label": {
+      "family": "bold",
+      "upper": true,
+      "color": "muted"
+    },
+    "param.label:focus": {
+      "color": "accent"
+    },
+    "param.value": {
+      "family": "display",
+      "font": "lg",
+      "color": "accent_alt"
+    },
+    "param.value:focus": {
+      "color": "accent",
+      "glow": "accent"
+    },
+    "param.tag": {
+      "family": "mono",
+      "color": "live"
+    },
+    "card": {
+      "bg": "surface",
+      "corners": "frame",
+      "corner_len": 8
+    },
+    "card:focus": {
+      "bg": "lock",
+      "border": null,
+      "corners": "accent",
+      "corner_len": 12,
+      "glow": "accent"
+    },
+    "knob.label": {
+      "family": "bold",
+      "upper": true,
+      "color": "muted"
+    },
+    "knob.label:focus": {
+      "color": "accent"
+    },
+    "knob.value": {
+      "family": "display",
+      "color": "accent_alt"
+    },
+    "knob.value:focus": {
+      "color": "accent",
+      "glow": "accent"
+    },
+    "item": {
+      "corners": null
+    },
+    "item:active": {
+      "bg": "lock",
+      "border": null,
+      "corners": "accent",
+      "corner_len": 8
+    },
+    "item.label": {
+      "color": "text"
+    },
+    "item.label:active": {
+      "color": "accent"
+    },
+    "item.label.folder": {
+      "color": "live"
+    },
+    "item.right": {
+      "family": "mono",
+      "color": "muted"
+    },
+    "button": {
+      "bg": "surface",
+      "corners": "frame",
+      "corner_len": 6
+    },
+    "button:focus": {
+      "bg": "lock",
+      "border": null,
+      "corners": "accent",
+      "corner_len": 8,
+      "glow": "accent"
+    },
+    "button.label": {
+      "family": "bold",
+      "color": "text"
+    },
+    "button.label:focus": {
+      "color": "accent"
+    },
+    "pad:focus": {
+      "border": null,
+      "corners": "accent",
+      "corner_len": 10,
+      "glow": "accent"
+    },
+    "step:focus": {
+      "border": null,
+      "corners": "accent",
+      "corner_len": 6
+    },
+    "toggle:focus": {
+      "border": null,
+      "corners": "accent",
+      "corner_len": 8
+    },
+    "mini:focus": {
+      "border": null,
+      "corners": "accent",
+      "corner_len": 8
+    },
+    "mini.value": {
+      "family": "display",
+      "color": "accent_alt"
+    },
+    "field": {
+      "border": "accent",
+      "glow": "accent"
+    },
+    "field.text": {
+      "family": "display",
+      "font": "lg",
+      "color": "accent_alt"
+    },
+    "caption": {
+      "family": "mono"
+    },
+    "title": {
+      "family": "bold",
+      "upper": true
+    },
+    "hero": {
+      "family": "display",
+      "color": "accent_alt",
+      "glow": "accent_alt"
+    }
+  }
+}

@@ -41,12 +41,16 @@ DEFAULTS = {
     },
     "font": {
         "file": None,             # TTF/OTF path relative to the theme file; null = built-in
+        "families": {},           # more faces by name ({"display": "fonts/X.ttf"}): a style picks one by "family"
         "antialias": True,
         "sizes": {"xs": 16, "sm": 18, "md": 20, "lg": 26, "xl": 64},
     },
     "space": {"xs": 2, "sm": 4, "md": 8, "lg": 16, "xl": 24},
     "radius": {"sm": 2, "md": 3, "lg": 6},
     "border": 1,                  # outline width of the selection frame
+    # drawn behind everything instead of a flat `bg` (once, then kept): soft light from points ("haze"),
+    # slanting streaks ("rain", their strength 0-255) and dark scanlines ("scanlines", 0-255)
+    "backdrop": None,
     "size": {
         "header": 22, "footer": 18,
         "row": 26,                # menu and file rows
@@ -166,8 +170,11 @@ DEFAULTS = {
 
 STYLE_KEYS = {"direction", "gap", "padding", "width", "height", "max_width", "max_height", "flex",
               "align", "justify", "bg", "border", "border_width", "radius", "underline",
-              "color", "font", "text_align", "upper"}
-COLOR_KEYS = ("bg", "border", "underline", "color")
+              "color", "font", "text_align", "upper",
+              "family",                 # which font face (font.families), for text
+              "corners", "corner_len",  # a frame of four corner brackets: their colour and arm length
+              "glow"}                   # a soft halo in this colour: round text, or inside a box's edge
+COLOR_KEYS = ("bg", "border", "underline", "color", "corners", "glow")
 
 _SECTIONS = ("colors", "font", "space", "radius", "size")  # "styles" is merged separately
 
@@ -226,7 +233,21 @@ class Theme:
                 self.font_file = p
             else:
                 self.warnings.append(f"font file not found, using the built-in font: {p}")
-        self._fonts: dict[int, pygame.font.Font] = {}
+        self.font_families: dict[str, Path] = {}
+        fam = f.get("families") or {}
+        if not isinstance(fam, dict):
+            raise ThemeError("font.families: expected an object")
+        for name, file in fam.items():
+            p = Path(str(file))
+            if not p.is_absolute() and self.base_dir:
+                p = self.base_dir / p
+            if p.is_file():
+                self.font_families[str(name)] = p
+            else:
+                self.warnings.append(f"font family {name!r} not found, using the main font: {p}")
+        self._fonts: dict[tuple, pygame.font.Font] = {}
+        self.backdrop = self._backdrop(merged.get("backdrop"))
+        self._backdrops: dict[tuple, pygame.Surface] = {}
         self.styles = merged["styles"]
         self._merge_styles(style_overrides)
 
@@ -322,11 +343,68 @@ class Theme:
     def size(self, name: str) -> int:
         return self.sizes[name]
 
-    def font(self, size) -> pygame.font.Font:
+    def font(self, size, family: str | None = None) -> pygame.font.Font:
         px = self.font_sizes[size] if isinstance(size, str) else int(size)
-        if px not in self._fonts:
-            self._fonts[px] = pygame.font.Font(str(self.font_file) if self.font_file else None, px)
-        return self._fonts[px]
+        file = self.font_families.get(family) if family else None
+        file = file or self.font_file
+        key = (px, str(file))
+        if key not in self._fonts:
+            self._fonts[key] = pygame.font.Font(str(file) if file else None, px)
+        return self._fonts[key]
+
+    # -- the backdrop ------------------------------------------------------------
+    def _backdrop(self, b):
+        if b is None:
+            return None
+        if not isinstance(b, dict):
+            raise ThemeError("backdrop: expected an object")
+        out = {"haze": [], "rain": self._int(b.get("rain", 0), "backdrop.rain", 0, 255),
+               "scanlines": self._int(b.get("scanlines", 0), "backdrop.scanlines", 0, 255)}
+        for i, h in enumerate(b.get("haze") or []):
+            where = f"backdrop.haze[{i}]"
+            if not isinstance(h, dict):
+                raise ThemeError(f"{where}: expected an object")
+            col = h.get("color", "accent")
+            rgb = self.colors.get(col) if isinstance(col, str) and col in self.colors else parse_color(col, where)
+            out["haze"].append({"rgb": rgb, "x": float(h.get("x", 0.5)), "y": float(h.get("y", 0.0)),
+                                "radius": float(h.get("radius", 0.6)),
+                                "alpha": self._int(h.get("alpha", 40), f"{where}.alpha", 0, 255)})
+        return out
+
+    def backdrop_image(self, size) -> pygame.Surface | None:
+        """The screen's backdrop at this size, made once and kept (None: a flat `bg`)."""
+        if self.backdrop is None:
+            return None
+        w, h = int(size[0]), int(size[1])
+        img = self._backdrops.get((w, h))
+        if img is not None:
+            return img
+        b = self.backdrop
+        img = pygame.Surface((w, h))
+        img.fill(self.colors["bg"])
+        span = max(w, h)
+        for hz in b["haze"]:  # rings of light, faint, widest first: a soft glow from (x, y)
+            glow = pygame.Surface((w, h), pygame.SRCALPHA)
+            cx, cy, rad = hz["x"] * w, hz["y"] * h, hz["radius"] * span
+            steps = 24
+            for k in range(steps, 0, -1):
+                a = int(hz["alpha"] * (1 - k / steps) ** 1.6 / 3) + 1
+                pygame.draw.circle(glow, (*hz["rgb"], a), (int(cx), int(cy)), int(rad * k / steps))
+            img.blit(glow, (0, 0))
+        if b["rain"]:
+            rain = pygame.Surface((w, h), pygame.SRCALPHA)
+            tint = (*self.colors["text"], b["rain"])
+            for x0 in range(-h // 4, w, 27):  # slanting streaks, a little off upright
+                pygame.draw.line(rain, tint, (x0, h), (x0 + h // 4, 0))
+            img.blit(rain, (0, 0))
+        if b["scanlines"]:
+            lines = pygame.Surface((w, h), pygame.SRCALPHA)
+            for y in range(0, h, 3):
+                pygame.draw.line(lines, (0, 0, 0, b["scanlines"]), (0, y), (w, y))
+            img.blit(lines, (0, 0))
+        img = img.convert() if pygame.display.get_init() and pygame.display.get_surface() else img
+        self._backdrops[(w, h)] = img
+        return img
 
     # -- checks for theme authors ----------------------------------------------
     def contrast(self, fg: str, bg: str) -> float:

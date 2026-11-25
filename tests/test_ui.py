@@ -94,7 +94,7 @@ class ThemeTests(Base):
         self.assertIn("bg", themes.Theme().styles["param"])  # defaults are not mutated
 
     def test_shipped_themes_load_and_are_readable(self):
-        for name in ("default", "amber", "paper"):
+        for name in ("default", "amber", "paper", "dust"):
             t = themes.Theme.load(ROOT / "themes" / f"{name}.json")
             self.assertEqual(t.check(), [], name)
         amber = themes.Theme.load(ROOT / "themes" / "amber.json")
@@ -102,6 +102,30 @@ class ThemeTests(Base):
         self.assertTrue(amber.styles["param.label"]["upper"])
         bad = themes.Theme({"colors": {"text": "#222222", "bg": "#202020"}})
         self.assertTrue(any("text on bg" in w for w in bad.check()))
+
+    def test_font_families_corner_brackets_glow_and_a_backdrop(self):
+        dust = themes.Theme.load(ROOT / "themes" / "dust.json")
+        self.assertEqual(dust.font_families["display"].name, "VT323-Regular.ttf")
+        self.assertIsNot(dust.font("md", "display"), dust.font("md"))        # a face of its own
+        back = dust.backdrop_image((200, 150))
+        self.assertIs(back, dust.backdrop_image((200, 150)))                  # made once, kept
+        top_right, plain = back.get_at((199, 2))[:3], dust.color("bg")
+        self.assertGreater(sum(top_right), sum(plain) + 20)                    # the haze lights a corner
+        t = themes.use(themes.Theme({"colors": {"bg": "#000000", "accent": "#ff0000"},
+                                     "styles": {"mine": {"corners": "accent", "corner_len": 6, "border_width": 2},
+                                                "lit": {"glow": "accent"}}}))
+        surf = pygame.Surface((60, 40))
+        Tree(Row(Box(style="mine", width=40, height=30), style="screen")).frame(surf, (0, 0, 60, 40))
+        red = (255, 0, 0)
+        self.assertEqual(surf.get_at((1, 1))[:3], red)                         # a corner
+        self.assertEqual(surf.get_at((5, 0))[:3], red)                         # its arm
+        self.assertNotEqual(surf.get_at((20, 0))[:3], red)                     # but no full edge
+        surf.fill((0, 0, 0))
+        Tree(Row(Box(style="lit", width=40, height=30), style="screen")).frame(surf, (0, 0, 60, 40))
+        self.assertGreater(surf.get_at((0, 15))[0], 0)                         # light at the edge
+        self.assertEqual(surf.get_at((20, 15))[:3], (0, 0, 0))                 # none in the middle
+        themes.use(themes.Theme())
+        self.assertIsNotNone(t)
 
     def test_missing_font_and_broken_file(self):
         with tempfile.TemporaryDirectory() as d:
@@ -504,7 +528,7 @@ class ListTests(Base):
 
 class GalleryTests(Base):
     def test_every_component_renders_in_every_shipped_theme(self):
-        for name in ("default", "amber", "paper"):
+        for name in ("default", "amber", "paper", "dust"):
             t = themes.Theme.load(ROOT / "themes" / f"{name}.json")
             sheet = gallery.render(t)
             self.assertEqual(sheet.get_at((2, 200))[:3], t.color("bg"))
