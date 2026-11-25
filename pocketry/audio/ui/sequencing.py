@@ -99,7 +99,8 @@ def StepGrid(track, cols: int = 8, page: int | None = None):
     grid = Grid(*cells, cols=cols)
     if pages == 1:
         return grid
-    return Column(grid, Text(f"STEPS {pg * PAGE + 1}-{min(length, (pg + 1) * PAGE)} OF {length}", style="caption"))
+    return Column(grid, Text(f"STEPS {pg * PAGE + 1}-{min(length, (pg + 1) * PAGE)} OF {length}", style="caption"),
+                  flex=1)   # so the grid can grow to fill the page, as it does with one page
 
 
 @component
