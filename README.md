@@ -1158,12 +1158,14 @@ SPECTRAL (the sample's spectrum, read at sixty-four moments along it at
 the harmonics of its root, made a table of its own that plays at any
 pitch: POSITION where in the sound, SCAN moving on through it as it
 plays; a sample held in memory, not a streamed one), each with KEY
-LOW and HIGH, two warps of sixteen kinds (BEND, SYNC, PWM, ASYM, MIRROR,
+LOW and HIGH, two warps of seventeen kinds (BEND, SYNC, PWM, ASYM, MIRROR,
 FLIP, QUANTIZE, PHASE DIST, SELF FM; FM, AM and RING from another
-oscillator, the sub or the noise; FOLD, DRIVE, LOW- and HIGH-PASS) and a
-ROUTE (F1, F2, both FILTERS, or DIRECT past them). A SUB (sine, triangle,
+oscillator, the sub, the noise, or a filter's output a block behind; FOLD,
+DRIVE, LOW- and HIGH-PASS; EVEN/ODD, keeping the even or the odd
+harmonics) and a ROUTE (F1, F2, both FILTERS, or DIRECT past them) with
+a BALANCE between F1 and F2 when they run side by side. A SUB (sine, triangle,
 saw, square) and NOISE (white with a COLOR, or a sample of its own,
-following the key or not), each routed too. Two filters of sixteen kinds
+following the key or not), each routed and balanced too. Two filters of sixteen kinds
 (LOW 6/12/18/24, HIGH 12/24, BAND 12/24, NOTCH, PEAK, ALLPASS, FORMANT
 with a vowel, LADDER, COMB+ and COMB-, DIFFUSE) with CUTOFF, RESO, DRIVE,
 KEY, MIX, VAR and a left/right SPREAD, in SERIAL or PARALLEL. ENV 2-4 with
@@ -1171,11 +1173,14 @@ HOLD and a curve for each stage, and the amp envelope too; ten LFOs (sine,
 triangle, saws, square, random, smooth, DRAWN, and the chaotic LORENZ and
 ROSSLER; FREE, per NOTE or ONCE; PHASE, RISE, SMOOTH; synced or in Hz);
 eight MACROs; and 64 routes, each a SOURCE, DEST, AMOUNT, an AUX source it
-is multiplied by, a CURVE and BIPOLAR, onto 186 destinations (among them the amp envelope's times and sustain,
-all six knobs of every effect, the bus sends, each filter's output level,
+is multiplied by, a CURVE and BIPOLAR, onto 242 destinations (among them the amp envelope's times, sustain and
+curves and the other envelopes' curves, all six knobs and the LEVEL, LO
+and HI CUT of every effect, the bus sends, each filter's output level,
 the noise's colour and pan, the sub's pan and pitch, each oscillator's
-WIDTH and SCAN, and each LFO's SMOOTH and PHASE). After the voices, a rack of twelve
-effects in order, each PLACEd on the main rack, one of two send buses
+WIDTH, SCAN, BALANCE and the PHASE a note starts at, and each LFO's
+SMOOTH and PHASE). After the voices, a rack of twelve
+effects in order, each with its own LEVEL (+-24 dB), LO CUT and HI CUT
+after it, each PLACEd on the main rack, one of two send buses
 (BUS 1 and 2 SEND take the voices before the rack; the buses' effects
 run on what they're sent and come back after it), or one of three bands
 the main rack splits into at SPLIT LOW and SPLIT HIGH (they add back up
@@ -1569,7 +1574,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 903 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 915 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

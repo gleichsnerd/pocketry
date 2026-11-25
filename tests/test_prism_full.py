@@ -19,7 +19,7 @@ from test_string import peak_hz, rms
 
 SRC = "OFF|ENV 1|ENV 2|ENV 3|LFO 1|LFO 2|LFO 3|LFO 4|VELOCITY|KEY|MACRO 1|MACRO 2|MACRO 3|MACRO 4|NOTE RANDOM|ENV 4|LFO 5|LFO 6|LFO 7|LFO 8|LFO 9|LFO 10|MACRO 5|MACRO 6|MACRO 7|MACRO 8|PRESSURE|PITCH BEND|NOTE RANDOM 2|SLIDE".split("|")
 FX = "OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|UTILITY|CONVOLVE".split("|")
-WARPS = "OFF|BEND|SYNC|PWM|ASYM|MIRROR|FLIP|QUANTIZE|PHASE DIST|SELF FM|FM|AM|RING|FOLD|DRIVE|LOW-PASS|HIGH-PASS".split("|")
+WARPS = "OFF|BEND|SYNC|PWM|ASYM|MIRROR|FLIP|QUANTIZE|PHASE DIST|SELF FM|FM|AM|RING|FOLD|DRIVE|LOW-PASS|HIGH-PASS|EVEN/ODD".split("|")
 FILTERS = "OFF|LOW 12|LOW 24|HIGH 12|HIGH 24|BAND|NOTCH|COMB|LOW 6|LOW 18|BAND 24|PEAK|ALLPASS|FORMANT|LADDER|COMB-|DIFFUSE".split("|")
 
 
@@ -391,6 +391,60 @@ class Full(unittest.TestCase):
             x = self.play(self.synth(**base, mod2_source=8, mod2_dest=dest, mod2_amount=amt), 57, SR // 4, vel=1.0)
             self.finite_and_heard(x, dest)
             self.assertGreater(max(abs(a - b) for a, b in zip(x, plain)), 0.01, dest)
+
+    def test_every_slot_has_its_own_level_and_cuts(self):
+        base = dict(f1_type=0, fx1_type=13, fx1_mix=1.0, fx1_a=0.5)   # a UTILITY doing nothing
+        plain = rms(self.play(self.synth(**base), 57, SR // 4))
+        down = rms(self.play(self.synth(**base, fx1_out=-12.0), 57, SR // 4))
+        self.assertAlmostEqual(20 * math.log10(down / plain), -12.0, delta=0.5)
+        bright = dict(base, a_warp_mode=0)                              # the default saw, 220 Hz
+        x = self.play(self.synth(**bright), 57, SR // 2)[SR // 10:]
+        lo = self.play(self.synth(**bright, fx1_lo=2000.0), 57, SR // 2)[SR // 10:]
+        hi = self.play(self.synth(**bright, fx1_hi=40.0), 57, SR // 2)[SR // 10:]
+        self.assertLess(tone_at(lo, 220.0), tone_at(x, 220.0) * 0.1)     # LO CUT takes the note away from below
+        self.assertLess(tone_at(hi, 220.0), tone_at(x, 220.0) * 0.1)     # and HI CUT from above
+        # a route moves them: VELOCITY -> FX 1 LEVEL (187) all the way down
+        quiet = rms(self.play(self.synth(**base, mod1_source=8, mod1_dest=187, mod1_amount=-0.5), 57, SR // 4, vel=1.0))
+        self.assertLess(quiet, plain * 0.1)
+
+    def test_routes_move_curves_and_the_start_phase(self):
+        base = dict(f1_type=0, env_attack=400.0, amp_hold=0.0)
+        plain = self.play(self.synth(**base), 57, SR // 4, vel=1.0)
+        bent = self.play(self.synth(**base, mod1_source=8, mod1_dest=223, mod1_amount=0.8), 57, SR // 4, vel=1.0)
+        self.assertGreater(abs(rms(bent) - rms(plain)), 0.005)          # AMP CURVE A bends the rise
+        a = self.play(self.synth(f1_type=0, a_random=0.0, env_attack=0.5), 57, SR // 10, vel=1.0)[SR // 20:]
+        b = self.play(self.synth(f1_type=0, a_random=0.0, env_attack=0.5, mod1_source=8, mod1_dest=235, mod1_amount=0.5),
+                      57, SR // 10, vel=1.0)[SR // 20:]
+        self.assertGreater(max(abs(p - q) for p, q in zip(a, b)), 0.05) # A PHASE: the note starts elsewhere
+
+    def test_even_odd_keeps_one_half_of_the_harmonics(self):
+        saw = [7178.0, 2048.0] + [2 * i / 2048 - 1 for i in range(2048)]    # a saw: every harmonic
+
+        def play(**k):
+            s = self.synth(f1_type=0, a_random=0.0, **k)
+            self.load(s, saw)
+            return self.play(s, 57, SR // 2)[SR // 10:]
+        x, ev, od = play(a_warp_mode=0), play(a_warp_mode=17, a_warp=1.0), play(a_warp_mode=17, a_warp=-1.0)
+        self.assertLess(tone_at(ev, 220.0), tone_at(x, 220.0) * 0.05)     # +: the odd ones (the note itself) gone
+        self.assertLess(tone_at(od, 440.0), tone_at(x, 440.0) * 0.05)     # -: the even ones gone
+
+    def test_balance_shares_a_source_between_side_by_side_filters(self):
+        base = dict(route=1, f1_type=1, f1_cutoff=200.0, f2_type=3, f2_cutoff=4000.0, a_random=0.0)
+        f1_only = self.play(self.synth(**base, a_balance=0.0), 57, SR // 2)[SR // 10:]
+        f2_only = self.play(self.synth(**base, a_balance=1.0), 57, SR // 2)[SR // 10:]
+        self.assertGreater(tone_at(f1_only, 220.0), tone_at(f2_only, 220.0) * 10)   # through the low-pass
+        # A BALANCE (238) moved by a route: all the way to F2
+        moved = self.play(self.synth(**base, a_balance=0.0, mod1_source=8, mod1_dest=238, mod1_amount=1.0), 57, SR // 2,
+                          vel=1.0)[SR // 10:]
+        self.assertLess(tone_at(moved, 220.0), tone_at(f1_only, 220.0) * 0.1)
+
+    def test_a_warp_from_a_filter(self):
+        base = dict(f1_type=1, f1_cutoff=800.0, a_random=0.0)
+        plain = self.play(self.synth(**base), 57, SR // 4)
+        for src, mode in ((5, "FM"), (6, "RING")):
+            x = self.play(self.synth(**base, f2_type=1, a_warp_mode=WARPS.index(mode), a_warp=0.7, a_warp_src=src), 57, SR // 4)
+            self.finite_and_heard(x, (src, mode))
+            self.assertGreater(max(abs(a - b) for a, b in zip(x, plain)), 0.01, (src, mode))
 
     def test_a_send_bus_rings_on_its_own(self):
         dry = self.synth(f1_type=0, env_release=5.0)

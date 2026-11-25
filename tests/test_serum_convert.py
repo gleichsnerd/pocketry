@@ -407,6 +407,36 @@ class Converting(unittest.TestCase):
                   for k in (1, 2)]
         self.assertEqual(routes, [("MACRO 2", "F1 RESO", 0.8), ("LFO 1", "F1 RESO", 0.4)])
 
+    def test_effect_levels_utility_cuts_curves_and_phase(self):
+        doc = preset_doc()
+        doc["FXRack0"] = {"FX": [{"FXUtils": {"plainParams": {"kParamLevelOut": 0.25, "kParamHPF": 150.0,
+                                                               "kParamLPF": 7845.0}}, "type": 13}]}
+        for k in range(7):
+            doc.pop(f"ModSlot{k}", None)
+        for k, (kind, i, name) in enumerate((("FXUtils", 0, "kParamLPF"), ("Env", 2, "kParamCurve3"),
+                                             ("WTOsc", 0, "kParamInitialPhase"), ("FXUtils", 0, "kParamLevelOut"))):
+            doc[f"ModSlot{k}"] = {"source": [6, 0], "destModuleTypeString": kind, "destModuleID": i,
+                                  "destModuleParamName": name, "plainParams": {"kParamAmount": 25.0}}
+        v = self.convert(doc).values
+        self.assertEqual((v["fx1_out"], v["fx1_lo"], v["fx1_hi"]), (-12.0, 150.0, 7845.0))
+        self.assertEqual([sc.P_DESTS[int(v[f"mod{k}_dest"])] for k in (1, 2, 3, 4)],
+                         ["FX 1 HI CUT", "ENV 3 CURVE R", "A PHASE", "FX 1 LEVEL"])
+
+    def test_pitch_ratio_balance_and_even_odd(self):
+        doc = preset_doc()
+        doc["Oscillator1"]["plainParams"].update({"kParamOctave": 0.0, "kParamPitchMode": "Ratio", "kParamPitchRatio": 4.0})
+        doc["Oscillator0"]["WTOsc0"]["plainParams"] = {"kParamWarp": 0.5, "kParamWarpMenu": "kEvenOdd"}
+        doc["RoutingSlot2"] = {"plainParams": {"kParamRoutingDest": "kRoutingDestFilter", "kParamFilterBalance": 30.0}}
+        for k in range(7):
+            doc.pop(f"ModSlot{k}", None)
+        doc["ModSlot0"] = {"source": [6, 0], "destModuleTypeString": "RoutingSlot", "destModuleID": 2,
+                           "destModuleParamName": "kParamFilterBalance", "plainParams": {"kParamAmount": 40.0}}
+        v = self.convert(doc).values
+        self.assertEqual((v["b_octave"], v["b_semi"]), (2.0, 0.0))                  # times 4: two octaves
+        self.assertEqual(v["a_warp_mode"], float(sc.WARPS.index("EVEN/ODD")))
+        self.assertAlmostEqual(v["c_balance"], 0.3)
+        self.assertEqual(sc.P_DESTS[int(v["mod1_dest"])], "C BALANCE")
+
     def test_routes_to_the_amp_envelope(self):
         doc = preset_doc()
         for k in range(7):
@@ -418,7 +448,7 @@ class Converting(unittest.TestCase):
         c = self.convert(doc)
         self.assertEqual(sc.P_DESTS[int(c.values["mod1_dest"])], "AMP ATTACK")
         self.assertAlmostEqual(c.values["mod1_amount"], 0.4)
-        self.assertIn("1 route to the amp envelope's curve2", c.notes)
+        self.assertEqual(sc.P_DESTS[int(c.values["mod2_dest"])], "AMP CURVE D")
 
     def test_routes_find_dry_effects_and_ones_on_the_buses(self):
         doc = preset_doc()
@@ -453,6 +483,9 @@ class Converting(unittest.TestCase):
         doc["Oscillator0"]["WTOsc0"]["plainParams"] = {"kParamWarp": 0.5, "kParamWarpMenu": "kPD_OSC"}
         v = self.convert(doc).values
         self.assertEqual((v["a_warp_mode"], v["a_warp_src"]), (float(sc.WARPS.index("FM")), 1.0))     # PD by B
+        doc["Oscillator0"]["WTOsc0"]["plainParams"] = {"kParamWarp": 0.5, "kParamWarpMenu": "kRM_FILT2"}
+        v = self.convert(doc).values
+        self.assertEqual((v["a_warp_mode"], v["a_warp_src"]), (float(sc.WARPS.index("RING")), 6.0))   # by filter 2
 
     def test_all_the_way_to_files_and_back_into_prism(self):
         out = self.dir / "out"

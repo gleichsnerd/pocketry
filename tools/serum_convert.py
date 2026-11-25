@@ -193,11 +193,14 @@ P_DESTS = ("OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|
            "FX 9 MIX|FX 10 MIX|FX 11 MIX|FX 12 MIX|FX 9 A|FX 10 A|FX 11 A|FX 12 A|FX 9 B|FX 10 B|FX 11 B|FX 12 B|"
            "BUS 1 SEND|BUS 2 SEND|AMP ATTACK|AMP DECAY|AMP SUSTAIN|AMP RELEASE"
          "|FX 1 C|FX 2 C|FX 3 C|FX 4 C|FX 5 C|FX 6 C|FX 7 C|FX 8 C|FX 9 C|FX 10 C|FX 11 C|FX 12 C|FX 1 D|FX 2 D|FX 3 D|FX 4 D|FX 5 D|FX 6 D|FX 7 D|FX 8 D|FX 9 D|FX 10 D|FX 11 D|FX 12 D|FX 1 E|FX 2 E|FX 3 E|FX 4 E|FX 5 E|FX 6 E|FX 7 E|FX 8 E|FX 9 E|FX 10 E|FX 11 E|FX 12 E|FX 1 F|FX 2 F|FX 3 F|FX 4 F|FX 5 F|FX 6 F|FX 7 F|FX 8 F|FX 9 F|FX 10 F|FX 11 F|FX 12 F|F1 LEVEL|F2 LEVEL|NOISE COLOR|NOISE PAN|SUB PAN|SUB PITCH|A WIDTH|B WIDTH|C WIDTH|A SCAN|B SCAN|C SCAN"
-         "|LFO 1 SMOOTH|LFO 2 SMOOTH|LFO 3 SMOOTH|LFO 4 SMOOTH|LFO 5 SMOOTH|LFO 6 SMOOTH|LFO 7 SMOOTH|LFO 8 SMOOTH|LFO 9 SMOOTH|LFO 10 SMOOTH|LFO 1 PHASE|LFO 2 PHASE|LFO 3 PHASE|LFO 4 PHASE|LFO 5 PHASE|LFO 6 PHASE|LFO 7 PHASE|LFO 8 PHASE|LFO 9 PHASE|LFO 10 PHASE").split("|")
+         "|LFO 1 SMOOTH|LFO 2 SMOOTH|LFO 3 SMOOTH|LFO 4 SMOOTH|LFO 5 SMOOTH|LFO 6 SMOOTH|LFO 7 SMOOTH|LFO 8 SMOOTH|LFO 9 SMOOTH|LFO 10 SMOOTH|LFO 1 PHASE|LFO 2 PHASE|LFO 3 PHASE|LFO 4 PHASE|LFO 5 PHASE|LFO 6 PHASE|LFO 7 PHASE|LFO 8 PHASE|LFO 9 PHASE|LFO 10 PHASE"
+         "|FX 1 LEVEL|FX 2 LEVEL|FX 3 LEVEL|FX 4 LEVEL|FX 5 LEVEL|FX 6 LEVEL|FX 7 LEVEL|FX 8 LEVEL|FX 9 LEVEL|FX 10 LEVEL|FX 11 LEVEL|FX 12 LEVEL|FX 1 LO CUT|FX 2 LO CUT|FX 3 LO CUT|FX 4 LO CUT|FX 5 LO CUT|FX 6 LO CUT|FX 7 LO CUT|FX 8 LO CUT|FX 9 LO CUT|FX 10 LO CUT|FX 11 LO CUT|FX 12 LO CUT|FX 1 HI CUT|FX 2 HI CUT|FX 3 HI CUT|FX 4 HI CUT|FX 5 HI CUT|FX 6 HI CUT|FX 7 HI CUT|FX 8 HI CUT|FX 9 HI CUT|FX 10 HI CUT|FX 11 HI CUT|FX 12 HI CUT"
+         "|AMP CURVE A|AMP CURVE D|AMP CURVE R|ENV 2 CURVE A|ENV 2 CURVE D|ENV 2 CURVE R|ENV 3 CURVE A|ENV 3 CURVE D|ENV 3 CURVE R|ENV 4 CURVE A|ENV 4 CURVE D|ENV 4 CURVE R|A PHASE|B PHASE|C PHASE"
+         "|A BALANCE|B BALANCE|C BALANCE|SUB BALANCE|NOISE BALANCE").split("|")
 FILTER_TYPES = ("OFF|LOW 12|LOW 24|HIGH 12|HIGH 24|BAND|NOTCH|COMB|LOW 6|LOW 18|BAND 24|PEAK|ALLPASS|FORMANT|"
                 "LADDER|COMB-|DIFFUSE").split("|")
 WARPS = ("OFF|BEND|SYNC|PWM|ASYM|MIRROR|FLIP|QUANTIZE|PHASE DIST|SELF FM|FM|AM|RING|FOLD|DRIVE|LOW-PASS|"
-         "HIGH-PASS").split("|")
+         "HIGH-PASS|EVEN/ODD").split("|")
 FX_TYPES = ("OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|"
             "UTILITY|CONVOLVE").split("|")
 DIVISION_BEATS = [0, 0.125, 1 / 6, 0.25, 1 / 3, 0.375, 0.5, 2 / 3, 0.75, 1, 4 / 3, 1.5, 2, 4, 8, 16]
@@ -471,8 +474,7 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         k = [clamp(db / 60, 0, 1), 1.0 if ratio > 100 else clamp((ratio - 1) / 19, 0, 1),
              norm_log(q.get("kParamAttack", 10.0), 0.05, 100), norm_log(q.get("kParamRelease", 100.0), 5, 2000),
              clamp(q.get("kParamMakeup", 0.0) / 30, 0, 1), 0.3]
-        return "COMP", k, {"kParamThresh": 0, "kParamRatio": 1, "kParamAttack": 2, "kParamRelease": 3, "kParamMakeup": 4,
-                           "kParamLevelOut": 4}
+        return "COMP", k, {"kParamThresh": 0, "kParamRatio": 1, "kParamAttack": 2, "kParamRelease": 3, "kParamMakeup": 4}
     if kind == "FXEQ":
         q1 = 0.0 if int(q.get("kParamType1", 2)) != 2 else norm_log(0.2 * 50 ** (q.get("kParamReso1", 50.0) / 100), 0.1, 10)
         q2 = 0.0 if int(q.get("kParamType2", 2)) != 2 else norm_log(0.2 * 50 ** (q.get("kParamReso2", 50.0) / 100), 0.1, 10)
@@ -483,7 +485,7 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
     if kind == "FXDistortion":
         mode = DIST_MODES.get(str(q.get("kParamMode", "kTube")), 0)
         k = [clamp(q.get("kParamDrive", 25.0) / 100, 0, 1), mode / 8, 0.0, 1.0, 0.5, 0.667]
-        return "DISTORTION", k, {"kParamDrive": 0, "kParamFreq": 3, "kParamLevelOut": 5}
+        return "DISTORTION", k, {"kParamDrive": 0, "kParamFreq": 3}
     if kind == "FXFilter":
         t, _ = filter_type(q.get("kParamType", "L12"))
         kind_ = 2 if t in (3, 4) else 1 if t in (5, 10) else 3 if t == 6 else 0
@@ -501,7 +503,7 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         mono = q.get("kParamLFMono", 0) >= 0.5
         k = [0.5, clamp(q.get("kParamWidth", 100.0) / 200, 0, 1), 0.5,
              norm_log(q.get("kParamLFXover", 120.0), 20, 500) if mono else 0.0, 0.0, 0.5]
-        return "UTILITY", k, {"kParamLevelOut": 0, "kParamWidth": 1, "kParamBalance": 2}
+        return "UTILITY", k, {"kParamWidth": 1, "kParamBalance": 2}
     if kind == "FXConv":
         k = [clamp(q.get("kParamSize", 100.0) / 100, 0.05, 1), 0.5, 0.0, 1.0, 0.5, 0.5]
         return "CONVOLVE", k, {"kParamSize": 0, "kParamLowCut": 2, "kParamHighCut": 3}
@@ -577,6 +579,8 @@ class Convert:
         if dest == "kRoutingDestDirect":
             return 3.0
         bal = q.get("kParamFilterBalance", 50.0)
+        # where between filter 1 and 2 (0-100): Prism's BALANCE when its filters run side by side
+        self.values[{0: "a", 1: "b", 2: "c", 3: "noise", 4: "sub"}[i] + "_balance"] = clamp(bal / 100, 0, 1)
         return 0.0 if bal <= 10 else 1.0 if bal >= 90 else 2.0
 
     def set_osc(self, i):
@@ -590,6 +594,14 @@ class Convert:
         # Serum 2 keeps semitones as PITCH (whole) and COARSE PITCH (free); 1's SEMI as well:
         # all of it in octaves, semitones and the cents left over
         total = 12 * p["kParamOctave"] + p["kParamSemi"] + p.get("kParamPitch", 0.0) + p.get("kParamCoarsePit", 0.0)
+        if p.get("kParamPitchMode") == "Ratio":   # RATIO: the note's frequency times this
+            r = p.get("kParamPitchRatio", 1.0)
+            if r > 0:
+                total += 12 * math.log2(r)
+            elif r != 1.0:
+                self.note(f"osc {'ABC'[i]}: pitch ratio {r:g} taken as 1")
+        elif p.get("kParamPitchMode") not in (None, "Semitones", "Semi"):
+            self.note(f"osc {'ABC'[i]}: pitch mode {p['kParamPitchMode']} taken as semitones")
         octave = clamp(round(total / 12), -4, 4)
         semi = clamp(round(total - 12 * octave), -12, 12)
         v[f"{w}_octave"] = octave
@@ -644,8 +656,10 @@ class Convert:
                   "kDistSoft": "DRIVE", "kDistSoftClip": "DRIVE", "kDistSoftSat": "DRIVE", "kDistTube": "DRIVE",
                   "kDistTapeSat": "DRIVE", "kDistDiode1": "DRIVE", "kDistDiode2": "DRIVE", "kDistHardClip": "DRIVE",
                   "kDistStompBox": "DRIVE", "kDistZeroSquare": "DRIVE", "kDistAsym": "ASYM", "kDistRectify": "MIRROR",
-                  "kFilterLPF": "LOW-PASS", "kFilterHPF": "HIGH-PASS"}
-    WARP_SOURCES = {"OSC": ((1, 0, 0)), "OSC2": ((2, 2, 1)), "SUB": 3, "NOISE": 4}
+                  "kFilterLPF": "LOW-PASS", "kFilterHPF": "HIGH-PASS", "kEvenOdd": "EVEN/ODD",
+                  # from a filter's output (Prism's runs a block behind: the oscillators come first)
+                  "kFM_FILT1": "FM:F1", "kFM_FILT2": "FM:F2", "kFMX_FILT1": "FM:F1", "kFMX_FILT2": "FM:F2", "kFMP_FILT1": "FM:F1", "kFMP_FILT2": "FM:F2", "kPD_FILT1": "FM:F1", "kPD_FILT2": "FM:F2", "kAM_FILT1": "AM:F1", "kAM_FILT2": "AM:F2", "kRM_FILT1": "RING:F1", "kRM_FILT2": "RING:F2"}
+    WARP_SOURCES = {"OSC": ((1, 0, 0)), "OSC2": ((2, 2, 1)), "SUB": 3, "NOISE": 4, "F1": 5, "F2": 6}
 
     def warp(self, i, menu, amt, slot):
         """Prism's WARP MODE and amount for a Serum warp."""
@@ -1007,6 +1021,11 @@ class Convert:
                 v[f"{n}_mix"] = clamp(wet / 100, 0, 1) if wet is not None else FX_MIX_DEFAULT.get(name, 0.3)
             for j, x in enumerate(knobs):
                 v[f"{n}_{'abcdef'[j]}"] = round(clamp(float(x), 0, 1), 4)
+            # every Serum effect's output LEVEL (0-1, half way as is: taken as +-24 dB) is the slot's
+            # LEVEL; the utility's high- and low-pass are the slot's LO and HI CUT
+            v[f"{n}_out"] = round(clamp((q.get("kParamLevelOut", 0.5) - 0.5) * 48, -24, 24), 2)
+            v[f"{n}_lo"] = clamp(q.get("kParamHPF", 20.0), 20, 20000) if name == "UTILITY" else 20.0
+            v[f"{n}_hi"] = clamp(q.get("kParamLPF", 20000.0), 20, 20000) if name == "UTILITY" else 20000.0
             if name == "CONVOLVE":
                 ir = self.L.find(body.get("relativePathToIR"))
                 if ir:
@@ -1087,7 +1106,7 @@ class Convert:
         if kind == "WTOsc" and i in (0, 1, 2):
             W = "ABC"[i]
             table = {"kParamTablePos": (f"{W} POSITION", 1.0), "kParamWarp": (f"{W} WARP", 1.0),
-                     "kParamWarp2": (f"{W} WARP 2", 1.0)}
+                     "kParamWarp2": (f"{W} WARP 2", 1.0), "kParamInitialPhase": (f"{W} PHASE", 1.0)}
             return table.get(name) or self._no(f"to {str(name)[6:].lower()}")
         if kind in ("SampleOsc", "MultiSampleOsc") and i in (0, 1, 2) and name in ("kParamStart", "kParamSampleStart"):
             return (f"{'ABC'[i]} START", 1.0)
@@ -1099,6 +1118,8 @@ class Convert:
             table = {"kParamGrainLength": f"{W} WARP", "kParamDensity": f"{W} WARP 2"} if kind == "GranularOsc" else \
                 {"kParamWarp": f"{W} WARP", "kParamWarp2": f"{W} WARP 2"}
             return (table[name], 1.0) if name in table else self._no(f"to {kind[:-3].lower()} {str(name)[6:].lower()}")
+        if kind == "RoutingSlot" and name == "kParamFilterBalance" and i in (0, 1, 2, 3, 4):
+            return (f"{['A', 'B', 'C', 'NOISE', 'SUB'][i]} BALANCE", 1.0)
         if kind == "RoutingSlot" and name in ("kParamFXBus1Level", "kParamFXBus2Level"):
             # a source's send: Prism has one send to each bus, for everything
             return (f"BUS {name[11]} SEND", 1.0)
@@ -1110,6 +1131,8 @@ class Convert:
             if name in table:
                 return (f"F{i + 1} {table[name][0]}", table[name][1])
             return self._no(f"to filter {str(name)[6:].lower()}")
+        if kind == "Env" and i in (0, 1, 2, 3) and name in ("kParamCurve1", "kParamCurve2", "kParamCurve3"):
+            return (f"{'AMP' if i == 0 else f'ENV {i + 1}'} CURVE {'ADR'[int(name[-1]) - 1]}", 1.0)
         if kind == "Env" and i in (1, 2, 3):
             table = {"kParamAttack": "ATTACK", "kParamDecay": "DECAY", "kParamSustain": "SUSTAIN", "kParamRelease": "RELEASE"}
             if name in table:
@@ -1129,6 +1152,11 @@ class Convert:
             slot, where = at
             if name == "kParamWet" or name == "kParamDimEWet":   # the dimension's own wet is its mix
                 return (f"FX {slot + 1} MIX", 1.0)
+            slot_own = {"kParamLevelOut": "LEVEL"}
+            if kind == "FXUtils":
+                slot_own.update({"kParamHPF": "LO CUT", "kParamLPF": "HI CUT"})
+            if name in slot_own:
+                return (f"FX {slot + 1} {slot_own[name]}", 1.0)
             knob = where.get(name)
             if knob is not None and 0 <= knob < 6:
                 return (f"FX {slot + 1} {'ABCDEF'[knob]}", 1.0)

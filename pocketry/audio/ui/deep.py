@@ -175,10 +175,13 @@ DESTS = ("OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|B 
          "FX 9 MIX|FX 10 MIX|FX 11 MIX|FX 12 MIX|FX 9 A|FX 10 A|FX 11 A|FX 12 A|FX 9 B|FX 10 B|FX 11 B|FX 12 B|"
          "BUS 1 SEND|BUS 2 SEND|AMP ATTACK|AMP DECAY|AMP SUSTAIN|AMP RELEASE"
          "|FX 1 C|FX 2 C|FX 3 C|FX 4 C|FX 5 C|FX 6 C|FX 7 C|FX 8 C|FX 9 C|FX 10 C|FX 11 C|FX 12 C|FX 1 D|FX 2 D|FX 3 D|FX 4 D|FX 5 D|FX 6 D|FX 7 D|FX 8 D|FX 9 D|FX 10 D|FX 11 D|FX 12 D|FX 1 E|FX 2 E|FX 3 E|FX 4 E|FX 5 E|FX 6 E|FX 7 E|FX 8 E|FX 9 E|FX 10 E|FX 11 E|FX 12 E|FX 1 F|FX 2 F|FX 3 F|FX 4 F|FX 5 F|FX 6 F|FX 7 F|FX 8 F|FX 9 F|FX 10 F|FX 11 F|FX 12 F|F1 LEVEL|F2 LEVEL|NOISE COLOR|NOISE PAN|SUB PAN|SUB PITCH|A WIDTH|B WIDTH|C WIDTH|A SCAN|B SCAN|C SCAN"
-         "|LFO 1 SMOOTH|LFO 2 SMOOTH|LFO 3 SMOOTH|LFO 4 SMOOTH|LFO 5 SMOOTH|LFO 6 SMOOTH|LFO 7 SMOOTH|LFO 8 SMOOTH|LFO 9 SMOOTH|LFO 10 SMOOTH|LFO 1 PHASE|LFO 2 PHASE|LFO 3 PHASE|LFO 4 PHASE|LFO 5 PHASE|LFO 6 PHASE|LFO 7 PHASE|LFO 8 PHASE|LFO 9 PHASE|LFO 10 PHASE").split("|")
+         "|LFO 1 SMOOTH|LFO 2 SMOOTH|LFO 3 SMOOTH|LFO 4 SMOOTH|LFO 5 SMOOTH|LFO 6 SMOOTH|LFO 7 SMOOTH|LFO 8 SMOOTH|LFO 9 SMOOTH|LFO 10 SMOOTH|LFO 1 PHASE|LFO 2 PHASE|LFO 3 PHASE|LFO 4 PHASE|LFO 5 PHASE|LFO 6 PHASE|LFO 7 PHASE|LFO 8 PHASE|LFO 9 PHASE|LFO 10 PHASE"
+         "|FX 1 LEVEL|FX 2 LEVEL|FX 3 LEVEL|FX 4 LEVEL|FX 5 LEVEL|FX 6 LEVEL|FX 7 LEVEL|FX 8 LEVEL|FX 9 LEVEL|FX 10 LEVEL|FX 11 LEVEL|FX 12 LEVEL|FX 1 LO CUT|FX 2 LO CUT|FX 3 LO CUT|FX 4 LO CUT|FX 5 LO CUT|FX 6 LO CUT|FX 7 LO CUT|FX 8 LO CUT|FX 9 LO CUT|FX 10 LO CUT|FX 11 LO CUT|FX 12 LO CUT|FX 1 HI CUT|FX 2 HI CUT|FX 3 HI CUT|FX 4 HI CUT|FX 5 HI CUT|FX 6 HI CUT|FX 7 HI CUT|FX 8 HI CUT|FX 9 HI CUT|FX 10 HI CUT|FX 11 HI CUT|FX 12 HI CUT"
+         "|AMP CURVE A|AMP CURVE D|AMP CURVE R|ENV 2 CURVE A|ENV 2 CURVE D|ENV 2 CURVE R|ENV 3 CURVE A|ENV 3 CURVE D|ENV 3 CURVE R|ENV 4 CURVE A|ENV 4 CURVE D|ENV 4 CURVE R|A PHASE|B PHASE|C PHASE"
+         "|A BALANCE|B BALANCE|C BALANCE|SUB BALANCE|NOISE BALANCE").split("|")
 OSC = ["level", "octave", "semi", "fine", "position", "warp", "warp_mode", "warp2", "warp2_mode", "warp_src", "unison",
        "detune", "blend", "width", "pan", "phase", "random", "type", "route", "start", "loop", "loop_start", "loop_end",
-       "keytrack", "key_lo", "key_hi", "smp_random"]
+       "keytrack", "key_lo", "key_hi", "smp_random", "scan", "balance"]
 ROUTES = 64
 FX_SLOTS = 12
 FX_TYPES = "OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|UTILITY|CONVOLVE".split("|")
@@ -304,7 +307,7 @@ def FxSlots(slot: str, first: int = 1, count: int = 2):
         help_ = "   ".join(f"{k}:{w}" for k, w in zip("ABCDEF", FX_KNOBS.get(kind, "- - - - - -").split()) if w != "-")
         parts.append(Text(f"FX {n}  {kind}   {help_}" if ty else f"FX {n}  OFF", style="caption", key=f"h{n}"))
         parts.append(Grid(*[ParamKnob(f"{slot}.fx{n}_{k}", key=f"{n}{k}")
-                            for k in ("type", "place", "mix", "a", "b", "c", "d", "e", "f")], cols=9))
+                            for k in ("type", "place", "mix", "a", "b", "c", "d", "e", "f", "out", "lo", "hi")], cols=9))
     return Column(*parts, gap="sm")
 
 
@@ -316,8 +319,9 @@ def prism_pages(slot: str) -> list:
         ("OSC A", _ids(slot, [f"a_{n}" for n in OSC]), "knobs"),
         ("OSC B", _ids(slot, [f"b_{n}" for n in OSC]), "knobs"),
         ("OSC C", _ids(slot, [f"c_{n}" for n in OSC]), "knobs"),
-        ("SUB+NOISE", _ids(slot, ["sub_level", "sub_octave", "sub_shape", "sub_route", "noise_level", "noise_color",
-                                  "noise_type", "noise_pitch", "noise_route", "noise_phase", "noise_random", "route"]), "knobs"),
+        ("SUB+NOISE", _ids(slot, ["sub_level", "sub_octave", "sub_shape", "sub_route", "sub_balance", "noise_level",
+                                  "noise_color", "noise_type", "noise_pitch", "noise_route", "noise_phase", "noise_random",
+                                  "noise_balance", "route"]), "knobs"),
         ("FILTERS", _ids(slot, [f"f{n}_{k}" for n in (1, 2) for k in ("type", "cutoff", "reso", "drive", "key", "mix",
                                                                        "var", "spread")]), "knobs"),
         ("ENV 1+2", _ids(slot, ["env_attack", "env_decay", "env_sustain", "env_release"] + env(2)), "knobs"),
