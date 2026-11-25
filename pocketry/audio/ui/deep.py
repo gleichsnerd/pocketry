@@ -161,68 +161,96 @@ def DronePages(slot: str):
 # ---------------------------------------------------------------------------
 # Prism
 # ---------------------------------------------------------------------------
-SOURCES = ["OFF", "ENV 1", "ENV 2", "ENV 3", "LFO 1", "LFO 2", "LFO 3", "LFO 4", "VELOCITY", "KEY", "MACRO 1",
-           "MACRO 2", "MACRO 3", "MACRO 4", "NOTE RANDOM"]
-DESTS = ["OFF", "A LEVEL", "A PITCH", "A FINE", "A POSITION", "A WARP", "A DETUNE", "A PAN", "B LEVEL", "B PITCH",
-         "B FINE", "B POSITION", "B WARP", "B DETUNE", "B PAN", "SUB LEVEL", "NOISE LEVEL", "F1 CUTOFF", "F1 RESO",
-         "F1 DRIVE", "F1 MIX", "F2 CUTOFF", "F2 RESO", "F2 DRIVE", "F2 MIX", "LFO 1 RATE", "LFO 2 RATE", "LFO 3 RATE",
-         "LFO 4 RATE", "AMP", "PAN", "PITCH"]
-OSC = ["level", "octave", "semi", "fine", "position", "warp", "unison", "detune", "width", "pan", "phase", "random"]
+SOURCES = ("OFF|ENV 1|ENV 2|ENV 3|LFO 1|LFO 2|LFO 3|LFO 4|VELOCITY|KEY|MACRO 1|MACRO 2|MACRO 3|MACRO 4|NOTE RANDOM|"
+           "ENV 4|LFO 5|LFO 6|LFO 7|LFO 8|LFO 9|LFO 10|MACRO 5|MACRO 6|MACRO 7|MACRO 8|PRESSURE|PITCH BEND|"
+           "NOTE RANDOM 2|SLIDE").split("|")
+DESTS = ("OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|B PITCH|B FINE|B POSITION|B WARP|"
+         "B DETUNE|B PAN|SUB LEVEL|NOISE LEVEL|F1 CUTOFF|F1 RESO|F1 DRIVE|F1 MIX|F2 CUTOFF|F2 RESO|F2 DRIVE|F2 MIX|"
+         "LFO 1 RATE|LFO 2 RATE|LFO 3 RATE|LFO 4 RATE|AMP|PAN|PITCH|C LEVEL|C PITCH|C FINE|C POSITION|C WARP|"
+         "C DETUNE|C PAN|A WARP 2|B WARP 2|C WARP 2|F1 VAR|F2 VAR|LFO 5 RATE|LFO 6 RATE|LFO 7 RATE|LFO 8 RATE|"
+         "LFO 9 RATE|LFO 10 RATE|ENV 2 ATTACK|ENV 2 DECAY|ENV 2 SUSTAIN|ENV 2 RELEASE|ENV 3 ATTACK|ENV 3 DECAY|"
+         "ENV 3 SUSTAIN|ENV 3 RELEASE|ENV 4 ATTACK|ENV 4 DECAY|ENV 4 SUSTAIN|ENV 4 RELEASE|A START|B START|C START|"
+         "FX 1 MIX|FX 2 MIX|FX 3 MIX|FX 4 MIX|FX 5 MIX|FX 6 MIX|FX 7 MIX|FX 8 MIX|FX 1 A|FX 2 A|FX 3 A|FX 4 A|"
+         "FX 5 A|FX 6 A|FX 7 A|FX 8 A|FX 1 B|FX 2 B|FX 3 B|FX 4 B|FX 5 B|FX 6 B|FX 7 B|FX 8 B").split("|")
+OSC = ["level", "octave", "semi", "fine", "position", "warp", "warp_mode", "warp2", "warp2_mode", "warp_src", "unison",
+       "detune", "blend", "width", "pan", "phase", "random", "type", "route", "start", "loop", "loop_start", "loop_end",
+       "keytrack", "key_lo", "key_hi", "smp_random"]
+ROUTES = 32
+FX_TYPES = "OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|UTILITY|CONVOLVE".split("|")
+# what each effect's six knobs do (prism_fx.h)
+FX_KNOBS = {
+    "REVERB": "size decay damp pre-dly width lo-cut", "DELAY": "time-L time-R feedback tone mode sync",
+    "CHORUS": "rate depth delay feedback tone width", "FLANGER": "rate depth feedback delay stereo -",
+    "PHASER": "rate depth feedback centre stages stereo", "COMP": "thresh ratio attack release makeup knee",
+    "MULTIBAND": "depth time low mid high upward", "EQ": "freq-1 gain-1 q-1 freq-2 gain-2 q-2",
+    "DISTORTION": "drive mode lo-cut tone bias output", "FILTER": "type cutoff reso drive - -",
+    "DIMENSION": "size rate depth - width -", "FREQ SHIFT": "shift feedback stereo - - -",
+    "UTILITY": "gain width pan mono-lo flip -", "CONVOLVE": "length - lo-cut hi-cut width -",
+}
 
 
 @component
 def PrismFace(slot: str, height: int = 92):
-    """Both oscillators' tables, the frame each reads drawn bright (dim when
-    the oscillator is off), and the routes in use."""
+    """The three oscillators: each table with the frame it reads drawn bright
+    (dim when the oscillator is off), or its sample and how many zones; and
+    the routes and effects in use."""
     audio, t = use_audio(), use_theme()
     eng, idx = audio.engine, audio.engine.slot(slot).index
     p = audio.params
 
     def state():
-        routes = sum(1 for r in range(1, 17) if p[f"{slot}.mod{r}_source"].value >= 1 and p[f"{slot}.mod{r}_dest"].value >= 1
-                     and p[f"{slot}.mod{r}_amount"].value != 0)
-        return (round(eng.readout(idx, 0), 3), round(eng.readout(idx, 4), 3), int(eng.readout(idx, 2)),
-                int(eng.readout(idx, 3)), round(p[f"{slot}.a_level"].value, 2), round(p[f"{slot}.b_level"].value, 2),
-                round(p[f"{slot}.a_position"].value, 3), round(p[f"{slot}.b_position"].value, 3),
-                round(eng.readout(idx, 1), 2), routes, audio.wavetables.get(slot, ""), audio.wavetables.get(f"{slot}:b", ""))
+        routes = sum(1 for r in range(1, ROUTES + 1) if p[f"{slot}.mod{r}_source"].value >= 1
+                     and p[f"{slot}.mod{r}_dest"].value >= 1 and p[f"{slot}.mod{r}_amount"].value != 0)
+        fx = tuple(FX_TYPES[int(p[f"{slot}.fx{n}_type"].value)] for n in range(1, 9) if p[f"{slot}.fx{n}_type"].value >= 1)
+        oscs = tuple((round(eng.readout(idx, (0, 4, 6)[w]), 3), int(eng.readout(idx, (2, 3, 5)[w])),
+                      round(p[f"{slot}.{o}_level"].value, 2), round(p[f"{slot}.{o}_position"].value, 3),
+                      int(p[f"{slot}.{o}_type"].value), int(eng.readout(idx, 7 + w)),
+                      audio.wavetables.get(slot if o == "a" else f"{slot}:{o}", ""))
+                     for w, o in enumerate("abc"))
+        return oscs, round(eng.readout(idx, 1), 2), routes, fx
 
     def painter(surf, rect, _states) -> None:
-        heard_a, heard_b, fa, fb, la, lb, pa, pb, loud, routes, ta, tb = state()
+        oscs, loud, routes, fx = state()
         inner = _frame(surf, t, rect)
-        half = inner.width / 2
-        for w, (heard, frames, level, pos, table, base) in enumerate(((heard_a, fa, la, pa, ta, 100),
-                                                                      (heard_b, fb, lb, pb, tb, 20100))):
-            box = pygame.Rect(inner.left + w * half, inner.top, half - 6, inner.height - 14)
+        third = inner.width / 3
+        for w, (heard, frames, level, pos, kind, zones, table) in enumerate(oscs):
+            box = pygame.Rect(inner.left + w * third, inner.top, third - 6, inner.height - 14)
             pygame.draw.rect(surf, t.color("bg"), box, border_radius=t.radius("md"))
             on = level > 0
-            f = int(round((heard if loud > 0.02 and on else pos) * max(0, frames - 1)))
-            mid, amp = box.centery, box.height * 0.36
-            pts = [(box.left + 4 + i * (box.width - 8) / 63, mid - eng.readout(idx, base + f * 64 + i) * amp)
-                   for i in range(64)]
-            pygame.draw.lines(surf, t.color(("accent" if loud > 0.02 else "text") if on else "track"), False, pts,
-                              2 if on else 1)
-            name = Path(table).stem.upper() if table else "BUILT-IN"
-            paint.label(surf, f"{'AB'[w]}  {name}  {f + 1}/{frames}" + ("" if on else "  OFF"),
-                        (box.left + 4, box.top + 2, box.width - 8, 12), "xs", "muted")
-        paint.label(surf, f"{routes} ROUTE{'S' if routes != 1 else ''} IN USE",
-                    (inner.left, inner.bottom - 12, inner.width, 12), "xs", "muted")
+            if kind == 1:
+                name = f"SAMPLE  {zones} ZONE{'S' if zones != 1 else ''}" if zones else "SAMPLE  NONE"
+                pygame.draw.line(surf, t.color("accent" if on and zones else "track"), (box.left + 4, box.centery),
+                                 (box.right - 4, box.centery), 2 if on else 1)
+            else:
+                f = int(round((heard if loud > 0.02 and on else pos) * max(0, frames - 1)))
+                mid, amp = box.centery, box.height * 0.36
+                base = 100 + 20000 * w
+                pts = [(box.left + 4 + i * (box.width - 8) / 63, mid - eng.readout(idx, base + f * 64 + i) * amp)
+                       for i in range(64)]
+                pygame.draw.lines(surf, t.color(("accent" if loud > 0.02 else "text") if on else "track"), False, pts,
+                                  2 if on else 1)
+                name = f"{Path(table).stem.upper() if table else 'BUILT-IN'}  {f + 1}/{frames}"
+            paint.label(surf, f"{'ABC'[w]}  {name}" + ("" if on else "  OFF"), (box.left + 4, box.top + 2, box.width - 8, 12),
+                        "xs", "muted")
+        tail = f"{routes} ROUTE{'S' if routes != 1 else ''}" + (f"   FX: {' > '.join(fx)}" if fx else "")
+        paint.label(surf, tail, (inner.left, inner.bottom - 12, inner.width, 12), "xs", "muted")
 
     return Draw(painter, watch=state, height=height)
 
 
 @component
 def RouteList(slot: str, first: int = 1, count: int = 6):
-    """Routes `first` .. `first + count - 1` as rows of source, destination and
-    amount. Hold A and press up or down on a cell to change it (Y for fine
-    amounts); X clears the row."""
+    """Routes `first` .. `first + count - 1` as rows of source, destination,
+    amount and AUX (the source the route is scaled by). Hold A and press up or
+    down on a cell to change it (Y for fine amounts); X clears the row."""
     audio = use_audio()
     p = audio.params
     rows = use_watch(lambda: tuple((int(p[f"{slot}.mod{r}_source"].value), int(p[f"{slot}.mod{r}_dest"].value),
-                                    round(p[f"{slot}.mod{r}_amount"].value, 3))
+                                    round(p[f"{slot}.mod{r}_amount"].value, 3), int(p[f"{slot}.mod{r}_aux"].value))
                                    for r in range(first, first + count)))
 
     def cells(r: int, row):
-        src, dst, amt = row
+        src, dst, amt, aux = row
         on = src > 0 and dst > 0 and amt != 0
 
         def stepper(name: str, top: int):
@@ -238,36 +266,65 @@ def RouteList(slot: str, first: int = 1, count: int = 6):
             if ev.kind == "press" and ev.button == "X":
                 p[f"{slot}.mod{r}_source"].set(0)
                 p[f"{slot}.mod{r}_amount"].set(0.0)
+                p[f"{slot}.mod{r}_aux"].set(0)
                 return True
             return False
         style = "step step.now" if on else "step"
-        return [Box(Text(f"{r}. {SOURCES[src] if src < len(SOURCES) else '?'}", style="step.label"), style=style,
-                    focusable=True, focus_id=f"route:{slot}:{r}:s", adjust="hold", on_adjust=stepper("source", 14),
-                    on_button=clear, key=f"{r}s"),
-                Box(Text(DESTS[dst] if dst < len(DESTS) else "?", style="step.label"), style=style, focusable=True,
-                    focus_id=f"route:{slot}:{r}:d", adjust="hold", on_adjust=stepper("dest", 31), on_button=clear,
-                    key=f"{r}d"),
+        name = lambda xs, i: xs[i] if i < len(xs) else "?"  # noqa: E731
+        return [Box(Text(f"{r}. {name(SOURCES, src)}", style="step.label"), style=style,
+                    focusable=True, focus_id=f"route:{slot}:{r}:s", adjust="hold",
+                    on_adjust=stepper("source", len(SOURCES) - 1), on_button=clear, key=f"{r}s"),
+                Box(Text(name(DESTS, dst), style="step.label"), style=style, focusable=True,
+                    focus_id=f"route:{slot}:{r}:d", adjust="hold", on_adjust=stepper("dest", len(DESTS) - 1),
+                    on_button=clear, key=f"{r}d"),
                 Box(Text(f"{amt:+.2f}", style="step.label"), style=style, focusable=True, focus_id=f"route:{slot}:{r}:a",
-                    adjust="hold", on_adjust=amount, on_button=clear, key=f"{r}a")]
+                    adjust="hold", on_adjust=amount, on_button=clear, key=f"{r}a"),
+                Box(Text(f"x {name(SOURCES, aux)}" if aux else "-", style="step.label"), style=style, focusable=True,
+                    focus_id=f"route:{slot}:{r}:x", adjust="hold", on_adjust=stepper("aux", len(SOURCES) - 1),
+                    on_button=clear, key=f"{r}x")]
     flat = [c for r, row in zip(range(first, first + count), rows) for c in cells(r, row)]
-    return Column(Grid(*flat, cols=3), height=30 * count)
+    return Column(Grid(*flat, cols=4), height=30 * count)
+
+
+@component
+def FxSlots(slot: str, first: int = 1, count: int = 2):
+    """Effect slots `first`.. with their knobs, each row headed by what its A-F do for the effect chosen."""
+    from .views import ParamKnob
+    audio = use_audio()
+    p = audio.params
+    types = use_watch(lambda: tuple(int(p[f"{slot}.fx{n}_type"].value) for n in range(first, first + count)))
+    parts = []
+    for n, ty in zip(range(first, first + count), types):
+        kind = FX_TYPES[ty] if ty < len(FX_TYPES) else "?"
+        help_ = "   ".join(f"{k}:{w}" for k, w in zip("ABCDEF", FX_KNOBS.get(kind, "- - - - - -").split()) if w != "-")
+        parts.append(Text(f"FX {n}  {kind}   {help_}" if ty else f"FX {n}  OFF", style="caption", key=f"h{n}"))
+        parts.append(Grid(*[ParamKnob(f"{slot}.fx{n}_{k}", key=f"{n}{k}") for k in ("type", "mix", "a", "b", "c", "d", "e", "f")],
+                          cols=8))
+    return Column(*parts, gap="sm")
 
 
 def prism_pages(slot: str) -> list:
+    hint = "hold A + up/down change   X clear"
+    lfo = lambda ns: _ids(slot, [f"lfo{n}_{k}" for n in ns for k in ("rate", "sync", "shape", "mode", "phase", "rise", "smooth")])  # noqa: E731
+    env = lambda n: [f"env{n}_{k}" for k in ("attack", "hold", "decay", "sustain", "release", "curve_a", "curve_d", "curve_r")]  # noqa: E731
     return [
         ("OSC A", _ids(slot, [f"a_{n}" for n in OSC]), "knobs"),
         ("OSC B", _ids(slot, [f"b_{n}" for n in OSC]), "knobs"),
-        ("SUB+NOISE", _ids(slot, ["sub_level", "sub_octave", "sub_shape", "noise_level", "noise_color", "route"]),
-         "knobs"),
-        ("FILTERS", _ids(slot, [f"f{n}_{k}" for n in (1, 2) for k in ("type", "cutoff", "reso", "drive", "key", "mix")]),
-         "knobs"),
-        ("ENVELOPES", _ids(slot, ["env_attack", "env_decay", "env_sustain", "env_release"]
-                           + [f"env{n}_{k}" for n in (2, 3) for k in ("attack", "decay", "sustain", "release")]), "knobs"),
-        ("LFO", _ids(slot, [f"lfo{n}_{k}" for n in range(1, 5) for k in ("rate", "sync", "shape", "mode")]), "knobs"),
-        ("MACROS", _ids(slot, [f"macro{n}" for n in range(1, 5)]), "knobs"),
-        ("ROUTES 1-6", RouteList(slot, 1, 6), "hold A + up/down change   X clear"),
-        ("ROUTES 7-12", RouteList(slot, 7, 6), "hold A + up/down change   X clear"),
-        ("ROUTES 13-16", RouteList(slot, 13, 4), "hold A + up/down change   X clear"),
+        ("OSC C", _ids(slot, [f"c_{n}" for n in OSC]), "knobs"),
+        ("SUB+NOISE", _ids(slot, ["sub_level", "sub_octave", "sub_shape", "sub_route", "noise_level", "noise_color",
+                                  "noise_type", "noise_pitch", "noise_route", "noise_phase", "noise_random", "route"]), "knobs"),
+        ("FILTERS", _ids(slot, [f"f{n}_{k}" for n in (1, 2) for k in ("type", "cutoff", "reso", "drive", "key", "mix",
+                                                                       "var", "spread")]), "knobs"),
+        ("ENV 1+2", _ids(slot, ["env_attack", "env_decay", "env_sustain", "env_release"] + env(2)), "knobs"),
+        ("ENV 3+4", _ids(slot, env(3) + env(4)), "knobs"),
+        ("LFO 1-3", lfo((1, 2, 3)), "knobs"),
+        ("LFO 4-6", lfo((4, 5, 6)), "knobs"),
+        ("LFO 7-9", lfo((7, 8, 9)), "knobs"),
+        ("LFO 10", lfo((10,)), "knobs"),
+        ("MACROS", _ids(slot, [f"macro{n}" for n in range(1, 9)]), "knobs"),
+        *[(f"ROUTES {a}-{a + 5 if a + 5 <= ROUTES else ROUTES}", RouteList(slot, a, min(6, ROUTES - a + 1)), hint)
+          for a in range(1, ROUTES + 1, 6)],
+        *[(f"FX {a}-{a + 1}", FxSlots(slot, a, 2), "knobs") for a in (1, 3, 5, 7)],
         ("AMP", _ids(slot, ["level", "glide", "play_mode"]), "knobs"),
     ]
 

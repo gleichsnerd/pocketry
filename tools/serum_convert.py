@@ -2,30 +2,32 @@
 """Turn Serum 2 presets (.SerumPreset) into Prism presets.
 
 On your own computer, from your own presets: what this writes stays
-yours, and nothing here ships a preset or a table. Each preset becomes
-"<name>.json" in --out (a Prism preset, see host/presets.py) with its
-wavetables beside it in "tables/", and a line in the report saying what
-did not come across.
+yours, and nothing here ships a preset, a table or a sample. Each preset
+becomes "<name>.json" in --out (a Prism preset, see host/presets.py), with
+what it plays beside it: wavetables in "tables/", samples and noises in
+"samples/", impulse responses in "irs/"; and a line in the report for
+what didn't come across.
 
     python3 tools/serum_convert.py ~/presets/*.SerumPreset --out ~/prism \\
-        --tables "~/Documents/Xfer/Serum 2 Presets/Tables"
+        --serum "~/Documents/Xfer/Serum 2 Presets"
 
     # copy --out into your Pocketry user folder's presets/prism/ (on the
     # handheld too), or point --out straight at it
 
-Prism has two wavetable oscillators where Serum has three, four LFOs to
-its ten, four macros to its eight and no effects, so a conversion keeps
-the two loudest table oscillators, the LFOs, macros and envelopes the
-routes use most, and the sound's core (tables, pitch, unison, filters,
-envelopes, its 16 busiest routes). Sample, granular and spectral
-oscillators, the effects rack and per-route curves are left out, and the
-report says so per preset.
+Prism has what Serum's voice has: three oscillators (wavetable, sample or
+multisample) with unison, two warps and their routing; sub and noise
+(sampled too); two filters; four envelopes; ten LFOs (drawn shapes kept);
+eight macros; and an effects rack of eight. The converter maps all of it,
+and says what it couldn't: routes past Prism's 32 (Serum has 64), effects
+past eight or of kinds Prism lacks (the band splitter), Serum's FX buses
+(folded into the one rack), granular and spectral oscillators (played as
+their tables), the amp envelope's curves.
 
-Wavetables come from, in order: the preset itself (tables it embeds),
---tables (your Serum 2 Tables folder: matched by path, then by name),
-another preset in the same batch that embeds the same table, or a
-stand-in drawn here from the table's name (a saw for "SawRounded"),
-which the report flags.
+What a preset plays comes from, in order: the preset itself (tables and
+noises it embeds), --serum (your Serum 2 folder: its Tables, Noises,
+samples and impulse responses, matched by path, then by name), another
+preset of the batch that embeds the same table, or for a table a stand-in
+drawn from its name, which the report flags.
 
 Reading a preset needs a zstd decoder: `pip install zstandard` (Python
 3.14 has one built in). The rest is the standard library.
@@ -36,6 +38,7 @@ import argparse
 import json
 import math
 import re
+import shutil
 import struct
 import sys
 from pathlib import Path
@@ -154,34 +157,49 @@ def read(path) -> dict:
     return doc
 
 
+
 # -- what Serum's controls mean ----------------------------------------------------------
 # Where a preset leaves a control at its default Serum 2 doesn't write it;
 # these are those defaults, as far as the presets themselves show them.
 OSC_DEFAULT = {"kParamVolume": 0.75, "kParamOctave": 0.0, "kParamSemi": 0.0, "kParamFine": 0.0,
                "kParamUnison": 1.0, "kParamDetune": 0.25, "kParamPan": 0.0}
-ENV_DEFAULT = {"kParamAttack": 0.0005, "kParamDecay": 1.0, "kParamSustain": 1.0, "kParamRelease": 0.015}
+ENV_DEFAULT = {"kParamAttack": 0.0005, "kParamHold": 0.0, "kParamDecay": 1.0, "kParamSustain": 1.0,
+               "kParamRelease": 0.015, "kParamCurve1": 50.0, "kParamCurve2": 66.6, "kParamCurve3": 66.6}
 FILTER_DEFAULT = {"kParamType": "L12", "kParamFreq": 0.5, "kParamReso": 10.0, "kParamDrive": 0.0,
-                  "kParamWet": 100.0}
+                  "kParamWet": 100.0, "kParamVar": 50.0}
+# the routing slots: A and the sub go through the filter unless told otherwise, B and C and the noise straight out
+ROUTE_DEFAULT = {0: "kRoutingDestFilter", 1: "kRoutingDestDirect", 2: "kRoutingDestDirect", 3: "kRoutingDestDirect",
+                 4: "kRoutingDestFilter"}
 
 # mod sources: Serum's numbers
-SRC_ENV = {1: 1, 2: 2, 3: 3, 4: 4}
 SRC_LFO = range(6, 16)            # LFO 1-10
 SRC_VEL, SRC_NOTE = 16, 17
 SRC_RANDOM = {20, 21, 22, 59}     # per-note random values
 SRC_MACRO = range(25, 33)         # macros 1-8
 
 # Prism's (native/src/instruments/prism.c)
-P_SOURCES = ["OFF", "ENV 1", "ENV 2", "ENV 3", "LFO 1", "LFO 2", "LFO 3", "LFO 4", "VELOCITY", "KEY",
-             "MACRO 1", "MACRO 2", "MACRO 3", "MACRO 4", "NOTE RANDOM"]
-P_DESTS = ["OFF", "A LEVEL", "A PITCH", "A FINE", "A POSITION", "A WARP", "A DETUNE", "A PAN", "B LEVEL",
-           "B PITCH", "B FINE", "B POSITION", "B WARP", "B DETUNE", "B PAN", "SUB LEVEL", "NOISE LEVEL",
-           "F1 CUTOFF", "F1 RESO", "F1 DRIVE", "F1 MIX", "F2 CUTOFF", "F2 RESO", "F2 DRIVE", "F2 MIX",
-           "LFO 1 RATE", "LFO 2 RATE", "LFO 3 RATE", "LFO 4 RATE", "AMP", "PAN", "PITCH"]
-FILTER_TYPES = ["OFF", "LOW 12", "LOW 24", "HIGH 12", "HIGH 24", "BAND", "NOTCH", "COMB"]
-LFO_SHAPES = ["SINE", "TRIANGLE", "SAW UP", "SAW DOWN", "SQUARE", "RANDOM", "SMOOTH"]
-ROUTES = 16
+P_SOURCES = ("OFF|ENV 1|ENV 2|ENV 3|LFO 1|LFO 2|LFO 3|LFO 4|VELOCITY|KEY|MACRO 1|MACRO 2|MACRO 3|MACRO 4|"
+             "NOTE RANDOM|ENV 4|LFO 5|LFO 6|LFO 7|LFO 8|LFO 9|LFO 10|MACRO 5|MACRO 6|MACRO 7|MACRO 8|PRESSURE|"
+             "PITCH BEND|NOTE RANDOM 2|SLIDE").split("|")
+P_DESTS = ("OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|B PITCH|B FINE|B POSITION|B WARP|"
+           "B DETUNE|B PAN|SUB LEVEL|NOISE LEVEL|F1 CUTOFF|F1 RESO|F1 DRIVE|F1 MIX|F2 CUTOFF|F2 RESO|F2 DRIVE|F2 MIX|"
+           "LFO 1 RATE|LFO 2 RATE|LFO 3 RATE|LFO 4 RATE|AMP|PAN|PITCH|C LEVEL|C PITCH|C FINE|C POSITION|C WARP|"
+           "C DETUNE|C PAN|A WARP 2|B WARP 2|C WARP 2|F1 VAR|F2 VAR|LFO 5 RATE|LFO 6 RATE|LFO 7 RATE|LFO 8 RATE|"
+           "LFO 9 RATE|LFO 10 RATE|ENV 2 ATTACK|ENV 2 DECAY|ENV 2 SUSTAIN|ENV 2 RELEASE|ENV 3 ATTACK|ENV 3 DECAY|"
+           "ENV 3 SUSTAIN|ENV 3 RELEASE|ENV 4 ATTACK|ENV 4 DECAY|ENV 4 SUSTAIN|ENV 4 RELEASE|A START|B START|C START|"
+           "FX 1 MIX|FX 2 MIX|FX 3 MIX|FX 4 MIX|FX 5 MIX|FX 6 MIX|FX 7 MIX|FX 8 MIX|FX 1 A|FX 2 A|FX 3 A|FX 4 A|"
+           "FX 5 A|FX 6 A|FX 7 A|FX 8 A|FX 1 B|FX 2 B|FX 3 B|FX 4 B|FX 5 B|FX 6 B|FX 7 B|FX 8 B").split("|")
+FILTER_TYPES = ("OFF|LOW 12|LOW 24|HIGH 12|HIGH 24|BAND|NOTCH|COMB|LOW 6|LOW 18|BAND 24|PEAK|ALLPASS|FORMANT|"
+                "LADDER|COMB-|DIFFUSE").split("|")
+WARPS = ("OFF|BEND|SYNC|PWM|ASYM|MIRROR|FLIP|QUANTIZE|PHASE DIST|SELF FM|FM|AM|RING|FOLD|DRIVE|LOW-PASS|"
+         "HIGH-PASS").split("|")
+FX_TYPES = ("OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|"
+            "UTILITY|CONVOLVE").split("|")
+DIVISION_BEATS = [0, 0.125, 1 / 6, 0.25, 1 / 3, 0.375, 0.5, 2 / 3, 0.75, 1, 4 / 3, 1.5, 2, 4, 8, 16]
+ROUTES, FX_SLOTS = 32, 8
 CUT_LO, CUT_HI = 8.0, 22000.0      # Serum's cutoff knob, 0..1, log between these
 CUT_MOD = math.log(CUT_HI / CUT_LO) / math.log(20000.0 / 20.0)   # its range in Prism's
+OSCS = "abc"
 
 
 def cutoff_hz(x: float) -> float:
@@ -189,24 +207,39 @@ def cutoff_hz(x: float) -> float:
 
 
 def filter_type(name: str) -> tuple[int, bool]:
-    """Prism's FILTER TYPE for a Serum filter, and whether that's exact."""
+    """Prism's FILTER TYPE for a Serum filter, and whether that's a close match (0: an effect, left out)."""
     n = str(name)
-    if "Comb" in n:
-        return 7, True
+    exact = {"L6": 8, "L12": 1, "L18": 9, "L24": 2, "MgL12": 1, "MgL18": 9, "MgL24": 2, "H6": 3, "H12": 3, "H18": 4,
+             "H24": 4, "MgH12": 3, "MgH24": 4, "B12": 5, "B24": 10, "N12": 6, "N24": 6, "Allpasses": 12, "Reverb1": 16,
+             "LadderAcid": 14, "Comb+": 7, "Comb-": 15}
+    if n in exact:
+        return exact[n], True
+    if "Ladder" in n or "Acid" in n:
+        return 14, True
+    if n.startswith("Comb"):
+        return (15 if "-" in n else 7), True
+    if n.startswith("Formant") or "Vowel" in n:
+        return 13, True
+    if n.startswith("Peak") or "Bell" in n:
+        return 11, True
+    if n.startswith(("Allpass", "Phaser", "Flange")):
+        return 12, False
+    if n.startswith("Reverb") or "Diffus" in n:
+        return 16, False
     if n.startswith(("H", "MgH")):
-        return (4 if "24" in n else 3), n in ("H12", "H24")
+        return (4 if "24" in n or "18" in n else 3), False
     if n.startswith(("B", "MgB")):
-        return 5, True
+        return (10 if "24" in n else 5), False
     if n.startswith(("N", "MgN")):
-        return 6, True
-    if re.match(r"(L\d|LN|LH|LB|MgL|Ladder|Acid)", n) or "Low" in n:
-        return (2 if ("24" in n or "18" in n or "Ladder" in n) else 1), n in ("L12", "L24", "MgL24", "L6", "L18")
-    return 0, False  # reverb, allpass, formant ... filters that are effects
+        return 6, False
+    if re.match(r"(L|MgL)", n) or "Low" in n:
+        return (2 if "24" in n else 9 if "18" in n else 8 if "6" in n else 1), False
+    return 0, False
 
 
 def pp(block) -> dict:
     """A module's own controls: "default" (none changed) is {}."""
-    p = (block or {}).get("plainParams")
+    p = (block or {}).get("plainParams") if isinstance(block, dict) else None
     return p if isinstance(p, dict) else {}
 
 
@@ -214,14 +247,19 @@ def clamp(v, lo, hi):
     return lo if v < lo else hi if v > hi else v
 
 
-# -- converting ----------------------------------------------------------------------------
-class Tables:
-    """Finds each Serum table the batch uses: embedded, in --tables, embedded by
-    another preset of the batch, or a stand-in drawn from its name."""
+def norm_log(v: float, lo: float, hi: float) -> float:
+    """Where v sits on a log knob from lo to hi, 0..1."""
+    return clamp(math.log(max(v, lo) / lo) / math.log(hi / lo), 0.0, 1.0)
+
+
+# -- finding what a preset plays -----------------------------------------------------------
+class Library:
+    """Finds each file the batch uses: embedded, in --serum folders (by path, then
+    by name), embedded by another preset of the batch, or (tables) a stand-in."""
 
     def __init__(self, dirs=()):
         self.dirs = [Path(d).expanduser() for d in dirs]
-        self.embedded = {}  # relative path -> (frames, frame length)
+        self.embedded = {}  # table path -> (frames, frame length)
         self._index = None
 
     def harvest(self, doc):
@@ -236,33 +274,40 @@ class Tables:
         r = str(rel).replace("\\", "/").lstrip("/")
         return r[len("S2 Tables/"):] if r.startswith("S2 Tables/") else r
 
-    def _find(self, rel: str):
+    def find(self, rel):
+        """A file of the user's Serum folders for a path a preset names, or None."""
+        if not rel:
+            return None
         k = self.key(rel)
         for d in self.dirs:
-            for cand in (d / k, d / "S2 Tables" / k, d / str(rel).lstrip("/")):
+            for cand in (d / k, d / "S2 Tables" / k, d / "Tables" / k, d / str(rel).lstrip("/")):
                 if cand.is_file():
                     return cand
         if self._index is None:
             self._index = {}
             for d in self.dirs:
                 if d.is_dir():
-                    for p in d.rglob("*.wav"):
-                        self._index.setdefault(p.name.lower(), p)
+                    for p in d.rglob("*"):
+                        if p.suffix.lower() in (".wav", ".flac", ".aif", ".aiff", ".mp3"):
+                            self._index.setdefault(p.name.lower(), p)
         return self._index.get(Path(k).name.lower())
 
-    def get(self, wt: dict):
-        """(samples or a Path, frame length, where it came from)"""
+    def table(self, wt: dict):
+        """(samples or a Path, frame length, where it came from, its path in the preset)"""
         rel = wt.get("relativePathToWT") or wt.get("tableDisplayName") or "table"
         data = wt.get("embeddedWTData")
         if isinstance(data, list) and data:
-            return data, 2048, "embedded"
-        found = self._find(rel)
+            return data, 2048, "embedded", rel
+        found = self.find(rel)
         if found:
-            return found, 2048, "tables"
+            return found, 2048, "tables", rel
         if self.key(rel) in self.embedded:
             data, flen = self.embedded[self.key(rel)]
-            return data, flen, "batch"
-        return stand_in(rel), 2048, "stand-in"
+            return data, flen, "batch", rel
+        return stand_in(rel), 2048, "stand-in", rel
+
+
+Tables = Library  # the old name
 
 
 def stand_in(rel: str, n: int = 2048) -> list:
@@ -306,12 +351,13 @@ def stand_in(rel: str, n: int = 2048) -> list:
 
 
 def write_table(path: Path, samples: list, flen: int, rate: int = 44100) -> None:
-    """A mono 32-bit float WAV with a "clm " chunk saying its cycle length."""
+    """A mono 32-bit float WAV, with a "clm " chunk saying its cycle length when it's a table."""
     data = struct.pack(f"<{len(samples)}f", *samples)
-    clm = f"<!>{flen} 00000000 wavetable (Pocketry)".encode()
     fmt = struct.pack("<HHIIHH", 3, 1, rate, rate * 4, 4, 32)
     body = b"WAVE" + b"fmt " + struct.pack("<I", len(fmt)) + fmt
-    body += b"clm " + struct.pack("<I", len(clm)) + clm + (b"\0" if len(clm) % 2 else b"")
+    if flen:
+        clm = f"<!>{flen} 00000000 wavetable (Pocketry)".encode()
+        body += b"clm " + struct.pack("<I", len(clm)) + clm + (b"\0" if len(clm) % 2 else b"")
     body += b"data" + struct.pack("<I", len(data)) + data
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"RIFF" + struct.pack("<I", len(body)) + body)
@@ -321,17 +367,142 @@ def safe(name: str) -> str:
     return re.sub(r"[^\w\- .()]+", "_", name).strip() or "preset"
 
 
-class Convert:
-    """One Serum 2 preset as Prism values. `values` holds every control set,
-    `tables` maps "a"/"b" to (samples or Path, frame length, source),
-    `notes` says what didn't come across, `macro_names` Prism's four."""
+def sfz_regions(text: str) -> list:
+    """The <region>s of an SFZ, each with its <group>'s opcodes under its own."""
+    out, group, cur, where = [], {}, None, None
+    for tok in re.findall(r"<\w+>|[\w]+=(?:[^=<]+?)(?=\s+\w+=|\s*<|\s*$)", re.sub(r"//[^\n]*", "", text)):
+        if tok.startswith("<"):
+            if cur is not None:
+                out.append(cur)
+            where = tok
+            cur = dict(group) if tok == "<region>" else None
+            if tok == "<group>":
+                group = {}
+            continue
+        k, _eq, v = tok.partition("=")
+        v = v.strip()
+        if where == "<group>":
+            group[k] = v
+        elif cur is not None:
+            cur[k] = v
+    if cur is not None:
+        out.append(cur)
+    return out
 
-    def __init__(self, doc: dict, tables: Tables, defaults: dict | None = None):
-        self.doc, self.T = doc, tables
+
+NOTE_NAMES = {"c": 0, "d": 2, "e": 4, "f": 5, "g": 7, "a": 9, "b": 11}
+
+
+def sfz_note(v: str) -> int:
+    v = v.strip().lower()
+    if v.lstrip("-").isdigit():
+        return int(v)
+    m = re.fullmatch(r"([a-g])(#|b)?(-?\d)", v)
+    if not m:
+        return 60
+    return 12 * (int(m.group(3)) + 1) + NOTE_NAMES[m.group(1)] + (1 if m.group(2) == "#" else -1 if m.group(2) == "b" else 0)
+
+
+# -- effects: Serum's racks into Prism's ---------------------------------------------------------
+SPACE_FX = {"REVERB", "DELAY", "CHORUS", "FLANGER", "PHASER", "DIMENSION", "FREQ SHIFT", "CONVOLVE"}
+FX_MIX_DEFAULT = {"REVERB": 0.25, "DELAY": 0.25, "CHORUS": 0.5, "FLANGER": 0.5, "PHASER": 0.5, "DIMENSION": 0.5,
+                  "FREQ SHIFT": 0.5, "CONVOLVE": 0.25}
+DIST_MODES = {"kTube": 0, "kSoftClip": 1, "kHardClip": 2, "kDiode1": 3, "kDiode2": 3, "kDiode": 3, "kLinFold": 4,
+              "kSinFold": 5, "kZeroSquare": 6, "kAsym": 6, "kDownsample": 7, "kQuant": 8, "kRectify": 6}
+
+
+def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
+    """(Prism's effect, its six knobs 0..1, which knob each Serum control became) for a Serum effect."""
+    k = [0.5] * 6
+    where = {}
+    if kind == "FXReverb":
+        size = q.get("kParamSize", 50.0) / 100
+        k = [size, size, 1 - q.get("kParamFreqB", 50.0) / 100, clamp(q.get("kParamPreDelay", 0.0) / 0.25, 0, 1),
+             q.get("kParamWidth", 100.0) / 200, q.get("kParamFreq", 0.0) / 100]
+        where = {"kParamSize": 0, "kParamFreqB": 2}
+        return "REVERB", k, where
+    if kind == "FXDelay":
+        tl, tr = q.get("kParamTimeL"), q.get("kParamTimeR")
+        mode = int(q.get("kParamMode", 0))
+        if tl is None:   # left at its default: in time with the song
+            k = [0.5, 0.5, q.get("kParamFeedback", 40.0) / 110, 0.8, [0.1, 0.5, 0.9][min(mode, 2)], 9 / 15]
+        else:
+            tr = tl if tr is None or q.get("kParamLink") else tr
+            k = [norm_log(tl * 1000, 1, 2000), norm_log(tr * 1000, 1, 2000), q.get("kParamFeedback", 40.0) / 110,
+                 norm_log(q.get("kParamFreq", 20000.0) * 2 ** (q.get("kParamBW", 2.0) / 2), 200, 20000),
+                 [0.1, 0.5, 0.9][min(mode, 2)], 0.0]
+        return "DELAY", k, {"kParamTimeL": 0, "kParamTimeR": 1, "kParamFeedback": 2}
+    if kind == "FXChorus":
+        k = [norm_log(q.get("kParamRate", 0.5), 0.05, 5), clamp(q.get("kParamDepth", 5.0) / 8, 0, 1),
+             clamp((q.get("kParamDelay", 5.0) - 1) / 29, 0, 1), clamp(q.get("kParamFeedback", 0.0) / 90, 0, 1),
+             norm_log(q.get("kParamFilt", 20000.0), 500, 20000), 0.5]
+        return "CHORUS", k, {"kParamRate": 0, "kParamDepth": 1, "kParamFilt": 4}
+    if kind == "FXFlanger":
+        return "FLANGER", [0.3, 0.5, 0.6, 0.2, q.get("kParamWidth", 50.0) / 100, 0.5], {}
+    if kind == "FXPhaser":
+        return "PHASER", [0.3, 0.5, 0.4, 0.5, 0.4, 0.5], {}
+    if kind == "FXComp":
+        if q.get("kParamMultiband", 0) >= 0.5:
+            g = [q.get(f"kParamGain{i}", 0.0) for i in range(3)]
+            k = [0.6, 0.5] + [clamp(0.5 + x / 48, 0, 1) for x in g] + [0.5]
+            return "MULTIBAND", k, {"kParamGain0": 2, "kParamGain1": 3, "kParamGain2": 4}
+        th = q.get("kParamThresh", 0.5)
+        db = -20 * math.log10(max(th, 1e-3)) if th <= 1.0 else th
+        ratio = q.get("kParamRatio", 4.0)
+        k = [clamp(db / 60, 0, 1), 1.0 if ratio > 100 else clamp((ratio - 1) / 19, 0, 1),
+             norm_log(q.get("kParamAttack", 10.0), 0.05, 100), norm_log(q.get("kParamRelease", 100.0), 5, 2000),
+             clamp(q.get("kParamMakeup", 0.0) / 30, 0, 1), 0.3]
+        return "COMP", k, {"kParamThresh": 0, "kParamRatio": 1}
+    if kind == "FXEQ":
+        q1 = 0.0 if int(q.get("kParamType1", 2)) != 2 else norm_log(0.2 * 50 ** (q.get("kParamReso1", 50.0) / 100), 0.1, 10)
+        q2 = 0.0 if int(q.get("kParamType2", 2)) != 2 else norm_log(0.2 * 50 ** (q.get("kParamReso2", 50.0) / 100), 0.1, 10)
+        k = [norm_log(q.get("kParamFreq1", 200.0), 20, 20000), clamp(0.5 + q.get("kParamGain1", 0.0) / 48, 0, 1), q1,
+             norm_log(q.get("kParamFreq2", 4000.0), 20, 20000), clamp(0.5 + q.get("kParamGain2", 0.0) / 48, 0, 1), q2]
+        return "EQ", k, {"kParamFreq1": 0, "kParamGain1": 1, "kParamFreq2": 3, "kParamGain2": 4}
+    if kind == "FXDistortion":
+        mode = DIST_MODES.get(str(q.get("kParamMode", "kTube")), 0)
+        k = [clamp(q.get("kParamDrive", 25.0) / 100, 0, 1), mode / 8, 0.0, 1.0, 0.5, 0.667]
+        return "DISTORTION", k, {"kParamDrive": 0}
+    if kind == "FXFilter":
+        t, _ = filter_type(q.get("kParamType", "L12"))
+        kind_ = 2 if t in (3, 4) else 1 if t in (5, 10) else 3 if t == 6 else 0
+        k = [kind_ / 3, norm_log(cutoff_hz(q.get("kParamFreq", 0.5)), 20, 20000), clamp(q.get("kParamReso", 10.0) / 100, 0, 1),
+             clamp(q.get("kParamDrive", 0.0) / 100, 0, 1), 0.5, 0.5]
+        return "FILTER", k, {"kParamFreq": 1, "kParamReso": 2}
+    if kind == "FXHyperD":
+        k = [clamp(q.get("kParamDimESize", 50.0) / 100, 0, 1), norm_log(q.get("kParamRate", 0.5), 0.05, 2),
+             clamp(q.get("kParamDetune", 25.0) / 100, 0, 1), 0.5, 0.5, 0.5]
+        return "DIMENSION", k, {"kParamDetune": 2}
+    if kind == "FXBode":
+        k = [clamp(0.5 + q.get("kParamShift", 0.0) / 200, 0, 1), 0.0, 0.0, 0.5, 0.5, 0.5]
+        return "FREQ SHIFT", k, {"kParamShift": 0}
+    if kind == "FXUtils":
+        mono = q.get("kParamLFMono", 0) >= 0.5
+        k = [0.5, clamp(q.get("kParamWidth", 100.0) / 200, 0, 1), 0.5,
+             norm_log(q.get("kParamLFXover", 120.0), 20, 500) if mono else 0.0, 0.0, 0.5]
+        return "UTILITY", k, {"kParamWidth": 1}
+    if kind == "FXConv":
+        k = [clamp(q.get("kParamSize", 100.0) / 100, 0.05, 1), 0.5, 0.0, 1.0, 0.5, 0.5]
+        return "CONVOLVE", k, {"kParamSize": 0}
+    notes.append(f"effect {kind[2:].lower()} left out (Prism has no such effect)")
+    return "", k, {}
+
+
+# -- converting --------------------------------------------------------------------------------
+class Convert:
+    """One Serum 2 preset as Prism: `values` every control set, `tables` {osc:
+    (samples or Path, frame length, source, path)}, `samples` {osc: [zone dicts
+    whose "src" is a Path]}, `noise` (Path or samples) , `lfo_shapes` {n: points},
+    `irs` {slot: Path}, `macro_names`, and `notes` on what didn't come across."""
+
+    def __init__(self, doc: dict, lib: Library, defaults: dict | None = None):
+        self.doc, self.L = doc, lib
         self.values = dict(defaults or {})
-        self.tables, self.notes, self.macro_names = {}, [], ["", "", "", ""]
+        self.tables, self.samples, self.noise, self.lfo_shapes, self.irs = {}, {}, None, {}, {}
+        self.notes, self.macro_names = [], [""] * 8
         self.name = str(doc.get("presetName") or "Serum preset").replace("_", " ")
         self._dropped = {}
+        self.fx_at = {}   # (rack, index in it) -> (our slot 0-7, Serum control -> knob)
         self.run()
 
     def note(self, s: str):
@@ -341,120 +512,204 @@ class Convert:
     def drop(self, kind: str):
         self._dropped[kind] = self._dropped.get(kind, 0) + 1
 
-    # what each Serum oscillator is
     def osc(self, i):
         o = self.doc.get(f"Oscillator{i}") or {}
         p = {**OSC_DEFAULT, **pp(o)}
         on = i == 0 if "kParamEnable" not in pp(o) else pp(o)["kParamEnable"] >= 0.5
         return o, p, on
 
-    def slots(self):
-        return [k for k in sorted(self.doc) if k.startswith("ModSlot") and pp(self.doc[k])]
-
     def run(self):
-        d, v = self.doc, self.values
-        slots = [self.doc[k] for k in self.slots()]
-        # the table oscillators, loudest first (a level the routes raise counts)
-        cands = []
         for i in range(3):
-            o, p, on = self.osc(i)
-            if not on:
-                continue
-            kind = p.get("kParamType", "kOsc_WT")
-            if kind not in ("kOsc_WT", "kOsc_Wavetable"):
-                self.note(f"osc {'ABC'[i]} is a {kind.replace('kOsc_', '').lower()} oscillator: left out")
-                continue
-            raise_ = sum(max(0.0, pp(s).get("kParamAmount", 0.0)) / 100.0 for s in slots
-                         if s.get("destModuleTypeString") == "Oscillator" and s.get("destModuleID") == i
-                         and s.get("destModuleParamName") == "kParamVolume")
-            loud = p["kParamVolume"] + raise_
-            if loud > 1e-3:
-                cands.append((loud, i))
-        keep = sorted(i for _l, i in sorted(cands, reverse=True)[:2])
-        for _l, i in sorted(cands, reverse=True)[2:]:
-            self.note(f"osc {'ABC'[i]} left out (Prism has two table oscillators)")
-        self.where = {i: "ab"[k] for k, i in enumerate(keep)}   # Serum osc -> Prism osc
-        if not keep:
-            v["a_level"] = 0.0
-        if len(keep) < 2:
-            v["b_level"] = 0.0
-        for i, w in self.where.items():
-            self.set_osc(i, w)
-        # noise and sub
-        o, p, on = self.osc(3)
-        if on and p["kParamVolume"] > 0:
-            v["noise_level"] = clamp(p["kParamVolume"] * 0.5, 0, 1)
-            src = (o.get("NoiseOsc3") or {}).get("relativePathToNoiseSample")
-            if src:
-                self.note(f"noise sample '{Path(src).stem}' played as plain noise")
-        else:
-            v["noise_level"] = 0.0
-        o, p, on = self.osc(4)
-        if on and p["kParamVolume"] > 0:
-            v["sub_level"] = clamp(p["kParamVolume"], 0, 1)
-            a_oct = v.get("a_octave", 0.0)
-            v["sub_octave"] = clamp(round(p["kParamOctave"] - a_oct) + 2, 0, 2)
-        else:
-            v["sub_level"] = 0.0
-        # amp envelope, filters, voice
-        e = {**ENV_DEFAULT, **pp(d.get("Env0"))}
-        v["env_attack"] = clamp(e["kParamAttack"] * 1000, 0.5, 5000)
-        v["env_decay"] = clamp(e["kParamDecay"] * 1000, 5, 10000)
-        v["env_sustain"] = clamp(e["kParamSustain"], 0, 1)
-        v["env_release"] = clamp(e["kParamRelease"] * 1000, 5, 10000)
+            self.set_osc(i)
+        self.set_noise_sub()
         for k in (0, 1):
             self.set_filter(k)
-        g = pp(d.get("Global0"))
-        if g.get("kParamMonoToggle", 0) >= 0.5:
-            v["play_mode"] = 2.0 if g.get("kParamLegato", 0) >= 0.5 else 1.0
-        if g.get("kParamPortamentoTime"):
-            v["glide"] = clamp(g["kParamPortamentoTime"] * 1000, 0, 2000)
-        v["route"] = 0.0
-        self.routes(slots)
-        fx = [next((x for x in f if x.startswith("FX")), "?")[2:].lower()
-              for r in range(3) for f in (d.get(f"FXRack{r}") or {}).get("FX", [])]
-        if fx:
-            self.note("effects left out: " + ", ".join(dict.fromkeys(fx)))
+        self.set_envs()
+        for lfo in range(10):
+            self.set_lfo(lfo)
+        self.set_macros()
+        self.set_voice()
+        self.set_fx()
+        self.set_routes()
         for kind, n in self._dropped.items():
             self.note(f"{n} route{'s' if n > 1 else ''} {kind}")
 
-    def set_osc(self, i, w):
-        o, p, _on = self.osc(i)
-        v = self.values
-        wt = o.get(f"WTOsc{i}") or {}
-        q = pp(wt)
+    # -- oscillators ----------------------------------------------------------------------
+    def route_of(self, i: int) -> float:
+        q = pp(self.doc.get(f"RoutingSlot{i}"))
+        dest = q.get("kParamRoutingDest", ROUTE_DEFAULT.get(i, "kRoutingDestFilter"))
+        if q.get("kParamFXBus1Level", 0) > 0:
+            self.note(f"{'ABC'[i] if i < 3 else ('noise', 'sub')[i - 3]}'s send to an FX bus folded into the rack")
+        if dest == "kRoutingDestDirect":
+            return 3.0
+        bal = q.get("kParamFilterBalance", 50.0)
+        return 0.0 if bal <= 10 else 1.0 if bal >= 90 else 2.0
+
+    def set_osc(self, i):
+        o, p, on = self.osc(i)
+        v, w = self.values, OSCS[i]
+        if not on:
+            v[f"{w}_level"] = 0.0
+            return
+        kind = p.get("kParamType", "kOsc_WT")
         v[f"{w}_level"] = clamp(p["kParamVolume"], 0, 1)
         v[f"{w}_octave"] = clamp(round(p["kParamOctave"]), -4, 4)
         v[f"{w}_semi"] = clamp(round(p["kParamSemi"]), -12, 12)
         v[f"{w}_fine"] = clamp(p["kParamFine"], -100, 100)
-        uni = int(round(p["kParamUnison"]))
-        if uni > 7:
-            self.note(f"osc {'ABC'[i]}: {uni} unison voices made 7")
-        v[f"{w}_unison"] = clamp(uni, 1, 7)
+        v[f"{w}_unison"] = clamp(int(round(p["kParamUnison"])), 1, 16)
         v[f"{w}_detune"] = clamp(p["kParamDetune"] * 100, 0, 100)
         v[f"{w}_pan"] = clamp(p["kParamPan"] / 100 if abs(p["kParamPan"]) > 1 else p["kParamPan"], -1, 1)
+        if "kParamUnisonStereo" in p:
+            v[f"{w}_width"] = clamp(p["kParamUnisonStereo"] / 100, 0, 1)
+        v[f"{w}_key_lo"] = float(clamp(int(p.get("kParamKeyZoneMin", 0)), 0, 127))
+        v[f"{w}_key_hi"] = float(clamp(int(p.get("kParamKeyZoneMax", 127)), 0, 127))
+        v[f"{w}_route"] = self.route_of(i)
+        if kind == "kOsc_MultiSample":
+            self.set_multisample(i, o, p)
+            return
+        if kind == "kOsc_Sample":
+            self.set_sample(i, o, p)
+            return
+        if kind not in ("kOsc_WT", "kOsc_Wavetable"):
+            self.note(f"osc {'ABC'[i]} is a {kind.replace('kOsc_', '').lower()} oscillator: played as its table")
+        v[f"{w}_type"] = 0.0
+        wt = o.get(f"WTOsc{i}") or {}
+        q = pp(wt)
         v[f"{w}_position"] = clamp(q.get("kParamTablePos", 0.0) / 256.0, 0, 1)
         if "kParamInitialPhase" in q:
             v[f"{w}_phase"] = clamp(q["kParamInitialPhase"] / 100, 0, 1)
         if "kParamRandomPhase" in q:
             v[f"{w}_random"] = clamp(q["kParamRandomPhase"] / 100, 0, 1)
-        warp, menu = q.get("kParamWarp", 0.0), q.get("kParamWarpMenu")
-        v[f"{w}_warp"] = 0.0
-        if warp:
-            if menu in ("kPD_OSC", "kSelfPD", "kBendPos", "kBend", "kBendPlus"):
-                v[f"{w}_warp"] = clamp(warp, -1, 1)
-            elif menu == "kBendNeg":
-                v[f"{w}_warp"] = clamp(-warp, -1, 1)
-            else:
-                self.note(f"osc {'ABC'[i]}: warp {str(menu or 'mode').replace('k', '', 1)} left out")
-        if q.get("kParamWarp2"):
-            self.note(f"osc {'ABC'[i]}: second warp left out")
-        self.tables[w] = self.T.get(wt) + (str(wt.get("relativePathToWT") or "table"),)
+        for slot, (amt_k, menu_k) in enumerate((("kParamWarp", "kParamWarpMenu"), ("kParamWarp2", "kParamWarpMenu2"))):
+            mode, amt = self.warp(i, q.get(menu_k), q.get(amt_k, 0.0), slot)
+            v[f"{w}_warp" if slot == 0 else f"{w}_warp2"] = amt
+            v[f"{w}_warp_mode" if slot == 0 else f"{w}_warp2_mode"] = float(mode)
+        self.tables[w] = self.L.table(wt)
 
+    WARP_MENUS = {"kBendPos": "BEND", "kBend": "BEND", "kBendPlus": "BEND", "kBendNeg": "BEND-", "kBendPlusMinus": "BEND",
+                  "kSync": "SYNC", "kSyncWin": "SYNC", "kPWM": "PWM", "kAsymPos": "ASYM", "kAsymNeg": "ASYM-",
+                  "kAsym": "ASYM", "kFlip": "FLIP", "kMirror": "MIRROR", "kQuantize": "QUANTIZE", "kPD_OSC": "PHASE DIST",
+                  "kPD_OSC2": "PHASE DIST", "kSelfPD": "SELF FM", "kFM_OSC": "FM", "kFM_OSC2": "FM", "kAM_OSC": "AM",
+                  "kRM_OSC": "RING", "kPD_NOISE": "FM:NOISE", "kFM_NOISE": "FM:NOISE", "kDistLinFold": "FOLD",
+                  "kDistSinFold": "FOLD", "kDistSoft": "DRIVE", "kDistTube": "DRIVE", "kFilterLPF": "LOW-PASS",
+                  "kFilterHPF": "HIGH-PASS"}
+
+    def warp(self, i, menu, amt, slot):
+        """Prism's WARP MODE and amount for a Serum warp."""
+        if not amt:
+            return (1 if slot == 0 else 0), 0.0  # BEND at nothing / OFF: as Prism starts
+        name = self.WARP_MENUS.get(menu) if menu else "SYNC"
+        if menu is None:
+            self.note(f"osc {'ABC'[i]}: warp mode not in the preset: taken as SYNC (Serum's own first)")
+        if name is None:
+            self.note(f"osc {'ABC'[i]}: warp {str(menu).replace('k', '', 1)} made BEND")
+            name = "BEND"
+        sign = -1.0 if name.endswith("-") else 1.0
+        name = name.rstrip("-")
+        if name == "FM:NOISE":
+            self.values[f"{OSCS[i]}_warp_src"] = 4.0
+            name = "FM"
+        return WARPS.index(name), clamp(sign * amt, -1, 1)
+
+    def zone(self, src, root, lo=0, hi=127, vlo=0.0, vhi=1.0, rel=""):
+        return {"src": src, "root": int(root), "lo": int(lo), "hi": int(hi), "vlo": float(vlo), "vhi": float(vhi), "rel": rel}
+
+    def set_sample(self, i, o, p):
+        v, w = self.values, OSCS[i]
+        s = o.get(f"SampleOsc{i}") or {}
+        rel = s.get("samplePathRelative") or s.get("relativePathToSample")
+        found = self.L.find(rel)
+        if not found:
+            v[f"{w}_level"] = 0.0
+            self.note(f"osc {'ABC'[i]}'s sample '{Path(str(rel or '?')).name}' not found: give --serum your Serum folder")
+            return
+        v[f"{w}_type"] = 1.0
+        self.samples[w] = [self.zone(found, -1, rel=str(rel))]  # root: found when it's written
+        self.set_loop(w, p, pp(s))
+
+    def set_loop(self, w, p, q):
+        v = self.values
+        ls, le = p.get("kParamLoopStart"), p.get("kParamLoopEnd")
+        if ls is not None or le is not None:
+            v[f"{w}_loop"] = 1.0
+            v[f"{w}_loop_start"] = clamp((ls or 0.0) / 100, 0, 1)
+            v[f"{w}_loop_end"] = clamp((le if le is not None else 100.0) / 100, 0, 1)
+        if "kParamRandomStart" in p:
+            v[f"{w}_smp_random"] = clamp(p["kParamRandomStart"] / 100, 0, 1)
+        if "kParamStart" in q or "kParamStart" in p:
+            v[f"{w}_start"] = clamp(q.get("kParamStart", p.get("kParamStart", 0.0)) / 100, 0, 1)
+
+    def set_multisample(self, i, o, p):
+        v, w = self.values, OSCS[i]
+        ms = o.get(f"MultiSampleOsc{i}") or {}
+        regions = sfz_regions(str(ms.get("embedded_sfz") or ""))
+        zones, missing = [], set()
+        for r in regions:
+            rel = r.get("sample", "")
+            found = self.L.find(rel)
+            if not found:
+                missing.add(Path(rel).parent.name or rel)
+                continue
+            key = r.get("key")
+            lo = sfz_note(r.get("lokey", key or "0"))
+            hi = sfz_note(r.get("hikey", key or "127"))
+            root = sfz_note(r.get("pitch_keycenter", key or str(lo)))
+            zones.append(self.zone(found, root, lo, hi, int(r.get("lovel", 1)) / 127, int(r.get("hivel", 127)) / 127, rel))
+        if not zones:
+            v[f"{w}_level"] = 0.0
+            self.note(f"osc {'ABC'[i]}'s multisample ({', '.join(sorted(missing)) or 'no regions'}) not found: "
+                      "give --serum your Serum folder")
+            return
+        if len(zones) > 64:
+            self.note(f"osc {'ABC'[i]}: {len(zones)} zones, the first 64 kept")
+            zones = zones[:64]
+        if missing:
+            self.note(f"osc {'ABC'[i]}: some of its multisample not found ({', '.join(sorted(missing))})")
+        v[f"{w}_type"] = 1.0
+        v[f"{w}_loop"] = 0.0
+        self.samples[w] = zones
+        self.set_loop(w, p, pp(ms))
+
+    def set_noise_sub(self):
+        v = self.values
+        o, p, on = self.osc(3)
+        n = o.get("NoiseOsc3") or {}
+        q = pp(n)
+        if on and p["kParamVolume"] > 0:
+            v["noise_level"] = clamp(p["kParamVolume"], 0, 1)
+            v["noise_route"] = self.route_of(3)
+            if "kParamInitialPhase" in q:
+                v["noise_phase"] = clamp(q["kParamInitialPhase"] / 100, 0, 1)
+            if "kParamRandomPhase" in q:
+                v["noise_random"] = clamp(q["kParamRandomPhase"] / 100, 0, 1)
+            data, rel = n.get("embeddedNoiseData"), n.get("relativePathToNoiseSample")
+            if isinstance(data, list) and data:   # one list per channel: the first is kept
+                first = data[0] if isinstance(data[0], list) else data
+                self.noise = ([float(x) for x in first], int(n.get("sampleRate", 44100)))
+            elif rel:
+                self.noise = self.L.find(rel)
+                if self.noise is None:
+                    self.note(f"noise '{Path(rel).stem}' not found: plain noise instead")
+            if self.noise is not None:
+                v["noise_type"] = 1.0
+                v["noise_pitch"] = 1.0 if q.get("kParamPitchTrack", q.get("kParamKeytrack", 0)) >= 0.5 else 0.0
+            else:
+                v["noise_type"] = 0.0
+                v["noise_level"] *= 0.5
+        else:
+            v["noise_level"] = 0.0
+        o, p, on = self.osc(4)
+        if on and p["kParamVolume"] > 0:
+            v["sub_level"] = clamp(p["kParamVolume"], 0, 1)
+            v["sub_octave"] = clamp(round(p["kParamOctave"] - v.get("a_octave", 0.0)) + 2, 0, 2)
+            v["sub_route"] = self.route_of(4)
+        else:
+            v["sub_level"] = 0.0
+
+    # -- filters, envelopes, LFOs, macros, voice -------------------------------------------------
     def set_filter(self, k):
-        f, v = self.doc.get(f"VoiceFilter{k}"), self.values
-        q = pp(f)
-        n = f"f{k + 1}"
+        v, n = self.values, f"f{k + 1}"
+        q = pp(self.doc.get(f"VoiceFilter{k}"))
         if q.get("kParamEnable", 0) < 0.5:
             v[f"{n}_type"] = 0.0
             return
@@ -471,106 +726,186 @@ class Convert:
         v[f"{n}_reso"] = clamp(q["kParamReso"] / 100, 0, 1)
         v[f"{n}_drive"] = clamp(q["kParamDrive"] / 100, 0, 1)
         v[f"{n}_mix"] = clamp(q["kParamWet"] / 100, 0, 1)
-        # Serum's key tracking holds the cutoff to the note played (at 100% the
-        # knob is a ratio over the note's pitch from MIDI 0); Prism's turns
-        # about middle C, so the same filter starts five octaves higher
+        v[f"{n}_var"] = clamp(q["kParamVar"] / 100, 0, 1)
+        v[f"{n}_spread"] = clamp(q.get("kParamStereo", 0.0) / 100, 0, 1)
+        # Serum's key tracking holds the cutoff to the note played (at 100% the knob is a
+        # ratio over the note's pitch from MIDI 0); Prism's turns about middle C
         kt = q.get("kParamKeyTrack", 0.0)
         kt = clamp(kt / 100 if kt > 1 else kt, 0, 1)
         v[f"{n}_key"] = kt
         v[f"{n}_cutoff"] = clamp(v[f"{n}_cutoff"] * 2 ** (5 * kt), 20, 20000)
 
-    # -- modulation --------------------------------------------------------------------
-    def routes(self, slots):
-        v, d = self.values, self.doc
-        used = {}
-        # a route scaled by a macro sitting at zero does nothing
-        def aux_scale(s):
-            src = s.get("source") or [0, 0]
-            aux = src[1] if len(src) > 1 else 0
-            if aux in SRC_MACRO:
-                val = pp(d.get(f"Macro{aux - 25}")).get("kParamValue", 0.0)
-                return val / 100 if val > 1 else val
-            return 1.0
-        plan = []
-        for s in slots:
-            src = (s.get("source") or [0])[0]
-            amt = pp(s).get("kParamAmount", 0.0) / 100.0 * aux_scale(s)
-            if pp(s).get("kParamBypass", 0) >= 0.5 or abs(amt) < 1e-3:
-                self.drop("switched off or scaled to nothing")
-                continue
-            dest = self.dest(s)
-            if dest is None:
-                continue
-            dname, scale = dest
-            plan.append((src, dname, clamp(amt * scale, -1, 1)))
-        # count what the kept routes use, most used first
-        for kind, rng in (("lfo", SRC_LFO), ("macro", SRC_MACRO), ("env", (2, 3, 4))):
-            counts = {}
-            for src, _d, _a in plan:
-                if src in rng:
-                    counts[src] = counts.get(src, 0) + 1
-            used[kind] = sorted(counts, key=lambda x: (-counts[x], x))
-        lfos = sorted(used["lfo"][:4])
-        macros = sorted(used["macro"][:4])
-        envs = sorted(used["env"][:2])
-        for x in used["lfo"][4:]:
-            self.note(f"LFO {x - 5} left out (Prism has four)")
-        for x in used["macro"][4:]:
-            self.note(f"macro {x - 24} left out (Prism has four)")
-        for k, x in enumerate(lfos):
-            self.set_lfo(k, x - 6)
-        for k, x in enumerate(macros):
-            m = d.get(f"Macro{x - 25}") or {}
-            self.macro_names[k] = str(m.get("name") or f"MACRO {x - 24}").strip()
-            val = pp(m).get("kParamValue", 0.0)
-            v[f"macro{k + 1}"] = clamp(val / 100 if val > 1 else val, 0, 1)
-        for k, x in enumerate(envs):
-            e = {**ENV_DEFAULT, **pp(d.get(f"Env{x - 1}"))}
-            n = f"env{k + 2}"
+    @staticmethod
+    def curve(v: float, default: float) -> float:
+        """A Serum envelope curve (0-100) as Prism's (-1..1, 0 its default shape)."""
+        return clamp((v - default) / (100 - default) if v > default else (v - default) / default, -1, 1)
+
+    def set_envs(self):
+        v = self.values
+        e = {**ENV_DEFAULT, **pp(self.doc.get("Env0"))}
+        v["env_attack"] = clamp(e["kParamAttack"] * 1000, 0.5, 5000)
+        v["env_decay"] = clamp(e["kParamDecay"] * 1000, 5, 10000)
+        v["env_sustain"] = clamp(e["kParamSustain"], 0, 1)
+        v["env_release"] = clamp(e["kParamRelease"] * 1000, 5, 10000)
+        if e["kParamHold"] > 0 or abs(e["kParamCurve2"] - 66.6) > 5 or abs(e["kParamCurve1"] - 50) > 5:
+            self.note("amp envelope: its hold and curves left out (Prism's amp envelope is the plain one)")
+        for k in (1, 2, 3):
+            e = {**ENV_DEFAULT, **pp(self.doc.get(f"Env{k}"))}
+            n = f"env{k + 1}"
             v[f"{n}_attack"] = clamp(e["kParamAttack"] * 1000, 0.5, 10000)
+            v[f"{n}_hold"] = clamp(e["kParamHold"] * 1000, 0, 5000)
             v[f"{n}_decay"] = clamp(e["kParamDecay"] * 1000, 5, 20000)
             v[f"{n}_sustain"] = clamp(e["kParamSustain"], 0, 1)
             v[f"{n}_release"] = clamp(e["kParamRelease"] * 1000, 5, 20000)
+            v[f"{n}_curve_a"] = self.curve(e["kParamCurve1"], 50.0)
+            v[f"{n}_curve_d"] = self.curve(e["kParamCurve2"], 66.6)
+            v[f"{n}_curve_r"] = self.curve(e["kParamCurve3"], 66.6)
 
-        def psrc(src):
-            if src == 1:
-                return "ENV 1"
-            if src in envs:
-                return f"ENV {envs.index(src) + 2}"
-            if src in lfos:
-                return f"LFO {lfos.index(src) + 1}"
-            if src in macros:
-                return f"MACRO {macros.index(src) + 1}"
-            if src == SRC_VEL:
-                return "VELOCITY"
-            if src == SRC_NOTE:
-                return "KEY"
-            if src in SRC_RANDOM:
-                return "NOTE RANDOM"
-            return None
+    def set_lfo(self, i):
+        l, v = self.doc.get(f"LFO{i}") or {}, self.values
+        q = pp(l)
+        n = f"lfo{i + 1}"
+        rate = q.get("kParamRate", 2.0) * (10.0 if q.get("kParamRate10x", 0) >= 0.5 else 1.0)
+        if q.get("kParamBeatSync", 1.0) >= 0.5:
+            beats = 2.0 / max(rate, 1e-3) if "kParamRate" in q else 1.0   # its rate, as at 120 BPM
+            if q.get("kParamDotted", 0) >= 0.5:
+                beats *= 1.5
+            if q.get("kParamTriplets", 0) >= 0.5:
+                beats *= 2 / 3
+            v[f"{n}_sync"] = float(min(range(1, 16), key=lambda d: abs(math.log(DIVISION_BEATS[d] / beats))))
+        else:
+            v[f"{n}_sync"] = 0.0
+            v[f"{n}_rate"] = clamp(rate, 0.02, 40)
+        v[f"{n}_mode"] = 0.0 if q.get("kParamMode") == "Free" else 2.0 if q.get("kParamMode") == "Envelope" else 1.0
+        kind, name = str(q.get("kParamType", "")), (l.get("curveDisplayName") or "").lower()
+        curve = l.get("curveData") or {}
+        if kind == "RandomSH":
+            s = 5
+        elif kind == "Lorenz":
+            s = 8
+        elif kind == "Rossler":
+            s = 9
+        elif name in ("sine", "sin"):
+            s = 0
+        elif "saw" in name or "ramp" in name:
+            s = 2
+        elif "square" in name or "pulse" in name:
+            s = 4
+        elif curve.get("xVals") and curve.get("yVals"):
+            s = 7
+            self.lfo_shapes[i + 1] = self.drawn(curve)
+        else:
+            s = 1
+        v[f"{n}_shape"] = float(s)
 
+    @staticmethod
+    def drawn(curve: dict, n: int = 64) -> list:
+        """A drawn LFO (points from 0 to 1, y down from the top, each segment's bend) as n values -1..1."""
+        xs, ys = list(curve["xVals"]), list(curve["yVals"])
+        cs = list(curve.get("curveVals") or [])
         out = []
-        for src, dname, amt in plan:
-            s = psrc(src)
-            if s is None:
-                self.drop("from sources Prism lacks" if src not in (*SRC_LFO, *SRC_MACRO, 2, 3, 4)
-                          else "from an LFO, envelope or macro past Prism's count")
-                continue
-            if s == "KEY":
-                self.recentre(dname, amt)
-                amt = clamp(amt * 60 / 127, -1, 1)
-            out.append((s, dname, amt))
-        if len(out) > ROUTES:
-            self.note(f"{len(out) - ROUTES} routes past Prism's {ROUTES} left out")
-        for k in range(ROUTES):
-            s, dname, amt = out[k] if k < len(out) else ("OFF", "OFF", 0.0)
-            v[f"mod{k + 1}_source"] = float(P_SOURCES.index(s))
-            v[f"mod{k + 1}_dest"] = float(P_DESTS.index(dname))
-            v[f"mod{k + 1}_amount"] = round(amt, 4)
+        for j in range(n):
+            x = j / (n - 1)
+            k = max(0, min(len(xs) - 2, next((i for i in range(len(xs) - 1) if xs[i + 1] >= x), len(xs) - 2)))
+            span = xs[k + 1] - xs[k]
+            t = 0.0 if span <= 0 else (x - xs[k]) / span
+            c = cs[k] if k < len(cs) else 0.5
+            t = t ** (4 ** ((c - 0.5) * 2)) if 0 < t < 1 else t   # 0.5: straight
+            y = ys[k] + (ys[k + 1] - ys[k]) * t
+            out.append(round(clamp(1 - 2 * y, -1, 1), 4))
+        return out
 
-    # Prism's dests and the control each moves (linear: by its range; log: by octaves)
+    def set_macros(self):
+        for k in range(8):
+            m = self.doc.get(f"Macro{k}") or {}
+            val = pp(m).get("kParamValue", 0.0)
+            self.values[f"macro{k + 1}"] = clamp(val / 100 if val > 1 else val, 0, 1)
+            self.macro_names[k] = str(m.get("name") or "").strip()
+
+    def set_voice(self):
+        v, g = self.values, pp(self.doc.get("Global0"))
+        if g.get("kParamMonoToggle", 0) >= 0.5:
+            v["play_mode"] = 2.0 if g.get("kParamLegato", 0) >= 0.5 else 1.0
+        if g.get("kParamPortamentoTime"):
+            v["glide"] = clamp(g["kParamPortamentoTime"] * 1000, 0, 2000)
+        v["route"] = 0.0
+
+    # -- effects ------------------------------------------------------------------------------
+    def set_fx(self):
+        v, d = self.values, self.doc
+        found = []   # (rack, index, kind, controls)
+        for r in range(3):
+            for idx, f in enumerate((d.get(f"FXRack{r}") or {}).get("FX", [])):
+                kind = next((x for x in f if x.startswith("FX")), "?")
+                found.append((r, idx, kind, f.get(kind) or {}))
+        kept = []
+        for r, idx, kind, body in found:
+            q = pp(body)
+            if kind == "FXSplit3":
+                self.note("the band splitter left out (its bands' effects run on the whole sound)")
+                continue
+            if q.get("kParamWet", 1.0) == 0.0 and kind not in ("FXEQ", "FXUtils"):
+                continue   # dry: as good as off
+            if kind == "FXFilter" and q.get("kParamEnable", 1.0) < 0.5:
+                continue
+            notes = []
+            name, knobs, where = fx_knobs(kind, q, notes)
+            for n_ in notes:
+                self.note(n_)
+            if not name:
+                continue
+            if r > 0 and name not in SPACE_FX:
+                self.note(f"FX bus {r}'s {name.lower()} left out (a bus is a send: only its time effects come across)")
+                continue
+            kept.append((r, idx, name, knobs, where, q, body))
+        if any(r > 0 for r, *_ in kept):
+            self.note("Serum's FX buses folded into the one rack, after the main effects")
+        if len(kept) > FX_SLOTS:
+            self.note(f"{len(kept) - FX_SLOTS} effects past Prism's eight left out: "
+                      + ", ".join(k[2].lower() for k in kept[FX_SLOTS:]))
+            kept = kept[:FX_SLOTS]
+        for s in range(FX_SLOTS):
+            v[f"fx{s + 1}_type"] = 0.0
+        for s, (r, idx, name, knobs, where, q, body) in enumerate(kept):
+            n = f"fx{s + 1}"
+            v[f"{n}_type"] = float(FX_TYPES.index(name))
+            wet = q.get("kParamWet")
+            if r > 0:   # a send: dry + wet x send, as near as one in the chain gets (mix = s / (1 + s))
+                bus = pp(d.get("Global0")).get(f"kParamFXBus{r}Vol", 0.7)
+                send = clamp((wet if wet is not None else 100.0) / 100, 0, 1) * clamp(bus, 0, 1)
+                v[f"{n}_mix"] = round(send / 2, 4)   # up to half MIX a time effect keeps the dry whole: a send
+            elif name in ("COMP", "MULTIBAND", "EQ", "DISTORTION", "FILTER", "UTILITY"):
+                v[f"{n}_mix"] = clamp((wet if wet is not None else 100.0) / 100, 0, 1)
+            else:
+                v[f"{n}_mix"] = clamp(wet / 100, 0, 1) if wet is not None else FX_MIX_DEFAULT.get(name, 0.3)
+            for j, x in enumerate(knobs):
+                v[f"{n}_{'abcdef'[j]}"] = round(clamp(float(x), 0, 1), 4)
+            if name == "CONVOLVE":
+                ir = self.L.find(body.get("relativePathToIR"))
+                if ir:
+                    self.irs[s + 1] = ir
+                else:
+                    self.note(f"impulse '{Path(str(body.get('relativePathToIR') or '?')).stem}' not found: a reverb instead")
+            self.fx_at[(r, idx)] = (s, where)
+
+    # -- modulation ------------------------------------------------------------------------------
+    def src_name(self, src: int, which: int) -> str | None:
+        if src in (1, 2, 3, 4):
+            return f"ENV {src}"
+        if src in SRC_LFO:
+            return f"LFO {src - 5}"
+        if src in SRC_MACRO:
+            return f"MACRO {src - 24}"
+        if src == SRC_VEL:
+            return "VELOCITY"
+        if src == SRC_NOTE:
+            return "KEY"
+        if src in SRC_RANDOM:
+            return "NOTE RANDOM" if src in (20, 21) else "NOTE RANDOM 2"
+        return None
+
     BASE = {"CUTOFF": ("cutoff", "log"), "RESO": ("reso", 1.0), "DRIVE": ("drive", 1.0), "MIX": ("mix", 1.0),
-            "LEVEL": ("level", 1.0), "POSITION": ("position", 1.0), "WARP": ("warp", 2.0),
+            "LEVEL": ("level", 1.0), "POSITION": ("position", 1.0), "WARP": ("warp", 2.0), "VAR": ("var", 1.0),
             "PAN": ("pan", 2.0), "FINE": ("fine", 200.0), "DETUNE": ("detune", 100.0)}
 
     def recentre(self, dname, amt):
@@ -580,8 +915,8 @@ class Convert:
         head, _sp, what = dname.partition(" ")
         if dname in ("SUB LEVEL", "NOISE LEVEL"):
             k, scale = ("sub_level" if dname[0] == "S" else "noise_level"), 1.0
-        elif what in self.BASE:
-            k = ("f1_" if head == "F1" else "f2_" if head == "F2" else f"{head.lower()}_") + self.BASE[what][0]
+        elif what in self.BASE and head in ("A", "B", "C", "F1", "F2"):
+            k = f"{head.lower()}_" + self.BASE[what][0]
             scale = self.BASE[what][1]
         else:
             return
@@ -598,121 +933,184 @@ class Convert:
         kind, i, name = s.get("destModuleTypeString"), s.get("destModuleID"), s.get("destModuleParamName")
         if kind == "Oscillator":
             if i == 3:
-                return ("NOISE LEVEL", 0.5) if name == "kParamVolume" else self._no("to the noise")
+                return ("NOISE LEVEL", 1.0) if name == "kParamVolume" else self._no("to the noise's " + str(name)[6:].lower())
             if i == 4:
-                return ("SUB LEVEL", 1.0) if name == "kParamVolume" else self._no("to the sub")
-            w = self.where.get(i)
-            if w is None:
-                return self._no("to an oscillator left out")
-            W = w.upper()
+                return ("SUB LEVEL", 1.0) if name == "kParamVolume" else self._no("to the sub's " + str(name)[6:].lower())
+            if i not in (0, 1, 2):
+                return self._no("to an oscillator Prism lacks")
+            W = "ABC"[i]
             table = {"kParamVolume": (f"{W} LEVEL", 1.0), "kParamPan": (f"{W} PAN", 1.0),
                      "kParamFine": (f"{W} FINE", 1.0), "kParamDetune": (f"{W} DETUNE", 1.0),
                      "kParamOctave": (f"{W} PITCH", 2.0), "kParamSemi": (f"{W} PITCH", 0.5)}
-            return table.get(name) or self._no(f"to oscillator {name[6:].lower()}")
-        if kind == "WTOsc":
-            w = self.where.get(i)
-            if w is None:
-                return self._no("to an oscillator left out")
-            if name == "kParamTablePos":
-                return (f"{w.upper()} POSITION", 1.0)
-            if name == "kParamWarp" and self.values.get(f"{w}_warp"):
-                return (f"{w.upper()} WARP", 1.0)
-            return self._no(f"to {name[6:].lower()}")
+            return table.get(name) or self._no(f"to oscillator {str(name)[6:].lower()}")
+        if kind == "WTOsc" and i in (0, 1, 2):
+            W = "ABC"[i]
+            table = {"kParamTablePos": (f"{W} POSITION", 1.0), "kParamWarp": (f"{W} WARP", 1.0),
+                     "kParamWarp2": (f"{W} WARP 2", 1.0)}
+            return table.get(name) or self._no(f"to {str(name)[6:].lower()}")
+        if kind in ("SampleOsc", "MultiSampleOsc") and i in (0, 1, 2) and name in ("kParamStart", "kParamSampleStart"):
+            return (f"{'ABC'[i]} START", 1.0)
         if kind == "VoiceFilter" and i in (0, 1):
             if self.values.get(f"f{i + 1}_type", 0) == 0:
                 return self._no("to a filter that's off")
-            table = {"kParamFreq": ("CUTOFF", CUT_MOD), "kParamReso": ("RESO", 1.0),
-                     "kParamDrive": ("DRIVE", 1.0), "kParamWet": ("MIX", 1.0)}
+            table = {"kParamFreq": ("CUTOFF", CUT_MOD), "kParamReso": ("RESO", 1.0), "kParamDrive": ("DRIVE", 1.0),
+                     "kParamWet": ("MIX", 1.0), "kParamVar": ("VAR", 1.0)}
             if name in table:
                 return (f"F{i + 1} {table[name][0]}", table[name][1])
-            return self._no(f"to filter {name[6:].lower()}")
+            return self._no(f"to filter {str(name)[6:].lower()}")
+        if kind == "Env" and i in (1, 2, 3):
+            table = {"kParamAttack": "ATTACK", "kParamDecay": "DECAY", "kParamSustain": "SUSTAIN", "kParamRelease": "RELEASE"}
+            if name in table:
+                return (f"ENV {i + 1} {table[name]}", 1.0)
+            return self._no("to an envelope's " + str(name)[6:].lower())
+        if kind == "Env":
+            return self._no("to the amp envelope")
+        if kind == "LFO" and i is not None and 0 <= i < 10 and name == "kParamRate":
+            return (f"LFO {i + 1} RATE", 1.0)
         if kind and kind.startswith("FX"):
-            return self._no("to effects")
+            rack = s.get("destModuleRack", 0)
+            at = self.fx_at.get((rack if isinstance(rack, int) else 0, i))
+            if at is None:
+                return self._no("to effects left out")
+            slot, where = at
+            if name == "kParamWet":
+                return (f"FX {slot + 1} MIX", 1.0)
+            knob = where.get(name)
+            if knob in (0, 1):
+                return (f"FX {slot + 1} {'AB'[knob]}", 1.0)
+            return self._no("to effect controls Prism can't move")
         return self._no(f"to {(kind or '?').lower()} {str(name)[6:].lower()}")
 
     def _no(self, why):
         self.drop(why)
         return None
 
-    def set_lfo(self, k, serum_i):
-        l, v = self.doc.get(f"LFO{serum_i}") or {}, self.values
-        q = pp(l)
-        n = f"lfo{k + 1}"
-        v[f"{n}_rate"] = clamp(q.get("kParamRate", 2.0), 0.02, 40)
-        v[f"{n}_sync"] = 0.0
-        if q.get("kParamBeatSync", 1.0) >= 0.5 and "kParamRate" in q:
-            self.note(f"LFO {serum_i + 1}: tempo-synced rate taken as Hz")
-        v[f"{n}_mode"] = 0.0 if q.get("kParamMode") == "Free" else 1.0
-        shape = (l.get("curveDisplayName") or "").lower()
-        kind = str(q.get("kParamType", ""))
-        if kind in ("RandomSH",):
-            s = 5
-        elif kind in ("Lorenz", "Rossler"):
-            s = 6
-        elif "sine" in shape or "sin" == shape:
-            s = 0
-        elif "saw" in shape or "ramp" in shape:
-            s = 2
-        elif "square" in shape or "pulse" in shape:
-            s = 4
-        else:
-            s = 1
-            if l.get("curveData") and shape not in ("", "triangle", "tri"):
-                self.note(f"LFO {serum_i + 1}: drawn shape made a triangle")
-        v[f"{n}_shape"] = float(s)
+    def set_routes(self):
+        v, d = self.values, self.doc
+        out = []
+        for k in sorted((k for k in d if k.startswith("ModSlot") and pp(d[k])), key=lambda k: int(k[7:])):
+            s = d[k]
+            q = pp(s)
+            amt = q.get("kParamAmount", 0.0) / 100.0
+            if q.get("kParamBypass", 0) >= 0.5 or abs(amt) < 1e-3:
+                self.drop("switched off")
+                continue
+            src = (s.get("source") or [0, 0])
+            sname = self.src_name(src[0], 0)
+            if sname is None:
+                self.drop("from sources Prism lacks")
+                continue
+            aux = src[1] if len(src) > 1 else 0
+            aname = self.src_name(aux, 1) if aux else None
+            if aux and aname is None:
+                self.drop("scaled by sources Prism lacks (kept unscaled)")
+            dest = self.dest(s)
+            if dest is None:
+                continue
+            dname, scale = dest
+            a = clamp(amt * scale, -1, 1)
+            if sname == "KEY":
+                self.recentre(dname, a)
+                a = clamp(a * 60 / 127, -1, 1)
+            out.append((sname, dname, a, aname or "OFF", 1.0 if q.get("kParamBipolar", 0) >= 0.5 else 0.0))
+        if len(out) > ROUTES:
+            self.note(f"{len(out) - ROUTES} routes past Prism's {ROUTES} left out")
+        for k in range(ROUTES):
+            s, dname, amt, aux, bip = out[k] if k < len(out) else ("OFF", "OFF", 0.0, "OFF", 0.0)
+            v[f"mod{k + 1}_source"] = float(P_SOURCES.index(s))
+            v[f"mod{k + 1}_dest"] = float(P_DESTS.index(dname))
+            v[f"mod{k + 1}_amount"] = round(amt, 4)
+            v[f"mod{k + 1}_aux"] = float(P_SOURCES.index(aux))
+            v[f"mod{k + 1}_bipolar"] = bip
+            v[f"mod{k + 1}_curve"] = 0.0
 
-    def preset(self, table_paths: dict) -> dict:
+    def preset(self, extras: dict) -> dict:
         doc = {"version": 1, "module": "prism", "name": self.name,
                "values": {k: float(x) for k, x in sorted(self.values.items())}}
-        if table_paths:
-            doc["wavetables"] = table_paths
+        doc.update(extras)
         if any(self.macro_names):
             doc["macro_names"] = self.macro_names
-        doc["converted_from"] = {"format": "Serum 2", "author": self.doc.get("presetAuthor", ""),
-                                 "notes": self.notes}
+        doc["converted_from"] = {"format": "Serum 2", "author": self.doc.get("presetAuthor", ""), "notes": self.notes}
         return doc
+
+
+# -- an engine to measure in ----------------------------------------------------------------------
+def _engine():
+    sys.path.insert(0, str(ROOT))
+    from pocketry.audio import Engine, ParamStore
+    e = Engine(48000, 512)
+    e.load_plugin("pk_prism")
+    p = ParamStore(e)
+    slot = e.add("prism", "m")
+    params = p.register_slot(slot)
+    return e, p, slot, params
 
 
 def prism_defaults() -> dict:
     """Every Prism control at its default, so a converted preset sets them all."""
-    sys.path.insert(0, str(ROOT))
-    from pocketry.audio import Engine, ParamStore
-    e = Engine(48000, 256)
+    e, _p, _slot, params = _engine()
     try:
-        e.load_plugin("pk_prism")
-        p = ParamStore(e)
-        return {prm.spec.id: float(prm.spec.default) for prm in p.register_slot(e.add("prism", "p"))}
+        return {prm.spec.id: float(prm.spec.default) for prm in params}
     finally:
         e.close()
 
 
-def loudness(values: dict, tables: dict, seconds: float = 1.5) -> float:
-    """How loud Prism plays these values: the loudest 0.1 s of a held C major
-    chord (so a pluck counts by its strike, not its tail)."""
-    import array
+def send_extras(engine, index: int, doc: dict, base: Path) -> None:
+    """Load a converted preset's tables, samples, noise, drawn LFOs and impulse responses into a Prism slot."""
     import ctypes as C
-    sys.path.insert(0, str(ROOT))
-    from pocketry.audio import Engine, ParamStore
     from pocketry.audio.host import wavetables as wt
     from pocketry.audio.host.samples import load_sample
-    sr, block = 48000, 512
-    e = Engine(sr, block)
+    sr = float(engine.sample_rate)
+    for osc, rel in (doc.get("wavetables") or {}).items():
+        path = base / rel
+        s = load_sample(path)
+        buf, n, _count = wt.pack(s, wt.frame_length(path))
+        buf[0] = {"a": 7178.0, "b": 7179.0, "c": 7190.0}[osc]
+        engine.load_sample(index, buf, n, float(s.sample_rate))
+    for osc, zones in (doc.get("samples") or {}).items():
+        sounds = [load_sample(base / z["path"]) for z in zones]
+        head = 3 + 8 * len(zones)
+        buf = (C.c_float * (head + sum(s.frames for s in sounds)))()
+        buf[0], buf[1], buf[2] = 7191.0, float("abc".index(osc)), float(len(zones))
+        at = 0
+        for k, (z, s) in enumerate(zip(zones, sounds)):
+            buf[3 + 8 * k:3 + 8 * (k + 1)] = [float(z["root"]), float(z["lo"]), float(z["hi"]), float(z["vlo"]),
+                                              float(z["vhi"]), float(at), float(s.frames), float(s.sample_rate)]
+            C.memmove(C.addressof(buf) + 4 * (head + at), s.data, 4 * s.frames)
+            at += s.frames
+        engine.load_sample(index, buf, len(buf), sr)
+    if doc.get("noise"):
+        s = load_sample(base / doc["noise"])
+        buf = (C.c_float * (2 + s.frames))()
+        buf[0], buf[1] = 7192.0, float(s.sample_rate)
+        C.memmove(C.addressof(buf) + 8, s.data, 4 * s.frames)
+        engine.load_sample(index, buf, 2 + s.frames, sr)
+    for n, pts in (doc.get("lfo_shapes") or {}).items():
+        buf = (C.c_float * (2 + len(pts)))(7193.0, float(int(n) - 1), *pts)
+        engine.load_sample(index, buf, 2 + len(pts), sr)
+    for n, rel in (doc.get("irs") or {}).items():
+        s = load_sample(base / rel, 4.1)
+        buf = (C.c_float * (4 + s.frames))()
+        buf[0], buf[1], buf[2], buf[3] = 7194.0, float(int(n) - 1), 1.0, float(s.sample_rate)
+        C.memmove(C.addressof(buf) + 16, s.data, 4 * s.frames)
+        engine.load_sample(index, buf, 4 + s.frames, sr)
+
+
+def loudness(values: dict, doc: dict | None = None, base: Path | None = None, seconds: float = 1.5) -> float:
+    """How loud Prism plays this: the loudest 0.1 s of a held C major chord
+    (so a pluck counts by its strike, not its tail)."""
+    import array
+    import ctypes as C
+    e, p, slot, _params = _engine()
     try:
-        e.load_plugin("pk_prism")
-        p = ParamStore(e)
-        slot = e.add("prism", "m")
-        p.register_slot(slot)
         for k, x in values.items():
             p.set(f"m.{k}", x)
-        for osc, path in tables.items():
-            s = load_sample(path)
-            buf, n, _count = wt.pack(s, wt.frame_length(path))
-            if osc == "b":
-                buf[0] = wt.MAGIC + 1.0
-            e.load_sample(slot.index, buf, n, float(s.sample_rate))
+        if doc:
+            send_extras(e, slot.index, doc, base or Path("."))
         e.reset()
         for note in (48, 55, 60, 64):
             e.note_on(note, 0.8)
+        sr, block = 48000, 512
         win, acc, count, best = int(0.1 * sr), 0.0, 0, 0.0
         for _ in range(int(seconds * sr / block)):
             buf = (C.c_float * (2 * block))()
@@ -730,10 +1128,22 @@ def loudness(values: dict, tables: dict, seconds: float = 1.5) -> float:
 LOUDNESS = 0.1  # the loudest 0.1 s of a converted preset's chord, set by its LEVEL
 
 
-def convert_all(paths, out, table_dirs=(), defaults=None, log=print, balance: bool = True) -> list:
+def _root(path: Path) -> int:
+    sys.path.insert(0, str(ROOT))
+    from pocketry.audio.host import multisample as ms
+    from pocketry.audio.host.pitch import detect
+    from pocketry.audio.host.samples import load_sample
+    r = ms.root_from_name(str(path))
+    if r is None:
+        found = detect(load_sample(path, 4.0))
+        r = found.nearest if found is not None else 60
+    return int(r)
+
+
+def convert_all(paths, out, serum_dirs=(), defaults=None, log=print, balance: bool = True) -> list:
     """Convert presets into `out`; returns [(name, json path, notes)]."""
     out = Path(out).expanduser()
-    tables = Tables(table_dirs)
+    lib = Library(serum_dirs)
     docs = []
     for p in paths:
         try:
@@ -741,15 +1151,31 @@ def convert_all(paths, out, table_dirs=(), defaults=None, log=print, balance: bo
         except (NotSerum, OSError, ValueError, struct.error) as exc:
             log(f"skip {p}: {exc}")
     for _p, doc in docs:
-        tables.harvest(doc)
+        lib.harvest(doc)
     if defaults is None:
         defaults = prism_defaults()
     done = []
+    copied = {}
+
+    def copy(src: Path, folder: str) -> str:
+        """A file of the user's, beside the presets (once): its path from there."""
+        if src not in copied:
+            dest = out / folder / safe(src.name)
+            k = 1
+            while dest.exists() and dest.stat().st_size != src.stat().st_size:
+                dest = out / folder / safe(f"{src.stem} {k}{src.suffix}")
+                k += 1
+            if not dest.exists():
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, dest)
+            copied[src] = f"{folder}/{dest.name}"
+        return copied[src]
+
     for _p, doc in docs:
-        c = Convert(doc, tables, defaults)
-        paths_ = {}
+        c = Convert(doc, lib, defaults)
+        extras = {}
         for w, (src, flen, how, rel) in c.tables.items():
-            stem = safe(Path(Tables.key(rel)).stem)
+            stem = safe(Path(Library.key(rel)).stem)
             if how == "embedded":
                 stem = safe(f"{c.name} {w.upper()} {stem}")
             elif how == "stand-in":
@@ -757,14 +1183,28 @@ def convert_all(paths, out, table_dirs=(), defaults=None, log=print, balance: bo
                 c.note(f"table '{Path(rel).stem}' not found: a stand-in drawn from its name")
             dest = out / "tables" / f"{stem}.wav"
             if isinstance(src, Path):
-                if not dest.exists():
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    dest.write_bytes(src.read_bytes())
-            elif not dest.exists() or how == "embedded":
+                extras.setdefault("wavetables", {})[w] = copy(src, "tables")
+                continue
+            if not dest.exists() or how == "embedded":
                 write_table(dest, src, flen)
-            paths_[w] = f"tables/{dest.name}"
+            extras.setdefault("wavetables", {})[w] = f"tables/{dest.name}"
+        for w, zones in c.samples.items():
+            extras.setdefault("samples", {})[w] = [
+                {"path": copy(z["src"], "samples"), "root": z["root"] if z["root"] >= 0 else _root(z["src"]),
+                 "lo": z["lo"], "hi": z["hi"], "vlo": z["vlo"], "vhi": z["vhi"]} for z in zones]
+        if isinstance(c.noise, Path):
+            extras["noise"] = copy(c.noise, "samples")
+        elif c.noise is not None:
+            data, rate = c.noise
+            dest = out / "samples" / safe(f"{c.name} noise.wav")
+            write_table(dest, data, 0, rate)
+            extras["noise"] = f"samples/{dest.name}"
+        if c.lfo_shapes:
+            extras["lfo_shapes"] = {str(k): pts for k, pts in sorted(c.lfo_shapes.items())}
+        if c.irs:
+            extras["irs"] = {str(k): copy(p, "irs") for k, p in sorted(c.irs.items())}
         if balance:
-            got = loudness(c.values, {w: out / t for w, t in paths_.items()})
+            got = loudness(c.values, extras, out)
             if got > 1e-5:
                 lvl = c.values.get("level", 0.7) * LOUDNESS / got
                 if lvl > 1.0:
@@ -774,7 +1214,7 @@ def convert_all(paths, out, table_dirs=(), defaults=None, log=print, balance: bo
                 c.note("silent when played: check it")
         jp = out / f"{safe(c.name)}.json"
         jp.parent.mkdir(parents=True, exist_ok=True)
-        jp.write_text(json.dumps(c.preset(paths_), indent=1))
+        jp.write_text(json.dumps(c.preset(extras), indent=1))
         done.append((c.name, jp, c.notes))
     return done
 
@@ -783,14 +1223,15 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("presets", nargs="+", help=".SerumPreset files (or folders of them)")
     ap.add_argument("--out", required=True, help="where the Prism presets go")
-    ap.add_argument("--tables", action="append", default=[], help="your Serum 2 Tables folder (repeatable)")
+    ap.add_argument("--serum", "--tables", action="append", default=[], dest="serum",
+                    help="your Serum 2 folder, or its Tables, Noises or samples (repeatable)")
     ap.add_argument("--no-balance", action="store_true", help="don't even out how loud the presets are")
     a = ap.parse_args(argv)
     paths = []
     for p in a.presets:
         p = Path(p).expanduser()
         paths += sorted(p.rglob("*.SerumPreset")) if p.is_dir() else [p]
-    done = convert_all(paths, a.out, a.tables, balance=not a.no_balance)
+    done = convert_all(paths, a.out, a.serum, balance=not a.no_balance)
     for name, jp, notes in done:
         print(f"{name}  ->  {jp}")
         for n in notes:

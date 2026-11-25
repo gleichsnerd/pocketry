@@ -1,0 +1,272 @@
+"""What a Prism slot holds besides its controls: a sample for any of its
+three oscillators, the noise's sample, drawn LFO shapes and the impulse
+responses of its CONVOLVE effects (see native/src/instruments/prism.c).
+
+    audio.load_prism_sample("pad", "b", "~/Wurli")        # a folder: a multisample
+    audio.load_prism_sample("pad", "c", "choir.wav")      # one file: all the keys
+    audio.load_prism_noise("pad", "vinyl.wav")
+    audio.set_prism_lfo_shape("pad", 3, [0, 1, 0.2, -1])  # LFO 3's DRAWN shape
+    audio.load_prism_ir("pad", 2, "hall.wav")             # FX 2's impulse response
+
+An oscillator plays its sample once its TYPE is SAMPLE (and the noise
+its sample once NOISE TYPE is SAMPLE); a sample longer than the streaming
+threshold, or a multisample past 16 MB, plays from disk. A project keeps
+all of it (by path), and so do presets saved from the slot. The device
+profile's "prism" part sets the limits a handheld needs:
+
+    {"prism": {"max_unison": 6, "max_ir_seconds": 1.5}}
+"""
+from __future__ import annotations
+
+import ctypes as C
+from pathlib import Path
+
+MAGIC_TABLE = {"a": 7178.0, "b": 7179.0, "c": 7190.0}
+MAGIC_SAMPLE, MAGIC_NOISE, MAGIC_LFO, MAGIC_IR, MAGIC_LIMITS = 7191.0, 7192.0, 7193.0, 7194.0, 7195.0
+OSCS = ("a", "b", "c")
+PIN_SECONDS = 0.5
+
+
+def limits(profile: dict) -> tuple[int, float]:
+    """(most unison voices, longest impulse response in seconds) for this device."""
+    p = (profile or {}).get("prism", {})
+    return int(p.get("max_unison", 16)), float(p.get("max_ir_seconds", 4.0))
+
+
+class PrismParts:
+    """The extras of every Prism slot in an Audio, and how they're sent and kept."""
+
+    def __init__(self, audio):
+        self.audio = audio
+        self.live: dict = {}  # (slot, osc) -> the Zones playing, their samples held (streamed ones map files)
+        self.held: dict = {}  # slot -> {"samples": {osc: [zone dicts]}, "noise": path, "lfo": {n: points}, "irs": {n: path}}
+
+    def _slot(self, slot_key: str):
+        slot = self.audio.engine.slot(slot_key)
+        if slot.module.id != "prism":
+            raise ValueError(f"{slot_key} is a {slot.module.id} slot, not prism")
+        return slot
+
+    def _part(self, slot_key: str) -> dict:
+        return self.held.setdefault(slot_key, {})
+
+    def apply_limits(self, slot_key: str) -> None:
+        uni, ir = limits(self.audio.profile)
+        buf = (C.c_float * 3)(MAGIC_LIMITS, float(uni), float(ir))
+        self.audio.engine.load_sample(self._slot(slot_key).index, buf, 3, float(self.audio.engine.sample_rate))
+
+    # -- an oscillator's sample -----------------------------------------------------
+    def load_sample(self, slot_key: str, osc: str, files, roots: dict | None = None, zones: list | None = None) -> list:
+        """Give oscillator `osc` a sample: one file (it spans every key), a folder
+        or list of files (a multisample, mapped as load_multisample maps them),
+        or `zones` (multisample Zones, as made before). None clears it."""
+        from . import multisample as ms
+        from .pitch import detect
+        from .samples import load_sample
+        a = self.audio
+        if osc not in OSCS:
+            raise ValueError('osc is "a", "b" or "c"')
+        slot = self._slot(slot_key)
+        key = f"{slot_key}:{osc}"
+        if files is None and zones is None:
+            buf = (C.c_float * 3)(MAGIC_SAMPLE, float(OSCS.index(osc)), 0.0)
+            a.engine.load_sample(slot.index, buf, 3, float(a.engine.sample_rate))
+            old = a._sample_streams.pop(key, None)
+            if old is not None:
+                a.streams.close(old)
+            self._part(slot_key).get("samples", {}).pop(osc, None)
+            self.live.pop((slot_key, osc), None)
+            return []
+        if zones is None:
+            single = isinstance(files, (str, Path)) and Path(files).expanduser().is_file()
+            paths = [str(Path(files).expanduser())] if single else (
+                ms.files_in(Path(files).expanduser()) if isinstance(files, (str, Path)) else [str(p) for p in files])
+            if not paths:
+                raise ValueError("no sounds")
+            if len(paths) > ms.MAX_ZONES:
+                raise ValueError(f"at most {ms.MAX_ZONES} sounds")
+            big = sum(Path(p).stat().st_size for p in paths) > a.MULTI_STREAM_BYTES
+            zones = []
+            for p in paths:
+                sample = None
+                if not big and len(paths) == 1:
+                    head = load_sample(p, a.STREAM_SECONDS + 0.5)
+                    big = head.truncated
+                    sample = None if big else head
+                if sample is None:
+                    sample = a.streams.sample(p) if big else load_sample(p)
+                root = (roots or {}).get(str(p))
+                if root is None:
+                    root = ms.root_from_name(str(p))
+                if root is None:
+                    found = detect(sample) if not getattr(sample, "streamed", False) else None
+                    root = found.nearest if found is not None else 60
+                zones.append(ms.Zone(str(p), int(root), sample=sample))
+            zones = ms.map_zones(zones) if len(zones) > 1 else [ms.Zone(zones[0].path, zones[0].root, 0, 127, 0.0, 1.0,
+                                                                          sample=zones[0].sample)]
+        else:
+            big = sum(Path(z.path).stat().st_size for z in zones if z.sample is None) > a.MULTI_STREAM_BYTES
+            zones = [z if z.sample is not None else ms.Zone(z.path, z.root, z.lo, z.hi, z.vlo, z.vhi,
+                                                             sample=a.streams.sample(z.path) if big else load_sample(z.path))
+                     for z in zones]
+        old = a._sample_streams.pop(key, None)
+        n = 3 + 8 * len(zones)
+        streamed = all(getattr(z.sample, "streamed", False) for z in zones)
+        if streamed:
+            raw, frames = a.streams.joined([z.sample for z in zones])
+            sid = a.streams.add_raw(raw, frames, int(a.engine.sample_rate), pinned_seconds=0.0)
+            total = n + 2
+        else:
+            zones = [z if not getattr(z.sample, "streamed", False) else
+                     ms.Zone(z.path, z.root, z.lo, z.hi, z.vlo, z.vhi, sample=load_sample(z.path)) for z in zones]
+            total = n + sum(z.sample.frames for z in zones)
+        buf = (C.c_float * total)()
+        buf[0], buf[1], buf[2] = MAGIC_SAMPLE, float(OSCS.index(osc)), float(len(zones))
+        at = 0
+        for k, z in enumerate(zones):
+            s = z.sample
+            buf[3 + 8 * k:3 + 8 * (k + 1)] = [float(z.root), float(z.lo), float(z.hi), float(z.vlo), float(z.vhi),
+                                              float(at), float(s.frames), float(s.sample_rate)]
+            if streamed:
+                a.engine.stream_pin(sid, at, int(PIN_SECONDS * s.sample_rate))
+            else:
+                C.memmove(C.addressof(buf) + 4 * (n + at), s.data, 4 * s.frames)
+            at += s.frames
+        if streamed:
+            buf[n], buf[n + 1] = -7301.0, float(sid)
+        try:
+            a.engine.load_sample(slot.index, buf, total, float(a.engine.sample_rate))
+        except Exception:
+            if streamed:
+                a.streams.close(sid)
+            raise
+        if streamed:
+            a._sample_streams[key] = sid
+        if old is not None:
+            a.streams.close(old)
+        self._part(slot_key).setdefault("samples", {})[osc] = [z.to_dict() for z in zones]
+        self.live[(slot_key, osc)] = zones
+        return zones
+
+    # -- the noise's sample -------------------------------------------------------------
+    def load_noise(self, slot_key: str, path) -> int:
+        """The noise source's sample (looped; NOISE PITCH makes it follow the key). None clears it."""
+        from .samples import load_sample
+        a = self.audio
+        slot = self._slot(slot_key)
+        key = f"{slot_key}:noise"
+        old = a._sample_streams.pop(key, None)
+        if path is None:
+            buf = (C.c_float * 2)(MAGIC_NOISE, 0.0)
+            a.engine.load_sample(slot.index, buf, 2, float(a.engine.sample_rate))
+            self._part(slot_key).pop("noise", None)
+            frames = 0
+        else:
+            path = str(Path(path).expanduser())
+            head = load_sample(path, a.STREAM_SECONDS + 0.5)
+            if head.truncated:
+                s = a.streams.sample(path)
+                sid = a.streams.add_raw(s.raw_path, s.frames, s.sample_rate)
+                buf = (C.c_float * 4)(MAGIC_NOISE, float(s.sample_rate), -7301.0, float(sid))
+                a.engine.load_sample(slot.index, buf, 4, float(a.engine.sample_rate))
+                a._sample_streams[key] = sid
+                frames = s.frames
+            else:
+                buf = (C.c_float * (2 + head.frames))()
+                buf[0], buf[1] = MAGIC_NOISE, float(head.sample_rate)
+                C.memmove(C.addressof(buf) + 8, head.data, 4 * head.frames)
+                a.engine.load_sample(slot.index, buf, 2 + head.frames, float(a.engine.sample_rate))
+                frames = head.frames
+            self._part(slot_key)["noise"] = path
+        if old is not None:
+            a.streams.close(old)
+        return frames
+
+    # -- drawn LFOs -----------------------------------------------------------------------
+    def set_lfo_shape(self, slot_key: str, lfo: int, points) -> None:
+        """LFO `lfo`'s (1-10) DRAWN shape: values -1..1 spread evenly over a cycle."""
+        pts = [max(-1.0, min(1.0, float(v))) for v in points]
+        if not 1 <= lfo <= 10 or not pts:
+            raise ValueError("an LFO 1-10 and some points")
+        buf = (C.c_float * (2 + len(pts)))(MAGIC_LFO, float(lfo - 1), *pts)
+        self.audio.engine.load_sample(self._slot(slot_key).index, buf, 2 + len(pts), float(self.audio.engine.sample_rate))
+        self._part(slot_key).setdefault("lfo", {})[str(lfo)] = pts
+
+    # -- impulse responses ------------------------------------------------------------------
+    def load_ir(self, slot_key: str, fx: int, path) -> float:
+        """FX slot `fx`'s (1-8) impulse response for CONVOLVE (None clears it); its seconds."""
+        from .samples import load_sample
+        if not 1 <= fx <= 8:
+            raise ValueError("an FX slot 1-8")
+        slot = self._slot(slot_key)
+        if path is None:
+            buf = (C.c_float * 4)(MAGIC_IR, float(fx - 1), 0.0, 0.0)
+            self.audio.engine.load_sample(slot.index, buf, 4, float(self.audio.engine.sample_rate))
+            self._part(slot_key).get("irs", {}).pop(str(fx), None)
+            return 0.0
+        path = str(Path(path).expanduser())
+        _uni, most = limits(self.audio.profile)
+        s = load_sample(path, most + 0.1)
+        buf = (C.c_float * (4 + s.frames))()
+        buf[0], buf[1], buf[2], buf[3] = MAGIC_IR, float(fx - 1), 1.0, float(s.sample_rate)
+        C.memmove(C.addressof(buf) + 16, s.data, 4 * s.frames)
+        self.audio.engine.load_sample(slot.index, buf, 4 + s.frames, float(self.audio.engine.sample_rate))
+        self._part(slot_key).setdefault("irs", {})[str(fx)] = path
+        return s.frames / s.sample_rate
+
+    # -- keeping it ---------------------------------------------------------------------------
+    def capture(self, slot_key: str, relative=None) -> dict:
+        """The slot's extras as a preset or a project holds them; `relative` turns a path into what's stored."""
+        rel = relative or str
+        part = self.held.get(slot_key, {})
+        out = {}
+        if part.get("samples"):
+            out["samples"] = {o: [{**z, "path": rel(z["path"])} for z in zs] for o, zs in part["samples"].items()}
+        if part.get("noise"):
+            out["noise"] = rel(part["noise"])
+        if part.get("lfo"):
+            out["lfo_shapes"] = dict(part["lfo"])
+        if part.get("irs"):
+            out["irs"] = {k: rel(p) for k, p in part["irs"].items()}
+        return out
+
+    def restore(self, slot_key: str, doc: dict, resolve=None) -> list:
+        """Put back what capture gave; returns what couldn't be (as messages)."""
+        from . import multisample as ms
+        res = resolve or (lambda p: Path(p))
+        problems = []
+        for osc, zs in (doc.get("samples") or {}).items():
+            try:
+                zones = [ms.Zone(str(res(z["path"])), int(z["root"]), int(z.get("lo", 0)), int(z.get("hi", 127)),
+                                 float(z.get("vlo", 0.0)), float(z.get("vhi", 1.0))) for z in zs]
+                self.load_sample(slot_key, osc, None, zones=zones)
+            except (OSError, ValueError, KeyError, EOFError) as exc:
+                problems.append(f"sample {osc}: {exc}")
+        if doc.get("noise"):
+            try:
+                self.load_noise(slot_key, res(doc["noise"]))
+            except (OSError, ValueError, EOFError) as exc:
+                problems.append(f"noise: {exc}")
+        for n, pts in (doc.get("lfo_shapes") or {}).items():
+            try:
+                self.set_lfo_shape(slot_key, int(n), pts)
+            except ValueError as exc:
+                problems.append(f"lfo {n}: {exc}")
+        for n, p in (doc.get("irs") or {}).items():
+            try:
+                self.load_ir(slot_key, int(n), res(p))
+            except (OSError, ValueError, EOFError) as exc:
+                problems.append(f"ir {n}: {exc}")
+        return problems
+
+    def dump(self) -> dict:
+        return {k: self.capture(k, self.audio.app.relative) for k in self.held if self.capture(k)}
+
+    def load(self, stored) -> None:
+        for slot_key, doc in (stored or {}).items():
+            try:
+                self._slot(slot_key)
+            except (KeyError, ValueError):
+                continue
+            for msg in self.restore(slot_key, doc, self.audio.app.resolve):
+                self.audio.app.toast(f"Prism {slot_key}: {msg}")

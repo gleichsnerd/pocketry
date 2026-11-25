@@ -1,0 +1,607 @@
+/* prism_fx.h -- Prism's effects rack: eight slots after the voices, in order,
+ * each any of fourteen effects with a MIX and six knobs (A-F, 0..1), whose
+ * meaning depends on the effect:
+ *
+ *   REVERB     A size, B decay (0.3-20 s), C damping, D pre-delay (0-250 ms), E width, F low cut
+ *   DELAY      A time L (1-2000 ms), B time R, C feedback, D tone, E mode (stereo / ping-pong /
+ *              mono), F tempo sync (off, then the note values: R follows L as B sets)
+ *   CHORUS     A rate, B depth, C delay, D feedback, E tone, F width
+ *   FLANGER    A rate, B depth, C feedback (-..+), D delay, E stereo phase
+ *   PHASER     A rate, B depth, C feedback, D centre, E stages (2-12), F stereo phase
+ *   COMP       A threshold (0 to -60 dB), B ratio (1-20; all the way: a limiter), C attack,
+ *              D release, E makeup (0-30 dB), F knee
+ *   MULTIBAND  three bands squeezed down from above and lifted from below (the "OTT"
+ *              sound): A depth, B time, C low, D mid, E high (each band's level), F upward
+ *   EQ         two bands: A/B/C freq, gain (-24..24 dB), Q of the first, D/E/F of the
+ *              second; a Q at 0 makes the first a low shelf and the second a high shelf
+ *   DISTORTION A drive (0-36 dB), B mode (tube, soft, hard, diode, fold, sine fold,
+ *              asym, crush, bits), C low cut before, D tone after, E bias, F output
+ *   FILTER     A type (low, band, high, notch), B cutoff, C reso, D drive
+ *   DIMENSION  four delayed copies drifting apart: A size, B rate, C depth, E width
+ *   FREQ SHIFT A shift (+-2 kHz about the middle), B feedback, C stereo (R shifts the other way)
+ *   UTILITY    A gain (+-24 dB), B width (0-2), C pan, D low end mono (off-500 Hz), E flip
+ *   CONVOLVE   an impulse response (load_sample [7194, slot, channels, rate, samples...]):
+ *              A length, C low cut, D high cut, E width; with none loaded it is REVERB
+ *
+ * MIX: for the time effects (REVERB to FREQ SHIFT, CONVOLVE) the dry sound stays whole up to half
+ * way and the wet comes up to full by then; for the others it's a crossfade.
+ *
+ * Each slot owns its memory from the start (a few seconds of audio), so
+ * changing an effect allocates nothing on the audio thread; a slot clears
+ * when its effect changes. */
+#ifndef PRISM_FX_H
+#define PRISM_FX_H
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define FX_SLOTS 8
+#define FX_KNOBS 6
+#define FX_NAMES "OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|UTILITY|CONVOLVE"
+enum { FX_OFF, FX_REVERB, FX_DELAY, FX_CHORUS, FX_FLANGER, FX_PHASER, FX_COMP, FX_MULTIBAND, FX_EQ, FX_DIST,
+       FX_FILTER, FX_DIMENSION, FX_SHIFT, FX_UTILITY, FX_CONVOLVE, FX_TYPES };
+#define FX_RV_LINES 8
+#define CV_B 256 /* convolution block: also its latency */
+#define CV_N (2 * CV_B)
+
+typedef struct { float b0, b1, b2, a1, a2, z1[2], z2[2]; } fx_bq;
+typedef struct {
+    int parts, ch;         /* partitions of CV_B; IR channels */
+    float *h;              /* ch x parts x (re, im) CV_N */
+    float *fdl;            /* 2 x parts x (re, im) CV_N: the input's spectra, newest first */
+    int head;              /* where the newest is */
+    float in[2][CV_N];     /* the last two input blocks */
+    float out[2][CV_B];    /* the block being played */
+    int fill;
+    float re[CV_N], im[CV_N], accr[CV_N], acci[CV_N];
+} fx_conv;
+typedef struct {
+    int type;              /* what the memory holds: a different one starts clean */
+    float *mem;
+    int memn, w;
+    float sr;
+    float ph[4];
+    float st[48];          /* small states: one-poles, allpasses, followers */
+    float dsm[2];          /* smoothed delay times, samples */
+    pk_svf svf[12];
+    fx_bq bq[4];
+    fx_conv *cv;           /* CONVOLVE's impulse response, from load_sample */
+    float pk;              /* the loudest wet sample of the last call */
+} pfx;
+
+static inline float fx_lerp_read(const float *buf, int n, int w, float d) { /* d samples behind w */
+    float r = (float)w - d;
+    while (r < 0.f) r += (float)n;
+    int i0 = (int)r;
+    float fr = r - (float)i0;
+    int i1 = i0 + 1;
+    if (i1 >= n) i1 -= n;
+    if (i0 >= n) i0 -= n;
+    return buf[i0] + (buf[i1] - buf[i0]) * fr;
+}
+static inline float fx_db(float db) { return powf(10.f, db / 20.f); }
+static inline float fx_onepole_a(float hz, float sr) { return 1.f - expf(-6.2831853f * hz / sr); }
+static inline float fx_log(float x, float lo, float hi) { return lo * powf(hi / lo, x < 0.f ? 0.f : (x > 1.f ? 1.f : x)); }
+
+static void fx_bq_set(fx_bq *b, int kind, float hz, float q, float db, float sr) { /* RBJ: 0 peak, 1 low shelf, 2 high shelf */
+    float A = powf(10.f, db / 40.f), w = 6.2831853f * fminf(hz, sr * 0.49f) / sr, c = cosf(w), s = sinf(w);
+    float al = s / (2.f * fmaxf(q, 0.05f)), b0, b1, b2, a0, a1, a2;
+    if (kind == 0) {
+        b0 = 1 + al * A, b1 = -2 * c, b2 = 1 - al * A, a0 = 1 + al / A, a1 = -2 * c, a2 = 1 - al / A;
+    } else {
+        float sq = 2.f * sqrtf(A) * (s / 2.f) * sqrtf(2.f);
+        if (kind == 1) {
+            b0 = A * ((A + 1) - (A - 1) * c + sq), b1 = 2 * A * ((A - 1) - (A + 1) * c), b2 = A * ((A + 1) - (A - 1) * c - sq);
+            a0 = (A + 1) + (A - 1) * c + sq, a1 = -2 * ((A - 1) + (A + 1) * c), a2 = (A + 1) + (A - 1) * c - sq;
+        } else {
+            b0 = A * ((A + 1) + (A - 1) * c + sq), b1 = -2 * A * ((A - 1) + (A + 1) * c), b2 = A * ((A + 1) + (A - 1) * c - sq);
+            a0 = (A + 1) - (A - 1) * c + sq, a1 = 2 * ((A - 1) - (A + 1) * c), a2 = (A + 1) - (A - 1) * c - sq;
+        }
+    }
+    b->b0 = b0 / a0, b->b1 = b1 / a0, b->b2 = b2 / a0, b->a1 = a1 / a0, b->a2 = a2 / a0;
+}
+static inline float fx_bq_run(fx_bq *b, int ch, float x) { /* transposed direct form II */
+    float y = b->b0 * x + b->z1[ch];
+    b->z1[ch] = b->b1 * x - b->a1 * y + b->z2[ch];
+    b->z2[ch] = b->b2 * x - b->a2 * y;
+    return y;
+}
+
+static void fx_clear(pfx *f) {
+    if (f->mem) memset(f->mem, 0, sizeof(float) * (size_t)f->memn);
+    f->w = 0;
+    memset(f->ph, 0, sizeof(f->ph));
+    memset(f->st, 0, sizeof(f->st));
+    f->dsm[0] = f->dsm[1] = 0.f;
+    memset(f->svf, 0, sizeof(f->svf));
+    for (int i = 0; i < 4; i++) memset(f->bq[i].z1, 0, sizeof(f->bq[i].z1)), memset(f->bq[i].z2, 0, sizeof(f->bq[i].z2));
+    if (f->cv) {
+        memset(f->cv->fdl, 0, sizeof(float) * 2 * (size_t)f->cv->parts * 2 * CV_N);
+        memset(f->cv->in, 0, sizeof(f->cv->in));
+        memset(f->cv->out, 0, sizeof(f->cv->out));
+        f->cv->fill = 0;
+    }
+    f->pk = 0.f;
+}
+static int fx_init(pfx *f, float sr) {
+    f->sr = sr;
+    f->memn = (int)(sr * 4.2f) + 16; /* the longest: two seconds each side of the delay */
+    f->mem = (float *)calloc((size_t)f->memn, sizeof(float));
+    f->type = -1;
+    return f->mem ? 0 : -1;
+}
+static void fx_conv_free(fx_conv *c) {
+    if (!c) return;
+    free(c->h);
+    free(c->fdl);
+    free(c);
+}
+static void fx_free(pfx *f) {
+    free(f->mem);
+    fx_conv_free(f->cv);
+    f->mem = NULL, f->cv = NULL;
+}
+
+/* An impulse response, made ready for CONVOLVE: at most max_s seconds of it. */
+static fx_conv *fx_conv_make(const float *ir, int frames, int ch, float rate, float sr, float max_s) {
+    if (ch < 1 || ch > 2 || frames < 2) return NULL;
+    int n = (int)((float)frames * sr / rate); /* resampled to our rate */
+    int lim = (int)(max_s * sr);
+    if (n > lim) n = lim;
+    if (n < 1) return NULL;
+    fx_conv *c = (fx_conv *)calloc(1, sizeof(fx_conv));
+    if (!c) return NULL;
+    c->ch = ch;
+    c->parts = (n + CV_B - 1) / CV_B;
+    c->h = (float *)calloc((size_t)ch * c->parts * 2 * CV_N, sizeof(float));
+    c->fdl = (float *)calloc((size_t)2 * c->parts * 2 * CV_N, sizeof(float));
+    if (!c->h || !c->fdl) {
+        fx_conv_free(c);
+        return NULL;
+    }
+    double energy = 0.0;
+    for (int k = 0; k < ch; k++)
+        for (int i = 0; i < n; i++) {
+            float x = (float)i * rate / sr;
+            int i0 = (int)x;
+            float fr = x - (float)i0, a = ir[(size_t)i0 * ch + k], b = i0 + 1 < frames ? ir[(size_t)(i0 + 1) * ch + k] : 0.f;
+            float v = a + (b - a) * fr;
+            energy += (double)v * v;
+        }
+    float norm = energy > 0.0 ? (float)(1.0 / sqrt(energy / ch)) * 0.5f : 1.f; /* about as loud as it went in */
+    for (int k = 0; k < ch; k++)
+        for (int p = 0; p < c->parts; p++) {
+            float *re = c->h + ((size_t)k * c->parts + p) * 2 * CV_N, *im = re + CV_N;
+            for (int i = 0; i < CV_B; i++) {
+                int at = p * CV_B + i;
+                if (at >= n) break;
+                float x = (float)at * rate / sr;
+                int i0 = (int)x;
+                float fr = x - (float)i0, a = ir[(size_t)i0 * ch + k], b = i0 + 1 < frames ? ir[(size_t)(i0 + 1) * ch + k] : 0.f;
+                re[i] = (a + (b - a) * fr) * norm;
+            }
+            wt_fft(re, im, CV_N, 0);
+        }
+    return c;
+}
+/* One block of CV_B through the convolution: in[ch] the new block, out[ch] the result. */
+static void fx_conv_block(fx_conv *c, const float *inl, const float *inr, float *outl, float *outr, float length) {
+    int use = (int)ceilf(length * (float)c->parts);
+    if (use < 1) use = 1;
+    if (use > c->parts) use = c->parts;
+    c->head = (c->head + c->parts - 1) % c->parts;
+    for (int ch = 0; ch < 2; ch++) {
+        float *buf = c->in[ch];
+        memmove(buf, buf + CV_B, sizeof(float) * CV_B);
+        memcpy(buf + CV_B, ch ? inr : inl, sizeof(float) * CV_B);
+        float *re = c->fdl + ((size_t)ch * c->parts + c->head) * 2 * CV_N, *im = re + CV_N;
+        memcpy(re, buf, sizeof(float) * CV_N);
+        memset(im, 0, sizeof(float) * CV_N);
+        wt_fft(re, im, CV_N, 0);
+    }
+    for (int ch = 0; ch < 2; ch++) {
+        memset(c->accr, 0, sizeof(c->accr));
+        memset(c->acci, 0, sizeof(c->acci));
+        int hk = c->ch == 2 ? ch : 0;
+        for (int p = 0; p < use; p++) {
+            const float *xr = c->fdl + ((size_t)ch * c->parts + (c->head + p) % c->parts) * 2 * CV_N, *xi = xr + CV_N;
+            const float *hr = c->h + ((size_t)hk * c->parts + p) * 2 * CV_N, *hi = hr + CV_N;
+            for (int i = 0; i < CV_N; i++) {
+                c->accr[i] += xr[i] * hr[i] - xi[i] * hi[i];
+                c->acci[i] += xr[i] * hi[i] + xi[i] * hr[i];
+            }
+        }
+        wt_fft(c->accr, c->acci, CV_N, 1);
+        float *out = ch ? outr : outl;
+        for (int i = 0; i < CV_B; i++) out[i] = c->accr[CV_B + i] / (float)CV_N; /* overlap-save: the second half */
+    }
+}
+
+/* ---- the effects, each on n stereo frames in place (wet), with knobs k[0..5] ---------------- */
+static const float RV_MS[FX_RV_LINES] = {29.7f, 37.1f, 41.1f, 43.7f, 53.3f, 59.9f, 67.7f, 73.1f};
+static void fx_reverb(pfx *f, float *x, int n, const float *k) {
+    const float sr = f->sr;
+    const int line_max = (int)(73.1f * 2.6f * sr / 1000.f) + 4, pre_max = (int)(0.26f * sr);
+    float *pre = f->mem; /* 2 x pre_max, then the lines */
+    float *lines = f->mem + 2 * pre_max;
+    float size = 0.3f + 2.2f * k[0], rt = fx_log(k[1], 0.3f, 20.f);
+    float damp = fx_onepole_a(fx_log(1.f - k[2], 800.f, 20000.f), sr), lc = fx_onepole_a(fx_log(k[5], 10.f, 1000.f), sr);
+    int pd = (int)(k[3] * 0.25f * sr);
+    float g[FX_RV_LINES], len[FX_RV_LINES];
+    for (int i = 0; i < FX_RV_LINES; i++) {
+        len[i] = RV_MS[i] * size * sr / 1000.f;
+        g[i] = powf(10.f, -3.f * len[i] / (rt * sr));
+    }
+    float wid = k[4];
+    for (int s = 0; s < n; s++) {
+        float in[2] = {x[2 * s], x[2 * s + 1]};
+        int w = f->w;
+        pre[w % pre_max] = in[0];
+        pre[pre_max + w % pre_max] = in[1];
+        int r = (w - pd) % pre_max;
+        if (r < 0) r += pre_max;
+        float il = pre[r], ir = pre[pre_max + r];
+        float o[FX_RV_LINES];
+        for (int i = 0; i < FX_RV_LINES; i++) {
+            float mod = (i & 1 ? sinf(f->ph[0] * 6.2831853f) : cosf(f->ph[0] * 6.2831853f)) * 6.f * (i < 4);
+            o[i] = fx_lerp_read(lines + (size_t)i * line_max, line_max, w % line_max, len[i] + mod) * g[i];
+            f->st[i] += (o[i] - f->st[i]) * damp; /* high damping */
+            o[i] = f->st[i];
+        }
+        /* Hadamard: every line feeds every other */
+        for (int h = 1; h < FX_RV_LINES; h <<= 1)
+            for (int i = 0; i < FX_RV_LINES; i += 2 * h)
+                for (int j = i; j < i + h; j++) {
+                    float a = o[j], b = o[j + h];
+                    o[j] = a + b, o[j + h] = a - b;
+                }
+        float outl = 0.f, outr = 0.f;
+        for (int i = 0; i < FX_RV_LINES; i++) {
+            float v = o[i] * 0.35355339f + (i & 1 ? ir : il) * 0.5f;
+            lines[(size_t)i * line_max + w % line_max] = v;
+            if (i & 1) outr += o[i];
+            else outl += o[i];
+        }
+        outl *= 0.35f, outr *= 0.35f;
+        float mid = 0.5f * (outl + outr), side = 0.5f * (outl - outr) * wid * 2.f;
+        outl = mid + side, outr = mid - side;
+        f->st[8] += (outl - f->st[8]) * lc;
+        f->st[9] += (outr - f->st[9]) * lc;
+        x[2 * s] = outl - f->st[8];
+        x[2 * s + 1] = outr - f->st[9];
+        f->w = w + 1 >= (1 << 30) ? 0 : w + 1;
+        f->ph[0] += 0.7f / sr;
+        if (f->ph[0] >= 1.f) f->ph[0] -= 1.f;
+    }
+}
+static void fx_delay(pfx *f, float *x, int n, const float *k, float bpm) {
+    const float sr = f->sr;
+    const int max = (int)(2.05f * sr);
+    float *buf = f->mem; /* 2 x max */
+    float tl = fx_log(k[0], 1.f, 2000.f), tr = fx_log(k[1], 1.f, 2000.f);
+    int sync = (int)(k[5] * (PK_DIVISION_COUNT - 1) + 0.5f);
+    if (sync > 0) {
+        tl = fminf(2000.f, 60000.f / (bpm > 0.f ? bpm : 120.f) * pk_division_beats[sync]);
+        tr = tl * (0.5f + k[1]);
+    }
+    float fb = fminf(k[2] * 1.1f, 0.98f), tone = fx_onepole_a(fx_log(k[3], 200.f, 20000.f), sr), lc = fx_onepole_a(60.f, sr);
+    int mode = k[4] < 0.33f ? 0 : (k[4] < 0.66f ? 1 : 2);
+    float want[2] = {fminf(tl, 2000.f) * sr / 1000.f, fminf(tr, 2000.f) * sr / 1000.f};
+    if (mode == 2) want[1] = want[0];
+    if (f->dsm[0] == 0.f) f->dsm[0] = want[0], f->dsm[1] = want[1];
+    for (int s = 0; s < n; s++) {
+        f->dsm[0] += (want[0] - f->dsm[0]) * 0.0005f;
+        f->dsm[1] += (want[1] - f->dsm[1]) * 0.0005f;
+        float d[2];
+        for (int c = 0; c < 2; c++) {
+            d[c] = fx_lerp_read(buf + (size_t)c * max, max, f->w, f->dsm[c]);
+            f->st[c] += (d[c] - f->st[c]) * tone;
+            f->st[2 + c] += (f->st[c] - f->st[2 + c]) * lc;
+            d[c] = f->st[c] - f->st[2 + c];
+        }
+        float in[2] = {x[2 * s], x[2 * s + 1]};
+        if (mode == 1) { /* ping-pong: in to the left only, each side feeding the other */
+            buf[f->w] = 0.5f * (in[0] + in[1]) + d[1] * fb;
+            buf[max + f->w] = d[0] * fb;
+        } else if (mode == 2) {
+            float m = 0.5f * (in[0] + in[1]);
+            buf[f->w] = buf[max + f->w] = m + 0.5f * (d[0] + d[1]) * fb;
+        } else {
+            buf[f->w] = in[0] + d[0] * fb;
+            buf[max + f->w] = in[1] + d[1] * fb;
+        }
+        x[2 * s] = d[0], x[2 * s + 1] = d[1];
+        if (++f->w >= max) f->w = 0;
+    }
+}
+/* chorus, flanger and dimension: copies read from a short buffer at moving times */
+static void fx_mod_delay(pfx *f, float *x, int n, int voices, float base_ms, float depth_ms, float hz, float fb,
+                         float tone_hz, float width, float stereo_phase) {
+    const float sr = f->sr;
+    const int max = (int)(0.06f * sr) + 4;
+    float *buf = f->mem;
+    float tone = fx_onepole_a(tone_hz, sr);
+    for (int s = 0; s < n; s++) {
+        float out[2] = {0.f, 0.f};
+        for (int c = 0; c < 2; c++) {
+            float acc = 0.f;
+            for (int v = 0; v < voices; v++) {
+                float ph = f->ph[0] + (float)v / (float)voices + (c ? stereo_phase : 0.f);
+                float d = (base_ms + depth_ms * 0.5f * (1.f + sinf(6.2831853f * ph))) * sr / 1000.f;
+                acc += fx_lerp_read(buf + (size_t)c * max, max, f->w, fmaxf(1.f, fminf(d, (float)max - 2.f)));
+            }
+            acc /= (float)voices;
+            f->st[c] += (acc - f->st[c]) * tone;
+            out[c] = f->st[c];
+        }
+        for (int c = 0; c < 2; c++) buf[(size_t)c * max + f->w] = x[2 * s + c] + out[c] * fb;
+        float mid = 0.5f * (out[0] + out[1]), side = 0.5f * (out[0] - out[1]) * width;
+        x[2 * s] = mid + side, x[2 * s + 1] = mid - side;
+        if (++f->w >= max) f->w = 0;
+        f->ph[0] += hz / sr;
+        if (f->ph[0] >= 1.f) f->ph[0] -= 1.f;
+    }
+}
+static void fx_phaser(pfx *f, float *x, int n, const float *k) {
+    const float sr = f->sr;
+    float hz = fx_log(k[0], 0.02f, 10.f), depth = k[1], fb = k[2] * 0.9f, centre = fx_log(k[3], 100.f, 8000.f);
+    int stages = 2 + 2 * (int)(k[4] * 5.f + 0.5f);
+    for (int s = 0; s < n; s++) {
+        for (int c = 0; c < 2; c++) {
+            float ph = f->ph[0] + (c ? k[5] * 0.5f : 0.f);
+            float fc = centre * powf(2.f, depth * 2.f * sinf(6.2831853f * ph));
+            float t = tanf(3.14159265f * fminf(fc, sr * 0.45f) / sr), a = (t - 1.f) / (t + 1.f);
+            float y = x[2 * s + c] + f->st[40 + c] * fb;
+            for (int i = 0; i < stages; i++) { /* first-order allpasses */
+                float *z = &f->st[c * 12 + i];
+                float o = a * y + *z;
+                *z = y - a * o;
+                y = o;
+            }
+            f->st[40 + c] = y;
+            x[2 * s + c] = y;
+        }
+        f->ph[0] += hz / sr;
+        if (f->ph[0] >= 1.f) f->ph[0] -= 1.f;
+    }
+}
+static void fx_comp(pfx *f, float *x, int n, const float *k) {
+    const float sr = f->sr;
+    float th = -60.f * k[0], ratio = k[1] > 0.99f ? 1000.f : 1.f + 19.f * k[1];
+    float at = expf(-1.f / (fx_log(k[2], 0.05f, 100.f) * 0.001f * sr)), rl = expf(-1.f / (fx_log(k[3], 5.f, 2000.f) * 0.001f * sr));
+    float makeup = fx_db(30.f * k[4]), knee = 12.f * k[5];
+    for (int s = 0; s < n; s++) {
+        float lv = fmaxf(fabsf(x[2 * s]), fabsf(x[2 * s + 1]));
+        float e = f->st[0];
+        e = lv > e ? at * e + (1.f - at) * lv : rl * e + (1.f - rl) * lv;
+        f->st[0] = e;
+        float db = 20.f * log10f(e + 1e-9f), over = db - th, red = 0.f;
+        if (knee > 0.f && over > -knee * 0.5f && over < knee * 0.5f) {
+            float t = over + knee * 0.5f;
+            red = (1.f / ratio - 1.f) * t * t / (2.f * knee);
+        } else if (over > 0.f) {
+            red = over * (1.f / ratio - 1.f);
+        }
+        float g = fx_db(red) * makeup;
+        x[2 * s] *= g, x[2 * s + 1] *= g;
+    }
+}
+static void fx_multiband(pfx *f, float *x, int n, const float *k) {
+    const float sr = f->sr;
+    float g1 = pk_svf_g(120.f, sr), g2 = pk_svf_g(2500.f, sr), kk = pk_svf_k(0.0f);
+    float depth = k[0], time = fx_log(k[1], 0.2f, 4.f), up = k[5];
+    float gains[3] = {fx_db((k[2] - 0.5f) * 48.f), fx_db((k[3] - 0.5f) * 48.f), fx_db((k[4] - 0.5f) * 48.f)};
+    float at = expf(-1.f / (0.002f * time * sr)), rl = expf(-1.f / (0.08f * time * sr));
+    for (int s = 0; s < n; s++) {
+        float band[3][2];
+        for (int c = 0; c < 2; c++) {
+            float in = x[2 * s + c];
+            float lo = pk_svf_run(&f->svf[c], pk_svf_run(&f->svf[2 + c], in, g1, kk, NULL, NULL), g1, kk, NULL, NULL);
+            float rest = in - lo;
+            float mid = pk_svf_run(&f->svf[4 + c], pk_svf_run(&f->svf[6 + c], rest, g2, kk, NULL, NULL), g2, kk, NULL, NULL);
+            band[0][c] = lo, band[1][c] = mid, band[2][c] = rest - mid;
+        }
+        float out[2] = {0.f, 0.f};
+        for (int b = 0; b < 3; b++) {
+            float lv = fmaxf(fabsf(band[b][0]), fabsf(band[b][1])), e = f->st[b];
+            e = lv > e ? at * e + (1.f - at) * lv : rl * e + (1.f - rl) * lv;
+            f->st[b] = e;
+            float db = 20.f * log10f(e + 1e-9f), red = 0.f;
+            if (db > -12.f) red = (db + 12.f) * (1.f / (1.f + 9.f * depth) - 1.f);        /* down, above -12 */
+            else if (db > -60.f && db < -30.f) red = (-30.f - db) * up * depth * 0.6f;   /* up, quiet parts */
+            float g = fx_db(red) * gains[b];
+            out[0] += band[b][0] * g, out[1] += band[b][1] * g;
+        }
+        x[2 * s] = out[0], x[2 * s + 1] = out[1];
+    }
+}
+static void fx_eq(pfx *f, float *x, int n, const float *k) {
+    float f1 = fx_log(k[0], 20.f, 20000.f), f2 = fx_log(k[3], 20.f, 20000.f);
+    fx_bq_set(&f->bq[0], k[2] < 0.02f ? 1 : 0, f1, fx_log(k[2], 0.1f, 10.f), (k[1] - 0.5f) * 48.f, f->sr);
+    fx_bq_set(&f->bq[1], k[5] < 0.02f ? 2 : 0, f2, fx_log(k[5], 0.1f, 10.f), (k[4] - 0.5f) * 48.f, f->sr);
+    for (int s = 0; s < n; s++)
+        for (int c = 0; c < 2; c++) x[2 * s + c] = fx_bq_run(&f->bq[1], c, fx_bq_run(&f->bq[0], c, x[2 * s + c]));
+}
+static inline float fx_shape(int mode, float v, float bias) {
+    v += bias;
+    switch (mode) {
+    case 0: return pk_soft(v) - pk_soft(bias);                            /* tube */
+    case 1: return v / (1.f + fabsf(v)) - bias / (1.f + fabsf(bias));    /* soft */
+    case 2: return fmaxf(-1.f, fminf(1.f, v)) - fmaxf(-1.f, fminf(1.f, bias)); /* hard */
+    case 3: return (v > 0.f ? 1.f - expf(-v) : -0.4f * (1.f - expf(v))); /* diode */
+    case 4: {                                                            /* linear fold */
+        float t = fmodf(fabsf(v + 1.f), 4.f);
+        return (t < 2.f ? t - 1.f : 3.f - t);
+    }
+    case 5: return sinf(v * 1.5707963f);                                 /* sine fold */
+    case 6: return v > 0.f ? pk_soft(v) : pk_soft(v * 0.3f);            /* asym */
+    case 7: return v;                                                    /* crush: by rate, below */
+    default: return v;                                                   /* bits: below */
+    }
+}
+static void fx_dist(pfx *f, float *x, int n, const float *k) {
+    const float sr = f->sr;
+    float drive = fx_db(36.f * k[0]);
+    int mode = (int)(k[1] * 8.f + 0.5f);
+    float lc = k[2] < 0.01f ? 0.f : fx_onepole_a(fx_log(k[2], 20.f, 2000.f), sr);
+    float tone = k[3] > 0.99f ? 1.f : fx_onepole_a(fx_log(k[3], 500.f, 20000.f), sr);
+    float bias = (k[4] - 0.5f) * 0.8f, outg = fx_db((k[5] - 0.667f) * 36.f) / sqrtf(drive);
+    int hold = mode == 7 ? 1 + (int)(k[0] * 40.f) : 1;
+    float steps = powf(2.f, 2.f + (1.f - k[0]) * 12.f);
+    for (int s = 0; s < n; s++)
+        for (int c = 0; c < 2; c++) {
+            float v = x[2 * s + c];
+            if (lc > 0.f) {
+                f->st[c] += (v - f->st[c]) * lc;
+                v -= f->st[c];
+            }
+            float y;
+            if (mode == 7) { /* crush: hold every `hold` samples */
+                if (((int)f->st[10]) % hold == 0) f->st[4 + c] = v;
+                y = f->st[4 + c] * sqrtf(drive);
+            } else if (mode == 8) {
+                y = roundf(v * steps) / steps * sqrtf(drive);
+            } else {
+                y = fx_shape(mode, v * drive, bias);
+            }
+            f->st[2 + c] += (y - f->st[2 + c]) * tone;
+            x[2 * s + c] = f->st[2 + c] * outg;
+            if (c == 1) f->st[10] += 1.f;
+        }
+    if (f->st[10] > 1e6f) f->st[10] = 0.f;
+}
+static void fx_filter(pfx *f, float *x, int n, const float *k) {
+    int type = (int)(k[0] * 3.f + 0.5f);
+    float g = pk_svf_g(fx_log(k[1], 20.f, 20000.f), f->sr), kk = pk_svf_k(k[2] * 0.95f), drive = 1.f + 7.f * k[3];
+    for (int s = 0; s < n; s++)
+        for (int c = 0; c < 2; c++) {
+            float in = k[3] > 0.f ? pk_soft(x[2 * s + c] * drive) / sqrtf(drive) : x[2 * s + c], band, high;
+            float low = pk_svf_run(&f->svf[c], in, g, kk, &band, &high);
+            x[2 * s + c] = type == 0 ? low : type == 1 ? band : type == 2 ? high : low + high;
+        }
+}
+/* the Hilbert pair: two chains of allpasses, 90 degrees apart over the audio band (Niemitalo's) */
+static const float HB_A[4] = {0.6923878f, 0.9360654322959f, 0.9882295226860f, 0.9987488452737f};
+static const float HB_B[4] = {0.4021921162426f, 0.8561710882420f, 0.9722909545651f, 0.9952884791278f};
+static inline float fx_hb(float a, float x, float *s) { /* y = a^2 (x + y[-2]) - x[-2]; s: x1 x2 y1 y2 */
+    float y = a * a * (x + s[3]) - s[1];
+    s[1] = s[0], s[0] = x, s[3] = s[2], s[2] = y;
+    return y;
+}
+static void fx_shift(pfx *f, float *x, int n, const float *k) {
+    const float sr = f->sr;
+    float a = (k[0] - 0.5f) * 2.f, hz = (a < 0.f ? -1.f : 1.f) * 2000.f * a * a, fb = k[1] * 0.9f;
+    for (int s = 0; s < n; s++)
+        for (int c = 0; c < 2; c++) {
+            float *st = f->mem + c * 40; /* 8 sections x 4, the one-sample delay, the feedback */
+            float shift = c ? hz * (1.f - 2.f * k[2]) : hz;
+            float in = x[2 * s + c] + st[34] * fb, re = in, im = in;
+            for (int i = 0; i < 4; i++) {
+                re = fx_hb(HB_A[i], re, st + 4 * i);
+                im = fx_hb(HB_B[i], im, st + 16 + 4 * i);
+            }
+            float d = st[33];
+            st[33] = re;
+            float ph = f->ph[c];
+            float y = d * cosf(6.2831853f * ph) - im * sinf(6.2831853f * ph);
+            st[34] = y;
+            x[2 * s + c] = y;
+            ph += shift / sr;
+            f->ph[c] = ph - floorf(ph);
+        }
+}
+static void fx_utility(pfx *f, float *x, int n, const float *k) {
+    float g = fx_db((k[0] - 0.5f) * 48.f), w = k[1] * 2.f, pan = (k[2] - 0.5f) * 2.f;
+    float lp = k[3] < 0.01f ? 0.f : fx_onepole_a(fx_log(k[3], 20.f, 500.f), f->sr);
+    float pl = pan > 0.f ? 1.f - pan : 1.f, pr = pan < 0.f ? 1.f + pan : 1.f;
+    for (int s = 0; s < n; s++) {
+        float l = x[2 * s] * g, r = x[2 * s + 1] * g;
+        float mid = 0.5f * (l + r), side = 0.5f * (l - r);
+        if (lp > 0.f) { /* the lows of the side away: mono bass */
+            f->st[0] += (side - f->st[0]) * lp;
+            side -= f->st[0];
+        }
+        side *= w;
+        l = (mid + side) * pl, r = (mid - side) * pr;
+        if (k[4] > 0.5f) l = -l;
+        x[2 * s] = l, x[2 * s + 1] = r;
+    }
+}
+static void fx_convolve(pfx *f, float *x, int n, const float *k) {
+    fx_conv *c = f->cv;
+    float lc = fx_onepole_a(fx_log(k[2], 10.f, 2000.f), f->sr), hc = fx_onepole_a(fx_log(k[3], 500.f, 20000.f), f->sr);
+    for (int s = 0; s < n; s++) {
+        float *inbuf = f->mem; /* 2 x CV_B gathered, then played back from c->out */
+        inbuf[c->fill] = x[2 * s];
+        inbuf[CV_B + c->fill] = x[2 * s + 1];
+        float l = c->out[0][c->fill], r = c->out[1][c->fill];
+        if (++c->fill == CV_B) {
+            fx_conv_block(c, inbuf, inbuf + CV_B, c->out[0], c->out[1], k[0] < 0.01f ? 0.01f : k[0]);
+            c->fill = 0;
+        }
+        f->st[0] += (l - f->st[0]) * hc, f->st[1] += (r - f->st[1]) * hc;
+        l = f->st[0], r = f->st[1];
+        f->st[2] += (l - f->st[2]) * lc, f->st[3] += (r - f->st[3]) * lc;
+        l -= f->st[2], r -= f->st[3];
+        float mid = 0.5f * (l + r), side = 0.5f * (l - r) * k[4] * 2.f;
+        x[2 * s] = mid + side, x[2 * s + 1] = mid - side;
+    }
+}
+
+/* The slot's effect on n frames of io (stereo, in place): dry blended with wet by mix. */
+static void fx_run(pfx *f, int type, float *io, float *wet, int n, const float *k, float mix, float bpm) {
+    if (type != f->type) {
+        fx_clear(f);
+        f->type = type;
+    }
+    if (type <= FX_OFF || type >= FX_TYPES || mix <= 0.f) return;
+    memcpy(wet, io, sizeof(float) * 2 * (size_t)n);
+    switch (type) {
+    case FX_REVERB: fx_reverb(f, wet, n, k); break;
+    case FX_DELAY: fx_delay(f, wet, n, k, bpm); break;
+    case FX_CHORUS:
+        fx_mod_delay(f, wet, n, 2, 1.f + 29.f * k[2], 8.f * k[1], fx_log(k[0], 0.05f, 5.f), k[3] * 0.9f,
+                     fx_log(k[4], 500.f, 20000.f), k[5] * 2.f, 0.25f);
+        break;
+    case FX_FLANGER:
+        fx_mod_delay(f, wet, n, 1, 0.1f + 9.9f * k[3], 5.f * k[1], fx_log(k[0], 0.02f, 5.f), (k[2] - 0.5f) * 1.9f,
+                     20000.f, 1.f, k[4] * 0.5f);
+        break;
+    case FX_PHASER: fx_phaser(f, wet, n, k); break;
+    case FX_COMP: fx_comp(f, wet, n, k); break;
+    case FX_MULTIBAND: fx_multiband(f, wet, n, k); break;
+    case FX_EQ: fx_eq(f, wet, n, k); break;
+    case FX_DIST: fx_dist(f, wet, n, k); break;
+    case FX_FILTER: fx_filter(f, wet, n, k); break;
+    case FX_DIMENSION:
+        fx_mod_delay(f, wet, n, 4, 5.f + 25.f * k[0], 3.f * k[2], fx_log(k[1], 0.05f, 2.f), 0.f, 20000.f,
+                     k[4] * 2.f, 0.5f);
+        break;
+    case FX_SHIFT: fx_shift(f, wet, n, k); break;
+    case FX_UTILITY: fx_utility(f, wet, n, k); break;
+    case FX_CONVOLVE:
+        if (f->cv) fx_convolve(f, wet, n, k);
+        else fx_reverb(f, wet, n, k);
+        break;
+    default: break;
+    }
+    /* time effects keep the dry sound whole up to half MIX, then fade it (the wet rises to full by
+     * then): an echo or a room around the sound, not instead of it; the rest crossfade */
+    int space = type == FX_REVERB || type == FX_DELAY || type == FX_CHORUS || type == FX_FLANGER ||
+                type == FX_PHASER || type == FX_DIMENSION || type == FX_SHIFT || type == FX_CONVOLVE;
+    float dg = space ? fminf(1.f, 2.f * (1.f - mix)) : 1.f - mix, wg = space ? fminf(1.f, 2.f * mix) : mix;
+    float pk = 0.f;
+    for (int i = 0; i < 2 * n; i++) {
+        float w = wet[i];
+        if (!(w == w) || w > 1e6f || w < -1e6f) { /* blown up: start over rather than scream */
+            fx_clear(f);
+            return;
+        }
+        if (fabsf(w) > pk) pk = fabsf(w);
+        io[i] = io[i] * dg + w * wg;
+    }
+    f->pk = pk;
+}
+
+#endif

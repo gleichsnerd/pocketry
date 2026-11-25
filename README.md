@@ -845,18 +845,21 @@ stays on your devices.
 
 **Converting Serum 2 presets.** `tools/serum_convert.py` reads
 `.SerumPreset` files (a JSON header, then the whole state as zstd-packed
-CBOR: `pip install zstandard`) and writes Prism presets: the two loudest
-table oscillators with their unison, pitch, position and phase-distortion
-warp, the sub and noise, both filters (key tracking included), the amp
-envelope and the two others, four LFOs, four macros (named, in the
-preset's "macro_names") and the 16 busiest routes, then evens out how
-loud each plays by its LEVEL. Tables come from the preset when it embeds
-them, else from your Serum 2 Tables folder (`--tables`), else from
-another preset of the batch that embeds the same one, else a stand-in
-drawn from the table's name; they're written into a "tables" folder
-beside the presets, which `presets.load` looks in. What doesn't come
-across (sample oscillators, the effects rack, warps Prism lacks, routes
-past its counts) is listed in the preset's "converted_from" notes and
+CBOR: `pip install zstandard`) and writes Prism presets with all of it:
+the three oscillators (wavetables, samples, multisamples from their
+embedded SFZ) with unison, warps, key zones and routing; sub and noise
+(sampled ones too); both filters (key tracking included); the four
+envelopes with hold and curves; ten LFOs (drawn shapes kept as drawn);
+eight macros (named, in "macro_names"); 32 routes with their aux sources;
+and the effects rack, in order, with Serum's FX buses folded in as sends.
+Then it evens out how loud each plays by its LEVEL. What a preset plays
+comes from the preset when it embeds it, else from your Serum 2 folder
+(`--serum`: tables, noises, samples and impulse responses, by path, then
+by name), else another preset of the batch, else (a table) a stand-in
+drawn from its name; all of it is copied beside the presets ("tables",
+"samples", "irs"), where `presets.load` finds it. What doesn't come across
+(routes past 32, effects past eight or of kinds Prism lacks, the amp
+envelope's curves) is listed in the preset's "converted_from" notes and
 printed as it goes. Like renders, conversions are yours and stay on
 your devices.
 
@@ -1113,21 +1116,45 @@ stereo field), FILTER. `audio.load_wavetable(slot, "Formant")` loads a
 factory table (Formant, Harmonics, Bell) or any wavetable WAV (frame size
 from its "clm " chunk, else 2048). `WavetableView(slot)`.
 
-**Prism** (`pk_prism`) is the deep one, made to take presets converted
-from big software synths and to be played as it is: oscillators A and B
-(each its own table, OCTAVE, SEMI, FINE, POSITION, WARP, UNISON 1-7,
-DETUNE, WIDTH, PAN, start PHASE and RANDOM), a SUB (an octave or two under
-A; sine, triangle, saw or square) and NOISE (COLOR), two filters (OFF,
-LOW 12/24, HIGH 12/24, BAND, NOTCH, COMB; CUTOFF, RESO, DRIVE, KEY
-tracking, MIX) in SERIAL or PARALLEL, ENV 2 and ENV 3 beside the amp
-envelope, four LFOs (seven shapes, synced or in Hz, FREE or restarted by
-each NOTE), four MACROs, and sixteen routes inside each voice (SOURCE, DEST,
-AMOUNT: an amount of 1 sweeps a control's whole range, 48 semitones of
-pitch). 125 controls; about 1% of a desktop core for a held chord, 11%
-with every voice, both oscillators at seven-fold unison and both filters
-driven. `audio.load_wavetable(slot, table, osc="b")` fills B; a preset may
-name its tables (`"wavetables": {"a": "Formant", "b": "tables/mine.wav"}`).
-Six factory presets: Wide saws, Glass pad, Reese, Pluck, Wobble, Comb bell.
+**Prism** (`pk_prism`) is the deep one: a synth the size of the big
+software ones, made to take their presets and to be played as it is, on a
+desktop in full and on a handheld within its device profile's limits.
+Three oscillators, A, B and C, each a WAVETABLE (its own table: OCTAVE,
+SEMI, FINE, POSITION, UNISON 1-16 with DETUNE, BLEND and WIDTH, PAN, start
+PHASE and RANDOM) or a SAMPLE (one file across the keys, or a multisample
+of up to 64 zones, from memory or streamed from disk: START, START RANDOM,
+LOOP off, on or BOUNCE between LOOP START and END, KEYTRACK), each with KEY
+LOW and HIGH, two warps of sixteen kinds (BEND, SYNC, PWM, ASYM, MIRROR,
+FLIP, QUANTIZE, PHASE DIST, SELF FM; FM, AM and RING from another
+oscillator, the sub or the noise; FOLD, DRIVE, LOW- and HIGH-PASS) and a
+ROUTE (F1, F2, both FILTERS, or DIRECT past them). A SUB (sine, triangle,
+saw, square) and NOISE (white with a COLOR, or a sample of its own,
+following the key or not), each routed too. Two filters of sixteen kinds
+(LOW 6/12/18/24, HIGH 12/24, BAND 12/24, NOTCH, PEAK, ALLPASS, FORMANT
+with a vowel, LADDER, COMB+ and COMB-, DIFFUSE) with CUTOFF, RESO, DRIVE,
+KEY, MIX, VAR and a left/right SPREAD, in SERIAL or PARALLEL. ENV 2-4 with
+HOLD and a curve for each stage beside the amp envelope; ten LFOs (sine,
+triangle, saws, square, random, smooth, DRAWN, and the chaotic LORENZ and
+ROSSLER; FREE, per NOTE or ONCE; PHASE, RISE, SMOOTH; synced or in Hz);
+eight MACROs; and 32 routes, each a SOURCE, DEST, AMOUNT, an AUX source it
+is multiplied by, a CURVE and BIPOLAR, onto 88 destinations (the effects'
+knobs among them). After the voices, a rack of eight effects in order:
+REVERB, DELAY (stereo, ping-pong, mono; synced), CHORUS, FLANGER, PHASER,
+COMP, MULTIBAND (the "OTT" squeeze), EQ, DISTORTION (nine shapes),
+FILTER, DIMENSION, FREQ SHIFT, UTILITY and CONVOLVE with an impulse
+response, each with a MIX and six knobs A-F (its page says what each does
+for the effect chosen). 474 controls. On one desktop core: a held chord
+about 2%, eight voices of three oscillators at sixteen-fold unison 15%,
+with warps, a ladder and four effects 28%. The extras go in with
+`audio.load_wavetable(slot, table, osc="c")`, `audio.load_prism_sample(slot,
+"b", file_or_folder)`, `audio.load_prism_noise(slot, path)`,
+`audio.set_prism_lfo_shape(slot, lfo, points)` and `audio.load_prism_ir(slot,
+fx, path)` (host/prism_parts.py); projects keep them, and so do presets
+saved from the slot (`"wavetables"`, `"samples"`, `"noise"`, `"lfo_shapes"`,
+`"irs"`, by path, beside the preset or not). The device profile's
+`{"prism": {"max_unison": 6, "max_ir_seconds": 1.5}}` holds a handheld to
+what it can play. Six factory presets: Wide saws, Glass pad, Reese, Pluck,
+Wobble, Comb bell.
 
 **Drone** (`pk_drone`) makes drones. Each key held sounds up to four
 sources: built-in voices (CHOIR with a vowel by TONE, ORGAN ranks from 16'
@@ -1485,7 +1512,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 833 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 861 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

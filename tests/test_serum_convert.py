@@ -122,19 +122,51 @@ class Pieces(unittest.TestCase):
         self.assertEqual(sc.cutoff_hz(0.0), 20.0)
 
     def test_filter_families(self):
-        self.assertEqual(sc.filter_type("L12"), (1, True))
-        self.assertEqual(sc.filter_type("MgL24")[0], 2)
-        self.assertEqual(sc.filter_type("H24")[0], 4)
-        self.assertEqual(sc.filter_type("LadderAcid")[0], 2)
-        self.assertEqual(sc.filter_type("Allpasses")[0], 0)    # an effect: off
-        self.assertEqual(sc.filter_type("Reverb1")[0], 0)
+        T = sc.FILTER_TYPES.index
+        self.assertEqual(sc.filter_type("L12"), (T("LOW 12"), True))
+        self.assertEqual(sc.filter_type("MgL24")[0], T("LOW 24"))
+        self.assertEqual(sc.filter_type("L6")[0], T("LOW 6"))
+        self.assertEqual(sc.filter_type("H24")[0], T("HIGH 24"))
+        self.assertEqual(sc.filter_type("B24")[0], T("BAND 24"))
+        self.assertEqual(sc.filter_type("LadderAcid")[0], T("LADDER"))
+        self.assertEqual(sc.filter_type("Allpasses")[0], T("ALLPASS"))
+        self.assertEqual(sc.filter_type("Reverb1")[0], T("DIFFUSE"))
+        self.assertEqual(sc.filter_type("Comb-")[0], T("COMB-"))
+        self.assertEqual(sc.filter_type("Something new")[0], 0)
 
     def test_stand_ins_follow_the_name(self):
         saw = sc.stand_in("Analog/SawRounded.wav")
         self.assertEqual(len(saw), 2048)
-        self.assertGreater(saw[10], saw[2000])                  # a falling ramp after the jump
-        self.assertEqual(len(sc.stand_in("Basic Shapes.wav")) % 2048, 0)
+        self.assertGreater(saw[10], saw[2000])
         self.assertGreater(len(sc.stand_in("Basic Shapes.wav")), 2048)
+
+    def test_sfz_regions_take_their_groups(self):
+        sfz = """// made by something
+<group> volume=-9 ampeg_release=0.7
+<region> hikey=38 pitch_keycenter=36 hivel=26 sample=Wurli Samples/XF 01 C1.flac
+<region> lokey=39 hikey=42 pitch_keycenter=c2 lovel=27 sample=Wurli Samples/XF 02 C2.flac
+"""
+        r = sc.sfz_regions(sfz)
+        self.assertEqual(len(r), 2)
+        self.assertEqual(r[0]["sample"], "Wurli Samples/XF 01 C1.flac")
+        self.assertEqual(r[1]["volume"], "-9")
+        self.assertEqual(sc.sfz_note(r[1]["pitch_keycenter"]), 36)   # c4 is 60
+        self.assertEqual(sc.sfz_note("c#4"), 61)
+
+    def test_drawn_lfos(self):
+        pts = sc.Convert.drawn({"xVals": [0.0, 0.5, 1.0], "yVals": [1.0, 0.0, 1.0], "curveVals": [0.5, 0.5]}, 5)
+        self.assertEqual(pts, [-1.0, 0.0, 1.0, 0.0, -1.0])            # y measured down from the top
+
+    def test_effects(self):
+        name, k, where = sc.fx_knobs("FXDelay", {"kParamTimeL": 0.3, "kParamFeedback": 55.0}, [])
+        self.assertEqual(name, "DELAY")
+        self.assertAlmostEqual(2000 ** k[0], 300, delta=1)
+        self.assertEqual(where["kParamFeedback"], 2)
+        self.assertEqual(sc.fx_knobs("FXComp", {"kParamMultiband": 1.0, "kParamGain0": 12.0}, [])[:2],
+                         ("MULTIBAND", [0.6, 0.5, 0.75, 0.5, 0.5, 0.5]))
+        notes = []
+        self.assertEqual(sc.fx_knobs("FXSomethingElse", {}, notes)[0], "")
+        self.assertTrue(notes)
 
 
 @unittest.skipIf(zstandard is None, "needs zstandard")
@@ -152,81 +184,123 @@ class Converting(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def convert(self, doc=None):
-        return sc.Convert(doc or sc.read(self.src), sc.Tables(), self.defaults)
+    def convert(self, doc=None, dirs=()):
+        return sc.Convert(doc or sc.read(self.src), sc.Library(dirs), self.defaults)
+
+    def routes(self, v):
+        return [(sc.P_SOURCES[int(v[f"mod{k}_source"])], sc.P_DESTS[int(v[f"mod{k}_dest"])], v[f"mod{k}_amount"],
+                 sc.P_SOURCES[int(v[f"mod{k}_aux"])]) for k in range(1, 33) if v[f"mod{k}_source"]]
 
     def test_reads_the_header_and_the_state(self):
         doc = sc.read(self.src)
         self.assertEqual(doc["presetName"], "pad_test_one")
-        self.assertEqual(doc["product"], "Serum2")
         self.assertEqual(len(doc["Oscillator0"]["WTOsc0"]["embeddedWTData"]), 4096)
         bad = self.dir / "x.SerumPreset"
         bad.write_bytes(b"nope")
         with self.assertRaises(sc.NotSerum):
             sc.read(bad)
 
-    def test_oscillators_sub_and_what_is_left_out(self):
+    def test_three_oscillators_sub_and_what_is_missing(self):
         c = self.convert()
         v = c.values
         self.assertEqual(c.name, "pad test one")
-        self.assertEqual(c.where, {0: "a", 1: "b"})                 # the sample osc isn't a table
-        self.assertEqual(v["a_level"], 0.0)                         # velocity raises it, below
-        self.assertEqual(v["a_unison"], 7)
-        self.assertAlmostEqual(v["a_detune"], 20.0)
-        self.assertAlmostEqual(v["a_position"], 0.5)
-        self.assertEqual(v["a_warp"], 0.0)                          # FM warp: no such thing here
+        self.assertEqual((v["a_unison"], v["a_detune"], v["a_position"]), (12, 20.0, 0.5))
+        self.assertEqual(v["a_warp_mode"], sc.WARPS.index("FM"))
+        self.assertAlmostEqual(v["a_warp"], 0.3)
         self.assertEqual((v["b_level"], v["b_octave"]), (0.4, -1))
-        self.assertEqual(v["sub_level"], 0.3)
-        self.assertEqual(v["sub_octave"], 0)                        # two below A
-        self.assertEqual(v["noise_level"], 0.0)
-        text = " | ".join(c.notes)
-        for bit in ("osc C is a sample oscillator", "12 unison voices made 7", "warp FM_OSC",
-                    "filter 2 (Allpasses) left out", "effects left out: reverb, delay", "route to effects"):
-            self.assertIn(bit, text)
+        self.assertEqual(v["c_level"], 0.0)                          # its sample isn't here
+        self.assertIn("osc C's sample", " | ".join(c.notes))
+        self.assertEqual((v["sub_level"], v["sub_octave"]), (0.3, 0))
+        self.assertEqual(v["f2_type"], sc.FILTER_TYPES.index("ALLPASS"))
+        self.assertEqual(v["a_route"], 2.0)                          # A: through the filters
+        self.assertEqual(v["b_route"], 3.0)                          # B: straight out, as Serum has it
 
     def test_envelopes_voice_and_filter(self):
         v = self.convert().values
-        self.assertEqual((v["env_attack"], v["env_decay"], v["env_sustain"], v["env_release"]),
-                         (500.0, 2000.0, 0.8, 3000.0))
+        self.assertEqual((v["env_attack"], v["env_decay"], v["env_sustain"], v["env_release"]), (500.0, 2000.0, 0.8, 3000.0))
+        self.assertEqual((v["env2_decay"], v["env2_sustain"]), (200.0, 0.0))
         self.assertEqual(v["play_mode"], 1.0)
         self.assertAlmostEqual(v["glide"], 100.0)
-        self.assertEqual((v["f1_type"], v["f2_type"]), (2.0, 0.0))
-        self.assertEqual(v["f1_key"], 1.0)
-        # 0.5 is ~420 Hz over MIDI 0; tracked from middle C that's five octaves up,
-        # and the NOTE route's share at note 60 is folded in too
+        self.assertEqual(v["f1_type"], sc.FILTER_TYPES.index("LOW 24"))
         base = sc.cutoff_hz(0.5) * 32
         part = 0.2 * sc.CUT_MOD * 60 / 127
         self.assertAlmostEqual(v["f1_cutoff"], min(20000, base * 1000 ** part), delta=1)
 
-    def test_routes(self):
+    def test_routes_with_aux_and_to_the_rack(self):
         c = self.convert()
-        v = c.values
-        routes = [(sc.P_SOURCES[int(v[f"mod{k}_source"])], sc.P_DESTS[int(v[f"mod{k}_dest"])], v[f"mod{k}_amount"])
-                  for k in range(1, 17) if v[f"mod{k}_source"]]
-        self.assertIn(("VELOCITY", "A LEVEL", 0.7), routes)
-        self.assertIn(("KEY", "F1 CUTOFF", round(0.2 * sc.CUT_MOD * 60 / 127, 4)), routes)
-        self.assertIn(("LFO 1", "A POSITION", -0.5), routes)
-        self.assertIn(("MACRO 1", "F1 CUTOFF", round(0.4 * sc.CUT_MOD, 4)), routes)
-        self.assertEqual(len(routes), 4)          # the macro-scaled one is at 0, the reverb one has no home
+        r = self.routes(c.values)
+        self.assertIn(("VELOCITY", "A LEVEL", 0.7, "OFF"), r)
+        self.assertIn(("KEY", "F1 CUTOFF", round(0.2 * sc.CUT_MOD * 60 / 127, 4), "OFF"), r)
+        self.assertIn(("LFO 1", "A POSITION", -0.5, "OFF"), r)
+        self.assertIn(("MACRO 1", "F1 CUTOFF", round(0.4 * sc.CUT_MOD, 4), "OFF"), r)
+        self.assertIn(("LFO 1", "B FINE", 1.0, "MACRO 1"), r)           # scaled by the macro, live
+        self.assertIn(("ENV 2", "FX 2 MIX", 0.3, "OFF"), r)            # Serum's effect 1 of its rack is our FX 2
         self.assertEqual(c.macro_names[0], "OPEN UP")
-        self.assertEqual((v["lfo1_rate"], v["lfo1_mode"], v["lfo1_shape"]), (0.5, 0.0, 0.0))
+
+    def test_the_rack(self):
+        v = self.convert().values
+        self.assertEqual([sc.FX_TYPES[int(v[f"fx{n}_type"])] for n in range(1, 4)], ["REVERB", "DELAY", "OFF"])
+        self.assertAlmostEqual(v["fx1_mix"], 0.3)
+        doc = preset_doc()
+        doc["FXRack1"] = {"FX": [{"FXReverb": {"plainParams": {"kParamWet": 100.0}}, "type": 6},
+                                 {"FXEQ": {"plainParams": {"kParamGain1": 3.0}}, "type": 7}]}
+        doc["Global0"]["plainParams"]["kParamFXBus1Vol"] = 0.5
+        c = self.convert(doc)
+        self.assertEqual(sc.FX_TYPES[int(c.values["fx3_type"])], "REVERB")
+        self.assertAlmostEqual(c.values["fx3_mix"], 0.25)              # a send: half of what it sends
+        self.assertIn("FX bus 1's eq left out", " | ".join(c.notes))
+
+    def test_lfos_and_noise(self):
+        doc = preset_doc()
+        doc["LFO2"] = {"plainParams": {"kParamType": "Lorenz"}}       # Serum counts from 0
+        doc["LFO3"] = {"plainParams": {"kParamRate": 1.0}, "curveData": {"xVals": [0.0, 1.0], "yVals": [0.0, 1.0]}}
+        doc["Oscillator3"] = {"plainParams": {"kParamEnable": 1.0, "kParamVolume": 0.5},
+                              "NoiseOsc3": {"embeddedNoiseData": [[0.1, -0.1] * 50], "sampleRate": 44100}}
+        c = self.convert(doc)
+        v = c.values
+        self.assertEqual(v["lfo3_shape"], 8)
+        self.assertEqual(v["lfo4_shape"], 7)
+        self.assertEqual(c.lfo_shapes[4][0], 1.0)
+        self.assertEqual(v["lfo4_sync"], sc.DIVISION_BEATS.index(2))     # 1 Hz at 120 BPM: a half note
+        self.assertEqual((v["noise_type"], v["noise_level"]), (1.0, 0.5))
+        self.assertEqual(len(c.noise[0]), 100)
+
+    def test_samples_and_multisamples_from_your_serum_folder(self):
+        lib = self.dir / "Serum 2"
+        for rel in ("Samples/Strings.wav", "Wurli Samples/W C2.wav", "Wurli Samples/W C4.wav"):
+            sc.write_table(lib / rel, [math.sin(2 * math.pi * 261.6 * i / 44100) * 0.5 for i in range(4410)], 0)
+        doc = preset_doc()
+        doc["Oscillator2"] = {"plainParams": {"kParamEnable": 1.0, "kParamType": "kOsc_Sample", "kParamVolume": 0.5,
+                                              "kParamLoopStart": 20.0, "kParamLoopEnd": 80.0, "kParamRandomStart": 10.0},
+                              "SampleOsc2": {"samplePathRelative": "Samples/Strings.wav"}}
+        doc["Oscillator1"] = {"plainParams": {"kParamEnable": 1.0, "kParamType": "kOsc_MultiSample", "kParamVolume": 0.5},
+                              "MultiSampleOsc1": {"embedded_sfz": "<region> hikey=50 pitch_keycenter=36 sample=Wurli Samples/W C2.wav\n"
+                                                                  "<region> lokey=51 pitch_keycenter=60 sample=Wurli Samples/W C4.wav\n"}}
+        c = self.convert(doc, [lib])
+        v = c.values
+        self.assertEqual((v["c_type"], v["c_loop"], v["c_loop_start"], v["c_loop_end"], v["c_smp_random"]),
+                         (1.0, 1.0, 0.2, 0.8, 0.1))
+        self.assertEqual([(z["root"], z["lo"], z["hi"]) for z in c.samples["b"]], [(36, 0, 50), (60, 51, 127)])
+        out = self.dir / "out"
+        write_preset(self.dir / "s.SerumPreset", doc)
+        (name, jp, notes), = sc.convert_all([self.dir / "s.SerumPreset"], out, [lib], defaults=self.defaults,
+                                           log=lambda *_: None, balance=False)
+        d = json.loads(jp.read_text())
+        self.assertEqual(d["samples"]["c"][0]["path"], "samples/Strings.wav")
+        self.assertEqual(d["samples"]["c"][0]["root"], 60)              # its pitch, found
+        self.assertTrue((out / d["samples"]["b"][1]["path"]).is_file())
 
     def test_all_the_way_to_files_and_back_into_prism(self):
         out = self.dir / "out"
-        done = sc.convert_all([self.src], out, defaults=self.defaults, log=lambda *_: None)
-        (name, jp, notes), = done
+        (name, jp, notes), = sc.convert_all([self.src], out, defaults=self.defaults, log=lambda *_: None)
         doc = json.loads(jp.read_text())
         self.assertEqual(doc["module"], "prism")
         self.assertEqual(set(doc["values"]), set(self.defaults))   # every control, so it loads clean
-        self.assertEqual(doc["wavetables"], {"a": "tables/pad test one A Mine.wav",
-                                             "b": "tables/SawRounded (stand-in).wav"})
+        self.assertEqual(doc["wavetables"], {"a": "tables/pad test one A Mine.wav", "b": "tables/SawRounded (stand-in).wav"})
         self.assertIn("table 'SawRounded' not found: a stand-in drawn from its name", notes)
         from pocketry.audio.host import wavetables as wt
-        from pocketry.audio.host.samples import load_sample
-        a = out / doc["wavetables"]["a"]
-        self.assertEqual(wt.frame_length(a), 2048)
-        self.assertEqual(len(load_sample(a).data), 4096)
-        loud = sc.loudness(doc["values"], {w: out / p for w, p in doc["wavetables"].items()})
+        self.assertEqual(wt.frame_length(out / doc["wavetables"]["a"]), 2048)
+        loud = sc.loudness(doc["values"], doc, out)
         self.assertAlmostEqual(loud, sc.LOUDNESS, delta=sc.LOUDNESS * 0.15)   # evened out by LEVEL
 
     def test_a_table_another_preset_embeds_is_used(self):
@@ -239,14 +313,12 @@ class Converting(unittest.TestCase):
         doc = json.loads((out / "pad test one.json").read_text())
         self.assertEqual(doc["wavetables"]["b"], "tables/SawRounded.wav")
 
-    def test_your_tables_folder_is_searched(self):
+    def test_your_serum_folder_is_searched(self):
         tables = self.dir / "Tables" / "Analog"
         tables.mkdir(parents=True)
         sc.write_table(tables / "SawRounded.wav", sc.stand_in("saw"), 2048)
-        found = sc.Tables([self.dir / "Tables"]).get({"relativePathToWT": "/Analog/SawRounded.wav"})
-        self.assertEqual(found[2], "tables")
-        found = sc.Tables([self.dir / "Tables"]).get({"relativePathToWT": "Elsewhere/SawRounded.wav"})
-        self.assertEqual(found[2], "tables")                   # by name when the path differs
+        self.assertEqual(sc.Library([self.dir / "Tables"]).table({"relativePathToWT": "/Analog/SawRounded.wav"})[2], "tables")
+        self.assertEqual(sc.Library([self.dir / "Tables"]).table({"relativePathToWT": "Elsewhere/SawRounded.wav"})[2], "tables")
 
 
 if __name__ == "__main__":

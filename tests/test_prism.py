@@ -139,7 +139,7 @@ class PrismInTheApp(AppCase):
         self.assertEqual(self.audio.engine.readout(self.audio.engine.slot("pad").index, 2), 64)   # A: still built in
         self.assertEqual(self.audio._dump_wavetables(), {"pad:b": "Formant"})
         with self.assertRaises(ValueError):
-            self.audio.load_wavetable("pad", "Formant", osc="c")
+            self.audio.load_wavetable("pad", "Formant", osc="d")
         self.audio.wavetables.clear()
         self.audio._load_wavetables({"pad:b": "Bell"})
         self.assertIn("pad:b", self.audio.wavetables)

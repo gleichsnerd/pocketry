@@ -1,224 +1,319 @@
-/* prism.c -- a deep wavetable synth (library pk_prism)
+/* prism.c -- a deep synth (library pk_prism)
  *
- * Two wavetable oscillators (A and B, each with its own table, unison and
- * warp), a sub and noise, through two filters, with three envelopes, four
- * LFOs, four macros and a matrix of sixteen routes inside each voice: the
- * kind of patch a big software synth makes, on a handheld. Made to receive
- * converted presets (pocketry/audio/host/convert), and to be played as is.
+ * Three oscillators (A, B, C), each a wavetable or a sample (one sample,
+ * or a multisample: zones across the keys, played from memory or streamed
+ * from disk), with unison up to 16, two warps and its own route into the
+ * filters; a sub and a noise source (white, or a sample of its own); two
+ * filters of sixteen kinds; four envelopes (ENV 1 is the amp); ten LFOs
+ * (drawn shapes and two chaotic ones among them); eight macros; a matrix of
+ * thirty-two routes, each scaled by an AUX source and bent by a curve; and,
+ * after the voices, a rack of eight effects (prism_fx.h). The kind of patch
+ * a big software synth makes: on a desktop as it is, on a handheld within
+ * the limits its device profile sets (load_sample 7195, below).
  *
- *   A and B: LEVEL (0 = off), OCTAVE, SEMI, FINE, POSITION, WARP (the cycle
- *     leans), UNISON (1-7), DETUNE, WIDTH (how far the copies spread
- *     across the stereo field), PAN, PHASE (where each note starts) and
- *     RANDOM (how much that start varies).
- *   SUB: LEVEL, OCTAVE (-2, -1, 0 from A's pitch), SHAPE. NOISE: LEVEL, COLOR.
- *   F1 and F2: TYPE (OFF, LOW 12/24, HIGH 12/24, BAND, NOTCH, COMB), CUTOFF,
- *     RESO, DRIVE, KEY (how far the cutoff follows the key) and MIX (the
- *     filtered share). ROUTE: F2 after F1 (SERIAL) or beside it (PARALLEL).
- *   ENV 2, ENV 3: four controls each (ENV 1 is the amp: the shared envelope).
- *   LFO 1-4: RATE (Hz), SYNC (a note value; OFF = RATE), SHAPE, MODE (FREE:
- *     one for all voices; NOTE: each note starts its own).
- *   MACRO 1-4: knobs that do nothing alone; routes give them work.
- *   MOD 1-16: SOURCE, DEST, AMOUNT (-1..1). An amount of 1 moves a control
- *     across its whole range (logarithmically where it is LOG); for pitch,
- *     48 semitones; FINE, 100 cents; AMP and PAN, their whole swing; an
- *     LFO's RATE, its whole range.
+ *   A, B, C: LEVEL (0 = off), OCTAVE, SEMI, FINE, POSITION, WARP (-1..1) with
+ *     WARP MODE, WARP 2 with WARP 2 MODE (OFF, BEND, SYNC, PWM, ASYM,
+ *     MIRROR, FLIP, QUANTIZE, PHASE DIST, SELF FM, FM, AM, RING, FOLD,
+ *     DRIVE, LOW-PASS, HIGH-PASS), WARP SOURCE (what FM, AM and RING take:
+ *     A, B, C, SUB or NOISE), UNISON (1-16), DETUNE, BLEND (the outer
+ *     copies' share), WIDTH, PAN, PHASE and RANDOM (where each note starts;
+ *     for a sample, how far its start may wander), TYPE (WAVETABLE or
+ *     SAMPLE), ROUTE (F1, F2, FILTERS: both as ROUTE has them, DIRECT),
+ *     and for a sample START, LOOP (OFF, ON, BOUNCE), LOOP START, LOOP END
+ *     and KEYTRACK.
+ *   SUB: LEVEL, OCTAVE (-2, -1, 0 from A's pitch), SHAPE, ROUTE.
+ *   NOISE: LEVEL, COLOR, TYPE (WHITE, SAMPLE), PITCH (the sample follows the
+ *     key), ROUTE, PHASE, RANDOM.
+ *   F1, F2: TYPE (OFF, LOW 12/24, HIGH 12/24, BAND, NOTCH, COMB, LOW 6,
+ *     LOW 18, BAND 24, PEAK, ALLPASS, FORMANT, LADDER, COMB-, DIFFUSE),
+ *     CUTOFF, RESO, DRIVE, KEY, MIX, VAR (what each kind does with it: PEAK
+ *     its gain, FORMANT the vowel, ALLPASS its stages, COMB its damping,
+ *     LADDER its bass), SPREAD (left and right cutoffs apart). ROUTE:
+ *     SERIAL or PARALLEL.
+ *   ENV 2-4: ATTACK, HOLD, DECAY, SUSTAIN, RELEASE and a CURVE for attack,
+ *     decay and release (0 = the old shapes: linear up, exponential down).
+ *   LFO 1-10: RATE, SYNC, SHAPE (SINE, TRIANGLE, SAW UP, SAW DOWN, SQUARE,
+ *     RANDOM, SMOOTH, DRAWN, LORENZ, ROSSLER), MODE (FREE: one for all;
+ *     NOTE: each note's own; ONCE: one cycle a note, then held), PHASE,
+ *     RISE (a fade in, ms) and SMOOTH.
+ *   MACRO 1-8.
+ *   MOD 1-32: SOURCE, DEST, AMOUNT, AUX (a second source the route is
+ *     multiplied by), CURVE (bends the source), BIPOLAR (a 0..1 source made
+ *     -1..1). An amount of 1 moves a control across its whole range
+ *     (logarithmically where it is LOG); pitch, 48 semitones; FINE, 100
+ *     cents; AMP and PAN, their whole swing; an effect's knob, its range.
+ *     Routes to the effects follow the newest note's sources.
+ *   FX 1-8: TYPE, MIX, A-F (prism_fx.h says what each does).
  *   then LEVEL, the amp envelope, GLIDE and PLAY MODE.
  *
- * load_sample: a table for A ([0] = 7178) or B ([0] = 7179), as the
- * wavetable engine takes them. Both start with the built-in one.
+ * load_sample: a table for A ([0] = 7178), B (7179) or C (7190), as the
+ * wavetable engine takes them (each starts with the built-in one);
+ * 7191: a sample for an oscillator [7191, osc, zones, zones x (root, lo,
+ * hi, vlo, vhi, start, frames, rate), then the audio, or PK_STREAM_MARK
+ * and a stream]; 7192: the noise's sample [7192, rate, audio | MARK,
+ * stream]; 7193: a drawn LFO [7193, lfo (0-9), points...]; 7194: an impulse
+ * response for an effect slot [7194, slot, channels, rate, samples...];
+ * 7195: this device's limits [7195, most unison voices, longest impulse
+ * response in seconds].
  *
- * readouts: 0 A's POSITION as heard, 1 the loudest voice's level, 2 and 3
- * A's and B's frame counts, 4 B's POSITION as heard, 10 + n: LFO n's value
- * (the newest voice's, -1..1), 20 + n: ENV n's level (n = 1..3), 100 + 64 f + i: point i
- * of 64 along A's frame f, 20100 + 64 f + i the same for B.
+ * readouts: 0, 4, 6: A's, B's and C's POSITION as heard; 1 the loudest
+ * voice's level; 2, 3, 5: their frame counts; 7, 8, 9: their sample zones;
+ * 10 + n: LFO n+1's value (the newest voice's); 20 + n: ENV n's level
+ * (n = 1..4); 30 + s: effect slot s's loudest; 100 + 64 f + i: point i of
+ * 64 along A's frame f, 20100 + 64 f + i: B's, 40100 + 64 f + i: C's.
  */
+#include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
 #include "pocketry.h"
 #include "pk_dsp.h"
 #include "pk_poly.h"
 #include "pk_table.h"
+#include "prism_fx.h"
 
 #define MAGIC_A 7178.f
 #define MAGIC_B 7179.f
-#define UNI 7
-#define NLFO 4
-#define NMOD 16
+#define MAGIC_C 7190.f
+#define MAGIC_SAMPLE 7191.f
+#define MAGIC_NOISE 7192.f
+#define MAGIC_LFO 7193.f
+#define MAGIC_IR 7194.f
+#define MAGIC_LIMITS 7195.f
+#define NOSC 3
+#define UNI 16
+#define NLFO 10
+#define NENV 3 /* ENV 2-4 */
+#define NMAC 8
+#define NMOD 32
 #define CR 32         /* samples between modulation updates */
 #define COMB_MAX 4096 /* the comb's longest delay: below 12 Hz at 48 kHz */
+#define LFO_TAB 256
+#define MAX_ZONES 64
+#define CHUNK 512     /* the rack runs on this many frames at a time */
 
-#define OSC_PARAMS(p, P, on)                                                                 \
-    {p "_level", P " LEVEL", "", 0.f, 1.f, on, 0},                                                 \
-    {p "_octave", P " OCTAVE", "", -4.f, 4.f, 0.f, PK_PARAM_STEPPED},                     \
-    {p "_semi", P " SEMI", "st", -12.f, 12.f, 0.f, PK_PARAM_STEPPED},                     \
-    {p "_fine", P " FINE", "ct", -100.f, 100.f, 0.f, 0},                                   \
-    {p "_position", P " POSITION", "", 0.f, 1.f, 0.f, 0},                                  \
-    {p "_warp", P " WARP", "", -1.f, 1.f, 0.f, 0},                                         \
-    {p "_unison", P " UNISON", "", 1.f, 7.f, 1.f, PK_PARAM_STEPPED},                       \
-    {p "_detune", P " DETUNE", "ct", 0.f, 100.f, 15.f, 0},                                 \
-    {p "_width", P " WIDTH", "", 0.f, 1.f, 0.8f, 0},                                       \
-    {p "_pan", P " PAN", "", -1.f, 1.f, 0.f, 0},                                           \
-    {p "_phase", P " PHASE", "", 0.f, 1.f, 0.f, 0},                                        \
-    {p "_random", P " RANDOM", "", 0.f, 1.f, 1.f, 0}
-#define FILTER_TYPES "OFF|LOW 12|LOW 24|HIGH 12|HIGH 24|BAND|NOTCH|COMB"
+#define WARPS "OFF|BEND|SYNC|PWM|ASYM|MIRROR|FLIP|QUANTIZE|PHASE DIST|SELF FM|FM|AM|RING|FOLD|DRIVE|LOW-PASS|HIGH-PASS"
+enum { W_OFF, W_BEND, W_SYNC, W_PWM, W_ASYM, W_MIRROR, W_FLIP, W_QUANT, W_PD, W_SELFFM, W_FM, W_AM, W_RING, W_FOLD,
+       W_DRIVE, W_LP, W_HP, W_COUNT };
+#define ROUTES "F1|F2|FILTERS|DIRECT"
+enum { R_F1, R_F2, R_BOTH, R_DIRECT };
+
+#define OSC_PARAMS(p, P, on, src)                                                            \
+    {p "_level", P " LEVEL", "", 0.f, 1.f, on, 0},                                             \
+    {p "_octave", P " OCTAVE", "", -4.f, 4.f, 0.f, PK_PARAM_STEPPED},                         \
+    {p "_semi", P " SEMI", "st", -12.f, 12.f, 0.f, PK_PARAM_STEPPED},                         \
+    {p "_fine", P " FINE", "ct", -100.f, 100.f, 0.f, 0},                                       \
+    {p "_position", P " POSITION", "", 0.f, 1.f, 0.f, 0},                                      \
+    {p "_warp", P " WARP", "", -1.f, 1.f, 0.f, 0},                                             \
+    {p "_unison", P " UNISON", "", 1.f, 16.f, 1.f, PK_PARAM_STEPPED},                          \
+    {p "_detune", P " DETUNE", "ct", 0.f, 100.f, 15.f, 0},                                     \
+    {p "_width", P " WIDTH", "", 0.f, 1.f, 0.8f, 0},                                           \
+    {p "_pan", P " PAN", "", -1.f, 1.f, 0.f, 0},                                               \
+    {p "_phase", P " PHASE", "", 0.f, 1.f, 0.f, 0},                                            \
+    {p "_random", P " RANDOM", "", 0.f, 1.f, 1.f, 0},                                          \
+    {p "_warp_mode", P " WARP MODE", WARPS, 0.f, W_COUNT - 1.f, W_BEND, PK_PARAM_STEPPED},     \
+    {p "_warp2", P " WARP 2", "", -1.f, 1.f, 0.f, 0},                                          \
+    {p "_warp2_mode", P " WARP 2 MODE", WARPS, 0.f, W_COUNT - 1.f, W_OFF, PK_PARAM_STEPPED},   \
+    {p "_warp_src", P " WARP SOURCE", "A|B|C|SUB|NOISE", 0.f, 4.f, src, PK_PARAM_STEPPED},     \
+    {p "_blend", P " BLEND", "", 0.f, 1.f, 0.5f, 0},                                           \
+    {p "_type", P " TYPE", "WAVETABLE|SAMPLE", 0.f, 1.f, 0.f, PK_PARAM_STEPPED},              \
+    {p "_route", P " ROUTE", ROUTES, 0.f, 3.f, R_BOTH, PK_PARAM_STEPPED},                     \
+    {p "_start", P " START", "", 0.f, 1.f, 0.f, 0},                                            \
+    {p "_loop", P " LOOP", "OFF|ON|BOUNCE", 0.f, 2.f, 0.f, PK_PARAM_STEPPED},                 \
+    {p "_loop_start", P " LOOP START", "", 0.f, 1.f, 0.f, 0},                                  \
+    {p "_loop_end", P " LOOP END", "", 0.f, 1.f, 1.f, 0},                                      \
+    {p "_keytrack", P " KEYTRACK", "OFF|ON", 0.f, 1.f, 1.f, PK_PARAM_STEPPED},                \
+    {p "_key_lo", P " KEY LOW", "note", 0.f, 127.f, 0.f, PK_PARAM_STEPPED},                   \
+    {p "_key_hi", P " KEY HIGH", "note", 0.f, 127.f, 127.f, PK_PARAM_STEPPED},                \
+    {p "_smp_random", P " START RANDOM", "", 0.f, 1.f, 0.f, 0}
+#define FILTER_TYPES "OFF|LOW 12|LOW 24|HIGH 12|HIGH 24|BAND|NOTCH|COMB|LOW 6|LOW 18|BAND 24|PEAK|ALLPASS|FORMANT|LADDER|COMB-|DIFFUSE"
+enum { FT_OFF, FT_LP12, FT_LP24, FT_HP12, FT_HP24, FT_BAND, FT_NOTCH, FT_COMB, FT_LP6, FT_LP18, FT_BAND24, FT_PEAK,
+       FT_ALLPASS, FT_FORMANT, FT_LADDER, FT_COMBN, FT_DIFFUSE, FT_COUNT };
 #define FILTER_PARAMS(p, P, on)                                                            \
-    {p "_type", P " TYPE", FILTER_TYPES, 0.f, 7.f, on, PK_PARAM_STEPPED},                  \
-    {p "_cutoff", P " CUTOFF", "Hz", 20.f, 20000.f, 2000.f, PK_PARAM_LOG},                 \
-    {p "_reso", P " RESO", "", 0.f, 1.f, 0.2f, 0},                                         \
-    {p "_drive", P " DRIVE", "", 0.f, 1.f, 0.f, 0},                                        \
-    {p "_key", P " KEY", "", 0.f, 1.f, 0.f, 0},                                            \
-    {p "_mix", P " MIX", "", 0.f, 1.f, 1.f, 0}
+    {p "_type", P " TYPE", FILTER_TYPES, 0.f, FT_COUNT - 1.f, on, PK_PARAM_STEPPED},        \
+    {p "_cutoff", P " CUTOFF", "Hz", 20.f, 20000.f, 2000.f, PK_PARAM_LOG},                  \
+    {p "_reso", P " RESO", "", 0.f, 1.f, 0.2f, 0},                                          \
+    {p "_drive", P " DRIVE", "", 0.f, 1.f, 0.f, 0},                                         \
+    {p "_key", P " KEY", "", 0.f, 1.f, 0.f, 0},                                             \
+    {p "_mix", P " MIX", "", 0.f, 1.f, 1.f, 0},                                             \
+    {p "_var", P " VAR", "", 0.f, 1.f, 0.5f, 0},                                            \
+    {p "_spread", P " SPREAD", "", 0.f, 1.f, 0.f, 0}
 #define ENV_PARAMS(p, P, a, d, s, r)                                                       \
     {p "_attack", P " ATTACK", "ms", 0.5f, 10000.f, a, PK_PARAM_LOG},                      \
     {p "_decay", P " DECAY", "ms", 5.f, 20000.f, d, PK_PARAM_LOG},                         \
     {p "_sustain", P " SUSTAIN", "", 0.f, 1.f, s, 0},                                      \
-    {p "_release", P " RELEASE", "ms", 5.f, 20000.f, r, PK_PARAM_LOG}
-#define LFO_SHAPES "SINE|TRIANGLE|SAW UP|SAW DOWN|SQUARE|RANDOM|SMOOTH"
+    {p "_release", P " RELEASE", "ms", 5.f, 20000.f, r, PK_PARAM_LOG},                     \
+    {p "_hold", P " HOLD", "ms", 0.f, 5000.f, 0.f, 0},                                     \
+    {p "_curve_a", P " ATTACK CURVE", "", -1.f, 1.f, 0.f, 0},                              \
+    {p "_curve_d", P " DECAY CURVE", "", -1.f, 1.f, 0.f, 0},                               \
+    {p "_curve_r", P " RELEASE CURVE", "", -1.f, 1.f, 0.f, 0}
+#define LFO_SHAPES "SINE|TRIANGLE|SAW UP|SAW DOWN|SQUARE|RANDOM|SMOOTH|DRAWN|LORENZ|ROSSLER"
+enum { LS_SINE, LS_TRI, LS_UP, LS_DOWN, LS_SQUARE, LS_RANDOM, LS_SMOOTH, LS_DRAWN, LS_LORENZ, LS_ROSSLER };
 #define LFO_PARAMS(p, P, rate)                                                             \
     {p "_rate", P " RATE", "Hz", 0.02f, 40.f, rate, PK_PARAM_LOG},                         \
     {p "_sync", P " SYNC", PK_DIVISIONS, 0.f, 15.f, 0.f, PK_PARAM_STEPPED},                \
-    {p "_shape", P " SHAPE", LFO_SHAPES, 0.f, 6.f, 0.f, PK_PARAM_STEPPED},                 \
-    {p "_mode", P " MODE", "FREE|NOTE", 0.f, 1.f, 1.f, PK_PARAM_STEPPED}
-#define SOURCES "OFF|ENV 1|ENV 2|ENV 3|LFO 1|LFO 2|LFO 3|LFO 4|VELOCITY|KEY|MACRO 1|MACRO 2|MACRO 3|MACRO 4|NOTE RANDOM"
+    {p "_shape", P " SHAPE", LFO_SHAPES, 0.f, 9.f, 0.f, PK_PARAM_STEPPED},                 \
+    {p "_mode", P " MODE", "FREE|NOTE|ONCE", 0.f, 2.f, 1.f, PK_PARAM_STEPPED},             \
+    {p "_phase", P " PHASE", "", 0.f, 1.f, 0.f, 0},                                        \
+    {p "_rise", P " RISE", "ms", 0.f, 10000.f, 0.f, 0},                                    \
+    {p "_smooth", P " SMOOTH", "", 0.f, 1.f, 0.f, 0}
+#define SOURCES                                                                                                     \
+    "OFF|ENV 1|ENV 2|ENV 3|LFO 1|LFO 2|LFO 3|LFO 4|VELOCITY|KEY|MACRO 1|MACRO 2|MACRO 3|MACRO 4|NOTE RANDOM|ENV 4|" \
+    "LFO 5|LFO 6|LFO 7|LFO 8|LFO 9|LFO 10|MACRO 5|MACRO 6|MACRO 7|MACRO 8|PRESSURE|PITCH BEND|NOTE RANDOM 2|SLIDE"
 enum { S_OFF, S_ENV1, S_ENV2, S_ENV3, S_LFO1, S_LFO2, S_LFO3, S_LFO4, S_VEL, S_KEY, S_MACRO1, S_MACRO2, S_MACRO3,
-       S_MACRO4, S_RANDOM, S_COUNT };
-#define DESTS                                                                                                  \
-    "OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|B PITCH|B FINE|B POSITION|B WARP|"    \
-    "B DETUNE|B PAN|SUB LEVEL|NOISE LEVEL|F1 CUTOFF|F1 RESO|F1 DRIVE|F1 MIX|F2 CUTOFF|F2 RESO|F2 DRIVE|F2 MIX|" \
-    "LFO 1 RATE|LFO 2 RATE|LFO 3 RATE|LFO 4 RATE|AMP|PAN|PITCH"
-enum { D_OFF, D_A_LEVEL, D_A_PITCH, D_A_FINE, D_A_POS, D_A_WARP, D_A_DETUNE, D_A_PAN, D_B_LEVEL, D_B_PITCH, D_B_FINE,
-       D_B_POS, D_B_WARP, D_B_DETUNE, D_B_PAN, D_SUB, D_NOISE, D_F1_CUT, D_F1_RES, D_F1_DRV, D_F1_MIX, D_F2_CUT,
-       D_F2_RES, D_F2_DRV, D_F2_MIX, D_LFO1, D_LFO2, D_LFO3, D_LFO4, D_AMP, D_PAN, D_PITCH, D_COUNT };
-#define MOD_PARAMS(n)                                                                      \
-    {"mod" #n "_source", "MOD " #n " SOURCE", SOURCES, 0.f, 14.f, 0.f, PK_PARAM_STEPPED},  \
-    {"mod" #n "_dest", "MOD " #n " DEST", DESTS, 0.f, 31.f, 0.f, PK_PARAM_STEPPED},        \
-    {"mod" #n "_amount", "MOD " #n " AMOUNT", "", -1.f, 1.f, 0.f, 0}
+       S_MACRO4, S_RANDOM, S_ENV4, S_LFO5, S_LFO6, S_LFO7, S_LFO8, S_LFO9, S_LFO10, S_MACRO5, S_MACRO6, S_MACRO7,
+       S_MACRO8, S_PRESSURE, S_BEND, S_RANDOM2, S_SLIDE, S_COUNT };
+#define DESTS                                                                                                    \
+    "OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|B PITCH|B FINE|B POSITION|B WARP|"      \
+    "B DETUNE|B PAN|SUB LEVEL|NOISE LEVEL|F1 CUTOFF|F1 RESO|F1 DRIVE|F1 MIX|F2 CUTOFF|F2 RESO|F2 DRIVE|F2 MIX|"   \
+    "LFO 1 RATE|LFO 2 RATE|LFO 3 RATE|LFO 4 RATE|AMP|PAN|PITCH|C LEVEL|C PITCH|C FINE|C POSITION|C WARP|"         \
+    "C DETUNE|C PAN|A WARP 2|B WARP 2|C WARP 2|F1 VAR|F2 VAR|LFO 5 RATE|LFO 6 RATE|LFO 7 RATE|LFO 8 RATE|"        \
+    "LFO 9 RATE|LFO 10 RATE|ENV 2 ATTACK|ENV 2 DECAY|ENV 2 SUSTAIN|ENV 2 RELEASE|ENV 3 ATTACK|ENV 3 DECAY|"       \
+    "ENV 3 SUSTAIN|ENV 3 RELEASE|ENV 4 ATTACK|ENV 4 DECAY|ENV 4 SUSTAIN|ENV 4 RELEASE|A START|B START|C START|"   \
+    "FX 1 MIX|FX 2 MIX|FX 3 MIX|FX 4 MIX|FX 5 MIX|FX 6 MIX|FX 7 MIX|FX 8 MIX|FX 1 A|FX 2 A|FX 3 A|FX 4 A|"        \
+    "FX 5 A|FX 6 A|FX 7 A|FX 8 A|FX 1 B|FX 2 B|FX 3 B|FX 4 B|FX 5 B|FX 6 B|FX 7 B|FX 8 B"
+enum { D_OFF, D_SUB = 15, D_NOISE = 16, D_F1_CUT = 17, D_F2_CUT = 21, D_AMP = 29, D_PAN = 30, D_PITCH = 31,
+       D_F1_VAR = 42, D_ENV = 50, D_FX_MIX = 65, D_FX_A = 73, D_FX_B = 81, D_COUNT = 89 };
+static const int D_LEVEL[NOSC] = {1, 8, 32}, D_OPITCH[NOSC] = {2, 9, 33}, D_FINE[NOSC] = {3, 10, 34},
+                 D_POS[NOSC] = {4, 11, 35}, D_WARP[NOSC] = {5, 12, 36}, D_DETUNE[NOSC] = {6, 13, 37},
+                 D_OPAN[NOSC] = {7, 14, 38}, D_WARP2[NOSC] = {39, 40, 41}, D_START[NOSC] = {62, 63, 64};
+static inline int d_lfo(int l) { return l < 4 ? 25 + l : 44 + (l - 4); }
+#define MOD_PARAMS(n)                                                                         \
+    {"mod" #n "_source", "MOD " #n " SOURCE", SOURCES, 0.f, S_COUNT - 1.f, 0.f, PK_PARAM_STEPPED}, \
+    {"mod" #n "_dest", "MOD " #n " DEST", DESTS, 0.f, D_COUNT - 1.f, 0.f, PK_PARAM_STEPPED},       \
+    {"mod" #n "_amount", "MOD " #n " AMOUNT", "", -1.f, 1.f, 0.f, 0},                             \
+    {"mod" #n "_aux", "MOD " #n " AUX", SOURCES, 0.f, S_COUNT - 1.f, 0.f, PK_PARAM_STEPPED},       \
+    {"mod" #n "_curve", "MOD " #n " CURVE", "", -1.f, 1.f, 0.f, 0},                               \
+    {"mod" #n "_bipolar", "MOD " #n " BIPOLAR", "OFF|ON", 0.f, 1.f, 0.f, PK_PARAM_STEPPED}
+#define FX_PARAMS(n)                                                                          \
+    {"fx" #n "_type", "FX " #n " TYPE", FX_NAMES, 0.f, FX_TYPES - 1.f, 0.f, PK_PARAM_STEPPED},    \
+    {"fx" #n "_mix", "FX " #n " MIX", "", 0.f, 1.f, 0.3f, 0},                                     \
+    {"fx" #n "_a", "FX " #n " A", "", 0.f, 1.f, 0.5f, 0},                                         \
+    {"fx" #n "_b", "FX " #n " B", "", 0.f, 1.f, 0.5f, 0},                                         \
+    {"fx" #n "_c", "FX " #n " C", "", 0.f, 1.f, 0.5f, 0},                                         \
+    {"fx" #n "_d", "FX " #n " D", "", 0.f, 1.f, 0.5f, 0},                                         \
+    {"fx" #n "_e", "FX " #n " E", "", 0.f, 1.f, 0.5f, 0},                                         \
+    {"fx" #n "_f", "FX " #n " F", "", 0.f, 1.f, 0.5f, 0}
 
 enum { OSC_LEVEL, OSC_OCTAVE, OSC_SEMI, OSC_FINE, OSC_POS, OSC_WARP, OSC_UNISON, OSC_DETUNE, OSC_WIDTH, OSC_PAN,
-       OSC_PHASE, OSC_RANDOM, OSC_N };
-enum { FL_TYPE, FL_CUT, FL_RES, FL_DRV, FL_KEY, FL_MIX, FL_N };
-enum { prism_A = 0, prism_B = prism_A + OSC_N, prism_SUB_LEVEL = prism_B + OSC_N, prism_SUB_OCTAVE, prism_SUB_SHAPE,
-       prism_NOISE_LEVEL, prism_NOISE_COLOR, prism_F1, prism_F2 = prism_F1 + FL_N, prism_ROUTE = prism_F2 + FL_N,
-       prism_ENV2, prism_ENV3 = prism_ENV2 + 4, prism_LFO = prism_ENV3 + 4, prism_MACRO = prism_LFO + 4 * NLFO,
-       prism_MOD = prism_MACRO + 4, prism_LEVEL = prism_MOD + 3 * NMOD, prism_COUNT = prism_LEVEL + PK_POLY_COUNT };
+       OSC_PHASE, OSC_RANDOM, OSC_WARP_MODE, OSC_WARP2, OSC_WARP2_MODE, OSC_WARP_SRC, OSC_BLEND, OSC_TYPE, OSC_ROUTE,
+       OSC_START, OSC_LOOP, OSC_LOOP_START, OSC_LOOP_END, OSC_KEYTRACK, OSC_KEY_LO, OSC_KEY_HI, OSC_SMP_RANDOM, OSC_N };
+enum { FL_TYPE, FL_CUT, FL_RES, FL_DRV, FL_KEY, FL_MIX, FL_VAR, FL_SPREAD, FL_N };
+enum { EP_A, EP_D, EP_S, EP_R, EP_H, EP_CA, EP_CD, EP_CR, EP_N };
+enum { LP_RATE, LP_SYNC, LP_SHAPE, LP_MODE, LP_PHASE, LP_RISE, LP_SMOOTH, LP_N };
+enum { MP_SRC, MP_DST, MP_AMT, MP_AUX, MP_CURVE, MP_BIP, MP_N };
+enum { FP_TYPE, FP_MIX, FP_K, FP_N = FP_K + FX_KNOBS };
+enum { prism_A = 0, prism_SUB = NOSC * OSC_N, prism_NOISE = prism_SUB + 4, prism_F1 = prism_NOISE + 7,
+       prism_F2 = prism_F1 + FL_N, prism_ROUTE = prism_F2 + FL_N, prism_ENV = prism_ROUTE + 1,
+       prism_LFO = prism_ENV + NENV * EP_N, prism_MACRO = prism_LFO + NLFO * LP_N, prism_MOD = prism_MACRO + NMAC,
+       prism_FX = prism_MOD + NMOD * MP_N, prism_LEVEL = prism_FX + FX_SLOTS * FP_N,
+       prism_COUNT = prism_LEVEL + PK_POLY_COUNT };
+enum { SB_LEVEL, SB_OCTAVE, SB_SHAPE, SB_ROUTE };
+enum { NZ_LEVEL, NZ_COLOR, NZ_TYPE, NZ_PITCH, NZ_ROUTE, NZ_PHASE, NZ_RANDOM };
 
 static const pk_param_info prism_params[prism_COUNT] = {
-    OSC_PARAMS("a", "A", 0.8f),
-    OSC_PARAMS("b", "B", 0.f), /* B starts silent */
+    OSC_PARAMS("a", "A", 0.8f, 1.f),
+    OSC_PARAMS("b", "B", 0.f, 0.f), /* B and C start silent */
+    OSC_PARAMS("c", "C", 0.f, 0.f),
     {"sub_level", "SUB LEVEL", "", 0.f, 1.f, 0.f, 0},
     {"sub_octave", "SUB OCTAVE", "-2|-1|0", 0.f, 2.f, 1.f, PK_PARAM_STEPPED},
     {"sub_shape", "SUB SHAPE", "SINE|TRIANGLE|SAW|SQUARE", 0.f, 3.f, 0.f, PK_PARAM_STEPPED},
+    {"sub_route", "SUB ROUTE", ROUTES, 0.f, 3.f, R_BOTH, PK_PARAM_STEPPED},
     {"noise_level", "NOISE LEVEL", "", 0.f, 1.f, 0.f, 0},
     {"noise_color", "NOISE COLOR", "", -1.f, 1.f, 0.f, 0},
+    {"noise_type", "NOISE TYPE", "WHITE|SAMPLE", 0.f, 1.f, 0.f, PK_PARAM_STEPPED},
+    {"noise_pitch", "NOISE PITCH", "OFF|ON", 0.f, 1.f, 0.f, PK_PARAM_STEPPED},
+    {"noise_route", "NOISE ROUTE", ROUTES, 0.f, 3.f, R_BOTH, PK_PARAM_STEPPED},
+    {"noise_phase", "NOISE PHASE", "", 0.f, 1.f, 0.f, 0},
+    {"noise_random", "NOISE RANDOM", "", 0.f, 1.f, 1.f, 0},
     FILTER_PARAMS("f1", "F1", 2.f),
     FILTER_PARAMS("f2", "F2", 0.f),
     {"route", "ROUTE", "SERIAL|PARALLEL", 0.f, 1.f, 0.f, PK_PARAM_STEPPED},
     ENV_PARAMS("env2", "ENV 2", 5.f, 600.f, 0.3f, 400.f),
     ENV_PARAMS("env3", "ENV 3", 5.f, 1500.f, 0.f, 400.f),
-    LFO_PARAMS("lfo1", "LFO 1", 2.f),
-    LFO_PARAMS("lfo2", "LFO 2", 0.5f),
-    LFO_PARAMS("lfo3", "LFO 3", 5.f),
-    LFO_PARAMS("lfo4", "LFO 4", 0.1f),
-    {"macro1", "MACRO 1", "", 0.f, 1.f, 0.f, 0},
-    {"macro2", "MACRO 2", "", 0.f, 1.f, 0.f, 0},
-    {"macro3", "MACRO 3", "", 0.f, 1.f, 0.f, 0},
-    {"macro4", "MACRO 4", "", 0.f, 1.f, 0.f, 0},
+    ENV_PARAMS("env4", "ENV 4", 5.f, 800.f, 0.f, 400.f),
+    LFO_PARAMS("lfo1", "LFO 1", 2.f), LFO_PARAMS("lfo2", "LFO 2", 0.5f), LFO_PARAMS("lfo3", "LFO 3", 5.f),
+    LFO_PARAMS("lfo4", "LFO 4", 0.1f), LFO_PARAMS("lfo5", "LFO 5", 1.f), LFO_PARAMS("lfo6", "LFO 6", 3.f),
+    LFO_PARAMS("lfo7", "LFO 7", 0.25f), LFO_PARAMS("lfo8", "LFO 8", 7.f), LFO_PARAMS("lfo9", "LFO 9", 0.7f),
+    LFO_PARAMS("lfo10", "LFO 10", 4.f),
+    {"macro1", "MACRO 1", "", 0.f, 1.f, 0.f, 0}, {"macro2", "MACRO 2", "", 0.f, 1.f, 0.f, 0},
+    {"macro3", "MACRO 3", "", 0.f, 1.f, 0.f, 0}, {"macro4", "MACRO 4", "", 0.f, 1.f, 0.f, 0},
+    {"macro5", "MACRO 5", "", 0.f, 1.f, 0.f, 0}, {"macro6", "MACRO 6", "", 0.f, 1.f, 0.f, 0},
+    {"macro7", "MACRO 7", "", 0.f, 1.f, 0.f, 0}, {"macro8", "MACRO 8", "", 0.f, 1.f, 0.f, 0},
     MOD_PARAMS(1), MOD_PARAMS(2), MOD_PARAMS(3), MOD_PARAMS(4), MOD_PARAMS(5), MOD_PARAMS(6), MOD_PARAMS(7),
     MOD_PARAMS(8), MOD_PARAMS(9), MOD_PARAMS(10), MOD_PARAMS(11), MOD_PARAMS(12), MOD_PARAMS(13), MOD_PARAMS(14),
-    MOD_PARAMS(15), MOD_PARAMS(16),
+    MOD_PARAMS(15), MOD_PARAMS(16), MOD_PARAMS(17), MOD_PARAMS(18), MOD_PARAMS(19), MOD_PARAMS(20), MOD_PARAMS(21),
+    MOD_PARAMS(22), MOD_PARAMS(23), MOD_PARAMS(24), MOD_PARAMS(25), MOD_PARAMS(26), MOD_PARAMS(27), MOD_PARAMS(28),
+    MOD_PARAMS(29), MOD_PARAMS(30), MOD_PARAMS(31), MOD_PARAMS(32),
+    FX_PARAMS(1), FX_PARAMS(2), FX_PARAMS(3), FX_PARAMS(4), FX_PARAMS(5), FX_PARAMS(6), FX_PARAMS(7), FX_PARAMS(8),
     PK_POLY_PARAMS(2.f, 400.f, 0.8f, 300.f),
 };
 
-typedef struct { /* a second or third envelope, run CR samples at a time */
-    float level;
+/* ---- state ----------------------------------------------------------------------------------- */
+typedef struct {
+    float root, lo, hi, vlo, vhi, sr;
+    int start, len;
+} pzone;
+typedef struct { /* a sample oscillator's sound: zones over one buffer or stream */
+    float *audio;
+    int stream, frames, nz;
+    pzone z[MAX_ZONES];
+} psample;
+typedef struct {
+    float level, from, x;
     int stage;
 } env;
+enum { E_ATTACK, E_HOLD, E_DECAY, E_SUSTAIN, E_RELEASE, E_IDLE };
 typedef struct {
-    double ph[2][UNI];
+    double ph[NOSC][UNI];     /* table phase, or sample position (frames into the zone) */
+    signed char dir[NOSC][UNI];
+    unsigned char done[NOSC][UNI];
+    pk_reader rd[NOSC][UNI];
+    int zone[NOSC];
+    float wst[NOSC][UNI][2];  /* per copy: the warp filter's state, its last sample (SELF FM) */
+    float last[5];            /* A, B, C, SUB, NOISE: their last sample, for FM, AM and RING */
     float sub_ph;
-    pk_svf f[2][2][2]; /* filter, stage (24 dB = two), channel */
-    float *comb[2];    /* per filter: 2 channels of COMB_MAX */
-    int comb_at[2];
-    float dc[2][2];
-    env e2, e3;
-    float lfo_ph[NLFO], lfo_held[NLFO], lfo_prev[NLFO];
+    double nz_pos;
+    pk_reader nz_rd;
     float noise_lp[2];
-    float rnd;
+    pk_svf sv[2][2][4];       /* filter, channel, stage */
+    float st[2][2][8];
+    float *comb[2];
+    int comb_at[2], key;
+    env e[NENV];
+    float lfo_ph[NLFO], lfo_held[NLFO], lfo_prev[NLFO], lfo_sm[NLFO], lfo_x[NLFO][3];
+    float age;                /* seconds since the note began: the LFOs' RISE */
+    float rnd, rnd2, press, slide;
+    float src[S_COUNT];       /* its sources as last worked out: the rack follows the newest's */
 } pvoice;
 typedef struct {
     const pk_ctx *ctx;
     float sr, p[prism_COUNT];
     pk_poly poly;
-    float *mip[2];
-    int frames[2];
+    float *mip[NOSC];
+    int frames[NOSC];
+    psample smp[NOSC];
+    float *nz_audio;
+    int nz_stream, nz_frames;
+    float nz_rate;
+    float lfo_tab[NLFO][LFO_TAB];
     pvoice v[PK_POLY_VOICES];
     float *combs;
-    float lfo_ph[NLFO], lfo_held[NLFO], lfo_prev[NLFO]; /* the FREE ones */
+    float lfo_ph[NLFO], lfo_held[NLFO], lfo_prev[NLFO], lfo_x[NLFO][3]; /* the FREE ones */
+    float press, slide;
     uint32_t rng;
-    int newest;
-    float show[5], show_lfo[NLFO], show_env[3];
+    int newest, max_uni;
+    float max_ir;
+    pfx fx[FX_SLOTS];
+    float mixbuf[2 * CHUNK], wet[2 * CHUNK];
+    int hush;
+    float show[7], show_lfo[NLFO], show_env[4];
 } prism;
 
 static float urand(uint32_t *s) {
     *s = *s * 1664525u + 1013904223u;
     return (float)(*s >> 8) / 16777216.f;
-}
-
-/* ---- modulation ---------------------------------------------------------------------------- */
-static float env_step(env *e, int gate, float a, float d, float s, float r, float sr, int n) {
-    switch (e->stage) {
-    case PK_ENV_ATTACK:
-        e->level += (float)n / pk_frames(a, sr);
-        if (e->level >= 1.f) e->level = 1.f, e->stage = gate ? PK_ENV_DECAY : PK_ENV_RELEASE;
-        break;
-    case PK_ENV_DECAY:
-        e->level = s + (e->level - s) * expf(-6.9078f * (float)n / pk_frames(d, sr));
-        if (!gate) e->stage = PK_ENV_RELEASE;
-        break;
-    case PK_ENV_RELEASE:
-        e->level = pk_fade(e->level, expf(-6.9078f * (float)n / pk_frames(r, sr)));
-        if (e->level < 1e-4f) e->level = 0.f, e->stage = PK_ENV_IDLE;
-        break;
-    default: e->level = 0.f; break;
-    }
-    return e->level;
-}
-/* An LFO's value at phase `ph` (0..1); `held` and `prev` are its random steps. */
-static float lfo_shape(int shape, float ph, float held, float prev) {
-    switch (shape) {
-    case 1: return ph < 0.5f ? 4.f * ph - 1.f : 3.f - 4.f * ph;
-    case 2: return 2.f * ph - 1.f;
-    case 3: return 1.f - 2.f * ph;
-    case 4: return ph < 0.5f ? 1.f : -1.f;
-    case 5: return held;
-    case 6: {
-        float t = ph * ph * (3.f - 2.f * ph);
-        return prev + (held - prev) * t;
-    }
-    default: return sinf(2.f * (float)M_PI * ph);
-    }
-}
-static float lfo_hz(prism *m, int i, float mod) {
-    const float *q = m->p + prism_LFO + 4 * i;
-    int sync = (int)(q[1] + 0.5f);
-    float hz;
-    if (sync > 0 && sync < PK_DIVISION_COUNT) {
-        float bpm = m->ctx && m->ctx->bpm > 0.f ? m->ctx->bpm : 120.f;
-        hz = bpm / 60.f / pk_division_beats[sync];
-    } else {
-        hz = q[0];
-    }
-    return hz * powf(2000.f, mod); /* the whole range, 0.02..40 Hz, is about 2000x */
-}
-/* Advance an LFO by n samples; returns its value. */
-static float lfo_run(prism *m, int i, float *ph, float *held, float *prev, float hz, int n) {
-    int shape = (int)(m->p[prism_LFO + 4 * i + 2] + 0.5f);
-    float v = lfo_shape(shape, *ph, *held, *prev);
-    *ph += hz * (float)n / m->sr;
-    if (*ph >= 1.f) {
-        *ph -= floorf(*ph);
-        *prev = *held;
-        *held = urand(&m->rng) * 2.f - 1.f;
-    }
-    return v;
 }
 
 /* A control's value moved by `mod` (a sum of amounts times sources), kept in its range. */
@@ -231,72 +326,348 @@ static float modded(const prism *m, int param, float mod) {
     return clampf(v, in->min, in->max);
 }
 
-/* ---- sound --------------------------------------------------------------------------------- */
+/* ---- envelopes and LFOs ------------------------------------------------------------------------ */
+static inline float curve_up(float x, float c) { return c == 0.f ? x : powf(x, powf(4.f, -c)); }
+static inline float curve_down(float x, float c) { /* 0 -> 1 over the stage, fast first (c = 0: the old exponential) */
+    float k = 6.9078f * powf(4.f, c);
+    return (1.f - expf(-k * x)) / (1.f - expf(-k));
+}
+static float env_step(env *e, int gate, const float *q, float sr, int n) {
+    float ms = (float)n / sr * 1000.f;
+    if (!gate && e->stage < E_RELEASE) e->stage = E_RELEASE, e->from = e->level, e->x = 0.f;
+    switch (e->stage) {
+    case E_ATTACK:
+        e->x += ms / fmaxf(q[EP_A], 0.5f);
+        if (e->x >= 1.f) e->level = 1.f, e->stage = E_HOLD, e->x = 0.f;
+        else e->level = e->from + (1.f - e->from) * curve_up(e->x, q[EP_CA]);
+        break;
+    case E_HOLD:
+        e->x += q[EP_H] > 0.f ? ms / q[EP_H] : 1.f;
+        if (e->x >= 1.f) e->stage = E_DECAY, e->x = 0.f;
+        break;
+    case E_DECAY:
+        e->x += ms / fmaxf(q[EP_D], 1.f);
+        if (e->x >= 1.f) e->level = q[EP_S], e->stage = E_SUSTAIN;
+        else e->level = 1.f - (1.f - q[EP_S]) * curve_down(e->x, q[EP_CD]);
+        break;
+    case E_SUSTAIN: e->level = q[EP_S]; break;
+    case E_RELEASE:
+        e->x += ms / fmaxf(q[EP_R], 1.f);
+        if (e->x >= 1.f) e->level = 0.f, e->stage = E_IDLE;
+        else e->level = pk_fade(e->from * (1.f - curve_down(e->x, q[EP_CR])), 1.f);
+        break;
+    default: e->level = 0.f; break;
+    }
+    return e->level;
+}
+static float lfo_hz(prism *m, int l, float mod) {
+    const float *q = m->p + prism_LFO + LP_N * l;
+    int sync = (int)(q[LP_SYNC] + 0.5f);
+    float hz;
+    if (sync > 0 && sync < PK_DIVISION_COUNT) {
+        float bpm = m->ctx && m->ctx->bpm > 0.f ? m->ctx->bpm : 120.f;
+        hz = bpm / 60.f / pk_division_beats[sync];
+    } else {
+        hz = q[LP_RATE];
+    }
+    return hz * powf(2000.f, mod); /* the whole range, 0.02..40 Hz, is about 2000x */
+}
+/* An LFO's value at phase ph; held/prev are its random steps, x its chaos. */
+static float lfo_value(const prism *m, int l, float ph, float held, float prev, const float *x) {
+    int shape = (int)(m->p[prism_LFO + LP_N * l + LP_SHAPE] + 0.5f);
+    switch (shape) {
+    case LS_TRI: return ph < 0.5f ? 4.f * ph - 1.f : 3.f - 4.f * ph;
+    case LS_UP: return 2.f * ph - 1.f;
+    case LS_DOWN: return 1.f - 2.f * ph;
+    case LS_SQUARE: return ph < 0.5f ? 1.f : -1.f;
+    case LS_RANDOM: return held;
+    case LS_SMOOTH: {
+        float t = ph * ph * (3.f - 2.f * ph);
+        return prev + (held - prev) * t;
+    }
+    case LS_DRAWN: {
+        float f = ph * (LFO_TAB - 1);
+        int i = (int)f;
+        if (i >= LFO_TAB - 1) return m->lfo_tab[l][LFO_TAB - 1];
+        return m->lfo_tab[l][i] + (m->lfo_tab[l][i + 1] - m->lfo_tab[l][i]) * (f - (float)i);
+    }
+    case LS_LORENZ: return clampf(x[0] / 20.f, -1.f, 1.f);
+    case LS_ROSSLER: return clampf(x[0] / 12.f, -1.f, 1.f);
+    default: return sinf(2.f * (float)M_PI * ph);
+    }
+}
+/* Move an LFO on by `cycles` of its own: phase, random steps and chaos (ONCE: stop at the end). */
+static void lfo_advance(prism *m, int l, float *ph, float *held, float *prev, float *x, float cycles, int once) {
+    int shape = (int)(m->p[prism_LFO + LP_N * l + LP_SHAPE] + 0.5f);
+    if (shape == LS_LORENZ || shape == LS_ROSSLER) {
+        if (x[0] == 0.f && x[1] == 0.f && x[2] == 0.f) x[0] = 0.1f + urand(&m->rng), x[1] = 0.f, x[2] = 0.f;
+        float t = cycles * (shape == LS_LORENZ ? 1.5f : 6.f);
+        int steps = (int)ceilf(t / 0.004f);
+        if (steps > 64) steps = 64;
+        float dt = steps > 0 ? t / (float)steps : 0.f;
+        for (int i = 0; i < steps; i++) {
+            float dx, dy, dz;
+            if (shape == LS_LORENZ) {
+                dx = 10.f * (x[1] - x[0]), dy = x[0] * (28.f - x[2]) - x[1], dz = x[0] * x[1] - 2.6667f * x[2];
+            } else {
+                dx = -x[1] - x[2], dy = x[0] + 0.2f * x[1], dz = 0.2f + x[2] * (x[0] - 5.7f);
+            }
+            x[0] += dx * dt, x[1] += dy * dt, x[2] += dz * dt;
+        }
+    }
+    *ph += cycles;
+    if (*ph >= 1.f) {
+        if (once) {
+            *ph = 1.f;
+            return;
+        }
+        *ph -= floorf(*ph);
+        *prev = *held;
+        *held = urand(&m->rng) * 2.f - 1.f;
+    }
+}
+
+/* ---- oscillators -------------------------------------------------------------------------------- */
 typedef struct { /* one oscillator, worked out for a voice's next CR samples */
+    int kind, n;              /* kind: 0 off, 1 table, 2 sample */
     float amp, l_amp[UNI], r_amp[UNI];
     double inc[UNI];
     const float *ta, *tb;
-    int len, n;
-    float ff, wexp;
+    int len;
+    float ff;
+    int wm[2], src;
+    float wa[2], lp_a;
+    /* a sample */
+    const pzone *z;
+    double ls, le;
+    int loop;
 } osc_now;
 
-static void osc_setup(prism *m, int which, float note, const float *mod, osc_now *o) {
-    const int base = which ? prism_B : prism_A;
-    const int dl = which ? D_B_LEVEL : D_A_LEVEL;
-    o->amp = modded(m, base + OSC_LEVEL, mod[dl]);
-    o->n = 0;
-    if (o->amp <= 0.0001f || !m->mip[which]) return;
-    const int frames = m->frames[which];
-    float pos = modded(m, base + OSC_POS, mod[which ? D_B_POS : D_A_POS]) * (float)(frames - 1);
-    int f0 = (int)pos;
-    if (f0 > frames - 2) f0 = frames - 2 < 0 ? 0 : frames - 2;
-    int f1 = frames > 1 ? f0 + 1 : f0;
-    o->ff = frames > 1 ? clampf(pos - (float)f0, 0.f, 1.f) : 0.f;
-    float warp = modded(m, base + OSC_WARP, mod[which ? D_B_WARP : D_A_WARP]);
-    o->wexp = warp == 0.f ? 0.f : powf(4.f, -warp);
-    float pitch = note + 12.f * roundf(m->p[base + OSC_OCTAVE]) + roundf(m->p[base + OSC_SEMI]) +
-                  (m->p[base + OSC_FINE] + 100.f * mod[which ? D_B_FINE : D_A_FINE]) / 100.f +
-                  48.f * (mod[which ? D_B_PITCH : D_A_PITCH] + mod[D_PITCH]);
-    float hz = pk_note_hz(pitch);
-    int uni = (int)(m->p[base + OSC_UNISON] + 0.5f);
+static inline int phase_warp(int w) {
+    return w == W_BEND || w == W_SYNC || w == W_PWM || w == W_ASYM || w == W_MIRROR || w == W_FLIP || w == W_PD || w == W_SELFFM;
+}
+static int pick_zone(const psample *s, int note, float vel) {
+    int best = -1;
+    float dist = 1e9f;
+    for (int k = 0; k < s->nz; k++) {
+        const pzone *z = &s->z[k];
+        if (note >= (int)z->lo && note <= (int)z->hi && vel >= z->vlo && vel <= z->vhi) return k; /* velocities 0..1 */
+        float d = fabsf((float)note - z->root);
+        if (d < dist) dist = d, best = k;
+    }
+    return best;
+}
+static void osc_setup(prism *m, pvoice *v, int w, float note, const float *mod, osc_now *o) {
+    const int base = prism_A + w * OSC_N;
+    const float *q = m->p + base;
+    o->amp = modded(m, base + OSC_LEVEL, mod[D_LEVEL[w]]);
+    o->n = 0, o->kind = 0;
+    if (o->amp <= 0.0001f) return;
+    if ((float)v->key < q[OSC_KEY_LO] || (float)v->key > q[OSC_KEY_HI]) return; /* outside its keys */
+    int sample = q[OSC_TYPE] >= 0.5f;
+    for (int k = 0; k < 2; k++) {
+        o->wm[k] = (int)(q[k ? OSC_WARP2_MODE : OSC_WARP_MODE] + 0.5f);
+        o->wa[k] = modded(m, base + (k ? OSC_WARP2 : OSC_WARP), mod[k ? D_WARP2[w] : D_WARP[w]]);
+        if (sample && phase_warp(o->wm[k])) o->wm[k] = W_OFF; /* these bend a cycle: tables only */
+    }
+    o->src = (int)(q[OSC_WARP_SRC] + 0.5f);
+    float lpa = 0.f;
+    for (int k = 0; k < 2; k++)
+        if (o->wm[k] == W_LP || o->wm[k] == W_HP) {
+            float a = fabsf(o->wa[k]);
+            float hz = o->wm[k] == W_LP ? 20000.f * powf(0.001f, a) : 20.f * powf(1000.f, a);
+            lpa = 1.f - expf(-6.2831853f * hz / m->sr);
+        }
+    o->lp_a = lpa;
+    float pitch = note + 12.f * roundf(q[OSC_OCTAVE]) + roundf(q[OSC_SEMI]) + (q[OSC_FINE] + 100.f * mod[D_FINE[w]]) / 100.f +
+                  48.f * (mod[D_OPITCH[w]] + mod[D_PITCH]);
+    int uni = (int)(q[OSC_UNISON] + 0.5f);
     if (uni < 1) uni = 1;
-    if (uni > UNI) uni = UNI;
-    float det = modded(m, base + OSC_DETUNE, mod[which ? D_B_DETUNE : D_A_DETUNE]);
-    float width = m->p[base + OSC_WIDTH];
-    float pan = clampf(modded(m, base + OSC_PAN, mod[which ? D_B_PAN : D_A_PAN]) + mod[D_PAN], -1.f, 1.f);
-    float norm = 1.f / sqrtf((float)uni);
-    int level = wt_level(hz * powf(2.f, det / 1200.f), m->sr);
-    o->len = WT_N >> level;
-    o->ta = m->mip[which] + (size_t)f0 * 2 * WT_N + wt_offset(level);
-    o->tb = m->mip[which] + (size_t)f1 * 2 * WT_N + wt_offset(level);
+    if (uni > m->max_uni) uni = m->max_uni;
+    float det = modded(m, base + OSC_DETUNE, mod[D_DETUNE[w]]);
+    float width = q[OSC_WIDTH], blend = q[OSC_BLEND];
+    float pan = clampf(modded(m, base + OSC_PAN, mod[D_OPAN[w]]) + mod[D_PAN], -1.f, 1.f);
+    float wt[UNI], sum = 0.f;
+    for (int u = 0; u < uni; u++) {
+        int centre = uni == 1 || (uni & 1 ? u == uni / 2 : (u == uni / 2 || u == uni / 2 - 1));
+        wt[u] = centre ? 1.f : 2.f * blend;
+        sum += wt[u] * wt[u];
+    }
+    float norm = sum > 0.f ? 1.f / sqrtf(sum) : 0.f;
+    float hz = pk_note_hz(pitch);
+    if (sample) {
+        const psample *s = &m->smp[w];
+        if (s->nz <= 0 || v->zone[w] < 0 || v->zone[w] >= s->nz) return;
+        o->z = &s->z[v->zone[w]];
+        float key = q[OSC_KEYTRACK] >= 0.5f ? pitch - o->z->root : pitch - note;
+        double ratio = pow(2.0, key / 12.0) * o->z->sr / m->sr;
+        float a = clampf(q[OSC_LOOP_START], 0.f, 1.f), b = clampf(q[OSC_LOOP_END], 0.f, 1.f);
+        if (b < a) {
+            float t = a;
+            a = b, b = t;
+        }
+        o->ls = a * (o->z->len - 1), o->le = b * (o->z->len - 1);
+        if (o->le - o->ls < 16.0) o->le = o->ls + 16.0;
+        o->loop = (int)(q[OSC_LOOP] + 0.5f);
+        for (int u = 0; u < uni; u++) {
+            float spread = uni > 1 ? (float)u / (uni - 1) * 2.f - 1.f : 0.f;
+            o->inc[u] = ratio * pow(2.0, spread * det / 1200.0);
+            if (v->age == 0.f && mod[D_START[w]] != 0.f) /* the note's first step: START moved by its routes */
+                v->ph[w][u] = fmin(fmax(v->ph[w][u] + mod[D_START[w]] * (o->z->len - 2), 0.0), o->z->len - 2.0);
+        }
+        o->kind = 2;
+    } else {
+        if (!m->mip[w]) return;
+        const int frames = m->frames[w];
+        float pos = modded(m, base + OSC_POS, mod[D_POS[w]]) * (float)(frames - 1);
+        int f0 = (int)pos;
+        if (f0 > frames - 2) f0 = frames - 2 < 0 ? 0 : frames - 2;
+        int f1 = frames > 1 ? f0 + 1 : f0;
+        o->ff = frames > 1 ? clampf(pos - (float)f0, 0.f, 1.f) : 0.f;
+        float top = hz * powf(2.f, det / 1200.f);
+        for (int k = 0; k < 2; k++)
+            if (o->wm[k] == W_SYNC) top *= 1.f + 15.f * fabsf(o->wa[k]);
+        int level = wt_level(top, m->sr);
+        o->len = WT_N >> level;
+        o->ta = m->mip[w] + (size_t)f0 * 2 * WT_N + wt_offset(level);
+        o->tb = m->mip[w] + (size_t)f1 * 2 * WT_N + wt_offset(level);
+        for (int u = 0; u < uni; u++) {
+            float spread = uni > 1 ? (float)u / (uni - 1) * 2.f - 1.f : 0.f;
+            o->inc[u] = hz * powf(2.f, spread * det / 1200.f) / m->sr;
+        }
+        o->kind = 1;
+    }
     for (int u = 0; u < uni; u++) {
         float spread = uni > 1 ? (float)u / (uni - 1) * 2.f - 1.f : 0.f;
-        o->inc[u] = hz * powf(2.f, spread * det / 1200.f) / m->sr;
         float p = clampf(pan + spread * width, -1.f, 1.f);
         float a = (p + 1.f) * 0.25f * (float)M_PI; /* equal power */
-        o->l_amp[u] = cosf(a) * 1.4142f * norm * o->amp;
-        o->r_amp[u] = sinf(a) * 1.4142f * norm * o->amp;
+        o->l_amp[u] = cosf(a) * 1.4142f * norm * wt[u] * o->amp;
+        o->r_amp[u] = sinf(a) * 1.4142f * norm * wt[u] * o->amp;
     }
     o->n = uni;
 }
-static inline void osc_run(const osc_now *o, double *ph, float *l, float *r) {
-    for (int u = 0; u < o->n; u++) {
-        double p = ph[u];
-        double wp = o->wexp == 0.f ? p : pow(p, o->wexp);
-        float s = wt_read(o->ta, o->len, wp) * (1.f - o->ff) + wt_read(o->tb, o->len, wp) * o->ff;
-        *l += s * o->l_amp[u];
-        *r += s * o->r_amp[u];
-        p += o->inc[u];
-        ph[u] = p - floor(p);
+/* a phase warp, then the next */
+static inline double warp_phase(int mode, float a, double p, float *mask) {
+    float aa = fabsf(a);
+    switch (mode) {
+    case W_BEND: return a == 0.f ? p : pow(p, pow(4.0, -a));
+    case W_SYNC: {
+        double q = p * (1.0 + 15.0 * aa);
+        return q - floor(q);
+    }
+    case W_PWM: {
+        double d = 1.0 - 0.98 * aa;
+        if (p < d) return p / d;
+        *mask = 0.f;
+        return 0.0;
+    }
+    case W_ASYM: {
+        double k = 0.5 + 0.49 * a;
+        return p < k ? 0.5 * p / k : 0.5 + 0.5 * (p - k) / (1.0 - k);
+    }
+    case W_MIRROR: {
+        double mir = p < 0.5 ? p : 1.0 - p;
+        return p + (mir - p) * aa;
+    }
+    case W_FLIP:
+        if (p > 1.0 - 0.5 * aa) *mask = -*mask;
+        return p;
+    case W_PD: {
+        double q = p - aa * 0.9 * sin(2.0 * M_PI * p) / (2.0 * M_PI);
+        return q - floor(q);
+    }
+    default: return p;
     }
 }
+static inline float warp_out(int mode, float a, float s, float src, float *lp, float lpa) {
+    float aa = fabsf(a);
+    switch (mode) {
+    case W_QUANT: {
+        float steps = powf(2.f, 1.f + (1.f - aa) * 11.f);
+        return roundf(s * steps) / steps;
+    }
+    case W_AM: return s * (1.f - aa + aa * (0.5f + 0.5f * src));
+    case W_RING: return s * (1.f - aa) + s * src * aa;
+    case W_FOLD: {
+        float t = fmodf(fabsf(s * (1.f + 7.f * aa) + 1.f), 4.f);
+        return t < 2.f ? t - 1.f : 3.f - t;
+    }
+    case W_DRIVE: return pk_soft(s * (1.f + 15.f * aa)) / (1.f + aa);
+    case W_LP: return *lp += (s - *lp) * lpa;
+    case W_HP: *lp += (s - *lp) * lpa; return s - *lp;
+    default: return s;
+    }
+}
+static inline float smp_at(const prism *m, const psample *s, pk_reader *r, long i) {
+    if (i < 0 || i >= s->frames) return 0.f;
+    if (s->audio) return s->audio[i];
+    r->stream = s->stream;
+    return pk_reader_at(r, m->ctx, i);
+}
+static inline float smp_read(const prism *m, const psample *s, pk_reader *r, const pzone *z, double f) {
+    long i = (long)floor(f);
+    float t = (float)(f - (double)i);
+    long b = z->start;
+    float xm = i - 1 >= 0 ? smp_at(m, s, r, b + i - 1) : 0.f, x0 = smp_at(m, s, r, b + i);
+    float x1 = i + 1 < z->len ? smp_at(m, s, r, b + i + 1) : 0.f, x2 = i + 2 < z->len ? smp_at(m, s, r, b + i + 2) : 0.f;
+    float c1 = 0.5f * (x1 - xm), c2 = xm - 2.5f * x0 + 2.f * x1 - 0.5f * x2, c3 = 0.5f * (x2 - xm) + 1.5f * (x0 - x1);
+    return ((c3 * t + c2) * t + c1) * t + x0;
+}
+/* One oscillator's next sample, every copy of it summed into l and r; returns its mono sum. */
+static inline float osc_run(prism *m, pvoice *v, int w, const osc_now *o, float *l, float *r) {
+    float src = v->last[o->src], ml = 0.f, mr = 0.f;
+    for (int u = 0; u < o->n; u++) {
+        float *ws = v->wst[w][u], s, mask = 1.f;
+        if (o->kind == 1) {
+            double p = v->ph[w][u], q = p;
+            for (int k = 0; k < 2; k++) {
+                if (o->wm[k] == W_FM) q += o->wa[k] * src * 0.5f;
+                else if (o->wm[k] == W_SELFFM) q += o->wa[k] * ws[1] * 0.5f;
+            }
+            q -= floor(q);
+            q = warp_phase(o->wm[0], o->wa[0], q, &mask);
+            q = warp_phase(o->wm[1], o->wa[1], q, &mask);
+            s = mask == 0.f ? 0.f : (wt_read(o->ta, o->len, q) * (1.f - o->ff) + wt_read(o->tb, o->len, q) * o->ff) * mask;
+            p += o->inc[u];
+            v->ph[w][u] = p - floor(p);
+        } else {
+            if (v->done[w][u]) continue;
+            const psample *sm = &m->smp[w];
+            double p = v->ph[w][u];
+            s = smp_read(m, sm, &v->rd[w][u], o->z, p);
+            double inc = o->inc[u];
+            for (int k = 0; k < 2; k++)
+                if (o->wm[k] == W_FM) inc *= 1.0 + o->wa[k] * src;
+            p += v->dir[w][u] >= 0 ? inc : -inc;
+            if (o->loop == 1 && p >= o->le) {
+                p -= o->le - o->ls;
+            } else if (o->loop == 2) {
+                if (p >= o->le) p = o->le - (p - o->le), v->dir[w][u] = -1;
+                else if (p <= o->ls && v->dir[w][u] < 0) p = o->ls + (o->ls - p), v->dir[w][u] = 1;
+            } else if (p >= o->z->len - 1) {
+                v->done[w][u] = 1;
+            }
+            v->ph[w][u] = p;
+        }
+        s = warp_out(o->wm[0], o->wa[0], s, src, &ws[0], o->lp_a);
+        s = warp_out(o->wm[1], o->wa[1], s, src, &ws[0], o->lp_a);
+        ws[1] = s;
+        ml += s * o->l_amp[u], mr += s * o->r_amp[u];
+    }
+    *l += ml, *r += mr;
+    return o->amp > 0.f ? 0.5f * (ml + mr) / o->amp : 0.f;
+}
 
+/* ---- filters -------------------------------------------------------------------------------- */
 typedef struct {
     int type;
-    float g, k, drive, mix, gain;
-    int delay;
-    float fb;
+    float g[2], k, drive, mix, gain, var, a1[2]; /* per channel: g (svf), a1 (one-poles) */
+    int delay[2];
+    float fb, damp;
+    float fg[3], fk;  /* FORMANT: three bands */
 } filt_now;
+static const float VOWELS[5][3] = {{800, 1150, 2900}, {400, 1600, 2700}, {350, 2300, 3000}, {450, 800, 2830},
+                                   {325, 700, 2530}}; /* A E I O U */
 static void filt_setup(prism *m, int which, float note, const float *mod, filt_now *f) {
     const int base = which ? prism_F2 : prism_F1;
     const int dc = which ? D_F2_CUT : D_F1_CUT;
@@ -304,98 +675,206 @@ static void filt_setup(prism *m, int which, float note, const float *mod, filt_n
     if (!f->type) return;
     float cut = modded(m, base + FL_CUT, mod[dc]);
     cut *= powf(2.f, (note - 60.f) / 12.f * m->p[base + FL_KEY]);
-    cut = clampf(cut, 20.f, m->sr * 0.45f);
     float res = modded(m, base + FL_RES, mod[dc + 1]);
     f->drive = modded(m, base + FL_DRV, mod[dc + 2]);
     f->mix = modded(m, base + FL_MIX, mod[dc + 3]);
+    f->var = modded(m, base + FL_VAR, mod[D_F1_VAR + which]);
     f->gain = 1.f + f->drive * 7.f;
-    if (f->type == 7) { /* comb: a delay one cycle of the cutoff long, fed back by RESO */
-        int d = (int)(m->sr / cut + 0.5f);
-        f->delay = d < 1 ? 1 : (d >= COMB_MAX ? COMB_MAX - 1 : d);
-        f->fb = 0.97f * res;
-        return;
+    float spread = m->p[base + FL_SPREAD];
+    for (int c = 0; c < 2; c++) {
+        float cc = clampf(cut * powf(2.f, (c ? 1.f : -1.f) * spread), 20.f, m->sr * 0.45f);
+        f->g[c] = pk_svf_g(cc, m->sr);
+        f->a1[c] = 1.f - expf(-6.2831853f * cc / m->sr);
+        int d = (int)(m->sr / cc + 0.5f);
+        f->delay[c] = d < 1 ? 1 : (d >= COMB_MAX / 4 - 1 && f->type == FT_DIFFUSE ? COMB_MAX / 4 - 2 : (d >= COMB_MAX ? COMB_MAX - 1 : d));
     }
-    f->g = pk_svf_g(cut, m->sr);
-    f->k = pk_svf_k(f->type == 2 || f->type == 4 ? res * 0.92f : res);
+    f->fb = 0.97f * res * (f->type == FT_COMBN ? -1.f : 1.f);
+    f->damp = 1.f - 0.9f * f->var;
+    f->k = pk_svf_k(f->type == FT_LP24 || f->type == FT_HP24 || f->type == FT_BAND24 ? res * 0.92f : res);
+    if (f->type == FT_FORMANT) {
+        float vx = f->var * 4.f;
+        int v0 = (int)vx;
+        if (v0 > 3) v0 = 3;
+        float t = vx - (float)v0, shift = clampf(cut / 1000.f, 0.25f, 4.f);
+        for (int b = 0; b < 3; b++) {
+            float hz = (VOWELS[v0][b] + (VOWELS[v0 + 1][b] - VOWELS[v0][b]) * t) * shift;
+            f->fg[b] = pk_svf_g(clampf(hz, 20.f, m->sr * 0.45f), m->sr);
+        }
+        f->fk = pk_svf_k(0.6f + 0.38f * res);
+    }
 }
 static inline float filt_run(const filt_now *f, pvoice *v, int which, int ch, float x) {
     if (!f->type) return x;
-    float in = f->drive > 0.f ? pk_soft(x * f->gain) / sqrtf(f->gain) : x;
-    float y;
-    if (f->type == 7) {
+    float in = f->drive > 0.f && f->type != FT_LADDER ? pk_soft(x * f->gain) / sqrtf(f->gain) : x;
+    float y, band, high;
+    pk_svf *s = v->sv[which][ch];
+    float *st = v->st[which][ch];
+    switch (f->type) {
+    case FT_COMB:
+    case FT_COMBN: {
         float *buf = v->comb[which] + ch * COMB_MAX;
-        int r = v->comb_at[which] - f->delay;
+        int r = v->comb_at[which] - f->delay[ch];
         if (r < 0) r += COMB_MAX;
-        y = in + f->fb * buf[r];
+        st[0] += (buf[r] - st[0]) * f->damp; /* damping in the loop: VAR */
+        y = in + f->fb * st[0];
         buf[v->comb_at[which]] = pk_soft(y);
-    } else {
-        float band, high;
-        pk_svf *s = v->f[which][0] + ch;
-        float low = pk_svf_run(s, in, f->g, f->k, &band, &high);
+        break;
+    }
+    case FT_DIFFUSE: { /* four allpasses in a row, lengths from the cutoff, gains from RESO */
+        float *buf = v->comb[which] + ch * COMB_MAX;
+        static const float R[4] = {1.f, 1.37f, 1.73f, 2.11f};
+        y = in;
+        float g = 0.5f + 0.45f * (f->fb > 0.f ? f->fb : -f->fb);
+        for (int i = 0; i < 4; i++) {
+            float *b = buf + i * (COMB_MAX / 4);
+            int d = (int)((float)f->delay[ch] * R[i] * 0.5f);
+            if (d < 1) d = 1;
+            if (d > COMB_MAX / 4 - 1) d = COMB_MAX / 4 - 1;
+            int r = (v->comb_at[which] % (COMB_MAX / 4)) - d;
+            if (r < 0) r += COMB_MAX / 4;
+            float dl = b[r], o = -g * y + dl;
+            b[v->comb_at[which] % (COMB_MAX / 4)] = y + g * o;
+            y = o;
+        }
+        break;
+    }
+    case FT_LP6: y = st[0] += (in - st[0]) * f->a1[ch]; break;
+    case FT_LP18: y = pk_svf_run(s, in, f->g[ch], f->k, NULL, NULL); y = st[0] += (y - st[0]) * f->a1[ch]; break;
+    case FT_BAND24: pk_svf_run(s, in, f->g[ch], f->k, &band, NULL); pk_svf_run(s + 1, band, f->g[ch], f->k, &y, NULL); break;
+    case FT_PEAK: {
+        pk_svf_run(s, in, f->g[ch], f->k, &band, NULL);
+        y = in + band * (powf(4.f, (f->var - 0.5f) * 2.f) - 1.f) * 2.f;
+        break;
+    }
+    case FT_ALLPASS: {
+        int stages = 2 + 2 * (int)(f->var * 3.f + 0.5f);
+        float t = f->g[ch], a = (t - 1.f) / (t + 1.f);
+        y = in + st[7] * f->fb * 0.7f;
+        for (int i = 0; i < stages && i < 6; i++) {
+            float o = a * y + st[i];
+            st[i] = y - a * o;
+            y = o;
+        }
+        st[7] = y;
+        break;
+    }
+    case FT_FORMANT: {
+        y = 0.f;
+        for (int b = 0; b < 3; b++) {
+            pk_svf_run(s + b, in, f->fg[b], f->fk, &band, NULL);
+            y += band * (b == 0 ? 1.f : b == 1 ? 0.7f : 0.4f);
+        }
+        y *= 1.5f;
+        break;
+    }
+    case FT_LADDER: { /* four one-poles with the output fed back, each saturating */
+        float k4 = 4.f * (f->fb > 0.f ? f->fb : -f->fb) / 0.97f, a = f->a1[ch];
+        float u = pk_soft((in * f->gain - k4 * st[3]) / (1.f + 0.6f * f->drive)) * (1.f + f->var * k4 * 0.5f);
+        for (int i = 0; i < 4; i++) {
+            st[i] += (u - st[i]) * a;
+            u = pk_soft(st[i]);
+        }
+        y = st[3] * (1.f + k4 * 0.25f) / sqrtf(f->gain);
+        break;
+    }
+    default: {
+        float low = pk_svf_run(s, in, f->g[ch], f->k, &band, &high);
         switch (f->type) {
-        case 1: y = low; break;
-        case 2: y = pk_svf_run(v->f[which][1] + ch, low, f->g, f->k, NULL, NULL); break;
-        case 3: y = high; break;
-        case 4: {
+        case FT_LP12: y = low; break;
+        case FT_LP24: y = pk_svf_run(s + 1, low, f->g[ch], f->k, NULL, NULL); break;
+        case FT_HP12: y = high; break;
+        case FT_HP24: {
             float b2, h2;
-            pk_svf_run(v->f[which][1] + ch, high, f->g, f->k, &b2, &h2);
+            pk_svf_run(s + 1, high, f->g[ch], f->k, &b2, &h2);
             y = h2;
             break;
         }
-        case 5: y = band; break;
+        case FT_BAND: y = band; break;
         default: y = low + high; break;
         }
+    }
     }
     return x + (y - x) * f->mix;
 }
 
+/* ---- notes ------------------------------------------------------------------------------------ */
 static void prism_start(prism *m, int i, int fresh) {
     pvoice *v = &m->v[i];
     m->newest = i;
     v->rnd = urand(&m->rng);
-    v->e2.stage = v->e3.stage = PK_ENV_ATTACK;
-    if (!fresh) return; /* a retriggered voice carries on from where it is: no click */
-    v->e2.level = v->e3.level = 0.f;
-    for (int w = 0; w < 2; w++) {
-        const int base = w ? prism_B : prism_A;
-        for (int u = 0; u < UNI; u++) {
-            float r = m->p[base + OSC_RANDOM] * urand(&m->rng);
-            float p = m->p[base + OSC_PHASE] + r;
-            v->ph[w][u] = p - floorf(p);
+    v->rnd2 = urand(&m->rng);
+    for (int e = 0; e < NENV; e++) v->e[e].stage = E_ATTACK, v->e[e].x = 0.f, v->e[e].from = fresh ? 0.f : v->e[e].level;
+    pk_voice *pv = &m->poly.v[i];
+    v->key = pv->note;
+    for (int w = 0; w < NOSC; w++) {
+        const float *q = m->p + prism_A + w * OSC_N;
+        v->zone[w] = m->smp[w].nz > 0 ? pick_zone(&m->smp[w], pv->note, pv->vel) : -1;
+        if (q[OSC_TYPE] >= 0.5f && v->zone[w] >= 0) { /* a sample starts over, even legato */
+            const pzone *z = &m->smp[w].z[v->zone[w]];
+            for (int u = 0; u < UNI; u++) {
+                /* START RANDOM moves each note's start on by up to that share; copies past the
+                 * first also wander a little (RANDOM: how much), so they don't phase */
+                float st = clampf(q[OSC_START] + q[OSC_SMP_RANDOM] * urand(&m->rng) * (1.f - q[OSC_START]) +
+                                      (u > 0 ? q[OSC_RANDOM] * 0.02f * urand(&m->rng) : 0.f), 0.f, 1.f);
+                v->ph[w][u] = st * (z->len - 2);
+                v->dir[w][u] = 1, v->done[w][u] = 0;
+            }
+        } else if (fresh) {
+            for (int u = 0; u < UNI; u++) {
+                float r = q[OSC_RANDOM] * urand(&m->rng), p = q[OSC_PHASE] + r;
+                v->ph[w][u] = p - floorf(p);
+            }
         }
     }
-    v->sub_ph = 0.f;
-    memset(v->f, 0, sizeof(v->f));
-    memset(v->dc, 0, sizeof(v->dc));
-    v->noise_lp[0] = v->noise_lp[1] = 0.f;
-    for (int w = 0; w < 2; w++) memset(v->comb[w], 0, sizeof(float) * 2 * COMB_MAX);
+    float nr = m->p[prism_NOISE + NZ_RANDOM] * urand(&m->rng);
+    v->nz_pos = m->nz_frames > 0 ? fmodf(m->p[prism_NOISE + NZ_PHASE] + nr, 1.f) * (m->nz_frames - 1) : 0.0;
+    v->age = 0.f;
     for (int l = 0; l < NLFO; l++) {
-        v->lfo_ph[l] = 0.f;
+        const float *lq = m->p + prism_LFO + LP_N * l;
+        if (fresh || (int)(lq[LP_MODE] + 0.5f) == 2) v->lfo_ph[l] = lq[LP_PHASE];
         v->lfo_prev[l] = v->lfo_held[l];
         v->lfo_held[l] = urand(&m->rng) * 2.f - 1.f;
     }
+    if (!fresh) return; /* a retriggered voice carries on from where it is: no click */
+    v->sub_ph = 0.f;
+    memset(v->sv, 0, sizeof(v->sv));
+    memset(v->st, 0, sizeof(v->st));
+    memset(v->wst, 0, sizeof(v->wst));
+    memset(v->last, 0, sizeof(v->last));
+    memset(v->lfo_x, 0, sizeof(v->lfo_x));
+    memset(v->lfo_sm, 0, sizeof(v->lfo_sm));
+    v->noise_lp[0] = v->noise_lp[1] = 0.f;
+    for (int w = 0; w < 2; w++) memset(v->comb[w], 0, sizeof(float) * 2 * COMB_MAX);
 }
 
-static void prism_process(void *self, float *io, int frames) {
-    prism *m = (prism *)self;
+static inline int unipolar(int s) {
+    return (s >= S_ENV1 && s <= S_ENV3) || s == S_ENV4 || s == S_VEL || (s >= S_MACRO1 && s <= S_MACRO4) ||
+           (s >= S_MACRO5 && s <= S_MACRO8) || s == S_PRESSURE || s == S_SLIDE;
+}
+static inline int lfo_src(int l) { return l < 4 ? S_LFO1 + l : S_LFO5 + (l - 4); }
+static inline int macro_src(int k) { return k < 4 ? S_MACRO1 + k : S_MACRO5 + (k - 4); }
+
+typedef struct {
+    int src, dst, aux, bip;
+    float amt, curve;
+} route_t;
+static inline float route_value(const route_t *r, const float *src) {
+    float s = src[r->src];
+    if (r->bip && unipolar(r->src)) s = 2.f * s - 1.f;
+    if (r->curve != 0.f) s = (s < 0.f ? -1.f : 1.f) * powf(fabsf(s), powf(4.f, -r->curve));
+    float v = s * r->amt;
+    if (r->aux > S_OFF) v *= src[r->aux];
+    return v;
+}
+static inline int dest_is_fx(int d) { return d >= D_FX_MIX && d < D_COUNT; }
+
+/* ---- the whole: voices into the mix, then the rack ---------------------------------------------- */
+static void render_voices(prism *m, float *io, int frames, const route_t *routes, int nr, const float *free_now,
+                          float *loud) {
     PK_POLY_ENV(prism, m, ampenv);
     const float level = PK_POLY_LEVEL(prism, m) * 0.35f;
-    const int route = (int)(m->p[prism_ROUTE] + 0.5f);
-    int routes[NMOD][2];
-    float amounts[NMOD];
-    int nr = 0;
-    for (int r = 0; r < NMOD; r++) {
-        const float *q = m->p + prism_MOD + 3 * r;
-        int s = (int)(q[0] + 0.5f), d = (int)(q[1] + 0.5f);
-        if (s > S_OFF && s < S_COUNT && d > D_OFF && d < D_COUNT && q[2] != 0.f) {
-            routes[nr][0] = s, routes[nr][1] = d, amounts[nr++] = q[2];
-        }
-    }
-    /* the FREE LFOs move once for everyone (at their own rate: a route on the rate is per voice, NOTE only) */
-    float free_now[NLFO];
-    for (int l = 0; l < NLFO; l++)
-        free_now[l] = lfo_run(m, l, &m->lfo_ph[l], &m->lfo_held[l], &m->lfo_prev[l], lfo_hz(m, l, 0.f), frames);
-    float loud = 0.f;
+    const int serial = m->p[prism_ROUTE] < 0.5f;
+    const float bend = m->poly.bend / 12.f;
     for (int vi = 0; vi < PK_POLY_VOICES; vi++) {
         pk_voice *pv = &m->poly.v[vi];
         if (pk_voice_idle(pv)) continue;
@@ -403,55 +882,99 @@ static void prism_process(void *self, float *io, int frames) {
         const float note = pk_poly_note(&m->poly, vi, PK_POLY_GLIDE(prism, m), frames);
         for (int at = 0; at < frames; at += CR) {
             const int n = frames - at < CR ? frames - at : CR;
-            /* the sources, then each destination's sum */
-            float src[S_COUNT] = {0};
+            float *src = v->src;
+            memset(src, 0, sizeof(float) * S_COUNT);
             src[S_ENV1] = pv->env;
-            const float *e2 = m->p + prism_ENV2, *e3 = m->p + prism_ENV3;
-            src[S_ENV2] = env_step(&v->e2, pv->gate, e2[0], e2[1], e2[2], e2[3], m->sr, n);
-            src[S_ENV3] = env_step(&v->e3, pv->gate, e3[0], e3[1], e3[2], e3[3], m->sr, n);
+            src[S_VEL] = pv->vel;
+            src[S_KEY] = ((float)pv->note - 60.f) / 60.f;
+            for (int k = 0; k < NMAC; k++) src[macro_src(k)] = m->p[prism_MACRO + k];
+            src[S_RANDOM] = v->rnd * 2.f - 1.f;
+            src[S_RANDOM2] = v->rnd2 * 2.f - 1.f;
+            src[S_PRESSURE] = fmaxf(m->press, v->press);
+            src[S_SLIDE] = fmaxf(m->slide, v->slide);
+            src[S_BEND] = clampf(bend, -1.f, 1.f);
             float mod[D_COUNT] = {0};
-            for (int pass = 0; pass < 2; pass++) { /* LFO rates first: they can be moved by routes */
-                if (pass == 1) {
-                    for (int l = 0; l < NLFO; l++) {
-                        int mode = (int)(m->p[prism_LFO + 4 * l + 3] + 0.5f);
-                        src[S_LFO1 + l] = mode ? lfo_run(m, l, &v->lfo_ph[l], &v->lfo_held[l], &v->lfo_prev[l],
-                                                         lfo_hz(m, l, mod[D_LFO1 + l]), n)
-                                               : free_now[l];
+            /* three passes: what the plain sources move (envelope times among it), then the
+             * envelopes, then the LFOs (whose rates the envelopes may move), each time summing again */
+            for (int pass = 0; pass < 3; pass++) {
+                if (pass == 1) { /* envelopes, with what moves their times */
+                    for (int e = 0; e < NENV; e++) {
+                        float q[EP_N];
+                        const int b = prism_ENV + EP_N * e;
+                        for (int k = 0; k < EP_N; k++) q[k] = m->p[b + k];
+                        q[EP_A] = modded(m, b + EP_A, mod[D_ENV + 4 * e]);
+                        q[EP_D] = modded(m, b + EP_D, mod[D_ENV + 4 * e + 1]);
+                        q[EP_S] = modded(m, b + EP_S, mod[D_ENV + 4 * e + 2]);
+                        q[EP_R] = modded(m, b + EP_R, mod[D_ENV + 4 * e + 3]);
+                        float lv = env_step(&v->e[e], pv->gate, q, m->sr, n);
+                        src[e == 0 ? S_ENV2 : e == 1 ? S_ENV3 : S_ENV4] = lv;
                     }
                 }
-                src[S_VEL] = pv->vel;
-                src[S_KEY] = ((float)pv->note - 60.f) / 60.f;
-                for (int k = 0; k < 4; k++) src[S_MACRO1 + k] = m->p[prism_MACRO + k];
-                src[S_RANDOM] = v->rnd * 2.f - 1.f;
+                if (pass == 2) { /* LFOs, with what moves their rates */
+                    for (int l = 0; l < NLFO; l++) {
+                        const float *lq = m->p + prism_LFO + LP_N * l;
+                        int mode = (int)(lq[LP_MODE] + 0.5f);
+                        float val;
+                        if (mode == 0) {
+                            val = free_now[l];
+                        } else {
+                            float hz = lfo_hz(m, l, mod[d_lfo(l)]);
+                            val = lfo_value(m, l, v->lfo_ph[l] >= 1.f ? 0.9999f : v->lfo_ph[l], v->lfo_held[l],
+                                            v->lfo_prev[l], v->lfo_x[l]);
+                            lfo_advance(m, l, &v->lfo_ph[l], &v->lfo_held[l], &v->lfo_prev[l], v->lfo_x[l],
+                                        hz * (float)n / m->sr, mode == 2);
+                        }
+                        if (lq[LP_RISE] > 0.f) val *= clampf(v->age * 1000.f / lq[LP_RISE], 0.f, 1.f);
+                        if (lq[LP_SMOOTH] > 0.f) {
+                            float a = 1.f - expf(-(float)n / (m->sr * 0.25f * lq[LP_SMOOTH] * lq[LP_SMOOTH] + 1e-6f));
+                            v->lfo_sm[l] += (val - v->lfo_sm[l]) * a;
+                            val = v->lfo_sm[l];
+                        }
+                        src[lfo_src(l)] = val;
+                    }
+                }
+                memset(mod, 0, sizeof(mod));
                 for (int r = 0; r < nr; r++) {
-                    int d = routes[r][1];
-                    int lfo_dest = d >= D_LFO1 && d <= D_LFO4;
-                    if (pass == 0 ? lfo_dest : !lfo_dest) mod[d] += src[routes[r][0]] * amounts[r];
+                    int d = routes[r].dst;
+                    if (dest_is_fx(d)) continue;
+                    mod[d] += route_value(&routes[r], src);
                 }
             }
+            v->age += (float)n / m->sr;
             if (vi == m->newest) {
-                for (int l = 0; l < NLFO; l++) m->show_lfo[l] = src[S_LFO1 + l];
+                for (int l = 0; l < NLFO; l++) m->show_lfo[l] = src[lfo_src(l)];
                 m->show_env[0] = src[S_ENV1], m->show_env[1] = src[S_ENV2], m->show_env[2] = src[S_ENV3];
+                m->show_env[3] = src[S_ENV4];
             }
-            osc_now a, b;
-            osc_setup(m, 0, note, mod, &a);
-            osc_setup(m, 1, note, mod, &b);
+            osc_now o[NOSC];
+            for (int w = 0; w < NOSC; w++) osc_setup(m, v, w, note, mod, &o[w]);
             filt_now f1, f2;
             filt_setup(m, 0, note, mod, &f1);
             filt_setup(m, 1, note, mod, &f2);
-            const float sub = modded(m, prism_SUB_LEVEL, mod[D_SUB]);
-            const int sub_shape = (int)(m->p[prism_SUB_SHAPE] + 0.5f);
-            const float sub_inc = pk_note_hz(note + 48.f * mod[D_PITCH] + 12.f * (roundf(m->p[prism_SUB_OCTAVE]) - 2.f) +
-                                             12.f * roundf(m->p[prism_A + OSC_OCTAVE]) +
-                                             roundf(m->p[prism_A + OSC_SEMI])) / m->sr;
-            const float noise = modded(m, prism_NOISE_LEVEL, mod[D_NOISE]);
-            const float color = m->p[prism_NOISE_COLOR];
-            const float nlp = color < 0.f ? 0.02f + 0.98f * (1.f + color) : 1.f; /* darker: a gentler low-pass */
+            const float *sq = m->p + prism_SUB, *nq = m->p + prism_NOISE;
+            const float sub = modded(m, prism_SUB + SB_LEVEL, mod[D_SUB]);
+            const int sub_shape = (int)(sq[SB_SHAPE] + 0.5f), sub_route = (int)(sq[SB_ROUTE] + 0.5f);
+            const float sub_inc = pk_note_hz(note + 48.f * mod[D_PITCH] + 12.f * (roundf(sq[SB_OCTAVE]) - 2.f) +
+                                             12.f * roundf(m->p[prism_A + OSC_OCTAVE]) + roundf(m->p[prism_A + OSC_SEMI])) / m->sr;
+            const float noise = modded(m, prism_NOISE + NZ_LEVEL, mod[D_NOISE]);
+            const float color = nq[NZ_COLOR];
+            const float nlp = color < 0.f ? 0.02f + 0.98f * (1.f + color) : 1.f;
+            const int nz_route = (int)(nq[NZ_ROUTE] + 0.5f), nz_smp = nq[NZ_TYPE] >= 0.5f && m->nz_frames > 1;
+            const double nz_inc = nz_smp ? (double)m->nz_rate / m->sr * (nq[NZ_PITCH] >= 0.5f ? pow(2.0, (note - 60.f) / 12.0) : 1.0) : 0.0;
+            int oroute[NOSC];
+            for (int w = 0; w < NOSC; w++) oroute[w] = (int)(m->p[prism_A + w * OSC_N + OSC_ROUTE] + 0.5f);
             const float amp_mod = clampf(1.f + mod[D_AMP], 0.f, 2.f);
             for (int i = at; i < at + n; i++) {
-                float l = 0.f, r = 0.f;
-                osc_run(&a, v->ph[0], &l, &r);
-                osc_run(&b, v->ph[1], &l, &r);
+                float bus[4][2] = {{0}}; /* F1, F2, FILTERS, DIRECT */
+                for (int w = 0; w < NOSC; w++) {
+                    if (!o[w].n) {
+                        v->last[w] = 0.f;
+                        continue;
+                    }
+                    float l = 0.f, r = 0.f;
+                    v->last[w] = osc_run(m, v, w, &o[w], &l, &r);
+                    bus[oroute[w]][0] += l, bus[oroute[w]][1] += r;
+                }
                 if (sub > 0.f) {
                     float ph = v->sub_ph, s;
                     switch (sub_shape) {
@@ -460,67 +983,252 @@ static void prism_process(void *self, float *io, int frames) {
                     case 3: s = pk_pulse(ph, sub_inc, 0.5f); break;
                     default: s = sinf(2.f * (float)M_PI * ph); break;
                     }
-                    l += s * sub;
-                    r += s * sub;
+                    v->last[3] = s;
+                    bus[sub_route][0] += s * sub, bus[sub_route][1] += s * sub;
                     v->sub_ph += sub_inc;
                     if (v->sub_ph >= 1.f) v->sub_ph -= 1.f;
                 }
                 if (noise > 0.f) {
-                    for (int c = 0; c < 2; c++) {
-                        float w = pk_noise(&m->rng);
-                        v->noise_lp[c] += (w - v->noise_lp[c]) * nlp;
-                        float x = color > 0.f ? w + (w - v->noise_lp[c]) * color : v->noise_lp[c];
-                        if (c) r += x * noise * 0.5f;
-                        else l += x * noise * 0.5f;
-                    }
-                }
-                float y[2] = {l, r};
-                for (int c = 0; c < 2; c++) {
-                    float x = y[c];
-                    if (route == 1 && f2.type && f1.type) {
-                        x = 0.5f * (filt_run(&f1, v, 0, c, x) + filt_run(&f2, v, 1, c, x));
+                    if (nz_smp) {
+                        long k = (long)v->nz_pos;
+                        float t = (float)(v->nz_pos - (double)k), a, b;
+                        if (m->nz_audio) {
+                            a = m->nz_audio[k], b = m->nz_audio[k + 1 < m->nz_frames ? k + 1 : 0];
+                        } else {
+                            v->nz_rd.stream = m->nz_stream;
+                            a = pk_reader_at(&v->nz_rd, m->ctx, k);
+                            b = pk_reader_at(&v->nz_rd, m->ctx, k + 1 < m->nz_frames ? k + 1 : 0);
+                        }
+                        float x = a + (b - a) * t;
+                        v->nz_pos += nz_inc;
+                        if (v->nz_pos >= m->nz_frames - 1) v->nz_pos -= m->nz_frames - 1;
+                        v->last[4] = x;
+                        bus[nz_route][0] += x * noise, bus[nz_route][1] += x * noise;
                     } else {
-                        x = filt_run(&f1, v, 0, c, x);
-                        x = filt_run(&f2, v, 1, c, x);
+                        for (int c = 0; c < 2; c++) {
+                            float wn = pk_noise(&m->rng);
+                            v->noise_lp[c] += (wn - v->noise_lp[c]) * nlp;
+                            float x = color > 0.f ? wn + (wn - v->noise_lp[c]) * color : v->noise_lp[c];
+                            v->last[4] = x;
+                            bus[nz_route][c] += x * noise * 0.5f;
+                        }
                     }
-                    y[c] = x;
                 }
-                for (int w = 0; w < 2; w++)
-                    if ((w ? f2.type : f1.type) == 7) v->comb_at[w] = (v->comb_at[w] + 1) % COMB_MAX;
+                float y[2];
+                for (int c = 0; c < 2; c++) {
+                    float both = bus[R_BOTH][c], x;
+                    if (!serial && f1.type && f2.type) {
+                        x = filt_run(&f1, v, 0, c, 0.5f * both + bus[R_F1][c]) + filt_run(&f2, v, 1, c, 0.5f * both + bus[R_F2][c]);
+                    } else {
+                        x = filt_run(&f1, v, 0, c, both + bus[R_F1][c]);
+                        x = filt_run(&f2, v, 1, c, x + bus[R_F2][c]);
+                    }
+                    y[c] = x + bus[R_DIRECT][c];
+                }
+                for (int w = 0; w < 2; w++) {
+                    int t = w ? f2.type : f1.type;
+                    if (t == FT_COMB || t == FT_COMBN || t == FT_DIFFUSE) v->comb_at[w] = (v->comb_at[w] + 1) % COMB_MAX;
+                }
                 float e = pk_voice_adsr(pv, &ampenv) * pv->vel * level * amp_mod;
                 io[2 * i] += y[0] * e;
                 io[2 * i + 1] += y[1] * e;
-                if (e > loud) loud = e;
+                if (e > *loud) *loud = e;
             }
             if (vi == m->newest) {
-                m->show[0] = a.n && m->frames[0] > 1 ? clampf(modded(m, prism_A + OSC_POS, mod[D_A_POS]), 0.f, 1.f) : 0.f;
-                m->show[4] = b.n && m->frames[1] > 1 ? clampf(modded(m, prism_B + OSC_POS, mod[D_B_POS]), 0.f, 1.f) : 0.f;
+                static const int SHOW_POS[NOSC] = {0, 4, 6};
+                for (int w = 0; w < NOSC; w++)
+                    m->show[SHOW_POS[w]] = o[w].kind == 1 && m->frames[w] > 1
+                                               ? clampf(modded(m, prism_A + w * OSC_N + OSC_POS, mod[D_POS[w]]), 0.f, 1.f)
+                                               : 0.f;
             }
         }
     }
+}
+
+static void prism_process(void *self, float *io, int frames) {
+    prism *m = (prism *)self;
+    for (int vi = 0; vi < PK_POLY_VOICES; vi++) { /* a streamed block is good for one call only */
+        pvoice *v = &m->v[vi];
+        for (int w = 0; w < NOSC; w++)
+            for (int u = 0; u < UNI; u++) pk_reader_begin(&v->rd[w][u]);
+        pk_reader_begin(&v->nz_rd);
+    }
+    route_t routes[NMOD];
+    int nr = 0;
+    for (int r = 0; r < NMOD; r++) {
+        const float *q = m->p + prism_MOD + MP_N * r;
+        int s = (int)(q[MP_SRC] + 0.5f), d = (int)(q[MP_DST] + 0.5f), a = (int)(q[MP_AUX] + 0.5f);
+        if (s > S_OFF && s < S_COUNT && d > D_OFF && d < D_COUNT && q[MP_AMT] != 0.f)
+            routes[nr++] = (route_t){s, d, a > S_OFF && a < S_COUNT ? a : S_OFF, q[MP_BIP] >= 0.5f, q[MP_AMT], q[MP_CURVE]};
+    }
+    /* the FREE LFOs move once for everyone */
+    float free_now[NLFO];
+    for (int l = 0; l < NLFO; l++) {
+        const float *lq = m->p + prism_LFO + LP_N * l;
+        float ph = m->lfo_ph[l] + lq[LP_PHASE];
+        free_now[l] = lfo_value(m, l, ph - floorf(ph), m->lfo_held[l], m->lfo_prev[l], m->lfo_x[l]);
+        lfo_advance(m, l, &m->lfo_ph[l], &m->lfo_held[l], &m->lfo_prev[l], m->lfo_x[l], lfo_hz(m, l, 0.f) * (float)frames / m->sr, 0);
+    }
+    int busy = 0, any_fx = 0;
+    for (int vi = 0; vi < PK_POLY_VOICES && !busy; vi++) busy = !pk_voice_idle(&m->poly.v[vi]);
+    for (int s = 0; s < FX_SLOTS; s++) any_fx |= m->p[prism_FX + FP_N * s + FP_TYPE] >= 0.5f;
+    if (!busy && (!any_fx || m->hush >= (int)m->sr)) { /* nothing sounding, the tails rung out */
+        m->show[1] = 0.f;
+        return;
+    }
+    /* the rack follows the newest note's sources (and the shared ones when nothing plays) */
+    float fsrc[S_COUNT] = {0};
+    if (busy) memcpy(fsrc, m->v[m->newest].src, sizeof(fsrc));
+    for (int k = 0; k < NMAC; k++) fsrc[macro_src(k)] = m->p[prism_MACRO + k];
+    for (int l = 0; l < NLFO; l++)
+        if ((int)(m->p[prism_LFO + LP_N * l + LP_MODE] + 0.5f) == 0) fsrc[lfo_src(l)] = free_now[l];
+    fsrc[S_PRESSURE] = fmaxf(fsrc[S_PRESSURE], m->press);
+    fsrc[S_BEND] = clampf(m->poly.bend / 12.f, -1.f, 1.f);
+    float fxmod[D_COUNT] = {0};
+    for (int r = 0; r < nr; r++)
+        if (dest_is_fx(routes[r].dst)) fxmod[routes[r].dst] += route_value(&routes[r], fsrc);
+    float loud = 0.f, fxpk = 0.f;
+    const float bpm = m->ctx && m->ctx->bpm > 0.f ? m->ctx->bpm : 120.f;
+    for (int at = 0; at < frames; at += CHUNK) {
+        int n = frames - at < CHUNK ? frames - at : CHUNK;
+        memset(m->mixbuf, 0, sizeof(float) * 2 * (size_t)n);
+        if (busy) render_voices(m, m->mixbuf, n, routes, nr, free_now, &loud);
+        for (int s = 0; s < FX_SLOTS; s++) {
+            const float *q = m->p + prism_FX + FP_N * s;
+            int type = (int)(q[FP_TYPE] + 0.5f);
+            if (type == FX_OFF && m->fx[s].type == FX_OFF) continue;
+            float k[FX_KNOBS];
+            for (int i = 0; i < FX_KNOBS; i++) k[i] = q[FP_K + i];
+            k[0] = clampf(k[0] + fxmod[D_FX_A + s], 0.f, 1.f);
+            k[1] = clampf(k[1] + fxmod[D_FX_B + s], 0.f, 1.f);
+            float mix = clampf(q[FP_MIX] + fxmod[D_FX_MIX + s], 0.f, 1.f);
+            fx_run(&m->fx[s], type, m->mixbuf, m->wet, n, k, mix, bpm);
+            if (type != FX_OFF && m->fx[s].pk > fxpk) fxpk = m->fx[s].pk;
+        }
+        float pk = 0.f;
+        for (int i = 0; i < 2 * n; i++) {
+            io[2 * at + i] += m->mixbuf[i];
+            if (fabsf(m->mixbuf[i]) > pk) pk = fabsf(m->mixbuf[i]);
+        }
+        if (pk > fxpk) fxpk = pk;
+    }
+    m->hush = busy || fxpk > 1e-5f ? 0 : m->hush + frames;
     m->show[1] = fminf(1.f, loud * 3.f);
 }
 
+/* ---- loading ---------------------------------------------------------------------------------- */
+static int load_zones(prism *m, const float *data, int frames) {
+    int w = (int)data[1], n = (int)data[2];
+    if (w < 0 || w >= NOSC || n < 0 || n > MAX_ZONES) return -1;
+    int head = 3 + n * 8;
+    if (frames < head) return -1;
+    int audio_frames = frames - head, stream = -1;
+    if (audio_frames == 2 && data[head] == PK_STREAM_MARK) { /* the audio is a stream of the host's */
+        stream = (int)data[head + 1];
+        audio_frames = m->ctx->host && stream >= 0 ? m->ctx->host->frames(m->ctx->host->self, stream) : 0;
+        if (audio_frames < 2) return -1;
+    }
+    pzone z[MAX_ZONES];
+    for (int k = 0; k < n; k++) {
+        const float *r = data + 3 + k * 8;
+        z[k] = (pzone){r[0], r[1], r[2], r[3], r[4], r[7] > 0.f ? r[7] : m->sr, (int)r[5], (int)r[6]};
+        if (z[k].start < 0 || z[k].len < 2 || z[k].start + z[k].len > audio_frames) return -1;
+    }
+    float *copy = NULL;
+    if (stream < 0 && n > 0) {
+        copy = (float *)malloc(sizeof(float) * (size_t)audio_frames);
+        if (!copy) return -1;
+        memcpy(copy, data + head, sizeof(float) * (size_t)audio_frames);
+    }
+    psample *s = &m->smp[w];
+    free(s->audio);
+    s->audio = copy;
+    s->stream = stream;
+    s->frames = audio_frames;
+    s->nz = n;
+    memcpy(s->z, z, sizeof(pzone) * (size_t)n);
+    for (int i = 0; i < PK_POLY_VOICES; i++) m->v[i].zone[w] = -1; /* nothing plays from the old zones */
+    pk_poly_reset(&m->poly);
+    return 0;
+}
 static int prism_load(void *self, const float *data, int frames, float sr) {
     prism *m = (prism *)self;
-    (void)sr;
-    if (frames < 2 || (data[0] != MAGIC_A && data[0] != MAGIC_B)) return -1;
-    int w = data[0] == MAGIC_B, count = 0;
-    float *mip = wt_load_table(data, frames, &count);
-    if (!mip) return -1;
-    free(m->mip[w]);
-    m->mip[w] = mip;
-    m->frames[w] = count;
-    return 0;
+    if (frames < 2) return -1;
+    float magic = data[0];
+    if (magic == MAGIC_A || magic == MAGIC_B || magic == MAGIC_C) {
+        int w = magic == MAGIC_A ? 0 : magic == MAGIC_B ? 1 : 2, count = 0;
+        float *mip = wt_load_table(data, frames, &count);
+        if (!mip) return -1;
+        free(m->mip[w]);
+        m->mip[w] = mip;
+        m->frames[w] = count;
+        return 0;
+    }
+    if (magic == MAGIC_SAMPLE) return frames >= 3 ? load_zones(m, data, frames) : -1;
+    if (magic == MAGIC_NOISE) {
+        int n = frames - 2, stream = -1;
+        float rate = data[1] > 0.f ? data[1] : sr;
+        if (n == 2 && data[2] == PK_STREAM_MARK) {
+            stream = (int)data[3];
+            n = m->ctx->host && stream >= 0 ? m->ctx->host->frames(m->ctx->host->self, stream) : 0;
+        }
+        float *copy = NULL;
+        if (n >= 2 && stream < 0) {
+            copy = (float *)malloc(sizeof(float) * (size_t)n);
+            if (!copy) return -1;
+            memcpy(copy, data + 2, sizeof(float) * (size_t)n);
+        }
+        free(m->nz_audio);
+        m->nz_audio = copy;
+        m->nz_stream = stream;
+        m->nz_frames = n >= 2 ? n : 0;
+        m->nz_rate = rate;
+        pk_poly_reset(&m->poly);
+        return 0;
+    }
+    if (magic == MAGIC_LFO) {
+        int l = (int)data[1], n = frames - 2;
+        if (l < 0 || l >= NLFO || n < 1) return -1;
+        for (int i = 0; i < LFO_TAB; i++) {
+            float x = n > 1 ? (float)i / (LFO_TAB - 1) * (float)(n - 1) : 0.f;
+            int i0 = (int)x, i1 = i0 + 1 < n ? i0 + 1 : i0;
+            m->lfo_tab[l][i] = clampf(data[2 + i0] + (data[2 + i1] - data[2 + i0]) * (x - (float)i0), -1.f, 1.f);
+        }
+        return 0;
+    }
+    if (magic == MAGIC_IR) {
+        if (frames < 4) return -1;
+        int slot = (int)data[1], ch = (int)data[2];
+        if (slot < 0 || slot >= FX_SLOTS) return -1;
+        fx_conv *c = NULL;
+        if (ch > 0) {
+            c = fx_conv_make(data + 4, (frames - 4) / ch, ch, data[3] > 0.f ? data[3] : sr, m->sr, m->max_ir);
+            if (!c) return -1;
+        }
+        fx_conv_free(m->fx[slot].cv);
+        m->fx[slot].cv = c;
+        m->fx[slot].type = -1; /* starts clean */
+        return 0;
+    }
+    if (magic == MAGIC_LIMITS) {
+        int u = (int)data[1];
+        m->max_uni = u < 1 ? 1 : (u > UNI ? UNI : u);
+        if (frames >= 3 && data[2] > 0.f) m->max_ir = data[2];
+        return 0;
+    }
+    return -1;
 }
 static float prism_readout(void *self, int what) {
     prism *m = (prism *)self;
-    if (what == 0 || what == 1 || what == 4) return m->show[what];
+    if (what == 0 || what == 1 || what == 4 || what == 6) return m->show[what];
     if (what == 2 || what == 3) return (float)m->frames[what - 2];
+    if (what == 5) return (float)m->frames[2];
+    if (what >= 7 && what <= 9) return (float)m->smp[what - 7].nz;
     if (what >= 10 && what < 10 + NLFO) return m->show_lfo[what - 10];
-    if (what >= 21 && what <= 23) return m->show_env[what - 21];
-    if (what >= 100 && what < 100 + 2 * 20000) { /* 64 points of each frame: A from 100, B from 20100 */
-        int w = what >= 20100, k = what - (w ? 20100 : 100), f = k / 64, i = k % 64;
+    if (what >= 21 && what <= 24) return m->show_env[what - 21];
+    if (what >= 30 && what < 30 + FX_SLOTS) return m->fx[what - 30].pk;
+    if (what >= 100 && what < 100 + 3 * 20000) { /* 64 points of each frame: A from 100, B from 20100, C from 40100 */
+        int w = (what - 100) / 20000, k = (what - 100) % 20000, f = k / 64, i = k % 64;
         if (m->mip[w] && f < m->frames[w]) return m->mip[w][(size_t)f * 2 * WT_N + i * (WT_N / 64)];
     }
     return 0.f;
@@ -528,9 +1236,10 @@ static float prism_readout(void *self, int what) {
 static void prism_destroy(void *self) {
     prism *m = (prism *)self;
     if (!m) return;
-    free(m->mip[0]);
-    free(m->mip[1]);
+    for (int w = 0; w < NOSC; w++) free(m->mip[w]), free(m->smp[w].audio);
+    free(m->nz_audio);
     free(m->combs);
+    for (int s = 0; s < FX_SLOTS; s++) fx_free(&m->fx[s]);
     free(m);
 }
 static void *prism_create(const pk_ctx *ctx) {
@@ -540,17 +1249,32 @@ static void *prism_create(const pk_ctx *ctx) {
     m->sr = ctx->sample_rate;
     for (int i = 0; i < prism_COUNT; i++) m->p[i] = prism_params[i].def;
     m->rng = 0x9e3779b9u;
+    m->max_uni = UNI;
+    m->max_ir = 4.f;
+    m->nz_stream = -1;
     m->combs = (float *)calloc((size_t)PK_POLY_VOICES * 2 * 2 * COMB_MAX, sizeof(float));
-    for (int w = 0; w < 2; w++) {
+    int ok = m->combs != NULL;
+    for (int w = 0; w < NOSC; w++) {
         m->mip[w] = (float *)calloc((size_t)64 * 2 * WT_N, sizeof(float));
         m->frames[w] = m->mip[w] ? wt_builtin(m->mip[w]) : -1;
+        ok &= m->frames[w] >= 0;
+        m->smp[w].stream = -1;
     }
-    if (!m->combs || m->frames[0] < 0 || m->frames[1] < 0) {
+    for (int s = 0; s < FX_SLOTS; s++) ok &= fx_init(&m->fx[s], m->sr) == 0;
+    if (!ok) {
         prism_destroy(m);
         return NULL;
     }
-    for (int i = 0; i < PK_POLY_VOICES; i++)
+    for (int l = 0; l < NLFO; l++) /* a drawn LFO starts as a triangle */
+        for (int i = 0; i < LFO_TAB; i++) {
+            float ph = (float)i / (LFO_TAB - 1);
+            m->lfo_tab[l][i] = ph < 0.5f ? 4.f * ph - 1.f : 3.f - 4.f * ph;
+        }
+    for (int i = 0; i < PK_POLY_VOICES; i++) {
         for (int w = 0; w < 2; w++) m->v[i].comb[w] = m->combs + ((size_t)i * 2 + w) * 2 * COMB_MAX;
+        for (int w = 0; w < NOSC; w++) m->v[i].zone[w] = -1;
+        for (int e = 0; e < NENV; e++) m->v[i].e[e].stage = E_IDLE;
+    }
     pk_poly_init(&m->poly, m->sr);
     return m;
 }
@@ -558,11 +1282,14 @@ static void prism_reset(void *self) {
     prism *m = (prism *)self;
     pk_poly_reset(&m->poly);
     for (int i = 0; i < PK_POLY_VOICES; i++) {
-        memset(m->v[i].f, 0, sizeof(m->v[i].f));
-        for (int w = 0; w < 2; w++) memset(m->v[i].comb[w], 0, sizeof(float) * 2 * COMB_MAX);
-        m->v[i].e2.stage = m->v[i].e3.stage = PK_ENV_IDLE;
-        m->v[i].e2.level = m->v[i].e3.level = 0.f;
+        pvoice *v = &m->v[i];
+        memset(v->sv, 0, sizeof(v->sv));
+        memset(v->st, 0, sizeof(v->st));
+        for (int w = 0; w < 2; w++) memset(v->comb[w], 0, sizeof(float) * 2 * COMB_MAX);
+        for (int e = 0; e < NENV; e++) v->e[e].stage = E_IDLE, v->e[e].level = 0.f;
     }
+    for (int s = 0; s < FX_SLOTS; s++) fx_clear(&m->fx[s]);
+    m->hush = 0;
     memset(m->show, 0, sizeof(m->show));
 }
 static void prism_set_param(void *self, int i, float v) {
@@ -570,9 +1297,27 @@ static void prism_set_param(void *self, int i, float v) {
 }
 static void prism_event(void *self, const pk_event *ev) {
     prism *m = (prism *)self;
+    if (ev->type == PK_EV_PRESSURE || ev->type == PK_EV_SLIDE) {
+        int press = ev->type == PK_EV_PRESSURE;
+        if (ev->note < 0) {
+            if (press) m->press = ev->value;
+            else m->slide = ev->value;
+            return;
+        }
+        for (int i = 0; i < PK_POLY_VOICES; i++)
+            if (m->poly.v[i].note == ev->note && m->poly.v[i].gate) {
+                if (press) m->v[i].press = ev->value;
+                else m->v[i].slide = ev->value;
+            }
+        return;
+    }
     int fresh = 0;
     int i = pk_poly_event_mode(&m->poly, ev, PK_POLY_GLIDE(prism, m), (int)(m->p[prism_COUNT - 1] + 0.5f), &fresh);
-    if (i >= 0) prism_start(m, i, fresh);
+    if (i >= 0) {
+        m->v[i].press = m->v[i].slide = 0.f;
+        prism_start(m, i, fresh);
+    }
+    if (ev->type == PK_EV_NOTE_ON) m->hush = 0;
 }
 static const pk_module_desc prism_desc = {PK_ABI_VERSION, "prism", "Prism", PK_SOURCE, prism_COUNT, prism_params,
                                           prism_create, prism_destroy, prism_reset, prism_set_param, prism_process,

@@ -131,6 +131,9 @@ class Audio:
         app.project_part("multisamples", self._dump_multisamples, self._load_multisamples)
         app.project_part("modmatrix", lambda: self.mod.to_dict(), lambda d: self.mod.load(d))
         app.project_part("wavetables", self._dump_wavetables, self._load_wavetables)
+        from .prism_parts import PrismParts
+        self.prism_parts = PrismParts(self)
+        app.project_part("prism", self.prism_parts.dump, self.prism_parts.load)
         app.project_part("drone_samples", self._dump_drone_samples, self._load_drone_samples)
         app.project_part("tunings", self._dump_tunings, self._load_tunings)
         app.project_part("keys", lambda: {"zones": [dict(z) for z in self.key_zones], "chord": self.chord_keys},
@@ -184,7 +187,22 @@ class Audio:
             self.engine.set_tuning(slot.index, t.offsets(root) if t else None)
         if slot.key in self.polyphony:
             self.engine.set_polyphony(slot.index, self.polyphony[slot.key])
+        if module_id == "prism":  # this device's limits (its profile's "prism" part)
+            self.prism_parts.apply_limits(slot.key)
         return slot
+
+    # -- Prism's extras (host/prism_parts.py) ----------------------------------
+    def load_prism_sample(self, slot_key: str, osc: str, files, roots: dict | None = None) -> list:
+        return self.prism_parts.load_sample(slot_key, osc, files, roots)
+
+    def load_prism_noise(self, slot_key: str, path) -> int:
+        return self.prism_parts.load_noise(slot_key, path)
+
+    def set_prism_lfo_shape(self, slot_key: str, lfo: int, points) -> None:
+        self.prism_parts.set_lfo_shape(slot_key, lfo, points)
+
+    def load_prism_ir(self, slot_key: str, fx: int, path) -> float:
+        return self.prism_parts.load_ir(slot_key, fx, path)
 
     # -- CPU -----------------------------------------------------------------
     def cpu(self) -> dict:
@@ -489,15 +507,15 @@ class Audio:
         into a "wavetable" slot, or a "prism" slot's oscillator `osc` ("a" or
         "b"). Returns how many frames it has."""
         from . import wavetables as wt
-        if osc not in ("a", "b"):
-            raise ValueError('osc is "a" or "b"')
+        if osc not in ("a", "b", "c"):
+            raise ValueError('osc is "a", "b" or "c"')
         path = wt.resolve(table)
         sample = load_sample(path)
         buf, n, count = wt.pack(sample, frame or wt.frame_length(path))
-        if osc == "b":
-            buf[0] = wt.MAGIC + 1.0                 # prism's second table
+        if osc in ("b", "c"):
+            buf[0] = wt.MAGIC + (1.0 if osc == "b" else 12.0)   # prism's second (7179) and third (7190) tables
         self.engine.load_sample(self.engine.slot(slot_key).index, buf, n, float(sample.sample_rate))
-        self.wavetables[slot_key if osc == "a" else f"{slot_key}:b"] = str(path)
+        self.wavetables[slot_key if osc == "a" else f"{slot_key}:{osc}"] = str(path)
         return count
 
     @property
@@ -1545,6 +1563,7 @@ class Audio:
         if self._streams is not None:
             self._streams.stop()  # before the engine: its loader reads into the engine's pool
         held = list(self.samples.values()) + [z.sample for zs in self.multisamples.values() for z in zs]
+        held += [z.sample for zs in self.prism_parts.live.values() for z in zs]
         for sample in held:  # streamed samples map their cached files: let them go
             if hasattr(sample, "close"):
                 sample.close()

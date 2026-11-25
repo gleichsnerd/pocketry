@@ -1,0 +1,333 @@
+"""Prism, all of it: a third oscillator, samples and multisamples on any of
+them, warps, sampled noise, every filter kind, ENV 4 with hold and curves,
+ten LFOs (drawn, chaotic, once), 32 routes with AUX, CURVE and BIPOLAR, the
+eight-slot effects rack and the device's limits; and in the app, the
+extras kept in projects and presets."""
+import array
+import ctypes as C
+import json
+import math
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+
+from test_engines import SR, Synth
+from test_screens import AppCase
+from test_string import peak_hz, rms
+
+SRC = "OFF|ENV 1|ENV 2|ENV 3|LFO 1|LFO 2|LFO 3|LFO 4|VELOCITY|KEY|MACRO 1|MACRO 2|MACRO 3|MACRO 4|NOTE RANDOM|ENV 4|LFO 5|LFO 6|LFO 7|LFO 8|LFO 9|LFO 10|MACRO 5|MACRO 6|MACRO 7|MACRO 8|PRESSURE|PITCH BEND|NOTE RANDOM 2|SLIDE".split("|")
+FX = "OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|UTILITY|CONVOLVE".split("|")
+WARPS = "OFF|BEND|SYNC|PWM|ASYM|MIRROR|FLIP|QUANTIZE|PHASE DIST|SELF FM|FM|AM|RING|FOLD|DRIVE|LOW-PASS|HIGH-PASS".split("|")
+FILTERS = "OFF|LOW 12|LOW 24|HIGH 12|HIGH 24|BAND|NOTCH|COMB|LOW 6|LOW 18|BAND 24|PEAK|ALLPASS|FORMANT|LADDER|COMB-|DIFFUSE".split("|")
+
+
+def dest(name):
+    from test_prism_full import DESTS
+    return DESTS.index(name)
+
+
+DESTS = ("OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|B PITCH|B FINE|B POSITION|B WARP|"
+         "B DETUNE|B PAN|SUB LEVEL|NOISE LEVEL|F1 CUTOFF|F1 RESO|F1 DRIVE|F1 MIX|F2 CUTOFF|F2 RESO|F2 DRIVE|F2 MIX|"
+         "LFO 1 RATE|LFO 2 RATE|LFO 3 RATE|LFO 4 RATE|AMP|PAN|PITCH|C LEVEL|C PITCH|C FINE|C POSITION|C WARP|"
+         "C DETUNE|C PAN|A WARP 2|B WARP 2|C WARP 2|F1 VAR|F2 VAR|LFO 5 RATE|LFO 6 RATE|LFO 7 RATE|LFO 8 RATE|"
+         "LFO 9 RATE|LFO 10 RATE|ENV 2 ATTACK|ENV 2 DECAY|ENV 2 SUSTAIN|ENV 2 RELEASE|ENV 3 ATTACK|ENV 3 DECAY|"
+         "ENV 3 SUSTAIN|ENV 3 RELEASE|ENV 4 ATTACK|ENV 4 DECAY|ENV 4 SUSTAIN|ENV 4 RELEASE|A START|B START|C START|"
+         "FX 1 MIX|FX 2 MIX|FX 3 MIX|FX 4 MIX|FX 5 MIX|FX 6 MIX|FX 7 MIX|FX 8 MIX|FX 1 A|FX 2 A|FX 3 A|FX 4 A|"
+         "FX 5 A|FX 6 A|FX 7 A|FX 8 A|FX 1 B|FX 2 B|FX 3 B|FX 4 B|FX 5 B|FX 6 B|FX 7 B|FX 8 B").split("|")
+QUIET_FX = {f"fx{n}_type": 0 for n in range(1, 9)}
+
+
+def sine(hz, seconds, sr=SR, amp=0.8):
+    return [amp * math.sin(2 * math.pi * hz * i / sr) for i in range(int(seconds * sr))]
+
+
+class Full(unittest.TestCase):
+    def synth(self, **params):
+        s = Synth("prism", **params)
+        self.addCleanup(s.close)
+        return s
+
+    def play(self, s, note=57, n=SR // 2, vel=0.9):
+        s.e.note_on(note, vel)
+        return s.left(n)
+
+    def load(self, s, data):
+        buf = (C.c_float * len(data))(*data)
+        s.e.load_sample(s.slot.index, buf, len(data), float(SR))
+
+    def finite_and_heard(self, x, what, least=0.003):
+        self.assertTrue(all(math.isfinite(v) for v in x), what)
+        self.assertGreater(rms(x), least, what)
+        self.assertLess(max(abs(v) for v in x), 4.0, what)
+
+    # -- oscillators --------------------------------------------------------------------
+    def test_a_third_oscillator(self):
+        s = self.synth(a_level=0.0, c_level=0.8, c_octave=1, f1_type=0)
+        x = self.play(s, 57, SR // 2)[SR // 10:]
+        self.assertAlmostEqual(peak_hz(x, 300, 1500), 440.0, delta=8)   # note 57 is 220 Hz
+        self.assertEqual(s.e.readout(s.slot.index, 5), 64)
+
+    def test_an_oscillator_keeps_to_its_keys(self):
+        s = self.synth(a_level=0.0, c_level=0.8, c_key_lo=70, f1_type=0)
+        self.assertLess(rms(self.play(s, 57, SR // 4)), 1e-5)      # below C's keys: nothing
+        s.e.all_notes_off()
+        s.left(SR // 2)
+        self.finite_and_heard(self.play(s, 72, SR // 4), "in its keys")
+
+    def test_sixteen_copies_and_the_devices_limit(self):
+        s = self.synth(a_unison=16, a_detune=40, f1_type=0)
+        wide = self.play(s, 57, SR // 4)
+        self.finite_and_heard(wide, "16 copies")
+        s.e.all_notes_off()
+        s.left(SR // 2)
+        self.load(s, [7195.0, 1.0, 1.0])  # a handheld that plays one copy: detune no longer beats
+        x = self.play(s, 57, SR // 2)[SR // 10:]
+        windows = [rms(x[i:i + 2400]) for i in range(0, len(x) - 2400, 2400)]
+        self.assertLess(max(windows) - min(windows), 0.02)
+
+    def test_every_warp_sounds_and_changes_it(self):
+        base = None
+        for mode in range(len(WARPS)):
+            s = self.synth(a_warp_mode=mode, a_warp=0.6, b_level=0.4, f1_type=0, a_random=0.0, b_random=0.0)
+            x = self.play(s, 57, SR // 4)
+            self.finite_and_heard(x, WARPS[mode])
+            if mode == 0:
+                base = x
+            elif mode not in (WARPS.index("LOW-PASS"), WARPS.index("HIGH-PASS"), WARPS.index("QUANTIZE")):
+                self.assertGreater(max(abs(a - b) for a, b in zip(x, base)), 0.01, WARPS[mode])
+        s = self.synth(a_warp_mode=0, a_warp2_mode=WARPS.index("SYNC"), a_warp2=0.8, f1_type=0)
+        self.finite_and_heard(self.play(s), "second warp")
+
+    def test_a_sample_on_an_oscillator(self):
+        s = self.synth(a_type=1, a_level=0.8, f1_type=0, a_loop=0)
+        snd = sine(261.63, 0.5)                         # middle C, half a second
+        self.load(s, [7191.0, 0.0, 1.0, 60, 0, 127, 0.0, 1.0, 0, len(snd), SR] + snd)
+        self.assertEqual(s.e.readout(s.slot.index, 7), 1)
+        x = self.play(s, 72, SR)                        # an octave up: twice as fast, done in a quarter second
+        self.assertAlmostEqual(peak_hz(x[2400:9600], 300, 800), 523.25, delta=8)
+        self.assertLess(rms(x[SR // 2:]), 1e-4)          # LOOP OFF: it ends
+        s.e.all_notes_off()
+        s.left(SR // 2)
+        s.set(a_loop=1, a_loop_start=0.2, a_loop_end=0.8)
+        x = self.play(s, 72, SR)
+        self.assertGreater(rms(x[SR // 2:]), 0.05)       # LOOP ON: it goes on
+        s.set(a_keytrack=0)
+        s.e.all_notes_off()
+        s.left(SR // 2)
+        x = self.play(s, 72, SR // 2)
+        self.assertAlmostEqual(peak_hz(x[2400:], 150, 800), 261.63, delta=6)   # KEYTRACK OFF: its own pitch
+
+    def test_a_multisample_picks_by_key_and_velocity(self):
+        s = self.synth(a_type=1, a_level=0.8, f1_type=0, a_loop=1)
+        lo, hi = sine(220.0, 0.3), sine(1000.0, 0.3)
+        recs = [57, 0, 70, 0.0, 1.0, 0, len(lo), SR, 84, 71, 127, 0.0, 1.0, len(lo), len(hi), SR]
+        self.load(s, [7191.0, 0.0, 2.0] + recs + lo + hi)
+        self.assertEqual(s.e.readout(s.slot.index, 7), 2)
+        self.assertAlmostEqual(peak_hz(self.play(s, 57, SR // 4)[2400:], 100, 2000), 220.0, delta=5)
+        s.e.all_notes_off()
+        s.left(SR // 2)
+        self.assertAlmostEqual(peak_hz(self.play(s, 84, SR // 4)[2400:], 100, 2000), 1000.0, delta=12)
+
+    def test_noise_from_a_sample(self):
+        s = self.synth(a_level=0.0, noise_level=1.0, noise_type=1, f1_type=0)
+        snd = sine(700.0, 0.4)
+        self.load(s, [7192.0, float(SR)] + snd)
+        x = self.play(s, 60, SR // 2)
+        self.assertAlmostEqual(peak_hz(x[2400:], 200, 2000), 700.0, delta=10)
+        s.set(noise_pitch=1)
+        s.e.all_notes_off()
+        s.left(SR // 2)
+        x = self.play(s, 72, SR // 2)                   # NOISE PITCH: up an octave with the key
+        self.assertAlmostEqual(peak_hz(x[2400:], 200, 2000), 1400.0, delta=20)
+
+    # -- filters, envelopes, LFOs, routes ---------------------------------------------------
+    def test_every_filter_kind(self):
+        outs = {}
+        for t in range(1, len(FILTERS)):
+            s = self.synth(f1_type=t, f1_cutoff=900.0, f1_reso=0.5, f1_var=0.3, f1_spread=0.2)
+            x = self.play(s, 69, SR // 3)
+            self.finite_and_heard(x, FILTERS[t], least=0.001)
+            outs[t] = x
+        f = FILTERS.index("FORMANT")
+        s = self.synth(f1_type=f, f1_var=0.9, f1_cutoff=900.0, f1_reso=0.5, f1_spread=0.2)
+        self.assertGreater(max(abs(a - b) for a, b in zip(self.play(s, 69, SR // 3), outs[f])), 0.01)  # another vowel
+
+    def test_osc_routes_past_the_filter(self):
+        s = self.synth(f1_type=1, f1_cutoff=20.0, f1_reso=0.0)
+        shut = rms(self.play(s, 57, SR // 4)[2400:])
+        s2 = self.synth(f1_type=1, f1_cutoff=20.0, f1_reso=0.0, a_route=3)   # DIRECT
+        self.assertGreater(rms(self.play(s2, 57, SR // 4)[2400:]), shut * 20)
+
+    def test_env4_holds_and_curves(self):
+        common = dict(f1_type=0, mod1_source=SRC.index("ENV 4"), mod1_dest=DESTS.index("AMP"), mod1_amount=-1.0,
+                      env4_attack=1.0, env4_decay=50.0, env4_sustain=1.0)
+        s = self.synth(env4_hold=300.0, **common)        # AMP pulled to nothing while ENV 4 is held up
+        x = self.play(s, 57, SR // 2)
+        self.assertLess(rms(x[2400:SR // 4]), 0.005)
+        s = self.synth(env4_hold=0.0, env4_sustain=0.0, **{k: v for k, v in common.items() if k != "env4_sustain"})
+        x = self.play(s, 57, SR // 2)
+        self.assertGreater(rms(x[SR // 4:]), 0.02)        # decayed away, the AMP comes back
+
+    def test_ten_lfos_drawn_chaos_and_once(self):
+        s = self.synth(f1_type=0, lfo9_shape=7, lfo9_rate=2.0, lfo9_mode=0, mod1_source=SRC.index("LFO 9"),
+                       mod1_dest=DESTS.index("AMP"), mod1_amount=0.5)
+        self.load(s, [7193.0, 8.0] + [1.0] * 16)          # LFO 9 drawn flat at the top: a steady 1.5x
+        steady = self.play(s, 57, SR // 2)[SR // 10:]
+        windows = [rms(steady[i:i + 4800]) for i in range(0, len(steady) - 4800, 4800)]
+        self.assertLess(max(windows) - min(windows), 0.01)
+        for shape in (8, 9):                               # LORENZ, ROSSLER: bounded, moving
+            s = self.synth(f1_type=0, lfo10_shape=shape, lfo10_rate=4.0, mod1_source=SRC.index("LFO 10"),
+                           mod1_dest=DESTS.index("A PITCH"), mod1_amount=0.05)
+            self.finite_and_heard(self.play(s, 57, SR), f"shape {shape}")
+        s = self.synth(f1_type=0, lfo5_shape=2, lfo5_mode=2, lfo5_rate=10.0, mod1_source=SRC.index("LFO 5"),
+                       mod1_dest=DESTS.index("AMP"), mod1_amount=-0.9)
+        x = self.play(s, 57, SR)                           # ONCE: a ramp up, then held at the top: quiet
+        self.assertLess(rms(x[SR // 2:]), rms(x[:2400]) * 0.5)
+
+    def test_routes_aux_bipolar_curve(self):
+        base = dict(f1_type=0, mod32_source=SRC.index("VELOCITY"), mod32_dest=DESTS.index("AMP"), mod32_amount=-1.0)
+        s = self.synth(**base)
+        cut = rms(self.play(s, 57, SR // 4, vel=1.0)[2400:])
+        s = self.synth(mod32_aux=SRC.index("MACRO 8"), macro8=0.0, **base)   # scaled by a macro at 0: nothing
+        whole = rms(self.play(s, 57, SR // 4, vel=1.0)[2400:])
+        self.assertGreater(whole, cut + 0.02)
+        s = self.synth(mod32_bipolar=1, **base)          # velocity 0.5 made 0: nothing
+        mid = rms(self.play(s, 57, SR // 4, vel=0.5)[2400:])
+        s = self.synth(**base)
+        self.assertGreater(mid, rms(self.play(s, 57, SR // 4, vel=0.5)[2400:]) * 1.2)
+        linear = rms(self.synth(**base) and self.play(self.synth(**base), 57, SR // 4, vel=0.5)[2400:])
+        s = self.synth(mod32_curve=1.0, **base)          # bent up: 0.5 counts for more (0.5 ** 0.25), so more is cut
+        self.assertLess(rms(self.play(s, 57, SR // 4, vel=0.5)[2400:]), linear * 0.8)
+
+    # -- the rack ------------------------------------------------------------------------------
+    def test_every_effect(self):
+        for t in range(1, len(FX)):
+            s = self.synth(f1_type=0, fx1_type=t, fx1_mix=0.7)
+            x = self.play(s, 57, SR // 3)
+            self.finite_and_heard(x, FX[t], least=0.001)
+
+    def test_reverb_and_delay_ring_on(self):
+        s = self.synth(f1_type=0, fx1_type=FX.index("REVERB"), fx1_mix=0.5, fx1_b=0.6, env_release=10.0)
+        self.play(s, 57, SR // 4)
+        s.e.note_off(57)
+        s.left(SR // 10)
+        self.assertGreater(rms(s.left(SR // 4)), 0.002)
+        s = self.synth(f1_type=0, fx3_type=FX.index("DELAY"), fx3_mix=1.0, fx3_a=math.log(300 / 1) / math.log(2000),
+                       fx3_c=0.0, fx3_d=1.0, fx3_f=0.0, env_release=5.0, env_attack=0.5)
+        s.e.note_on(57, 0.9)
+        s.left(480)
+        s.e.note_off(57)
+        x = s.left(SR // 2)
+        loud = [i for i, v in enumerate(x) if abs(v) > 0.02]
+        self.assertTrue(loud)
+        self.assertAlmostEqual(loud[-1] / SR, 0.31, delta=0.03)    # one echo, 300 ms on
+
+    def test_convolution_with_an_impulse(self):
+        s = self.synth(f1_type=0, fx2_type=FX.index("CONVOLVE"), fx2_mix=1.0, fx2_a=1.0, fx2_c=0.0, fx2_d=1.0, fx2_e=0.5)
+        ir = [0.0] * 4800
+        ir[2400] = 1.0                                    # a single tap, 50 ms in
+        self.load(s, [7194.0, 1.0, 1.0, float(SR)] + ir)
+        s.e.note_on(57, 0.9)
+        s.left(240)
+        s.e.note_off(57)
+        x = s.left(SR // 4)
+        loud = [i for i, v in enumerate(x) if abs(v) > 0.005]
+        self.assertTrue(loud)
+        self.assertGreater(loud[-1] + 240, 2400)          # the tap, late by its 50 ms (and the block)
+
+    def test_routes_reach_the_rack(self):
+        s = self.synth(f1_type=0, fx1_type=FX.index("UTILITY"), fx1_mix=1.0, fx1_a=0.5,
+                       mod1_source=SRC.index("MACRO 1"), mod1_dest=DESTS.index("FX 1 A"), mod1_amount=-0.5, macro1=1.0)
+        quiet = rms(self.play(s, 57, SR // 4)[2400:])     # gain knob down by half its range: -24 dB
+        s = self.synth(f1_type=0, fx1_type=FX.index("UTILITY"), fx1_mix=1.0, fx1_a=0.5)
+        self.assertLess(quiet, rms(self.play(s, 57, SR // 4)[2400:]) * 0.2)
+
+    def test_idle_with_effects_costs_nothing_once_quiet(self):
+        s = self.synth(f1_type=0, fx1_type=FX.index("REVERB"), fx1_mix=0.4, env_release=5.0)
+        self.play(s, 57, SR // 10)
+        s.e.note_off(57)
+        s.left(SR * 25)                                   # the tail dies (decay at its middle: a few seconds)
+        self.assertEqual(max(abs(v) for v in s.left(SR // 2)), 0.0)
+        self.finite_and_heard(self.play(s, 57, SR // 4), "wakes")
+
+
+class InTheApp(AppCase):
+    def setUp(self):
+        super().setUp()
+        self.audio.backend.stop()
+        self.audio.load_plugin("pk_prism")
+        self.audio.add("prism", "pad")
+        self.tmpd = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmpd.cleanup)
+        self.d = Path(self.tmpd.name)
+
+    def wav(self, name, hz, seconds):
+        path = self.d / name
+        pcm = array.array("h", (int(16000 * math.sin(2 * math.pi * hz * i / SR)) for i in range(int(seconds * SR))))
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(1), w.setsampwidth(2), w.setframerate(SR), w.writeframes(pcm.tobytes())
+        return path
+
+    def test_extras_load_and_come_back_with_the_project(self):
+        a = self.audio
+        a.load_prism_sample("pad", "b", self.wav("Keys C4.wav", 261.63, 0.5))
+        folder = self.d / "multi"
+        folder.mkdir()
+        for name, hz in (("Wurli C3.wav", 130.81), ("Wurli C5.wav", 523.25)):
+            (folder / name).write_bytes(self.wav(name, hz, 0.3).read_bytes())
+        zones = a.load_prism_sample("pad", "c", folder)
+        self.assertEqual([z.root for z in zones], [48, 72])
+        a.load_prism_noise("pad", self.wav("hum.wav", 60.0, 0.5))
+        a.set_prism_lfo_shape("pad", 7, [0, 1, 0, -1])
+        self.assertGreater(a.load_prism_ir("pad", 2, self.wav("ir.wav", 1000.0, 0.2)), 0.19)
+        idx = a.engine.slot("pad").index
+        self.assertEqual((a.engine.readout(idx, 8), a.engine.readout(idx, 9)), (1, 2))
+        dumped = a.prism_parts.dump()
+        self.assertEqual(set(dumped["pad"]), {"samples", "noise", "lfo_shapes", "irs"})
+        a.prism_parts.held.clear()
+        a.prism_parts.load(dumped)
+        self.assertEqual(a.prism_parts.capture("pad")["lfo_shapes"], {"7": [0.0, 1.0, 0.0, -1.0]})
+        self.assertEqual(len(a.prism_parts.capture("pad")["samples"]["c"]), 2)
+
+    def test_a_preset_carries_them(self):
+        a = self.audio
+        a.load_prism_sample("pad", "a", self.wav("tone.wav", 440.0, 0.4))
+        a.params.set("pad.a_type", 1)
+        a.load_wavetable("pad", "Bell", osc="c")
+        doc = a.presets.capture("pad")
+        self.assertIn("samples", doc)
+        self.assertEqual(doc["wavetables"]["c"].endswith("Bell.wav"), True)
+        from pocketry.audio.host.presets import Preset
+        path = self.d / "p.json"
+        path.write_text(json.dumps({**doc, "name": "p"}))
+        a.prism_parts.load_sample("pad", "a", None)
+        self.assertNotIn("samples", a.prism_parts.capture("pad"))
+        self.assertEqual(a.presets.load("pad", Preset("p", "prism", path, False)), [])
+        self.assertEqual(len(a.prism_parts.capture("pad")["samples"]["a"]), 1)
+
+    def test_the_device_profile_limits_unison(self):
+        from pocketry.audio.host import prism_parts
+        self.assertEqual(prism_parts.limits({"prism": {"max_unison": 4, "max_ir_seconds": 1.5}}), (4, 1.5))
+        self.assertEqual(prism_parts.limits({}), (16, 4.0))
+
+    def test_a_long_sample_streams(self):
+        a = self.audio
+        long = self.wav("long.wav", 220.0, 12.0)
+        a.load_prism_sample("pad", "a", long)
+        self.assertIn("pad:a", a._sample_streams)
+        a.params.set("pad.a_type", 1)
+        a.params.set("pad.f1_type", 0)
+        idx = a.engine.slot("pad").index
+        a.engine.note_on(57, 0.9, slot=idx)
+        buf = (C.c_float * 2048)()
+        out = array.array("f")
+        for _ in range(int(SR * 0.5) // 1024):
+            a.engine.render_multi(buf, 1024, 2)
+            out.extend(array.array("f", bytes(buf)))
+            a.streams.service(64)
+        self.assertGreater(rms(out[0::2][4800:]), 0.02)
+
+
+if __name__ == "__main__":
+    unittest.main()

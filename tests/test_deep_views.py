@@ -52,7 +52,7 @@ class DeepViews(AppCase):
         every = {pid for _t, ids, *_ in drone_pages("dr") if isinstance(ids, list) for pid in ids}
         self.assertEqual(len(every), 112)                                   # every drone control has a place
         every = {pid for _t, ids, *_ in prism_pages("pr") if isinstance(ids, list) for pid in ids}
-        self.assertEqual(len(every), 125 - 48)                              # the routes have pages of their own
+        self.assertEqual(len(every), 474 - 32 * 6 - 8 * 8)                  # the routes and effects have pages of their own
 
     def test_drone_draws_every_page(self):
         self.audio.engine.note_on(57, 0.9)
@@ -101,15 +101,23 @@ class DeepViews(AppCase):
         seen = self.all_pages(PrismPages("pr"))
         joined = [" ".join(s) for s in seen]
         self.assertIn("A POSITION", joined[0])
-        self.assertIn("1. OFF", joined[7])
-        self.assertIn("7. OFF", joined[8])
-        self.assertIn("16. OFF", joined[9])
+        self.assertIn("C START RANDOM", joined[2])
+        self.assertIn("1. OFF", joined[12])
+        self.assertIn("7. OFF", joined[13])
+        self.assertIn("32. OFF", joined[17])
+        self.assertIn("FX 1  OFF", joined[18])
+        self.assertIn("FX 8 F", joined[21])
+
+    def test_an_effects_page_says_what_its_knobs_do(self):
+        self.audio.params.set("pr.fx2_type", 1)                              # REVERB
+        seen = self.all_pages(PrismPages("pr"))
+        self.assertIn("FX 2  REVERB   A:size   B:decay", " ".join(seen[18]))
 
     def test_routes_in_place(self):
         p = self.audio.params
         self.app.push(PrismPages("pr"))
         self.draw()
-        for _ in range(7):
+        for _ in range(12):                                                 # past the oscillators, LFOs, macros
             self.press("R1")
         top = self.app.top
         top.focus("route:pr:3:s")

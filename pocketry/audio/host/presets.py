@@ -77,6 +77,12 @@ class Presets:
         values = {spec.id: prm[f"{slot_key}.{spec.id}"].value for spec in slot.module.params
                   if f"{slot_key}.{spec.id}" in prm}
         doc = {"version": VERSION, "module": slot.module.id, "values": values}
+        if slot.module.id == "prism":  # its tables, samples, drawn LFOs and impulse responses, by path
+            tables = {o: self.audio.wavetables[k] for o, k in (("a", slot_key), ("b", f"{slot_key}:b"), ("c", f"{slot_key}:c"))
+                      if k in self.audio.wavetables}
+            if tables:
+                doc["wavetables"] = tables
+            doc.update(self.audio.prism_parts.capture(slot_key))
         if slot.module.id == "wavedraw" and slot_key in getattr(self.audio, "wave_drawings", {}):
             doc["drawings"] = [list(w) for w in self.audio.wave_drawings[slot_key].waves]
         return doc
@@ -133,6 +139,12 @@ class Presets:
                 self.audio.load_wavetable(slot_key, path, osc=osc)
             except (OSError, ValueError, KeyError, EOFError) as exc:
                 unknown.append(f"wavetable {osc}: {exc}")
+        if module == "prism" and any(k in doc for k in ("samples", "noise", "lfo_shapes", "irs")):
+            def beside(p):
+                p = Path(p)
+                return p if p.is_absolute() else (preset.path.parent / p if (preset.path.parent / p).exists()
+                                                  else self.audio.app.resolve(str(p)))
+            unknown += self.audio.prism_parts.restore(slot_key, doc, beside)
         if "drawings" in doc and module == "wavedraw":
             d = self.audio.drawings(slot_key)
             for i, w in enumerate(doc["drawings"][:len(d.waves)]):
