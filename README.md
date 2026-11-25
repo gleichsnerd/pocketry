@@ -864,8 +864,8 @@ by name), else another preset of the batch, else (a table) a stand-in
 drawn from its name; all of it is copied beside the presets ("tables",
 "samples", "irs"), where `presets.load` finds it. What doesn't come across
 (effects past twelve or of kinds Prism lacks, warps of kinds it lacks,
-a granular or spectral scan through its sample, routes from sources it
-lacks) is listed in the preset's "converted_from" notes and
+routes from sources it lacks or to controls it hasn't; a route into a
+macro becomes routes to what that macro moves) is listed in the preset's "converted_from" notes and
 printed as it goes. Like renders, conversions are yours and stay on
 your devices.
 
@@ -1143,11 +1143,13 @@ of up to 64 zones, from memory or streamed from disk: START, START RANDOM,
 LOOP off, on or BOUNCE between LOOP START and END, KEYTRACK), GRANULAR
 (grains of the sample through a window, as long as the key is held:
 POSITION where, WARP the grain size 10-500 ms, WARP 2 how many a second,
-2-200, BLEND how far they wander, DETUNE and WIDTH their spread) or
+2-200, BLEND how far they wander, DETUNE and WIDTH their spread, SCAN
+how fast the place moves on through the sample, 1 as recorded, round the
+loop) or
 SPECTRAL (the sample's spectrum, read at sixty-four moments along it at
 the harmonics of its root, made a table of its own that plays at any
-pitch: POSITION scans through the sound; a sample held in memory, not a
-streamed one), each with KEY
+pitch: POSITION where in the sound, SCAN moving on through it as it
+plays; a sample held in memory, not a streamed one), each with KEY
 LOW and HIGH, two warps of sixteen kinds (BEND, SYNC, PWM, ASYM, MIRROR,
 FLIP, QUANTIZE, PHASE DIST, SELF FM; FM, AM and RING from another
 oscillator, the sub or the noise; FOLD, DRIVE, LOW- and HIGH-PASS) and a
@@ -1161,8 +1163,10 @@ HOLD and a curve for each stage, and the amp envelope too; ten LFOs (sine,
 triangle, saws, square, random, smooth, DRAWN, and the chaotic LORENZ and
 ROSSLER; FREE, per NOTE or ONCE; PHASE, RISE, SMOOTH; synced or in Hz);
 eight MACROs; and 64 routes, each a SOURCE, DEST, AMOUNT, an AUX source it
-is multiplied by, a CURVE and BIPOLAR, onto 106 destinations (the amp envelope's times and sustain, the effects'
-knobs and the bus sends among them). After the voices, a rack of twelve
+is multiplied by, a CURVE and BIPOLAR, onto 186 destinations (among them the amp envelope's times and sustain,
+all six knobs of every effect, the bus sends, each filter's output level,
+the noise's colour and pan, the sub's pan and pitch, each oscillator's
+WIDTH and SCAN, and each LFO's SMOOTH and PHASE). After the voices, a rack of twelve
 effects in order, each PLACEd on the main rack, one of two send buses
 (BUS 1 and 2 SEND take the voices before the rack; the buses' effects
 run on what they're sent and come back after it), or one of three bands
@@ -1557,7 +1561,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 898 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 903 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
