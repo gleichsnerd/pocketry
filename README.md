@@ -874,15 +874,20 @@ printed as it goes. Like renders, conversions are yours and stay on
 your devices.
 
 **Converting theRiser presets.** `tools/riser_convert.py` reads theRiser's
-`.tfx` files (its controls as 0..1 doubles) and writes Prism presets that
-build the riser the same way: RISE carries every control from its BEGIN to
-its CLOSE along the route's CURVE over RISE SYNC bars (`--bars`); the sweep
-is oscillator A with KEYTRACK off, gliding in Hz through a sine-to-square
-table; the chord is B, its unison STACKed; noise and sweep run through F1,
-the chord through F2; FALL drops the filter and pitch once the key is let
-go. Thirteen controls' curves are read so far; the rest (chord mode, filter
-mode, reverb, delay, pumper, drop speeds) take Prism's riser defaults and
-are noted, until theRiser itself is asked for its controls' names.
+`.tfx` files (its 130 controls as 0..1 doubles, named as the plugin names
+them) and writes Prism presets that build the riser the same way: RISE
+carries every control from its BEGIN to its CLOSE over RISE SYNC bars
+(`--bars`, two by default, as theRiser rises at 120 BPM), each route's CURVE
+fitted to the control's own and to how its knob reads (levels are
+12 + 40 log10(x) dB, frequencies even in octaves); the sweep is oscillator A
+with KEYTRACK off, gliding in Hz, its mode a saw or square with SYNC, XMOD,
+PWM or MULTI; the chord is B, STACKed into its chord type and gliding with
+the sweep when it copies it; noise and sweep run through F1 when their
+filter switches are on, the chord through its BRIGHTNESS on F2; distortion,
+reverb, delay, the pumper and the master low cut follow; ENV 2 lets the
+riser die away after the rise and FALL drops filter and pitch once the key
+is let go. Against theRiser's own renders the seven factory sweeps score
+6.6-10.7 on `serum_compare`'s scale (they were 21-30).
 
 **Measuring a conversion.** `tools/serum_compare.py --serum <renders>
 --prism <converted>` plays each converted preset through Prism with the
@@ -1593,7 +1598,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 920 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 923 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
