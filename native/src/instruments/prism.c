@@ -114,6 +114,17 @@
 enum { W_OFF, W_BEND, W_SYNC, W_PWM, W_ASYM, W_MIRROR, W_FLIP, W_QUANT, W_PD, W_SELFFM, W_FM, W_AM, W_RING, W_FOLD,
        W_DRIVE, W_LP, W_HP, W_EVENODD, W_COUNT };
 #define ROUTES "F1|F2|FILTERS|DIRECT"
+/* UNISON's copies on DETUNE alone, or stacked on these intervals (round again an octave up) */
+#define STACKS "DETUNE|OCTAVES|FIFTHS|MAJOR|MINOR|SUS4|MAJ7|MIN7|POWER"
+enum { STACK_COUNT = 9 };
+static const signed char STACK_IV[STACK_COUNT][6] = {
+    {0}, {0, 12, -12, 24, -24, 36}, {0, 7, 12, 19, 24, 31}, {0, 4, 7, 12, 16, 19}, {0, 3, 7, 12, 15, 19},
+    {0, 5, 7, 12, 17, 19}, {0, 4, 7, 11, 12, 16}, {0, 3, 7, 10, 12, 15}, {0, 7, 12, -12, 19, 24}};
+static const int STACK_N[STACK_COUNT] = {1, 6, 6, 6, 6, 6, 6, 6, 6};
+static inline float stack_iv(int mode, int u) {
+    if (mode <= 0 || mode >= STACK_COUNT) return 0.f;
+    return (float)STACK_IV[mode][u % STACK_N[mode]] + 36.f * (float)(u / STACK_N[mode]);
+}
 enum { R_F1, R_F2, R_BOTH, R_DIRECT };
 
 #define OSC_PARAMS(p, P, on, src)                                                            \
@@ -145,7 +156,8 @@ enum { R_F1, R_F2, R_BOTH, R_DIRECT };
     {p "_key_hi", P " KEY HIGH", "note", 0.f, 127.f, 127.f, PK_PARAM_STEPPED},                \
     {p "_smp_random", P " START RANDOM", "", 0.f, 1.f, 0.f, 0},                               \
     {p "_scan", P " SCAN", "x", -2.f, 2.f, 0.f, 0},                                           \
-    {p "_balance", P " BALANCE", "", 0.f, 1.f, 0.5f, 0}
+    {p "_balance", P " BALANCE", "", 0.f, 1.f, 0.5f, 0},                                       \
+    {p "_stack", P " STACK", STACKS, 0.f, STACK_COUNT - 1.f, 0.f, PK_PARAM_STEPPED}
 #define FILTER_TYPES "OFF|LOW 12|LOW 24|HIGH 12|HIGH 24|BAND|NOTCH|COMB|LOW 6|LOW 18|BAND 24|PEAK|ALLPASS|FORMANT|LADDER|COMB-|DIFFUSE"
 enum { FT_OFF, FT_LP12, FT_LP24, FT_HP12, FT_HP24, FT_BAND, FT_NOTCH, FT_COMB, FT_LP6, FT_LP18, FT_BAND24, FT_PEAK,
        FT_ALLPASS, FT_FORMANT, FT_LADDER, FT_COMBN, FT_DIFFUSE, FT_COUNT };
@@ -179,10 +191,11 @@ enum { LS_SINE, LS_TRI, LS_UP, LS_DOWN, LS_SQUARE, LS_RANDOM, LS_SMOOTH, LS_DRAW
     {p "_smooth", P " SMOOTH", "", 0.f, 1.f, 0.f, 0}
 #define SOURCES                                                                                                     \
     "OFF|ENV 1|ENV 2|ENV 3|LFO 1|LFO 2|LFO 3|LFO 4|VELOCITY|KEY|MACRO 1|MACRO 2|MACRO 3|MACRO 4|NOTE RANDOM|ENV 4|" \
-    "LFO 5|LFO 6|LFO 7|LFO 8|LFO 9|LFO 10|MACRO 5|MACRO 6|MACRO 7|MACRO 8|PRESSURE|PITCH BEND|NOTE RANDOM 2|SLIDE"
+    "LFO 5|LFO 6|LFO 7|LFO 8|LFO 9|LFO 10|MACRO 5|MACRO 6|MACRO 7|MACRO 8|PRESSURE|PITCH BEND|NOTE RANDOM 2|SLIDE|" \
+    "RISE|FALL"
 enum { S_OFF, S_ENV1, S_ENV2, S_ENV3, S_LFO1, S_LFO2, S_LFO3, S_LFO4, S_VEL, S_KEY, S_MACRO1, S_MACRO2, S_MACRO3,
        S_MACRO4, S_RANDOM, S_ENV4, S_LFO5, S_LFO6, S_LFO7, S_LFO8, S_LFO9, S_LFO10, S_MACRO5, S_MACRO6, S_MACRO7,
-       S_MACRO8, S_PRESSURE, S_BEND, S_RANDOM2, S_SLIDE, S_COUNT };
+       S_MACRO8, S_PRESSURE, S_BEND, S_RANDOM2, S_SLIDE, S_RISE, S_FALL, S_COUNT }; /* 32 at most: a mask */
 #define DESTS                                                                                                    \
     "OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|B PITCH|B FINE|B POSITION|B WARP|"      \
     "B DETUNE|B PAN|SUB LEVEL|NOISE LEVEL|F1 CUTOFF|F1 RESO|F1 DRIVE|F1 MIX|F2 CUTOFF|F2 RESO|F2 DRIVE|F2 MIX|"   \
@@ -243,14 +256,14 @@ enum { T_TABLE, T_SAMPLE, T_GRAIN, T_SPECTRAL }; /* OSC TYPE */
 #define SP_FRAMES 64 /* a SPECTRAL table's frames, spread along the sample */
 enum { OSC_LEVEL, OSC_OCTAVE, OSC_SEMI, OSC_FINE, OSC_POS, OSC_WARP, OSC_UNISON, OSC_DETUNE, OSC_WIDTH, OSC_PAN,
        OSC_PHASE, OSC_RANDOM, OSC_WARP_MODE, OSC_WARP2, OSC_WARP2_MODE, OSC_WARP_SRC, OSC_BLEND, OSC_TYPE, OSC_ROUTE,
-       OSC_START, OSC_LOOP, OSC_LOOP_START, OSC_LOOP_END, OSC_KEYTRACK, OSC_KEY_LO, OSC_KEY_HI, OSC_SMP_RANDOM, OSC_SCAN, OSC_BALANCE, OSC_N };
+       OSC_START, OSC_LOOP, OSC_LOOP_START, OSC_LOOP_END, OSC_KEYTRACK, OSC_KEY_LO, OSC_KEY_HI, OSC_SMP_RANDOM, OSC_SCAN, OSC_BALANCE, OSC_STACK, OSC_N };
 enum { FL_TYPE, FL_CUT, FL_RES, FL_DRV, FL_KEY, FL_MIX, FL_VAR, FL_SPREAD, FL_N };
 enum { EP_A, EP_D, EP_S, EP_R, EP_H, EP_CA, EP_CD, EP_CR, EP_N };
 enum { LP_RATE, LP_SYNC, LP_SHAPE, LP_MODE, LP_PHASE, LP_RISE, LP_SMOOTH, LP_N };
 enum { MP_SRC, MP_DST, MP_AMT, MP_AUX, MP_CURVE, MP_BIP, MP_N };
 enum { FP_TYPE, FP_MIX, FP_K, FP_PLACE = FP_K + FX_KNOBS, FP_OUT, FP_LO, FP_HI, FP_N };
 enum { BS_SEND1, BS_SEND2, BS_SPLIT_LO, BS_SPLIT_HI, BS_N };
-enum { AE_HOLD, AE_CA, AE_CD, AE_CR, AE_N };
+enum { AE_HOLD, AE_CA, AE_CD, AE_CR, AE_RISE, AE_RSYNC, AE_FALL, AE_N };
 enum { prism_A = 0, prism_SUB = NOSC * OSC_N, prism_NOISE = prism_SUB + 5, prism_F1 = prism_NOISE + 8,
        prism_F2 = prism_F1 + FL_N, prism_ROUTE = prism_F2 + FL_N, prism_ENV = prism_ROUTE + 1,
        prism_LFO = prism_ENV + NENV * EP_N, prism_MACRO = prism_LFO + NLFO * LP_N, prism_MOD = prism_MACRO + NMAC,
@@ -311,6 +324,9 @@ static const pk_param_info prism_params[prism_COUNT] = {
     {"amp_curve_a", "CURVE A", "", -1.f, 1.f, 0.f, 0},
     {"amp_curve_d", "CURVE D", "", -1.f, 1.f, 0.f, 0},
     {"amp_curve_r", "CURVE R", "", -1.f, 1.f, 0.f, 0},
+    {"rise_time", "RISE TIME", "ms", 10.f, 120000.f, 4000.f, PK_PARAM_LOG},
+    {"rise_sync", "RISE SYNC", "OFF|1 BEAT|2 BEATS|1 BAR|2 BARS|4 BARS|8 BARS|16 BARS|32 BARS", 0.f, 8.f, 0.f, PK_PARAM_STEPPED},
+    {"fall_time", "FALL TIME", "ms", 10.f, 30000.f, 500.f, PK_PARAM_LOG},
     PK_POLY_PARAMS(2.f, 400.f, 0.8f, 300.f),
 };
 
@@ -363,6 +379,7 @@ typedef struct {
     } gr[NOSC][GR_MAX];
     float gr_due[NOSC];       /* samples until the next grain */
     double scan[NOSC];        /* GRANULAR, SPECTRAL: seconds of the sample SCAN has moved through */
+    float rise, fall;         /* RISE: 0-1 from the note's start; FALL: 0-1 from its release */
 } pvoice;
 typedef struct {
     int src, dst, aux, bip;
@@ -610,18 +627,20 @@ static void osc_setup(prism *m, pvoice *v, int w, float note, const float *mod, 
             lpa = 1.f - expf(-6.2831853f * hz / m->sr);
         }
     o->lp_a = lpa;
-    float pitch = note + 12.f * roundf(q[OSC_OCTAVE]) + roundf(q[OSC_SEMI]) + (q[OSC_FINE] + 100.f * mod[D_FINE[w]]) / 100.f +
+    /* a table with KEYTRACK off plays as if every key were middle C (routes move it from there) */
+    float pitch = (type != T_SAMPLE && type != T_GRAIN && q[OSC_KEYTRACK] < 0.5f ? 60.f : note) + 12.f * roundf(q[OSC_OCTAVE]) + roundf(q[OSC_SEMI]) + (q[OSC_FINE] + 100.f * mod[D_FINE[w]]) / 100.f +
                   48.f * (mod[D_OPITCH[w]] + mod[D_PITCH]);
     int uni = (int)(q[OSC_UNISON] + 0.5f);
     if (uni < 1) uni = 1;
     if (uni > m->max_uni) uni = m->max_uni;
     float det = modded(m, base + OSC_DETUNE, mod[D_DETUNE[w]]);
     float width = modded(m, base + OSC_WIDTH, mod[D_WIDTH0 + w]), blend = q[OSC_BLEND];
+    const int stack = (int)(q[OSC_STACK] + 0.5f);
     float pan = clampf(modded(m, base + OSC_PAN, mod[D_OPAN[w]]) + mod[D_PAN], -1.f, 1.f);
     float wt[UNI], sum = 0.f;
     for (int u = 0; u < uni; u++) {
         int centre = uni == 1 || (uni & 1 ? u == uni / 2 : (u == uni / 2 || u == uni / 2 - 1));
-        wt[u] = centre ? 1.f : 2.f * blend;
+        wt[u] = centre || stack ? 1.f : 2.f * blend; /* a STACK's notes all sound alike */
         sum += wt[u] * wt[u];
     }
     float norm = sum > 0.f ? 1.f / sqrtf(sum) : 0.f;
@@ -663,7 +682,7 @@ static void osc_setup(prism *m, pvoice *v, int w, float note, const float *mod, 
         }
         for (int u = 0; u < uni; u++) {
             float spread = uni > 1 ? (float)u / (uni - 1) * 2.f - 1.f : 0.f;
-            o->inc[u] = ratio * pow(2.0, spread * det / 1200.0);
+            o->inc[u] = ratio * pow(2.0, spread * det / 1200.0 + stack_iv(stack, u) / 12.0);
             if (v->age == 0.f && mod[D_START[w]] != 0.f) /* the note's first step: START moved by its routes */
                 v->ph[w][u] = fmin(fmax(v->ph[w][u] + mod[D_START[w]] * (o->z->len - 2), 0.0), o->z->len - 2.0);
         }
@@ -682,7 +701,9 @@ static void osc_setup(prism *m, pvoice *v, int w, float note, const float *mod, 
         if (f0 > frames - 2) f0 = frames - 2 < 0 ? 0 : frames - 2;
         int f1 = frames > 1 ? f0 + 1 : f0;
         o->ff = frames > 1 ? clampf(pos - (float)f0, 0.f, 1.f) : 0.f;
-        float top = hz * powf(2.f, det / 1200.f);
+        float top = hz * powf(2.f, det / 1200.f), up = 0.f;
+        for (int u = 0; u < uni; u++) up = fmaxf(up, stack_iv(stack, u));
+        top *= powf(2.f, up / 12.f); /* the highest copy of a STACK picks how smooth a table it reads */
         for (int k = 0; k < 2; k++)
             if (o->wm[k] == W_SYNC) top *= 1.f + 15.f * fabsf(o->wa[k]);
         int level = wt_level(top, m->sr);
@@ -691,7 +712,7 @@ static void osc_setup(prism *m, pvoice *v, int w, float note, const float *mod, 
         o->tb = mipw + (size_t)f1 * 2 * WT_N + wt_offset(level);
         for (int u = 0; u < uni; u++) {
             float spread = uni > 1 ? (float)u / (uni - 1) * 2.f - 1.f : 0.f;
-            o->inc[u] = hz * powf(2.f, spread * det / 1200.f) / m->sr;
+            o->inc[u] = hz * powf(2.f, spread * det / 1200.f + stack_iv(stack, u) / 12.f) / m->sr;
             o->inc32[u] = (uint32_t)(o->inc[u] * 4294967296.0);
         }
         o->lenlog = 11 - level;
@@ -1213,6 +1234,7 @@ static void prism_start(prism *m, int i, int fresh) {
     float nr = m->p[prism_NOISE + NZ_RANDOM] * urand(&m->rng);
     v->nz_pos = m->nz_frames > 0 ? fmodf(m->p[prism_NOISE + NZ_PHASE] + nr, 1.f) * (m->nz_frames - 1) : 0.0;
     v->age = 0.f;
+    v->rise = v->fall = 0.f;
     for (int w = 0; w < NOSC; w++) v->scan[w] = 0.0;
     for (int l = 0; l < NLFO; l++) {
         const float *lq = m->p + prism_LFO + LP_N * l;
@@ -1235,7 +1257,7 @@ static void prism_start(prism *m, int i, int fresh) {
 
 static inline int unipolar(int s) {
     return (s >= S_ENV1 && s <= S_ENV3) || s == S_ENV4 || s == S_VEL || (s >= S_MACRO1 && s <= S_MACRO4) ||
-           (s >= S_MACRO5 && s <= S_MACRO8) || s == S_PRESSURE || s == S_SLIDE;
+           (s >= S_MACRO5 && s <= S_MACRO8) || s == S_PRESSURE || s == S_SLIDE || s == S_RISE || s == S_FALL;
 }
 static inline int lfo_src(int l) { return l < 4 ? S_LFO1 + l : S_LFO5 + (l - 4); }
 static inline int macro_src(int k) { return k < 4 ? S_MACRO1 + k : S_MACRO5 + (k - 4); }
@@ -1313,6 +1335,16 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
             src[S_RANDOM2] = v->rnd2 * 2.f - 1.f;
             src[S_PRESSURE] = fmaxf(m->press, v->press);
             src[S_SLIDE] = fmaxf(m->slide, v->slide);
+            { /* RISE over RISE TIME (or bars of the song's tempo), FALL over FALL TIME once let go */
+                const float *aq = m->p + prism_AMPENV;
+                static const float beats[9] = {0.f, 1.f, 2.f, 4.f, 8.f, 16.f, 32.f, 64.f, 128.f};
+                int sync = (int)(aq[AE_RSYNC] + 0.5f);
+                float bpm = m->ctx && m->ctx->bpm > 0.f ? m->ctx->bpm : 120.f;
+                float secs = sync > 0 && sync < 9 ? beats[sync] * 60.f / bpm : aq[AE_RISE] / 1000.f;
+                v->rise = fminf(1.f, v->rise + (float)n / (m->sr * fmaxf(secs, 0.001f)));
+                if (!pv->gate) v->fall = fminf(1.f, v->fall + (float)n / (m->sr * fmaxf(aq[AE_FALL] / 1000.f, 0.001f)));
+                src[S_RISE] = v->rise, src[S_FALL] = v->fall;
+            }
             src[S_BEND] = clampf(bend, -1.f, 1.f);
             float mod[D_COUNT] = {0};
             /* three passes: what the plain sources move (envelope times among it), then the

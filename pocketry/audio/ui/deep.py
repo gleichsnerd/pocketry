@@ -163,7 +163,7 @@ def DronePages(slot: str):
 # ---------------------------------------------------------------------------
 SOURCES = ("OFF|ENV 1|ENV 2|ENV 3|LFO 1|LFO 2|LFO 3|LFO 4|VELOCITY|KEY|MACRO 1|MACRO 2|MACRO 3|MACRO 4|NOTE RANDOM|"
            "ENV 4|LFO 5|LFO 6|LFO 7|LFO 8|LFO 9|LFO 10|MACRO 5|MACRO 6|MACRO 7|MACRO 8|PRESSURE|PITCH BEND|"
-           "NOTE RANDOM 2|SLIDE").split("|")
+           "NOTE RANDOM 2|SLIDE|RISE|FALL").split("|")
 DESTS = ("OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|B PITCH|B FINE|B POSITION|B WARP|"
          "B DETUNE|B PAN|SUB LEVEL|NOISE LEVEL|F1 CUTOFF|F1 RESO|F1 DRIVE|F1 MIX|F2 CUTOFF|F2 RESO|F2 DRIVE|F2 MIX|"
          "LFO 1 RATE|LFO 2 RATE|LFO 3 RATE|LFO 4 RATE|AMP|PAN|PITCH|C LEVEL|C PITCH|C FINE|C POSITION|C WARP|"
@@ -181,7 +181,7 @@ DESTS = ("OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|B 
          "|A BALANCE|B BALANCE|C BALANCE|SUB BALANCE|NOISE BALANCE").split("|")
 OSC = ["level", "octave", "semi", "fine", "position", "warp", "warp_mode", "warp2", "warp2_mode", "warp_src", "unison",
        "detune", "blend", "width", "pan", "phase", "random", "type", "route", "start", "loop", "loop_start", "loop_end",
-       "keytrack", "key_lo", "key_hi", "smp_random", "scan", "balance"]
+       "keytrack", "key_lo", "key_hi", "smp_random", "scan", "balance", "stack"]
 ROUTES = 64
 FX_SLOTS = 12
 FX_TYPES = "OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|UTILITY|CONVOLVE".split("|")
@@ -335,7 +335,8 @@ def prism_pages(slot: str) -> list:
           for a in range(1, ROUTES + 1, 6)],                       # six rows fit the screen
         *[(f"FX {a}-{a + 1}", FxSlots(slot, a, 2), "knobs") for a in range(1, FX_SLOTS + 1, 2)],
         ("BUSES+SPLIT", _ids(slot, ["bus1_send", "bus2_send", "split_low", "split_high"]), "knobs"),
-        ("AMP", _ids(slot, ["level", "glide", "play_mode", "amp_hold", "amp_curve_a", "amp_curve_d", "amp_curve_r"]),
+        ("AMP", _ids(slot, ["level", "glide", "play_mode", "amp_hold", "amp_curve_a", "amp_curve_d", "amp_curve_r",
+                            "rise_time", "rise_sync", "fall_time"]),
          "knobs"),
     ]
 

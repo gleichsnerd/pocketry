@@ -181,7 +181,7 @@ SRC_MACRO = range(25, 33)         # macros 1-8
 # Prism's (native/src/instruments/prism.c)
 P_SOURCES = ("OFF|ENV 1|ENV 2|ENV 3|LFO 1|LFO 2|LFO 3|LFO 4|VELOCITY|KEY|MACRO 1|MACRO 2|MACRO 3|MACRO 4|"
              "NOTE RANDOM|ENV 4|LFO 5|LFO 6|LFO 7|LFO 8|LFO 9|LFO 10|MACRO 5|MACRO 6|MACRO 7|MACRO 8|PRESSURE|"
-             "PITCH BEND|NOTE RANDOM 2|SLIDE").split("|")
+             "PITCH BEND|NOTE RANDOM 2|SLIDE|RISE|FALL").split("|")
 P_DESTS = ("OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|B PITCH|B FINE|B POSITION|B WARP|"
            "B DETUNE|B PAN|SUB LEVEL|NOISE LEVEL|F1 CUTOFF|F1 RESO|F1 DRIVE|F1 MIX|F2 CUTOFF|F2 RESO|F2 DRIVE|F2 MIX|"
            "LFO 1 RATE|LFO 2 RATE|LFO 3 RATE|LFO 4 RATE|AMP|PAN|PITCH|C LEVEL|C PITCH|C FINE|C POSITION|C WARP|"
@@ -608,6 +608,9 @@ class Convert:
         v[f"{w}_semi"] = semi
         v[f"{w}_fine"] = clamp(p["kParamFine"] + 100 * (total - 12 * octave - semi), -100, 100)
         v[f"{w}_unison"] = clamp(int(round(p["kParamUnison"])), 1, 16)
+        stack = str(p.get("kParamUnisonStack", ""))   # Serum's unison stacked on octaves (and fifths)
+        if stack:
+            v[f"{w}_stack"] = 2.0 if "Fifth" in stack else 1.0 if stack.startswith(("kOctave", "kCenter")) else 0.0
         v[f"{w}_detune"] = clamp(p["kParamDetune"] * 100, 0, 100)
         v[f"{w}_pan"] = clamp(p["kParamPan"] / 100 if abs(p["kParamPan"]) > 1 else p["kParamPan"], -1, 1)
         if "kParamUnisonStereo" in p:

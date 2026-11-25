@@ -446,6 +446,29 @@ class Full(unittest.TestCase):
             self.finite_and_heard(x, (src, mode))
             self.assertGreater(max(abs(a - b) for a, b in zip(x, plain)), 0.01, (src, mode))
 
+    def test_rise_and_fall_and_a_stacked_chord(self):
+        # RISE (30) on A's pitch: an octave up (12 of PITCH's 48) over the 0.25 s RISE TIME, then held
+        s = self.synth(f1_type=0, a_random=0.0, rise_time=250.0, mod1_source=30, mod1_dest=2, mod1_amount=0.25)
+        x = self.play(s, 57, SR // 2, vel=1.0)
+        self.assertAlmostEqual(peak_hz(x[: SR // 20], 100, 1000), 220.0, delta=30)
+        self.assertAlmostEqual(peak_hz(x[int(0.35 * SR):], 100, 1000), 440.0, delta=8)
+        # FALL (31): nothing while held, then a drop once let go
+        s = self.synth(f1_type=0, a_random=0.0, fall_time=100.0, mod1_source=31, mod1_dest=29, mod1_amount=-1.0,
+                       env_release=2000.0)
+        held = rms(self.play(s, 57, SR // 4))
+        s.e.note_off(57)
+        after = rms(s.left(SR // 4)[SR // 8:])
+        self.assertGreater(held, 0.01)
+        self.assertLess(after, held * 0.05)
+        # STACK MAJOR on three copies: the note, its third and fifth
+        s = self.synth(f1_type=0, a_random=0.0, a_unison=3, a_detune=0.0, a_stack=3, a_width=0.0)
+        x = self.play(s, 57, SR // 2)[SR // 10:]
+        for hz in (220.0, 277.18, 329.63):
+            self.assertGreater(tone_at(x, hz), 0.02, hz)
+        # KEYTRACK off: a table plays middle C whatever the key
+        s = self.synth(f1_type=0, a_random=0.0, a_keytrack=0)
+        self.assertAlmostEqual(peak_hz(self.play(s, 45, SR // 2)[SR // 10:], 100, 1000), 261.63, delta=6)
+
     def test_a_send_bus_rings_on_its_own(self):
         dry = self.synth(f1_type=0, env_release=5.0)
         sent = self.synth(f1_type=0, env_release=5.0, bus1_send=1.0, fx1_type=2, fx1_place=1, fx1_mix=1.0,

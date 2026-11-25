@@ -869,6 +869,17 @@ macro becomes routes to what that macro moves) is listed in the preset's "conver
 printed as it goes. Like renders, conversions are yours and stay on
 your devices.
 
+**Converting theRiser presets.** `tools/riser_convert.py` reads theRiser's
+`.tfx` files (its controls as 0..1 doubles) and writes Prism presets that
+build the riser the same way: RISE carries every control from its BEGIN to
+its CLOSE along the route's CURVE over RISE SYNC bars (`--bars`); the sweep
+is oscillator A with KEYTRACK off, gliding in Hz through a sine-to-square
+table; the chord is B, its unison STACKed; noise and sweep run through F1,
+the chord through F2; FALL drops the filter and pitch once the key is let
+go. Thirteen controls' curves are read so far; the rest (chord mode, filter
+mode, reverb, delay, pumper, drop speeds) take Prism's riser defaults and
+are noted, until theRiser itself is asked for its controls' names.
+
 **Measuring a conversion.** `tools/serum_compare.py --serum <renders>
 --prism <converted>` plays each converted preset through Prism with the
 same notes as a reference render of the Serum original (`<name>.wav`,
@@ -1158,7 +1169,9 @@ SPECTRAL (the sample's spectrum, read at sixty-four moments along it at
 the harmonics of its root, made a table of its own that plays at any
 pitch: POSITION where in the sound, SCAN moving on through it as it
 plays; a sample held in memory, not a streamed one), each with KEY
-LOW and HIGH, two warps of seventeen kinds (BEND, SYNC, PWM, ASYM, MIRROR,
+LOW and HIGH, UNISON copies on DETUNE or STACKed on octaves, fifths or a
+chord (major, minor, sus4, maj7, min7, power), KEYTRACK (off: a table plays
+as if every key were middle C), two warps of seventeen kinds (BEND, SYNC, PWM, ASYM, MIRROR,
 FLIP, QUANTIZE, PHASE DIST, SELF FM; FM, AM and RING from another
 oscillator, the sub, the noise, or a filter's output a block behind; FOLD,
 DRIVE, LOW- and HIGH-PASS; EVEN/ODD, keeping the even or the odd
@@ -1172,6 +1185,8 @@ KEY, MIX, VAR and a left/right SPREAD, in SERIAL or PARALLEL. ENV 2-4 with
 HOLD and a curve for each stage, and the amp envelope too; ten LFOs (sine,
 triangle, saws, square, random, smooth, DRAWN, and the chaotic LORENZ and
 ROSSLER; FREE, per NOTE or ONCE; PHASE, RISE, SMOOTH; synced or in Hz);
+RISE, going 0 to 1 over RISE TIME or RISE SYNC bars from the note's start,
+and FALL, 0 to 1 over FALL TIME from its release (for risers and drops);
 eight MACROs; and 64 routes, each a SOURCE, DEST, AMOUNT, an AUX source it
 is multiplied by, a CURVE and BIPOLAR, onto 242 destinations (among them the amp envelope's times, sustain and
 curves and the other envelopes' curves, all six knobs and the LEVEL, LO
@@ -1574,7 +1589,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 915 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 919 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
