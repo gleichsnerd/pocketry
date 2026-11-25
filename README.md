@@ -869,6 +869,14 @@ macro becomes routes to what that macro moves) is listed in the preset's "conver
 printed as it goes. Like renders, conversions are yours and stay on
 your devices.
 
+**Measuring a conversion.** `tools/serum_compare.py --serum <renders>
+--prism <converted>` plays each converted preset through Prism with the
+same notes as a reference render of the Serum original (`<name>.wav`,
+48 kHz) and lists them worst first: level, brightness (spectral centroid,
+in octaves), third-octave spectrum and loudness-over-time differences
+with levels evened, attack and tail times, noisiness, how alike the
+notes are, and stereo width, with what to listen for. Needs numpy.
+
 **Converting AIR Iona presets.** `tools/iona_convert.py` reads Iona's
 `.xpl` files (XML around JUCE-base64 state: the plugin's 484 controls as
 0..1 floats) and writes Prism presets: saw and pulse on oscillators A and
