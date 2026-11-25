@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import struct
 import sys
 from pathlib import Path
@@ -86,8 +87,10 @@ def read_wav(path: Path) -> np.ndarray:
     return x[: len(x) // ch * ch].reshape(-1, ch).T
 
 
-def render_prism(json_path: Path) -> np.ndarray:
-    """A converted preset played through Prism with `notes_for` its name: (2, frames)."""
+def render_prism(json_path: Path, dry: bool = False, core: bool = False) -> np.ndarray:
+    """A converted preset played through Prism with `notes_for` its name: (2, frames).
+    `dry`: with every effect off, for references rendered without their effects; `core`: only the
+    oscillators and the amp envelope, as a headless Serum demo plays (no filters, routes or effects)."""
     import ctypes as C
     sys.path.insert(0, str(ROOT / "tools"))
     import serum_convert as sc
@@ -96,6 +99,12 @@ def render_prism(json_path: Path) -> np.ndarray:
     e, p, slot, _ = sc._engine()
     try:
         for k, x in doc["values"].items():
+            if (dry or core) and (re.fullmatch(r"fx\d+_type", k) or re.fullmatch(r"bus\d_send", k)):
+                x = 0.0
+            if core and re.fullmatch(r"mod\d+_amount", k):
+                x = 0.0
+            if core and re.fullmatch(r"(a|b|c|sub|noise)_route", k):
+                x = 3.0                                     # DIRECT: past the filters
             p.set(f"m.{k}", x)
         sc.send_extras(e, slot.index, doc, Path(json_path).parent)
         e.reset()
@@ -220,6 +229,10 @@ def main(argv=None):
     ap.add_argument("--serum", type=Path, required=True, help="folder of Serum renders (<name>.wav)")
     ap.add_argument("--prism", type=Path, required=True, help="folder of converted presets (<name>.json)")
     ap.add_argument("--report", type=Path, help="write the table here as well")
+    ap.add_argument("--dry", action="store_true",
+                    help="play Prism with its effects off (for references rendered without theirs)")
+    ap.add_argument("--core", action="store_true",
+                    help="only oscillators and amp envelope: for references from a headless Serum demo, which skips filters, routes and effects")
     ap.add_argument("--save-prism", type=Path, help="keep Prism's renders here, as <name>.json data")
     a = ap.parse_args(argv)
     rows = []
@@ -228,7 +241,7 @@ def main(argv=None):
         if not ref.is_file():
             print(f"{jp.stem}: no Serum render", file=sys.stderr)
             continue
-        x = render_prism(jp)
+        x = render_prism(jp, a.dry, a.core)
         rows.append((jp.stem, compare(read_wav(ref), x, jp.stem)))
     text = report(rows)
     print(text)

@@ -282,7 +282,20 @@ class Converting(unittest.TestCase):
         v = self.convert(doc).values
         self.assertEqual(v["amp_hold"], 250.0)
         self.assertGreater(v["amp_curve_a"], 0.5)
-        self.assertEqual(v["amp_curve_d"], 0.0)
+        self.assertAlmostEqual(v["amp_curve_d"], sc.Convert.fall_curve(66.6))
+
+    def test_decays_and_releases_fall_as_serum_does(self):
+        """Serum (measured): a fall goes as (1 - t)^p, p = 2^((curve - 50) / 10), cubic at its
+        default; Prism's exponential fall with the converted curve stays within a few dB of it over the
+        first half, the part heard (past it both are 15-30 dB down)."""
+        for v in (55.0, 66.6, 75.0):
+            p = 2 ** ((v - 50) / 10)
+            k = 6.9078 * 4 ** sc.Convert.fall_curve(v)
+            for t in (0.1, 0.25, 0.5):
+                serum = 20 * math.log10((1 - t) ** p)
+                prism = 20 * math.log10((math.exp(-k * t) - math.exp(-k)) / (1 - math.exp(-k)))
+                self.assertLess(abs(serum - prism), 4.5, (v, t, serum, prism))
+        self.assertLess(sc.Convert.fall_curve(66.6), -0.3)   # gentler than Prism's own default
 
     def test_lfos_and_noise(self):
         doc = preset_doc()

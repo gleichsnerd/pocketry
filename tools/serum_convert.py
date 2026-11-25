@@ -863,6 +863,14 @@ class Convert:
         """A Serum envelope curve (0-100) as Prism's (-1..1, 0 its default shape)."""
         return clamp((v - default) / (100 - default) if v > default else (v - default) / default, -1, 1)
 
+    @staticmethod
+    def fall_curve(v: float) -> float:
+        """A Serum decay or release curve (0-100) as Prism's. Measured from Serum: it falls as
+        (1 - t)^p, p about 2^((v - 50) / 10) (cubic at its default 66.6, straight at 50); Prism's
+        fall is exponential, exp(-k t) with k = 6.9 * 4^c, which tracks (1 - t)^p best at k = 1.33 p."""
+        p = 2.0 ** ((v - 50.0) / 10.0)
+        return clamp(math.log(1.33 * p / 6.9078) / math.log(4.0), -1, 1)
+
     def set_envs(self):
         v = self.values
         e = {**ENV_DEFAULT, **pp(self.doc.get("Env0"))}
@@ -872,8 +880,8 @@ class Convert:
         v["env_release"] = clamp(e["kParamRelease"] * 1000, 5, 10000)
         v["amp_hold"] = clamp(e["kParamHold"] * 1000, 0, 5000)
         v["amp_curve_a"] = self.curve(e["kParamCurve1"], 50.0)
-        v["amp_curve_d"] = self.curve(e["kParamCurve2"], 66.6)
-        v["amp_curve_r"] = self.curve(e["kParamCurve3"], 66.6)
+        v["amp_curve_d"] = self.fall_curve(e["kParamCurve2"])
+        v["amp_curve_r"] = self.fall_curve(e["kParamCurve3"])
         for k in (1, 2, 3):
             e = {**ENV_DEFAULT, **pp(self.doc.get(f"Env{k}"))}
             n = f"env{k + 1}"
@@ -883,8 +891,8 @@ class Convert:
             v[f"{n}_sustain"] = clamp(e["kParamSustain"], 0, 1)
             v[f"{n}_release"] = clamp(e["kParamRelease"] * 1000, 5, 20000)
             v[f"{n}_curve_a"] = self.curve(e["kParamCurve1"], 50.0)
-            v[f"{n}_curve_d"] = self.curve(e["kParamCurve2"], 66.6)
-            v[f"{n}_curve_r"] = self.curve(e["kParamCurve3"], 66.6)
+            v[f"{n}_curve_d"] = self.fall_curve(e["kParamCurve2"])
+            v[f"{n}_curve_r"] = self.fall_curve(e["kParamCurve3"])
 
     def set_lfo(self, i):
         l, v = self.doc.get(f"LFO{i}") or {}, self.values

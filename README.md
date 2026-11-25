@@ -896,6 +896,13 @@ same notes as a reference render of the Serum original (`<name>.wav`,
 in octaves), third-octave spectrum and loudness-over-time differences
 with levels evened, attack and tail times, noisiness, how alike the
 notes are, and stereo width, with what to listen for. Needs numpy.
+`--dry` plays Prism with its effects off, and `--core` also bypasses its
+filters and routes. Use those for references from a Serum that plays less:
+a headless Serum 2 demo (as loaded by pedalboard) applies only its
+oscillators and amp envelope, so its renders check those and nothing else.
+That is how Serum's decay and release curves were measured: they fall as
+(1 - t)^p, cubic at the default, and the converter now fits Prism's curves
+to them.
 
 **Converting AIR Iona presets.** `tools/iona_convert.py` reads Iona's
 `.xpl` files (XML around JUCE-base64 state: the plugin's 484 controls as
@@ -1598,7 +1605,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 923 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 924 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
