@@ -107,6 +107,7 @@ class Music:
         self.sequencer.midi_out = self.note_out
         self.armed = None           # the track recording and the on-screen keys play
         self.players: dict = {}     # kind -> the player of that kind choose_player keeps
+        self.preset_players = True  # a preset that names a player (an arpeggio ...) makes it the active one
         self.recording = False
         self.count_in = 1           # bars of click before playing starts while REC is on (0: none)
         self.follow_midi = False    # take tempo and start/stop from incoming MIDI clock
@@ -118,6 +119,8 @@ class Music:
         self._thread = threading.Thread(target=self._loop, name="pk-sequencer", daemon=True)
 
         audio.note_listeners.append(self._heard_note)
+        if getattr(audio, "presets", None) is not None:
+            audio.presets.loaded_listeners.append(self._preset_loaded)
         audio.params.on_change(self._heard_control)
         app.provide("music", self)
         app.project_part("sequence", self.sequencer.to_dict, self._load)
@@ -910,6 +913,20 @@ class Music:
             self.players[kind] = make(kind)
         self.use_player(self.players[kind])
         return self.players[kind]
+
+    def _preset_loaded(self, slot_key: str, doc: dict) -> None:
+        """A preset that names a player ({"kind": "ARPEGGIO", "type": ...})
+        makes one of that kind, with those settings, play that slot."""
+        want = doc.get("player")
+        if not self.preset_players or not isinstance(want, dict):
+            return
+        from .players import PLAYERS
+        kind = str(want.get("kind", "")).upper()
+        if kind not in PLAYERS:
+            return
+        player = self.choose_player(kind)
+        allowed = set(player.fields) | {"rate", "gate", "swing", "hold"}
+        player.set(**{k: v for k, v in want.items() if k in allowed}, slot=slot_key)
 
     def _key(self, note: int, velocity) -> bool:
         pl = self.sequencer.player

@@ -9,7 +9,10 @@
 
 A preset holds every control of one module by its own name (so it loads
 into any slot of that module, whatever the slot is called), the module's
-id, and for wavedraw its four drawings. Factory presets ship in
+id, and for wavedraw its four drawings. It may also name a player to
+play it with ("player": {"kind": "ARPEGGIO", "type": "UPDOWN", ...}, as
+tools/iona_convert.py writes): the music service, if there is one, makes
+that the active player when the preset loads. Factory presets ship in
 pocketry/audio/presets/<module>/ and are read only; saving one under the
 same name makes your own copy, which is listed in its place.
 """
@@ -50,6 +53,8 @@ class Presets:
         self.dir = audio.app.files.add_root("presets", audio.app.user_dir / "presets")
         self.version = 0          # bumps on save and delete, for views to watch
         self.snapshots: dict = {}  # slot key -> {"A": values, "B": values}: SoundLab's two sounds to morph
+        # f(slot_key, doc) after each load: the music service starts a preset's "player" (an arpeggio ...)
+        self.loaded_listeners: list = []
 
     def _module(self, slot_key: str) -> str:
         return self.audio.engine.slot(slot_key).module.id
@@ -151,6 +156,8 @@ class Presets:
                 if len(w) == len(d.waves[i]):
                     d.waves[i] = [max(-1.0, min(1.0, float(v))) for v in w]
             d.send()
+        for f in list(self.loaded_listeners):
+            f(slot_key, doc)
         return unknown
 
     # -- new sounds from old ---------------------------------------------------------

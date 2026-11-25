@@ -863,6 +863,17 @@ envelope's curves) is listed in the preset's "converted_from" notes and
 printed as it goes. Like renders, conversions are yours and stay on
 your devices.
 
+**Converting AIR Iona presets.** `tools/iona_convert.py` reads Iona's
+`.xpl` files (XML around JUCE-base64 state: the plugin's 484 controls as
+0..1 floats) and writes Prism presets: saw and pulse on oscillators A and
+B (pulse width by hand, LFO or envelope as B's position past the square),
+sub and noise, a ladder filter with its envelope, LFO and keyboard
+amounts, MONO or LEGATO play with glide, and lo-fi, delay, reverb and EQ
+in the rack. Iona's arpeggiator goes in as the preset's "player"; a
+preset that names one makes it the active player when it loads
+(`music.preset_players = False` to keep yours). Not carried: the step
+sequence, the LFO-triggered envelope, the mod wheel's vibrato.
+
 **Streams.** A long sound needn't sit in memory. `audio.streams.open(path)`
 decodes it once, a piece at a time, into a raw file in the user folder's
 cache (named for the file's path, size and time: the next load decodes
@@ -1524,7 +1535,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 863 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 878 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,
