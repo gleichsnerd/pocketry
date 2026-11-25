@@ -639,3 +639,33 @@ class Hall(unittest.TestCase):
         y = _through(self, "pk_hall", "hall", noise, size=1.0, damp=0.0, mix=1.0)
         self.assertTrue(all(math.isfinite(v) for v in y))
         self.assertLess(max(abs(v) for v in y), 4.0)
+
+
+class Weather(unittest.TestCase):
+    def render(self, seconds=3.0, **params):
+        e = Engine(SR, 1024)
+        self.addCleanup(e.close)
+        e.load_plugin("pk_weather")
+        p = ParamStore(e)
+        p.register_slot(e.add("weather", "wx", 0))
+        for k, v in params.items():
+            p.set(f"wx.{k}", v)
+        out = array.array("f")
+        for _ in range(int(seconds * SR / 1024)):
+            buf = (C.c_float * 2048)()
+            e.render_multi(buf, 1024, 2)
+            out.extend(array.array("f", bytes(buf)))
+        return out
+
+    def test_every_element_sounds_alone_and_nothing_without_one(self):
+        self.assertEqual(max(abs(x) for x in self.render(1.0)), 0.0)
+        for el in ("rain", "wind", "guns", "dig", "woods", "fire"):
+            out = self.render(4.0, **{el: 0.8})
+            peak = max(abs(x) for x in out)
+            self.assertGreater(peak, 0.01, el)
+            self.assertLess(peak, 0.95, el)
+
+    def test_the_beds_are_wide(self):
+        out = self.render(2.0, rain=0.8, wind=0.8)
+        left, right = out[0::2][SR // 2:], out[1::2][SR // 2:]
+        self.assertLess(abs(_corr(left, right)), 0.5)
