@@ -160,7 +160,7 @@ class Pieces(unittest.TestCase):
     def test_effects(self):
         name, k, where = sc.fx_knobs("FXDelay", {"kParamTimeL": 0.3, "kParamFeedback": 55.0}, [])
         self.assertEqual(name, "DELAY")
-        self.assertAlmostEqual(2000 ** k[0], 300, delta=1)
+        self.assertAlmostEqual(2000 ** k[0], 1800, delta=1)     # 0..1 over six seconds
         self.assertEqual(where["kParamFeedback"], 2)
         self.assertEqual(sc.fx_knobs("FXComp", {"kParamMultiband": 1.0, "kParamGain0": 12.0}, [])[:2],
                          ("MULTIBAND", [0.6, 0.5, 0.75, 0.5, 0.5, 0.5]))
@@ -241,7 +241,7 @@ class Converting(unittest.TestCase):
     def test_the_rack(self):
         v = self.convert().values
         self.assertEqual([sc.FX_TYPES[int(v[f"fx{n}_type"])] for n in range(1, 4)], ["REVERB", "DELAY", "OFF"])
-        self.assertAlmostEqual(v["fx1_mix"], 0.3)
+        self.assertAlmostEqual(v["fx1_mix"], sc.space_mix(0.3))       # Serum's 30% wet, at equal power
         doc = preset_doc()
         doc["FXRack1"] = {"FX": [{"FXReverb": {"plainParams": {"kParamWet": 100.0}}, "type": 6},
                                  {"FXEQ": {"plainParams": {"kParamGain1": 3.0}}, "type": 7}]}
@@ -337,6 +337,17 @@ class Converting(unittest.TestCase):
             for x in (0.1, 0.3, 0.6):
                 self.assertAlmostEqual(bend(x, kp), bend(x, k), delta=0.02)
                 self.assertAlmostEqual(bend(x, kd), bend(x, k), delta=0.02)
+
+    def test_delay_as_serum_has_it(self):
+        """Measured in Serum: 0.083 echoes after 500 ms, 40% feedback loses ~3 dB an echo, the
+        echoes sit in a band BW octaves wide about Freq, and wet crossfades at equal power."""
+        name, k, _ = sc.fx_knobs("FXDelay", {"kParamTimeL": 0.083, "kParamFeedback": 40.0, "kParamMode": 1.0}, [])
+        self.assertEqual(name, "DELAY")
+        self.assertAlmostEqual(k[0], sc.norm_log(498.0, 1, 2000), places=2)
+        self.assertAlmostEqual(k[2] * 1.1, 0.4 ** 0.4, places=3)
+        self.assertEqual(k[4], 0.5)                                      # mode 1 bounces between the sides
+        self.assertAlmostEqual(sc.space_mix(0.5), 0.5)
+        self.assertLess(sc.space_mix(0.37), 0.37)
 
     def test_eq_bands_as_serum_has_them(self):
         """Measured in Serum: type 0 is a shelf, 1 a bell, 2 a cut (12 dB an octave, -3 dB at its

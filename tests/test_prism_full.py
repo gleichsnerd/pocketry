@@ -354,6 +354,20 @@ class Full(unittest.TestCase):
         self.assertLess(hi(0.1), hi(0.7) * 0.1)          # 48 Hz-ish: the note's own pitch is cut deep
         self.assertGreater(hi(0.7), hi(0.3) * 1.5)
 
+    def test_wet_cuts_band_only_the_wet(self):
+        """WET LO and HI CUT shape what an effect adds, not the dry sound under it."""
+        def echo(**k):
+            s = self.synth(f1_type=0, env_attack=1.0, env_decay=50.0, env_sustain=0.0, env_release=10.0,
+                           **{**QUIET_FX, "fx1_type": FX.index("DELAY")}, fx1_mix=0.5, fx1_a=0.75, fx1_c=0.0,
+                           fx1_f=0.0, **k)
+            x = self.play(s, 57, SR // 4)
+            s.e.note_off(57)
+            return rms(x[: SR // 20]), rms(s.left(SR // 2))
+        dry, wet = echo()
+        dry_cut, wet_cut = echo(fx1_wlo=4000.0, fx1_whi=6000.0)
+        self.assertAlmostEqual(dry_cut, dry, delta=dry * 0.05)          # the note itself untouched
+        self.assertLess(wet_cut, wet * 0.3)                             # its echo banded away
+
     def test_a_curved_envelope_moves_smoothly(self):
         """A curved stage is stepped per block and drawn across it: no steps at the block edges,
         which came out as a grainy hiss over every note."""

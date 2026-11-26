@@ -307,7 +307,7 @@ def FxSlots(slot: str, first: int = 1, count: int = 2):
         help_ = "   ".join(f"{k}:{w}" for k, w in zip("ABCDEF", FX_KNOBS.get(kind, "- - - - - -").split()) if w != "-")
         parts.append(Text(f"FX {n}  {kind}   {help_}" if ty else f"FX {n}  OFF", style="caption", key=f"h{n}"))
         parts.append(Grid(*[ParamKnob(f"{slot}.fx{n}_{k}", key=f"{n}{k}")
-                            for k in ("type", "place", "mix", "a", "b", "c", "d", "e", "f", "out", "lo", "hi")], cols=9))
+                            for k in ("type", "place", "mix", "a", "b", "c", "d", "e", "f", "out", "lo", "hi", "wlo", "whi")], cols=7))
     return Column(*parts, gap="sm")
 
 

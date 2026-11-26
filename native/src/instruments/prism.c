@@ -246,7 +246,9 @@ static inline int d_lfo(int l) { return l < 4 ? 25 + l : 44 + (l - 4); }
     {"fx" #n "_place", "FX " #n " PLACE", PLACES, 0.f, 5.f, 0.f, PK_PARAM_STEPPED},              \
     {"fx" #n "_out", "FX " #n " LEVEL", "dB", -24.f, 24.f, 0.f, 0},                                \
     {"fx" #n "_lo", "FX " #n " LO CUT", "Hz", 20.f, 20000.f, 20.f, PK_PARAM_LOG},                  \
-    {"fx" #n "_hi", "FX " #n " HI CUT", "Hz", 20.f, 20000.f, 20000.f, PK_PARAM_LOG}
+    {"fx" #n "_hi", "FX " #n " HI CUT", "Hz", 20.f, 20000.f, 20000.f, PK_PARAM_LOG},                \
+    {"fx" #n "_wlo", "FX " #n " WET LO CUT", "Hz", 20.f, 20000.f, 20.f, PK_PARAM_LOG},             \
+    {"fx" #n "_whi", "FX " #n " WET HI CUT", "Hz", 20.f, 20000.f, 20000.f, PK_PARAM_LOG}
 /* where an effect slot runs: the main rack, a send bus, or one band of the main rack split in three */
 #define PLACES "MAIN|BUS 1|BUS 2|LOW|MID|HIGH"
 enum { PL_MAIN, PL_BUS1, PL_BUS2, PL_LOW, PL_MID, PL_HIGH };
@@ -261,7 +263,7 @@ enum { FL_TYPE, FL_CUT, FL_RES, FL_DRV, FL_KEY, FL_MIX, FL_VAR, FL_SPREAD, FL_N 
 enum { EP_A, EP_D, EP_S, EP_R, EP_H, EP_CA, EP_CD, EP_CR, EP_N };
 enum { LP_RATE, LP_SYNC, LP_SHAPE, LP_MODE, LP_PHASE, LP_RISE, LP_SMOOTH, LP_N };
 enum { MP_SRC, MP_DST, MP_AMT, MP_AUX, MP_CURVE, MP_BIP, MP_N };
-enum { FP_TYPE, FP_MIX, FP_K, FP_PLACE = FP_K + FX_KNOBS, FP_OUT, FP_LO, FP_HI, FP_N };
+enum { FP_TYPE, FP_MIX, FP_K, FP_PLACE = FP_K + FX_KNOBS, FP_OUT, FP_LO, FP_HI, FP_WLO, FP_WHI, FP_N };
 enum { BS_SEND1, BS_SEND2, BS_SPLIT_LO, BS_SPLIT_HI, BS_N };
 enum { AE_HOLD, AE_CA, AE_CD, AE_CR, AE_RISE, AE_RSYNC, AE_FALL, AE_N };
 enum { prism_A = 0, prism_SUB = NOSC * OSC_N, prism_NOISE = prism_SUB + 5, prism_F1 = prism_NOISE + 8,
@@ -1779,7 +1781,7 @@ static void prism_process(void *self, float *io, int frames) {
             for (int i = 0; i < FX_KNOBS; i++) k[i] = q[FP_K + i];
             for (int i = 0; i < FX_KNOBS && i < 6; i++) k[i] = clampf(k[i] + fxmod[d_fx_knob(s, i)], 0.f, 1.f);
             float mix = clampf(q[FP_MIX] + fxmod[d_fx_mix(s)], 0.f, 1.f);
-            fx_run(&m->fx[s], type, buf, m->wet, n, k, mix, bpm);
+            fx_run(&m->fx[s], type, buf, m->wet, n, k, mix, bpm, q[FP_WLO], q[FP_WHI]);
             if (type != FX_OFF) { /* the slot's own output: LEVEL, then LO and HI CUT (12 dB) */
                 const int b = prism_FX + FP_N * s;
                 float gain = powf(10.f, modded(m, b + FP_OUT, fxmod[D_FX_OUT + s]) / 20.f);

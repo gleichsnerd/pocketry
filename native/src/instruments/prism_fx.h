@@ -23,6 +23,8 @@
  *   CONVOLVE   an impulse response (load_sample [7194, slot, channels, rate, samples...]):
  *              A length, C low cut, D high cut, E width; with none loaded it is REVERB
  *
+ * WET LO CUT and WET HI CUT band the wet alone (24 dB an octave each).
+ *
  * MIX: for the time effects (REVERB to FREQ SHIFT, CONVOLVE) the dry sound stays whole up to half
  * way and the wet comes up to full by then; for the others it's a crossfade.
  *
@@ -70,6 +72,7 @@ typedef struct {
     float st[48];          /* small states: one-poles, allpasses, followers */
     float dsm[2];          /* smoothed delay times, samples */
     pk_svf svf[12];
+    pk_svf wcut[2][4];     /* WET LO and HI CUT, two stages each, per channel */
     fx_bq bq[4];
     fx_conv *cv;           /* CONVOLVE's impulse response, from load_sample */
     _Atomic float pk;      /* the loudest wet sample of the last call (read by the views) */
@@ -120,6 +123,7 @@ static void fx_clear(pfx *f) {
     memset(f->st, 0, sizeof(f->st));
     f->dsm[0] = f->dsm[1] = 0.f;
     memset(f->svf, 0, sizeof(f->svf));
+    memset(f->wcut, 0, sizeof(f->wcut));
     for (int i = 0; i < 4; i++) memset(f->bq[i].z1, 0, sizeof(f->bq[i].z1)), memset(f->bq[i].z2, 0, sizeof(f->bq[i].z2));
     if (f->cv) {
         memset(f->cv->fdl, 0, sizeof(float) * 2 * (size_t)f->cv->parts * 2 * CV_N);
@@ -555,7 +559,7 @@ static void fx_convolve(pfx *f, float *x, int n, const float *k) {
 }
 
 /* The slot's effect on n frames of io (stereo, in place): dry blended with wet by mix. */
-static void fx_run(pfx *f, int type, float *io, float *wet, int n, const float *k, float mix, float bpm) {
+static void fx_run(pfx *f, int type, float *io, float *wet, int n, const float *k, float mix, float bpm, float wlo, float whi) {
     if (type != f->type) {
         fx_clear(f);
         f->type = type;
@@ -590,6 +594,19 @@ static void fx_run(pfx *f, int type, float *io, float *wet, int n, const float *
         else fx_reverb(f, wet, n, k);
         break;
     default: break;
+    }
+    /* WET LO and HI CUT: the wet alone, 24 dB an octave (a delay's echoes in a band, say) */
+    if (wlo > 20.5f || whi < 19900.f) {
+        float glo = pk_svf_g(wlo, f->sr), ghi = pk_svf_g(whi, f->sr), kq = 1.41421356f, band, high;
+        for (int i = 0; i < n; i++)
+            for (int c = 0; c < 2; c++) {
+                float x = wet[2 * i + c];
+                if (wlo > 20.5f)
+                    for (int st = 0; st < 2; st++) pk_svf_run(&f->wcut[c][st], x, glo, kq, &band, &high), x = high;
+                if (whi < 19900.f)
+                    for (int st = 2; st < 4; st++) x = pk_svf_run(&f->wcut[c][st], x, ghi, kq, &band, &high);
+                wet[2 * i + c] = x;
+            }
     }
     /* time effects keep the dry sound whole up to half MIX, then fade it (the wet rises to full by
      * then): an echo or a room around the sound, not instead of it; the rest crossfade */

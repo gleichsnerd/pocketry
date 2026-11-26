@@ -336,6 +336,14 @@ class Library:
 Tables = Library  # the old name
 
 
+def space_mix(w: float) -> float:
+    """Serum's wet (0-1) as Prism's MIX for a time effect: Serum crossfades at equal power
+    (measured on its delay); Prism keeps the dry whole to half way and the wet full past it,
+    so the same wet-to-dry balance."""
+    r = math.tan(clamp(w, 0, 1) * math.pi / 2) if w < 1 else 1e9
+    return r / 2 if r <= 1 else 1 - 1 / (2 * r)
+
+
 def table_frames(data, flen: int) -> int:
     """How many frames a table has: samples, or a WAV file, cut into frames flen long."""
     if isinstance(data, (list, tuple)):
@@ -468,16 +476,16 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
                  "kParamWidth": 4, "kParamFreq": 5}
         return "REVERB", k, where
     if kind == "FXDelay":
-        tl, tr = q.get("kParamTimeL"), q.get("kParamTimeR")
+        # measured on a held saw: 0.083 echoes after 500 ms (the times run over six seconds), 40%
+        # feedback loses ~3 dB an echo, the echoes sit in a band (Freq, BW octaves wide: the
+        # slot's WET LO and HI CUT); mode 1 bounces them between the sides
+        tl, tr = q.get("kParamTimeL", 0.083), q.get("kParamTimeR")
+        tr = tl if tr is None or q.get("kParamLink") else tr
         mode = int(q.get("kParamMode", 0))
-        if tl is None:   # left at its default: in time with the song
-            k = [0.5, 0.5, q.get("kParamFeedback", 40.0) / 110, 0.8, [0.1, 0.5, 0.9][min(mode, 2)], 9 / 15]
-        else:
-            tr = tl if tr is None or q.get("kParamLink") else tr
-            k = [norm_log(tl * 1000, 1, 2000), norm_log(tr * 1000, 1, 2000), q.get("kParamFeedback", 40.0) / 110,
-                 norm_log(q.get("kParamFreq", 20000.0) * 2 ** (q.get("kParamBW", 2.0) / 2), 200, 20000),
-                 [0.1, 0.5, 0.9][min(mode, 2)], 0.0]
-        return "DELAY", k, {"kParamTimeL": 0, "kParamTimeR": 1, "kParamFeedback": 2, "kParamFreq": 3}
+        fb = (q.get("kParamFeedback", 40.0) / 100) ** 0.4
+        k = [norm_log(clamp(tl * 6000, 1, 2000), 1, 2000), norm_log(clamp(tr * 6000, 1, 2000), 1, 2000),
+             clamp(fb / 1.1, 0, 1), 1.0, [0.1, 0.5, 0.9][min(mode, 2)], 0.0]
+        return "DELAY", k, {"kParamTimeL": 0, "kParamTimeR": 1, "kParamFeedback": 2}
     if kind == "FXChorus":
         k = [norm_log(q.get("kParamRate", 0.5), 0.05, 5), clamp(q.get("kParamDepth", 5.0) / 8, 0, 1),
              clamp((q.get("kParamDelay", 5.0) - 1) / 29, 0, 1), clamp(q.get("kParamFeedback", 0.0) / 90, 0, 1),
@@ -1080,7 +1088,8 @@ class Convert:
             if name in ("COMP", "MULTIBAND", "EQ", "DISTORTION", "FILTER", "UTILITY"):
                 v[f"{n}_mix"] = clamp((wet if wet is not None else 100.0) / 100, 0, 1)
             else:
-                v[f"{n}_mix"] = clamp(wet / 100, 0, 1) if wet is not None else FX_MIX_DEFAULT.get(name, 0.3)
+                w = clamp(wet / 100, 0, 1) if wet is not None else FX_MIX_DEFAULT.get(name, 0.3)
+                v[f"{n}_mix"] = space_mix(w)
             for j, x in enumerate(knobs):
                 v[f"{n}_{'abcdef'[j]}"] = round(clamp(float(x), 0, 1), 4)
             # every Serum effect's output LEVEL (0-1, half way as is: taken as +-24 dB) is the slot's
@@ -1088,6 +1097,14 @@ class Convert:
             v[f"{n}_out"] = round(clamp((q.get("kParamLevelOut", 0.5) - 0.5) * 48, -24, 24), 2)
             v[f"{n}_lo"] = clamp(q.get("kParamHPF", 20.0), 20, 20000) if name == "UTILITY" else 20.0
             v[f"{n}_hi"] = clamp(q.get("kParamLPF", 20000.0), 20, 20000) if name == "UTILITY" else 20000.0
+            v[f"{n}_wlo"], v[f"{n}_whi"] = 20.0, 20000.0
+            if name == "DELAY":
+                f0, bw = q.get("kParamFreq", 1000.0), q.get("kParamBW", 2.0)
+                if "kParamFreq" not in q and "kParamBW" not in q:
+                    f0, bw = 1000.0, 20.0   # left alone: open
+                # BW octaves wide about Freq, 24 dB an octave either side
+                v[f"{n}_wlo"] = clamp(f0 / 2 ** (bw / 2), 20, 20000)
+                v[f"{n}_whi"] = clamp(f0 * 2 ** (bw / 2), 20, 20000)
             if name == "CONVOLVE":
                 ir = self.L.find(body.get("relativePathToIR"))
                 if ir:
