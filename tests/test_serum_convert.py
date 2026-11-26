@@ -130,7 +130,8 @@ class Pieces(unittest.TestCase):
         self.assertEqual(sc.filter_type("B24")[0], T("BAND 24"))
         self.assertEqual(sc.filter_type("LadderAcid")[0], T("LADDER"))
         self.assertEqual(sc.filter_type("Allpasses")[0], T("ALLPASS"))
-        self.assertEqual(sc.filter_type("Reverb1")[0], T("DIFFUSE"))
+        self.assertEqual(sc.filter_type("Reverb1")[0], T("BAND 24"))          # fitted on warm heart
+        self.assertEqual(sc.filter_type("LH12")[0], T("PEAK"))               # a morph: flat half way
         self.assertEqual(sc.filter_type("Comb-")[0], T("COMB-"))
         self.assertEqual(sc.filter_type("Something new")[0], 0)
 

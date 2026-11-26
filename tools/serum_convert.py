@@ -242,7 +242,7 @@ def filter_type(name: str) -> tuple[int, bool]:
     """Prism's FILTER TYPE for a Serum filter, and whether that's a close match (0: an effect, left out)."""
     n = str(name)
     exact = {"L6": 8, "L12": 1, "L18": 9, "L24": 2, "MgL12": 1, "MgL18": 9, "MgL24": 2, "H6": 3, "H12": 3, "H18": 4,
-             "H24": 4, "MgH12": 3, "MgH24": 4, "B12": 5, "B24": 10, "N12": 6, "N24": 6, "Allpasses": 12, "Reverb1": 16,
+             "H24": 4, "MgH12": 3, "MgH24": 4, "B12": 5, "B24": 10, "N12": 6, "N24": 6, "Allpasses": 12,
              "LadderAcid": 14, "Comb+": 7, "Comb-": 15}
     if n in exact:
         return exact[n], True
@@ -256,8 +256,14 @@ def filter_type(name: str) -> tuple[int, bool]:
         return 11, True
     if n.startswith(("Allpass", "Phaser", "Flange")):
         return 12, False
-    if n.startswith("Reverb") or "Diffus" in n:
+    if n.startswith("Reverb"):
+        # Serum's reverb filter tilts hard toward its cutoff, cutting what's below and above
+        # (fitted on warm heart, the only factory preset with one: a 24 dB band beats diffusion)
+        return 10, False
+    if "Diffus" in n:
         return 16, False
+    if re.match(r"(LH|HL)\d", n):
+        return 11, False   # a low-to-high morph: VAR picks the side, half way reads near flat
     if n.startswith(("H", "MgH")):
         return (4 if "24" in n or "18" in n else 3), False
     if n.startswith(("B", "MgB")):
@@ -926,6 +932,13 @@ class Convert:
         v[f"{n}_drive"] = clamp(q["kParamDrive"] / 100, 0, 1)
         v[f"{n}_mix"] = clamp(q["kParamWet"] / 100, 0, 1)
         v[f"{n}_var"] = clamp(q["kParamVar"] / 100, 0, 1)
+        if re.match(r"(LH|HL)\d", str(q["kParamType"])):
+            # Serum's low/high morph: near half way it passes nearly everything (melancholy strings
+            # reads closest with no filtering at all); toward either end, that side's 12 dB filter
+            m = q["kParamVar"] / 100 if q["kParamType"].startswith("LH") else 1 - q["kParamVar"] / 100
+            v[f"{n}_type"] = float(1 if m < 0.3 else 3 if m > 0.7 else 11)
+            if 0.3 <= m <= 0.7:
+                v[f"{n}_reso"] = 0.0
         v[f"{n}_spread"] = clamp(q.get("kParamStereo", 0.0) / 100, 0, 1)
         # Serum's key tracking turns about a lower note than Prism's middle C: at 100% its
         # cutoff sits 5 times the knob's around middle C (measured on chords from G3 to G4)
