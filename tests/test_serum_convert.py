@@ -163,7 +163,7 @@ class Pieces(unittest.TestCase):
         self.assertAlmostEqual(2000 ** k[0], 1800, delta=1)     # 0..1 over six seconds
         self.assertEqual(where["kParamFeedback"], 2)
         self.assertEqual(sc.fx_knobs("FXComp", {"kParamMultiband": 1.0, "kParamGain0": 12.0}, [])[:2],
-                         ("MULTIBAND", [0.6, 0.5, 0.75, 0.5, 0.5, 0.5]))
+                         ("MULTIBAND", [0.6, 0.5, 0.75, 0.5, 0.5 + 5 / 48, 0.5]))
         notes = []
         self.assertEqual(sc.fx_knobs("FXSomethingElse", {}, notes)[0], "")
         self.assertTrue(notes)
@@ -405,7 +405,7 @@ class Converting(unittest.TestCase):
         self.assertEqual(v["lfo3_shape"], 8)
         self.assertEqual(v["lfo4_shape"], 7)
         self.assertEqual(c.lfo_shapes[4][0], 1.0)
-        self.assertEqual(v["lfo4_sync"], sc.DIVISION_BEATS.index(2))     # 1 Hz at 120 BPM: a half note
+        self.assertEqual(v["lfo4_sync"], sc.DIVISION_BEATS.index(8))     # synced 1: two bars (8 beats, measured)
         self.assertEqual((v["noise_type"], v["noise_level"]), (1.0, 0.5))
         self.assertEqual(len(c.noise[0]), 100)
 

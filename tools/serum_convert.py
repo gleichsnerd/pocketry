@@ -162,6 +162,9 @@ def read(path) -> dict:
 # -- what Serum's controls mean ----------------------------------------------------------
 # Where a preset leaves a control at its default Serum 2 doesn't write it;
 # these are those defaults, as far as the presets themselves show them.
+# Serum's voices reach its effects about 17 dB hotter than Prism's at LEVEL 0.7 (measured on a
+# saw); the factory presets match best with Prism's rack driven 8 dB of that
+RACK_DRIVE = 8.0
 # Serum's sub sine sits 3.2 dB under a wavetable sine at the same VOLUME (measured)
 SUB_GAIN = 0.69
 OSC_DEFAULT = {"kParamVolume": 0.75, "kParamOctave": 0.0, "kParamSemi": 0.0, "kParamFine": 0.0,
@@ -469,6 +472,8 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
     k = [0.5] * 6
     where = {}
     if kind == "FXReverb":
+        # (a held saw alone rings longer and narrower in Serum, but on the factory presets the
+        # plain mapping matches them better: kept)
         size = q.get("kParamSize", 50.0) / 100
         k = [size, size, 1 - q.get("kParamFreqB", 50.0) / 100, clamp(q.get("kParamPreDelay", 0.0) / 0.25, 0, 1),
              q.get("kParamWidth", 100.0) / 200, q.get("kParamFreq", 0.0) / 100]
@@ -494,7 +499,8 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
              1.0, 0.5]
         return "CHORUS", k, {"kParamRate": 0, "kParamDepth": 1, "kParamDelay": 2, "kParamFeedback": 3}
     if kind == "FXFlanger":
-        return "FLANGER", [0.3, 0.5, 0.6, 0.2, q.get("kParamWidth", 50.0) / 100, 0.5], \
+        # measured: left alone it barely colours and stays near mono
+        return "FLANGER", [0.6, 0.5, 0.6, 0.2, 0.06 * q.get("kParamWidth", 50.0) / 100, 0.5], \
             {"kParamRate": 0, "kParamDepth": 1, "kParamFeedback": 2, "kParamWidth": 4}
     if kind == "FXPhaser":
         return "PHASER", [0.3, 0.5, 0.4, 0.5, 0.4, 0.5], \
@@ -502,10 +508,12 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
     if kind == "FXComp":
         if q.get("kParamMultiband", 0) >= 0.5:
             g = [q.get(f"kParamGain{i}", 0.0) for i in range(3)]
+            g[2] += 5.0   # measured: Serum's lets the top through 5 dB more than Prism's
             k = [0.6, 0.5] + [clamp(0.5 + x / 48, 0, 1) for x in g] + [0.5]
             return "MULTIBAND", k, {"kParamGain0": 2, "kParamGain1": 3, "kParamGain2": 4}
         th = q.get("kParamThresh", 0.5)
-        db = -20 * math.log10(max(th, 1e-3)) if th <= 1.0 else th
+        # measured (ratio 4 on a falling note): 0.1 does nothing, 0.5 about -10 dB, 0.8 about -33
+        db = 48 * th * th if th <= 1.0 else th
         ratio = q.get("kParamRatio", 4.0)
         k = [clamp(db / 60, 0, 1), 1.0 if ratio > 100 else clamp((ratio - 1) / 19, 0, 1),
              norm_log(q.get("kParamAttack", 10.0), 0.05, 100), norm_log(q.get("kParamRelease", 100.0), 5, 2000),
@@ -529,8 +537,11 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
                          "kParamReso2": 5}
     if kind == "FXDistortion":
         mode = DIST_MODES.get(str(q.get("kParamMode", "kTube")), 0)
-        k = [clamp(q.get("kParamDrive", 25.0) / 100, 0, 1), mode / 8, 0.0, 1.0, 0.5, 0.667]
-        return "DISTORTION", k, {"kParamDrive": 0, "kParamFreq": 3}
+        # measured (tube, with the rack driven as Serum's insides): 50% drive is about 5 dB into the
+        # shaper, 100% about 13, and the output isn't evened out for it
+        dd = 13.0 * clamp(q.get("kParamDrive", 25.0) / 100, 0, 1) ** 1.5
+        k = [dd / 36, mode / 8, 0.0, 1.0, 0.5, clamp(0.667 + (1.07 * dd - 6.3) / 36, 0, 1)]
+        return "DISTORTION", k, {"kParamFreq": 3}
     if kind == "FXFilter":
         t, _ = filter_type(q.get("kParamType", "L12"))
         kind_ = 2 if t in (3, 4) else 1 if t in (5, 10) else 3 if t == 6 else 0
@@ -539,7 +550,7 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         return "FILTER", k, {"kParamFreq": 1, "kParamReso": 2, "kParamDrive": 3}
     if kind == "FXHyperD":
         k = [clamp(q.get("kParamDimESize", 50.0) / 100, 0, 1), norm_log(q.get("kParamRate", 0.5), 0.05, 2),
-             clamp(q.get("kParamDetune", 25.0) / 100, 0, 1), 0.5, 0.5, 0.5]
+             clamp(0.8 * q.get("kParamDetune", 25.0) / 25, 0, 1), 0.5, 1.0, 0.5]   # measured: wide
         return "DIMENSION", k, {"kParamDimESize": 0, "kParamRate": 1, "kParamDetune": 2}
     if kind == "FXBode":
         k = [clamp(0.5 + q.get("kParamShift", 0.0) / 200, 0, 1), 0.0, 0.0, 0.5, 0.5, 0.5]
@@ -959,9 +970,9 @@ class Convert:
         l, v = self.doc.get(f"LFO{i}") or {}, self.values
         q = pp(l)
         n = f"lfo{i + 1}"
-        rate = q.get("kParamRate", 2.0) * (10.0 if q.get("kParamRate10x", 0) >= 0.5 else 1.0)
+        rate = q.get("kParamRate", 2.0) * (10.0 if q.get("kParamRate10x", 0) >= 0.5 else 1.0)   # free: Hz (measured)
         if q.get("kParamBeatSync", 1.0) >= 0.5:
-            beats = 2.0 / max(rate, 1e-3) if "kParamRate" in q else 1.0   # its rate, as at 120 BPM
+            beats = 8.0 / max(rate, 1e-3)   # measured: 2 a bar, 4 two beats (a rate as at 30 BPM)
             if q.get("kParamDotted", 0) >= 0.5:
                 beats *= 1.5
             if q.get("kParamTriplets", 0) >= 0.5:
@@ -1023,6 +1034,7 @@ class Convert:
         if g.get("kParamPortamentoTime"):
             v["glide"] = clamp(g["kParamPortamentoTime"] * 1000, 0, 2000)
         v["route"] = 1.0  # Serum's filters run side by side, each source shared out by its BALANCE
+        v["rack_drive"] = RACK_DRIVE   # set again after LEVEL is evened out
 
     # -- effects ------------------------------------------------------------------------------
     def set_fx(self):
@@ -1523,6 +1535,8 @@ def convert_all(paths, out, serum_dirs=(), defaults=None, log=print, balance: bo
                 if lvl > 1.0:
                     c.note("quiet: LEVEL at full and still under the others")
                 c.values["level"] = clamp(lvl, 0.05, 1.0)
+                # the rack meets the voices as loud as Serum's effects meet them, whatever LEVEL is
+                c.values["rack_drive"] = clamp(RACK_DRIVE + 20 * math.log10(0.7 / c.values["level"]), 0, 36)
             else:
                 c.note("silent when played: check it")
         jp = out / f"{safe(c.name)}.json"

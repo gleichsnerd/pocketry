@@ -585,7 +585,7 @@ static void fx_run(pfx *f, int type, float *io, float *wet, int n, const float *
     case FX_FILTER: fx_filter(f, wet, n, k); break;
     case FX_DIMENSION:
         fx_mod_delay(f, wet, n, 4, 5.f + 25.f * k[0], 3.f * k[2], fx_log(k[1], 0.05f, 2.f), 0.f, 20000.f,
-                     k[4] * 2.f, 0.5f);
+                     k[4] * 2.f, 0.125f); /* half a copy apart: at 0.5 four copies land on each other, L as R */
         break;
     case FX_SHIFT: fx_shift(f, wet, n, k); break;
     case FX_UTILITY: fx_utility(f, wet, n, k); break;

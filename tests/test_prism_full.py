@@ -368,6 +368,22 @@ class Full(unittest.TestCase):
         self.assertAlmostEqual(dry_cut, dry, delta=dry * 0.05)          # the note itself untouched
         self.assertLess(wet_cut, wet * 0.3)                             # its echo banded away
 
+    def test_rack_drive_pushes_the_rack_not_the_loudness(self):
+        """RACK DRIVE: the effects meet a hotter signal and give back as much less."""
+        base = {**QUIET_FX, "f1_type": 0}
+        plain = rms(self.play(self.synth(**base), 57, SR // 4))
+        self.assertAlmostEqual(rms(self.play(self.synth(**base, rack_drive=20.0), 57, SR // 4)), plain, delta=plain * 0.02)
+        comp = {**base, "fx1_type": FX.index("COMP"), "fx1_mix": 1.0, "fx1_a": 0.2, "fx1_b": 1.0, "fx1_e": 0.0}
+        self.assertLess(rms(self.play(self.synth(**comp, rack_drive=24.0), 57, SR // 4)),
+                        rms(self.play(self.synth(**comp), 57, SR // 4)) * 0.7)      # the limiter bites harder
+
+    def test_dimension_spreads_a_mono_sound(self):
+        s = self.synth(**{**QUIET_FX, "fx1_type": FX.index("DIMENSION")}, f1_type=0, a_unison=1, fx1_mix=0.5, fx1_c=0.8, fx1_e=1.0)
+        s.e.note_on(57, 0.9)
+        x = s.render(SR // 2)[SR // 5:]
+        side = [a - b for a, b in zip(x[0::2], x[1::2])]
+        self.assertGreater(rms(side), rms(x[0::2]) * 0.05)              # left and right part ways
+
     def test_a_curved_envelope_moves_smoothly(self):
         """A curved stage is stepped per block and drawn across it: no steps at the block edges,
         which came out as a grainy hiss over every note."""

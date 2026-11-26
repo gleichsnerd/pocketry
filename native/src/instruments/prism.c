@@ -264,7 +264,7 @@ enum { EP_A, EP_D, EP_S, EP_R, EP_H, EP_CA, EP_CD, EP_CR, EP_N };
 enum { LP_RATE, LP_SYNC, LP_SHAPE, LP_MODE, LP_PHASE, LP_RISE, LP_SMOOTH, LP_N };
 enum { MP_SRC, MP_DST, MP_AMT, MP_AUX, MP_CURVE, MP_BIP, MP_N };
 enum { FP_TYPE, FP_MIX, FP_K, FP_PLACE = FP_K + FX_KNOBS, FP_OUT, FP_LO, FP_HI, FP_WLO, FP_WHI, FP_N };
-enum { BS_SEND1, BS_SEND2, BS_SPLIT_LO, BS_SPLIT_HI, BS_N };
+enum { BS_SEND1, BS_SEND2, BS_SPLIT_LO, BS_SPLIT_HI, BS_DRIVE, BS_N };
 enum { AE_HOLD, AE_CA, AE_CD, AE_CR, AE_RISE, AE_RSYNC, AE_FALL, AE_N };
 enum { prism_A = 0, prism_SUB = NOSC * OSC_N, prism_NOISE = prism_SUB + 5, prism_F1 = prism_NOISE + 8,
        prism_F2 = prism_F1 + FL_N, prism_ROUTE = prism_F2 + FL_N, prism_ENV = prism_ROUTE + 1,
@@ -322,6 +322,7 @@ static const pk_param_info prism_params[prism_COUNT] = {
     {"bus2_send", "BUS 2 SEND", "", 0.f, 1.f, 0.f, 0},
     {"split_low", "SPLIT LOW", "Hz", 40.f, 2000.f, 200.f, PK_PARAM_LOG},
     {"split_high", "SPLIT HIGH", "Hz", 500.f, 16000.f, 3000.f, PK_PARAM_LOG},
+    {"rack_drive", "RACK DRIVE", "dB", 0.f, 36.f, 0.f, 0},
     {"amp_hold", "HOLD", "ms", 0.f, 5000.f, 0.f, 0},
     {"amp_curve_a", "CURVE A", "", -1.f, 1.f, 0.f, 0},
     {"amp_curve_d", "CURVE D", "", -1.f, 1.f, 0.f, 0},
@@ -1754,8 +1755,13 @@ static void prism_process(void *self, float *io, int frames) {
         int n = frames - at < CHUNK ? frames - at : CHUNK;
         memset(m->mixbuf, 0, sizeof(float) * 2 * (size_t)n);
         if (busy) play_voices(m, m->mixbuf, n, routes, nr, free_now, &loud);
-        /* the sends take the voices before the main rack */
+        /* RACK DRIVE: the rack hears the voices louder and gives back as much less, so its
+         * compressors, drives and thresholds meet a hotter signal at the same loudness */
         const float *bq = m->p + prism_BUS;
+        const float drive = bq[BS_DRIVE] > 0.f ? powf(10.f, bq[BS_DRIVE] / 20.f) : 1.f;
+        if (drive != 1.f)
+            for (int i = 0; i < 2 * n; i++) m->mixbuf[i] *= drive;
+        /* the sends take the voices before the main rack */
         float send[2] = {clampf(bq[BS_SEND1] + fxmod[D_BUS], 0.f, 1.f), clampf(bq[BS_SEND2] + fxmod[D_BUS + 1], 0.f, 1.f)};
         for (int b = 0; b < 2; b++) {
             if (send[b] > 0.f)
@@ -1805,6 +1811,8 @@ static void prism_process(void *self, float *io, int frames) {
             if (send[b] > 0.f || m->bus_used)
                 for (int i = 0; i < 2 * n; i++) m->mixbuf[i] += m->busbuf[b][i];
         float pk = 0.f;
+        if (drive != 1.f)
+            for (int i = 0; i < 2 * n; i++) m->mixbuf[i] /= drive;
         for (int i = 0; i < 2 * n; i++) {
             io[2 * at + i] += m->mixbuf[i];
             if (fabsf(m->mixbuf[i]) > pk) pk = fabsf(m->mixbuf[i]);
