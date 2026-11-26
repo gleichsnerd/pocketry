@@ -224,6 +224,9 @@ def fx_address(route: dict) -> tuple:
     if isinstance(route.get("destModuleRack"), int):
         return route["destModuleRack"], i
     return divmod(int(i), 100)
+SELF_PD = 0.25     # a route to Serum's self PD, its share on Prism's self FM (fitted: daydream, dreamtone,
+                   # 3am thoughts; the knob itself carries over 1:1, as clear wind and snowlight show)
+NOISE_ROUTE = 0.3  # a route to a noise-driven warp, its share of a plain warp route (fitted, as above)
 NOISE_WARP = 0.01  # Serum noise warp -> Prism FM-from-noise depth (measured: its hiss sits ~60 dB down)
 PLACES = ("MAIN", "BUS 1", "BUS 2", "LOW", "MID", "HIGH")
 CUT_LO, CUT_HI = 8.0, 22000.0      # Serum's cutoff knob, 0..1, log between these
@@ -727,8 +730,7 @@ class Convert:
 
     def warp(self, i, menu, amt, slot):
         """Prism's WARP MODE and amount for a Serum warp."""
-        if not amt:
-            return (1 if slot == 0 else 0), 0.0  # BEND at nothing / OFF: as Prism starts
+        amt = amt or 0.0   # a warp left at nothing still sets what routes to it move
         if menu is None:   # Serum 2's warp menus start at OFF (its init patch shows it): an amount alone does nothing
             return (1 if slot == 0 else 0), 0.0
         name = self.WARP_MENUS.get(menu)
@@ -747,6 +749,18 @@ class Convert:
                 # there at a hundredth of the amount
                 amt *= NOISE_WARP
         return WARPS.index(name), clamp(sign * amt, -1, 1)
+
+    def warp_scale(self, i, second: bool) -> float:
+        """How much of a route a warp takes, for the kind it is: Serum's self phase distortion
+        and its phase distortion from noise move far less than Prism's self FM and FM from noise
+        (fitted on the factory plucks and pads that sweep them with an envelope)."""
+        w = OSCS[i]
+        mode = int(self.values.get(f"{w}_warp2_mode" if second else f"{w}_warp_mode", 0))
+        if WARPS[mode] == "SELF FM":
+            return SELF_PD
+        if WARPS[mode] == "FM" and self.values.get(f"{w}_warp_src") == 4.0:
+            return NOISE_ROUTE
+        return 1.0
 
     def zone(self, src, root, lo=0, hi=127, vlo=0.0, vhi=1.0, rel=""):
         return {"src": src, "root": int(root), "lo": int(lo), "hi": int(hi), "vlo": float(vlo), "vhi": float(vhi), "rel": rel}
@@ -1204,6 +1218,8 @@ class Convert:
             # Prism's run -1..1, so a route's share of that is half as much
             table = {"kParamTablePos": (f"{W} POSITION", 1.0), "kParamWarp": (f"{W} WARP", 0.5),
                      "kParamWarp2": (f"{W} WARP 2", 0.5), "kParamInitialPhase": (f"{W} PHASE", 1.0)}
+            if name in ("kParamWarp", "kParamWarp2"):
+                return (table[name][0], 0.5 * self.warp_scale(i, name == "kParamWarp2"))
             return table.get(name) or self._no(f"to {str(name)[6:].lower()}")
         if kind in ("SampleOsc", "MultiSampleOsc") and i in (0, 1, 2) and name in ("kParamStart", "kParamSampleStart"):
             return (f"{'ABC'[i]} START", 1.0)

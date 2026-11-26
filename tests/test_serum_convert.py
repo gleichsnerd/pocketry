@@ -417,6 +417,21 @@ class Converting(unittest.TestCase):
         self.assertEqual((v["a_warp2_mode"], v["a_warp_src"]), (float(sc.WARPS.index("FM")), 4.0))
         self.assertAlmostEqual(v["a_warp2"], 0.4 * sc.NOISE_WARP)
 
+    def test_envelope_swept_self_pd_and_noise_warps_move_gently(self):
+        doc = preset_doc()
+        # warp menus set with the knobs at nothing: the envelope routes to them do the sweeping
+        doc["Oscillator0"]["WTOsc0"]["plainParams"] = {"kParamTablePos": 128.0, "kParamWarpMenu": "kSelfPD",
+                                                       "kParamWarpMenu2": "kPD_NOISE"}
+        doc["ModSlot20"] = {"source": [2, 0], "destModuleTypeString": "WTOsc", "destModuleID": 0,
+                            "destModuleParamName": "kParamWarp", "plainParams": {"kParamAmount": 40.0}}
+        doc["ModSlot21"] = {"source": [2, 0], "destModuleTypeString": "WTOsc", "destModuleID": 0,
+                            "destModuleParamName": "kParamWarp2", "plainParams": {"kParamAmount": 40.0}}
+        v = self.convert(doc).values
+        self.assertEqual(v["a_warp_mode"], float(sc.WARPS.index("SELF FM")))   # not bend: the menu stands
+        r = self.routes(v)
+        self.assertIn(("ENV 1", "A WARP", round(0.4 * 0.5 * sc.SELF_PD, 4), "OFF"), r)
+        self.assertIn(("ENV 1", "A WARP 2", round(0.4 * 0.5 * sc.NOISE_ROUTE, 4), "OFF"), r)
+
     def test_samples_and_multisamples_from_your_serum_folder(self):
         lib = self.dir / "Serum 2"
         for rel in ("Samples/Strings.wav", "Wurli Samples/W C2.wav", "Wurli Samples/W C4.wav"):
