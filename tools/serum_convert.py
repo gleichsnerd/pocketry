@@ -487,10 +487,12 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
              clamp(fb / 1.1, 0, 1), 1.0, [0.1, 0.5, 0.9][min(mode, 2)], 0.0]
         return "DELAY", k, {"kParamTimeL": 0, "kParamTimeR": 1, "kParamFeedback": 2}
     if kind == "FXChorus":
+        # measured: its wet is steeply low-passed at Filt (left alone about 1 kHz; the slot's WET
+        # HI CUT), so the tone stays open
         k = [norm_log(q.get("kParamRate", 0.5), 0.05, 5), clamp(q.get("kParamDepth", 5.0) / 8, 0, 1),
              clamp((q.get("kParamDelay", 5.0) - 1) / 29, 0, 1), clamp(q.get("kParamFeedback", 0.0) / 90, 0, 1),
-             norm_log(q.get("kParamFilt", 20000.0), 500, 20000), 0.5]
-        return "CHORUS", k, {"kParamRate": 0, "kParamDepth": 1, "kParamDelay": 2, "kParamFeedback": 3, "kParamFilt": 4}
+             1.0, 0.5]
+        return "CHORUS", k, {"kParamRate": 0, "kParamDepth": 1, "kParamDelay": 2, "kParamFeedback": 3}
     if kind == "FXFlanger":
         return "FLANGER", [0.3, 0.5, 0.6, 0.2, q.get("kParamWidth", 50.0) / 100, 0.5], \
             {"kParamRate": 0, "kParamDepth": 1, "kParamFeedback": 2, "kParamWidth": 4}
@@ -1098,6 +1100,8 @@ class Convert:
             v[f"{n}_lo"] = clamp(q.get("kParamHPF", 20.0), 20, 20000) if name == "UTILITY" else 20.0
             v[f"{n}_hi"] = clamp(q.get("kParamLPF", 20000.0), 20, 20000) if name == "UTILITY" else 20000.0
             v[f"{n}_wlo"], v[f"{n}_whi"] = 20.0, 20000.0
+            if name == "CHORUS":
+                v[f"{n}_whi"] = clamp(q.get("kParamFilt", 1000.0) * 1.8, 20, 20000)
             if name == "DELAY":
                 f0, bw = q.get("kParamFreq", 1000.0), q.get("kParamBW", 2.0)
                 if "kParamFreq" not in q and "kParamBW" not in q:

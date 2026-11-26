@@ -349,6 +349,15 @@ class Converting(unittest.TestCase):
         self.assertAlmostEqual(sc.space_mix(0.5), 0.5)
         self.assertLess(sc.space_mix(0.37), 0.37)
 
+    def test_chorus_as_serum_has_it(self):
+        """Measured in Serum: its chorus's wet is steeply low-passed at Filt, about 1 kHz left alone."""
+        doc = preset_doc()
+        doc["FXRack0"] = {"FX": [{"FXChorus": {"plainParams": {"kParamWet": 50.0}}, "type": 3}]}
+        v = self.convert(doc).values
+        n = next(i for i in range(1, 13) if sc.FX_TYPES[int(v[f"fx{i}_type"])] == "CHORUS")
+        self.assertAlmostEqual(v[f"fx{n}_whi"], 1800.0)
+        self.assertEqual(v[f"fx{n}_e"], 1.0)                             # its own tone left open
+
     def test_eq_bands_as_serum_has_them(self):
         """Measured in Serum: type 0 is a shelf, 1 a bell, 2 a cut (12 dB an octave, -3 dB at its
         frequency); left alone the bands sit near 280 Hz and 2 kHz."""
