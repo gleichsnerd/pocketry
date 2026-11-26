@@ -1555,8 +1555,9 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
     do {                                                                                        \
         bus[r][0] += (l), bus[r][1] += (rr);                                                    \
         if ((r) == R_BOTH) {                                                                    \
-            side[0][0] += (1.f - (b)) * (l), side[0][1] += (1.f - (b)) * (rr);                  \
-            side[1][0] += (b) * (l), side[1][1] += (b) * (rr);                                  \
+            const float g0 = sqrtf(1.f - (b)), g1 = sqrtf(b); /* equal power, as Serum's */     \
+            side[0][0] += g0 * (l), side[0][1] += g0 * (rr);                                    \
+            side[1][0] += g1 * (l), side[1][1] += g1 * (rr);                                    \
         }                                                                                       \
     } while (0)
                 for (int w = 0; w < NOSC; w++)

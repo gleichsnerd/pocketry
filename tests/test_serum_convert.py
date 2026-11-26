@@ -213,7 +213,7 @@ class Converting(unittest.TestCase):
         self.assertIn("osc C's sample", " | ".join(c.notes))
         self.assertEqual((round(v["sub_level"], 4), v["sub_octave"]), (round(0.3 * sc.SUB_GAIN, 4), 0))   # 3.2 dB under, as Serum
         self.assertEqual(v["f2_type"], sc.FILTER_TYPES.index("ALLPASS"))
-        self.assertEqual(v["a_route"], 2.0)                          # A: through the filters
+        self.assertEqual(v["a_route"], 0.0)                          # A: through filter 1, its balance left at 0 (measured)
         self.assertEqual(v["b_route"], 3.0)                          # B: straight out, as Serum has it
 
     def test_envelopes_voice_and_filter(self):

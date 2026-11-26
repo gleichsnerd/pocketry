@@ -604,8 +604,8 @@ class Convert:
                 self.bus_send[b - 1] = max(self.bus_send[b - 1], clamp(lvl, 0, 1))
         if dest == "kRoutingDestDirect":
             return 3.0
-        bal = q.get("kParamFilterBalance", 50.0)
-        # where between filter 1 and 2 (0-100): Prism's BALANCE when its filters run side by side
+        bal = q.get("kParamFilterBalance", 0.0)   # left alone it all goes through filter 1 (measured)
+        # where between filter 1 and 2 (0-100): Prism's BALANCE, its filters PARALLEL as Serum's
         self.values[{0: "a", 1: "b", 2: "c", 3: "noise", 4: "sub"}[i] + "_balance"] = clamp(bal / 100, 0, 1)
         return 0.0 if bal <= 10 else 1.0 if bal >= 90 else 2.0
 
@@ -1003,7 +1003,7 @@ class Convert:
             v["play_mode"] = 2.0 if g.get("kParamLegato", 0) >= 0.5 else 1.0
         if g.get("kParamPortamentoTime"):
             v["glide"] = clamp(g["kParamPortamentoTime"] * 1000, 0, 2000)
-        v["route"] = 0.0
+        v["route"] = 1.0  # Serum's filters run side by side, each source shared out by its BALANCE
 
     # -- effects ------------------------------------------------------------------------------
     def set_fx(self):
@@ -1158,13 +1158,15 @@ class Convert:
             return table.get(name) or self._no(f"to oscillator {str(name)[6:].lower()}")
         if kind == "WTOsc" and i in (0, 1, 2):
             W = "ABC"[i]
-            table = {"kParamTablePos": (f"{W} POSITION", 1.0), "kParamWarp": (f"{W} WARP", 1.0),
-                     "kParamWarp2": (f"{W} WARP 2", 1.0), "kParamInitialPhase": (f"{W} PHASE", 1.0)}
+            # Serum's warps run 0..1 and a route moves them by its share of that (measured);
+            # Prism's run -1..1, so a route's share of that is half as much
+            table = {"kParamTablePos": (f"{W} POSITION", 1.0), "kParamWarp": (f"{W} WARP", 0.5),
+                     "kParamWarp2": (f"{W} WARP 2", 0.5), "kParamInitialPhase": (f"{W} PHASE", 1.0)}
             return table.get(name) or self._no(f"to {str(name)[6:].lower()}")
         if kind in ("SampleOsc", "MultiSampleOsc") and i in (0, 1, 2) and name in ("kParamStart", "kParamSampleStart"):
             return (f"{'ABC'[i]} START", 1.0)
         if kind in ("SampleOsc", "MultiSampleOsc") and i in (0, 1, 2) and name in ("kParamWarp", "kParamWarp2"):
-            return (f"{'ABC'[i]} WARP{' 2' if name.endswith('2') else ''}", 1.0)
+            return (f"{'ABC'[i]} WARP{' 2' if name.endswith('2') else ''}", 0.5)
         if kind in ("GranularOsc", "SpectralOsc") and i in (0, 1, 2):
             # grain length and density are Prism's granular WARP and WARP 2; spectral warps are warps
             W = "ABC"[i]
