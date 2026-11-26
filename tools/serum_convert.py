@@ -219,7 +219,7 @@ def fx_address(route: dict) -> tuple:
     if isinstance(route.get("destModuleRack"), int):
         return route["destModuleRack"], i
     return divmod(int(i), 100)
-NOISE_WARP = 0.25  # Serum noise warp -> Prism FM-from-noise depth
+NOISE_WARP = 0.01  # Serum noise warp -> Prism FM-from-noise depth (measured: its hiss sits ~60 dB down)
 PLACES = ("MAIN", "BUS 1", "BUS 2", "LOW", "MID", "HIGH")
 CUT_LO, CUT_HI = 8.0, 22000.0      # Serum's cutoff knob, 0..1, log between these
 CUT_MOD = math.log(CUT_HI / CUT_LO) / math.log(20000.0 / 20.0)   # its range in Prism's
@@ -711,8 +711,8 @@ class Convert:
             self.values[f"{OSCS[i]}_warp_src"] = float(s[i] if isinstance(s, tuple) else s)
             if src == "NOISE":
                 # Serum's noise warps nudge the phase gently (its factory plucks use 30-70% on
-                # clean tones); Prism's FM at the same amount buries the tone in hiss (a 37%
-                # PD-from-noise came out ~14 dB under the tone), so a quarter of it
+                # clean tones) with hiss ~60 dB under the tone; Prism's FM from white noise gets
+                # there at a hundredth of the amount
                 amt *= NOISE_WARP
         return WARPS.index(name), clamp(sign * amt, -1, 1)
 

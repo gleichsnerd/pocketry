@@ -346,6 +346,16 @@ class Full(unittest.TestCase):
         held.left(SR // 2)
         self.assertEqual(held.e.readout(held.slot.index, 1), 0.0)     # and the voice comes free after
 
+    def test_a_curved_envelope_moves_smoothly(self):
+        """A curved stage is stepped per block and drawn across it: no steps at the block edges,
+        which came out as a grainy hiss over every note."""
+        def edge(**k):
+            x = self.play(self.synth(f1_type=0, a_unison=1, env_attack=1.0, env_decay=800.0, env_sustain=0.0, **k),
+                          57, SR // 2)[SR // 20:]
+            d = [x[i] - 2 * x[i - 1] + x[i - 2] for i in range(2, len(x))]
+            return rms(d) / rms(x)
+        self.assertLess(edge(amp_curve_d=0.5), edge(amp_curve_d=0.0) * 1.5)
+
     # -- 64 routes, 12 effect slots, the buses and the splitter ---------------------------
     def test_route_64_and_slot_12_work(self):
         s = self.synth(f1_type=0, mod64_source=8, mod64_dest=29, mod64_amount=-1.0)   # VELOCITY -> AMP, all down

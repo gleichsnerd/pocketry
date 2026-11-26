@@ -1581,7 +1581,7 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
                     int t = w ? f2.type : f1.type;
                     if (t == FT_COMB || t == FT_COMBN || t == FT_DIFFUSE) v->comb_at[w] = (v->comb_at[w] + 1) % COMB_MAX;
                 }
-                float e = (curved ? amp0 + (amp1 - amp0) * (float)(i + 1) / (float)n : pk_voice_adsr(pv, &ampenv)) *
+                float e = (curved ? amp0 + (amp1 - amp0) * (float)(j + 1) / (float)n : pk_voice_adsr(pv, &ampenv)) *
                           pv->vel * level * amp_mod;
                 io[2 * i] += y[0] * e;
                 io[2 * i + 1] += y[1] * e;
