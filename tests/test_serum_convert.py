@@ -338,6 +338,18 @@ class Converting(unittest.TestCase):
                 self.assertAlmostEqual(bend(x, kp), bend(x, k), delta=0.02)
                 self.assertAlmostEqual(bend(x, kd), bend(x, k), delta=0.02)
 
+    def test_eq_bands_as_serum_has_them(self):
+        """Measured in Serum: type 0 is a shelf, 1 a bell, 2 a cut (12 dB an octave, -3 dB at its
+        frequency); left alone the bands sit near 280 Hz and 2 kHz."""
+        name, k, _ = sc.fx_knobs("FXEQ", {"kParamType1": 2.0, "kParamFreq1": 400.0, "kParamGain2": -24.0}, [])
+        self.assertEqual(name, "EQ")
+        self.assertAlmostEqual(k[0], sc.norm_log(200.0, 20, 20000))      # the cut as a shelf an octave lower
+        self.assertEqual((k[1], k[2]), (0.0, 0.0))                       # all the way down, a shelf
+        self.assertAlmostEqual(k[3], sc.norm_log(2000.0, 20, 20000))
+        self.assertAlmostEqual(k[4], 0.0)
+        _, k, _ = sc.fx_knobs("FXEQ", {"kParamType2": 1.0, "kParamGain2": 6.0, "kParamReso2": 50.0}, [])
+        self.assertGreater(k[5], 0.0)                                    # a bell has a Q
+
     def test_envelope_sources_count_from_the_amp_envelope(self):
         """Measured in Serum: a route from source 2 follows the amp envelope (Env0), 3 Env1;
         1 moves nothing. Every envelope's sustain is a level in dB, as the amp's."""

@@ -502,10 +502,19 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
              clamp(q.get("kParamMakeup", 0.0) / 30, 0, 1), 0.3]
         return "COMP", k, {"kParamThresh": 0, "kParamRatio": 1, "kParamAttack": 2, "kParamRelease": 3, "kParamMakeup": 4}
     if kind == "FXEQ":
-        q1 = 0.0 if int(q.get("kParamType1", 2)) != 2 else norm_log(0.2 * 50 ** (q.get("kParamReso1", 50.0) / 100), 0.1, 10)
-        q2 = 0.0 if int(q.get("kParamType2", 2)) != 2 else norm_log(0.2 * 50 ** (q.get("kParamReso2", 50.0) / 100), 0.1, 10)
-        k = [norm_log(q.get("kParamFreq1", 200.0), 20, 20000), clamp(0.5 + q.get("kParamGain1", 0.0) / 48, 0, 1), q1,
-             norm_log(q.get("kParamFreq2", 4000.0), 20, 20000), clamp(0.5 + q.get("kParamGain2", 0.0) / 48, 0, 1), q2]
+        # a band's type: 0 a shelf (low for the first, high for the second), 1 a bell, 2 a cut
+        # (factory presets put 2s at 21 Hz and 20 kHz with no gain): a shelf all the way down
+        def band(b):
+            t, g = int(q.get(f"kParamType{b}", 0)), q.get(f"kParamGain{b}", 0.0)
+            qq = norm_log(0.2 * 50 ** (q.get(f"kParamReso{b}", 50.0) / 100), 0.1, 10) if t == 1 else 0.0
+            return clamp(0.5 + (-24.0 if t == 2 else g) / 48, 0, 1), qq
+        g1, q1 = band(1)
+        g2, q2 = band(2)
+        # measured: the bands sit at about 280 Hz and 2 kHz left alone; a cut is -3 dB at its
+        # frequency, where a shelf all the way down is half way, so the shelf goes an octave out
+        f1 = q.get("kParamFreq1", 280.0) / (2.0 if int(q.get("kParamType1", 0)) == 2 else 1.0)
+        f2 = q.get("kParamFreq2", 2000.0) * (2.0 if int(q.get("kParamType2", 0)) == 2 else 1.0)
+        k = [norm_log(f1, 20, 20000), g1, q1, norm_log(f2, 20, 20000), g2, q2]
         return "EQ", k, {"kParamFreq1": 0, "kParamGain1": 1, "kParamReso1": 2, "kParamFreq2": 3, "kParamGain2": 4,
                          "kParamReso2": 5}
     if kind == "FXDistortion":
