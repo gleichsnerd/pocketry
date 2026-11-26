@@ -175,6 +175,8 @@ ROUTE_DEFAULT = {0: "kRoutingDestFilter", 1: "kRoutingDestDirect", 2: "kRoutingD
                  4: "kRoutingDestFilter"}
 
 # mod sources: Serum's numbers
+SRC_IDLE = 1                      # measured: moves nothing
+SRC_ENV = range(2, 6)             # the amp envelope (Env0), then Env1-3
 SRC_LFO = range(6, 16)            # LFO 1-10
 SRC_VEL, SRC_NOTE = 16, 17
 # Serum sources that sit still while notes are just played (references rendered in Serum show
@@ -881,12 +883,12 @@ class Convert:
         v[f"{n}_mix"] = clamp(q["kParamWet"] / 100, 0, 1)
         v[f"{n}_var"] = clamp(q["kParamVar"] / 100, 0, 1)
         v[f"{n}_spread"] = clamp(q.get("kParamStereo", 0.0) / 100, 0, 1)
-        # Serum's key tracking holds the cutoff to the note played (at 100% the knob is a
-        # ratio over the note's pitch from MIDI 0); Prism's turns about middle C
+        # Serum's key tracking turns about a lower note than Prism's middle C: at 100% its
+        # cutoff sits 5 times the knob's around middle C (measured on chords from G3 to G4)
         kt = q.get("kParamKeyTrack", 0.0)
         kt = clamp(kt / 100 if kt > 1 else kt, 0, 1)
         v[f"{n}_key"] = kt
-        v[f"{n}_cutoff"] = clamp(v[f"{n}_cutoff"] * 2 ** (5 * kt), 20, 20000)
+        v[f"{n}_cutoff"] = clamp(v[f"{n}_cutoff"] * 5.0 ** kt, 20, 20000)
 
     @staticmethod
     def bend(v: float) -> float:
@@ -928,7 +930,7 @@ class Convert:
             v[f"{n}_attack"] = clamp(e["kParamAttack"] * 1000, 0.5, 10000)
             v[f"{n}_hold"] = clamp(e["kParamHold"] * 1000, 0, 5000)
             v[f"{n}_decay"] = clamp(e["kParamDecay"] * 1000, 5, 20000)
-            v[f"{n}_sustain"] = clamp(e["kParamSustain"], 0, 1)
+            v[f"{n}_sustain"] = clamp(e["kParamSustain"], 0, 1) ** 2   # in dB as the amp's (measured)
             v[f"{n}_release"] = clamp(e["kParamRelease"] * 1000, 5, 20000)
             v[f"{n}_curve_a"] = self.rise_curve(e["kParamCurve1"])
             v[f"{n}_curve_d"] = self.fall_curve(e["kParamCurve2"])
@@ -1087,8 +1089,8 @@ class Convert:
 
     # -- modulation ------------------------------------------------------------------------------
     def src_name(self, src: int, which: int) -> str | None:
-        if src in (1, 2, 3, 4):
-            return f"ENV {src}"
+        if src in SRC_ENV:  # measured: 2 follows the amp envelope (Env0), 3 Env1 and so on
+            return f"ENV {src - 1}"
         if src in SRC_LFO:
             return f"LFO {src - 5}"
         if src in SRC_MACRO:
@@ -1252,6 +1254,9 @@ class Convert:
             sname = self.src_name(src[0], 0)
             if src[0] in SRC_CONTROLLER:
                 self.drop("from MIDI controllers (still unless played)")
+                continue
+            if src[0] == SRC_IDLE:
+                self.drop("from a source that moves nothing in Serum")
                 continue
             if sname is None:
                 self.drop("from sources Prism lacks")

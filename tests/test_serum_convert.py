@@ -223,7 +223,7 @@ class Converting(unittest.TestCase):
         self.assertEqual(v["play_mode"], 1.0)
         self.assertAlmostEqual(v["glide"], 100.0)
         self.assertEqual(v["f1_type"], sc.FILTER_TYPES.index("LOW 24"))
-        base = sc.cutoff_hz(0.5) * 32
+        base = sc.cutoff_hz(0.5) * 5   # key tracking at 100%: 5 times, measured
         part = 0.2 * sc.CUT_MOD * 60 / 127
         self.assertAlmostEqual(v["f1_cutoff"], min(20000, base * 1000 ** part), delta=1)
 
@@ -235,7 +235,7 @@ class Converting(unittest.TestCase):
         self.assertIn(("LFO 1", "A POSITION", -0.5, "OFF"), r)
         self.assertIn(("MACRO 1", "F1 CUTOFF", round(0.4 * sc.CUT_MOD, 4), "OFF"), r)
         self.assertIn(("LFO 1", "B FINE", 1.0, "MACRO 1"), r)           # scaled by the macro, live
-        self.assertIn(("ENV 2", "FX 2 MIX", 0.3, "OFF"), r)            # Serum's effect 1 of its rack is our FX 2
+        self.assertIn(("ENV 1", "FX 2 MIX", 0.3, "OFF"), r)            # Serum's effect 1 of its rack is our FX 2
         self.assertEqual(c.macro_names[0], "OPEN UP")
 
     def test_the_rack(self):
@@ -337,6 +337,15 @@ class Converting(unittest.TestCase):
             for x in (0.1, 0.3, 0.6):
                 self.assertAlmostEqual(bend(x, kp), bend(x, k), delta=0.02)
                 self.assertAlmostEqual(bend(x, kd), bend(x, k), delta=0.02)
+
+    def test_envelope_sources_count_from_the_amp_envelope(self):
+        """Measured in Serum: a route from source 2 follows the amp envelope (Env0), 3 Env1;
+        1 moves nothing. Every envelope's sustain is a level in dB, as the amp's."""
+        c = sc.Convert.__new__(sc.Convert)
+        self.assertEqual([c.src_name(s, 0) for s in (1, 2, 3, 5)], [None, "ENV 1", "ENV 2", "ENV 4"])
+        doc = preset_doc()
+        doc["Env1"] = {"plainParams": {"kParamSustain": 0.5}}
+        self.assertAlmostEqual(self.convert(doc).values["env2_sustain"], 0.25)
 
     def test_sustain_width_and_table_frames_as_serum_has_them(self):
         """Measured in Serum: the amp sustain is a level in dB (0.5 is -12 dB); unison spreads every

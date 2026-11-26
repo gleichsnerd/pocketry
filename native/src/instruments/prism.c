@@ -357,7 +357,7 @@ typedef struct {
     unsigned char done[NOSC][UNI];
     pk_reader rd[NOSC][UNI];
     int zone[NOSC];
-    float wst[NOSC][UNI][2];  /* per copy: the warp filter's state, its last sample (SELF FM) */
+    float wst[NOSC][UNI][5];  /* per copy: the warp filter's state [0, 2..4], its last sample [1] (SELF FM) */
     float sub_ph;
     double nz_pos;
     pk_reader nz_rd;
@@ -631,7 +631,8 @@ static void osc_setup(prism *m, pvoice *v, int w, float note, const float *mod, 
     for (int k = 0; k < 2; k++)
         if (o->wm[k] == W_LP || o->wm[k] == W_HP) {
             float a = fabsf(o->wa[k]);
-            float hz = o->wm[k] == W_LP ? 20000.f * powf(0.001f, a) : 20.f * powf(1000.f, a);
+            /* LOW-PASS opens as it turns up (48 Hz to past 20 kHz, as Serum's); HIGH-PASS closes */
+            float hz = o->wm[k] == W_LP ? fminf(48.5f * powf(2.f, 9.6f * a), 0.45f * m->sr) : 20.f * powf(1000.f, a);
             lpa = 1.f - expf(-6.2831853f * hz / m->sr);
         }
     o->lp_a = lpa;
@@ -819,7 +820,9 @@ static inline float warp_out(int mode, float a, float s, float src, float *lp, f
         return 1.f - 4.f * fabsf(u - 0.5f);
     }
     case W_DRIVE: return pk_soft(s * (1.f + 15.f * aa)) / (1.f + aa);
-    case W_LP: return *lp += (s - *lp) * lpa;
+    case W_LP: /* four poles, 24 dB an octave as Serum's */
+        lp[0] += (s - lp[0]) * lpa, lp[2] += (lp[0] - lp[2]) * lpa, lp[3] += (lp[2] - lp[3]) * lpa;
+        return lp[4] += (lp[3] - lp[4]) * lpa;
     case W_HP: *lp += (s - *lp) * lpa; return s - *lp;
     default: return s;
     }

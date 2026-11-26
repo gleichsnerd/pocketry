@@ -346,6 +346,14 @@ class Full(unittest.TestCase):
         held.left(SR // 2)
         self.assertEqual(held.e.readout(held.slot.index, 1), 0.0)     # and the voice comes free after
 
+    def test_the_low_pass_warp_opens_as_it_turns_up(self):
+        """As Serum's: LOW-PASS warp 0 is shut (about 50 Hz), 1 wide open, 24 dB an octave."""
+        def hi(a):
+            x = self.play(self.synth(f1_type=0, a_warp_mode=WARPS.index("LOW-PASS"), a_warp=a), 57, SR // 4)
+            return tone_at(x[SR // 10:], 220.0)
+        self.assertLess(hi(0.1), hi(0.7) * 0.1)          # 48 Hz-ish: the note's own pitch is cut deep
+        self.assertGreater(hi(0.7), hi(0.3) * 1.5)
+
     def test_a_curved_envelope_moves_smoothly(self):
         """A curved stage is stepped per block and drawn across it: no steps at the block edges,
         which came out as a grainy hiss over every note."""
