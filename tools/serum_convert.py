@@ -178,13 +178,13 @@ ROUTE_DEFAULT = {0: "kRoutingDestFilter", 1: "kRoutingDestDirect", 2: "kRoutingD
                  4: "kRoutingDestFilter"}
 
 # mod sources: Serum's numbers
-SRC_IDLE = 1                      # measured: moves nothing
+SRC_MODWHEEL = 1                  # measured: the mod wheel, held where Global's ModWheel (0-100) parks it
 SRC_ENV = range(2, 6)             # the amp envelope (Env0), then Env1-3
 SRC_LFO = range(6, 16)            # LFO 1-10
 SRC_VEL, SRC_NOTE = 16, 17
-# Serum sources that sit still while notes are just played (references rendered in Serum show
-# routes from them doing nothing: a pan route from them leaves the sound mono): MIDI
-# controllers such as the mod wheel and aftertouch. Routes from them are left out.
+# Serum sources that sit still while notes are just played: MIDI controllers. Routes from them
+# are left out: the factory references read that way (home's bipolar fine route from 20, clear
+# sky's pans from 21 and 22), though a lone test render held 20 at its bottom (-100 cents)
 SRC_CONTROLLER = {20, 21, 22, 59}
 SRC_MACRO = range(25, 33)         # macros 1-8
 
@@ -226,7 +226,7 @@ def fx_address(route: dict) -> tuple:
     return divmod(int(i), 100)
 SELF_PD = 0.25     # a route to Serum's self PD, its share on Prism's self FM (fitted: daydream, dreamtone,
                    # 3am thoughts; the knob itself carries over 1:1, as clear wind and snowlight show)
-NOISE_ROUTE = 0.3  # a route to a noise-driven warp, its share of a plain warp route (fitted, as above)
+NOISE_ROUTE = 0.01 # a route to a noise-driven warp: measured (t96) to do next to nothing, as its knob
 NOISE_WARP = 0.01  # Serum noise warp -> Prism FM-from-noise depth (measured: its hiss sits ~60 dB down)
 PLACES = ("MAIN", "BUS 1", "BUS 2", "LOW", "MID", "HIGH")
 CUT_LO, CUT_HI = 8.0, 22000.0      # Serum's cutoff knob, 0..1, log between these
@@ -262,8 +262,8 @@ def filter_type(name: str) -> tuple[int, bool]:
         return 10, False
     if "Diffus" in n:
         return 16, False
-    if re.match(r"(LH|HL)\d", n):
-        return 11, False   # a low-to-high morph: VAR picks the side, half way reads near flat
+    if re.match(r"LH\d", n):
+        return 1, False    # measured: a 12 dB low-pass whatever VAR says (VAR only turns it down)
     if n.startswith(("H", "MgH")):
         return (4 if "24" in n or "18" in n else 3), False
     if n.startswith(("B", "MgB")):
@@ -346,6 +346,13 @@ class Library:
 
 
 Tables = Library  # the old name
+
+
+def delay_ms(t: float) -> float:
+    """Serum's delay time knob, synced: an octave about every 0.05 from a quarter note at 0.083,
+    landing on the nearest whole division (milliseconds at 120 BPM)."""
+    beats = 2 ** ((t - 0.083) / 0.05)
+    return 500.0 * 2 ** round(math.log2(max(beats, 1e-3)))
 
 
 def space_mix(w: float) -> float:
@@ -490,14 +497,16 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
                  "kParamWidth": 4, "kParamFreq": 5}
         return "REVERB", k, where
     if kind == "FXDelay":
-        # measured on a held saw: 0.083 echoes after 500 ms (the times run over six seconds), 40%
-        # feedback loses ~3 dB an echo, the echoes sit in a band (Freq, BW octaves wide: the
-        # slot's WET LO and HI CUT); mode 1 bounces them between the sides
+        # measured on blips: the time knob runs to the beat, 0.04 -> 1/8, 0.083 -> 1/4, 0.141 -> 1/2
+        # and 0.3 past a bar (at 120 BPM: an octave about every 0.05, landing on whole divisions).
+        # Plain mode loses exactly the feedback an echo (40% -> 8 dB); ping-pong ~3 dB an echo at
+        # 40%. The echoes sit in a band (Freq, BW octaves wide: the slot's WET LO and HI CUT)
         tl, tr = q.get("kParamTimeL", 0.083), q.get("kParamTimeR")
         tr = tl if tr is None or q.get("kParamLink") else tr
         mode = int(q.get("kParamMode", 0))
-        fb = (q.get("kParamFeedback", 40.0) / 100) ** 0.4
-        k = [norm_log(clamp(tl * 6000, 1, 2000), 1, 2000), norm_log(clamp(tr * 6000, 1, 2000), 1, 2000),
+        f = q.get("kParamFeedback", 40.0) / 100
+        fb = f if mode == 0 else f ** 0.4
+        k = [norm_log(clamp(delay_ms(tl), 1, 2000), 1, 2000), norm_log(clamp(delay_ms(tr), 1, 2000), 1, 2000),
              clamp(fb / 1.1, 0, 1), 1.0, [0.1, 0.5, 0.9][min(mode, 2)], 0.0]
         return "DELAY", k, {"kParamTimeL": 0, "kParamTimeR": 1, "kParamFeedback": 2}
     if kind == "FXChorus":
@@ -932,13 +941,6 @@ class Convert:
         v[f"{n}_drive"] = clamp(q["kParamDrive"] / 100, 0, 1)
         v[f"{n}_mix"] = clamp(q["kParamWet"] / 100, 0, 1)
         v[f"{n}_var"] = clamp(q["kParamVar"] / 100, 0, 1)
-        if re.match(r"(LH|HL)\d", str(q["kParamType"])):
-            # Serum's low/high morph: near half way it passes nearly everything (melancholy strings
-            # reads closest with no filtering at all); toward either end, that side's 12 dB filter
-            m = q["kParamVar"] / 100 if q["kParamType"].startswith("LH") else 1 - q["kParamVar"] / 100
-            v[f"{n}_type"] = float(1 if m < 0.3 else 3 if m > 0.7 else 11)
-            if 0.3 <= m <= 0.7:
-                v[f"{n}_reso"] = 0.0
         v[f"{n}_spread"] = clamp(q.get("kParamStereo", 0.0) / 100, 0, 1)
         # Serum's key tracking turns about a lower note than Prism's middle C: at 100% its
         # cutoff sits 5 times the knob's around middle C (measured on chords from G3 to G4)
@@ -1323,6 +1325,30 @@ class Convert:
         self.drop(f"from a macro to an oscillator's octave or semitone switch: set at the macro's step")
         return True
 
+    def held_macro(self, value: float) -> str | None:
+        """A macro no route uses and Serum left alone, parked at `value`: where a controller rests."""
+        held = getattr(self, "_held", None)
+        if held is None:
+            held = self._held = {}
+        if value in held:
+            return held[value]
+        used = set()
+        for k in self.doc:
+            if k.startswith("ModSlot") and pp(self.doc[k]):
+                for x in (self.doc[k].get("source") or [])[:2]:
+                    if x in SRC_MACRO:
+                        used.add(x - SRC_MACRO.start)
+                if self.doc[k].get("destModuleTypeString") == "Macro":
+                    used.add(int(self.doc[k].get("destModuleID") or 0))
+        for k in range(8):
+            if k in used or self.values.get(f"macro{k + 1}") or self.macro_names[k] or f"MACRO {k + 1}" in held.values():
+                continue
+            self.values[f"macro{k + 1}"] = value
+            self.macro_names[k] = "MOD WHEEL" if value else "HELD"
+            held[value] = f"MACRO {k + 1}"
+            return held[value]
+        return None
+
     def set_routes(self):
         v, d = self.values, self.doc
         out, feeds = [], {}   # feeds: macro (0-7) -> the routes into it
@@ -1338,9 +1364,16 @@ class Convert:
             if src[0] in SRC_CONTROLLER:
                 self.drop("from MIDI controllers (still unless played)")
                 continue
-            if src[0] == SRC_IDLE:
-                self.drop("from a source that moves nothing in Serum")
-                continue
+            if src[0] == SRC_MODWHEEL:
+                # the mod wheel: a macro parked where Serum's wheel sits stands in for it
+                held = pp(d.get("Global0")).get("kParamModWheel", 0.0) / 100
+                if held == 0.0 and q.get("kParamBipolar", 0) < 0.5:
+                    self.drop("from the mod wheel at rest (nothing unless moved)")
+                    continue
+                sname = self.held_macro(round(clamp(held, 0, 1), 4))
+                if sname is None:
+                    self.drop("from a held controller, with no macro free to hold it")
+                    continue
             if sname is None:
                 self.drop("from sources Prism lacks")
                 continue

@@ -131,7 +131,7 @@ class Pieces(unittest.TestCase):
         self.assertEqual(sc.filter_type("LadderAcid")[0], T("LADDER"))
         self.assertEqual(sc.filter_type("Allpasses")[0], T("ALLPASS"))
         self.assertEqual(sc.filter_type("Reverb1")[0], T("BAND 24"))          # fitted on warm heart
-        self.assertEqual(sc.filter_type("LH12")[0], T("PEAK"))               # a morph: flat half way
+        self.assertEqual(sc.filter_type("LH12")[0], T("LOW 12"))             # measured: a low-pass
         self.assertEqual(sc.filter_type("Comb-")[0], T("COMB-"))
         self.assertEqual(sc.filter_type("Something new")[0], 0)
 
@@ -161,7 +161,7 @@ class Pieces(unittest.TestCase):
     def test_effects(self):
         name, k, where = sc.fx_knobs("FXDelay", {"kParamTimeL": 0.3, "kParamFeedback": 55.0}, [])
         self.assertEqual(name, "DELAY")
-        self.assertAlmostEqual(2000 ** k[0], 1800, delta=1)     # 0..1 over six seconds
+        self.assertAlmostEqual(2000 ** k[0], 2000, delta=1)     # synced: past a bar, held at Prism's longest
         self.assertEqual(where["kParamFeedback"], 2)
         self.assertEqual(sc.fx_knobs("FXComp", {"kParamMultiband": 1.0, "kParamGain0": 12.0}, [])[:2],
                          ("MULTIBAND", [0.6, 0.5, 0.75, 0.5, 0.5 + 5 / 48, 0.5]))
@@ -344,8 +344,12 @@ class Converting(unittest.TestCase):
         echoes sit in a band BW octaves wide about Freq, and wet crossfades at equal power."""
         name, k, _ = sc.fx_knobs("FXDelay", {"kParamTimeL": 0.083, "kParamFeedback": 40.0, "kParamMode": 1.0}, [])
         self.assertEqual(name, "DELAY")
-        self.assertAlmostEqual(k[0], sc.norm_log(498.0, 1, 2000), places=2)
+        self.assertAlmostEqual(k[0], sc.norm_log(500.0, 1, 2000), places=3)
         self.assertAlmostEqual(k[2] * 1.1, 0.4 ** 0.4, places=3)
+        # measured on blips: the time knob lands on whole divisions; plain mode loses the feedback
+        self.assertEqual([sc.delay_ms(t) for t in (0.04, 0.083, 0.141)], [250.0, 500.0, 1000.0])
+        k0 = sc.fx_knobs("FXDelay", {"kParamFeedback": 40.0}, [])[1]
+        self.assertAlmostEqual(k0[2] * 1.1, 0.4, places=3)
         self.assertEqual(k[4], 0.5)                                      # mode 1 bounces between the sides
         self.assertAlmostEqual(sc.space_mix(0.5), 0.5)
         self.assertLess(sc.space_mix(0.37), 0.37)
@@ -358,6 +362,18 @@ class Converting(unittest.TestCase):
         n = next(i for i in range(1, 13) if sc.FX_TYPES[int(v[f"fx{i}_type"])] == "CHORUS")
         self.assertAlmostEqual(v[f"fx{n}_whi"], 1800.0)
         self.assertEqual(v[f"fx{n}_e"], 1.0)                             # its own tone left open
+
+    def test_the_mod_wheel_where_serum_parks_it(self):
+        doc = preset_doc()
+        doc["Global0"] = {"plainParams": {"kParamModWheel": 50.0}}
+        doc["ModSlot20"] = {"source": [1, 0], "destModuleTypeString": "Oscillator", "destModuleID": 0,
+                            "destModuleParamID": 5, "destModuleParamName": "kParamFine",
+                            "plainParams": {"kParamAmount": 100.0}}
+        conv = self.convert(doc)
+        v = conv.values
+        k = conv.macro_names.index("MOD WHEEL")
+        self.assertEqual(v[f"macro{k + 1}"], 0.5)
+        self.assertIn(f"MACRO {k + 1}", [r[0] for r in self.routes(v)])
 
     def test_a_part_wet_widener_and_the_bus_return(self):
         doc = preset_doc()
