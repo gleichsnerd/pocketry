@@ -377,6 +377,17 @@ class Full(unittest.TestCase):
         self.assertLess(rms(self.play(self.synth(**comp, rack_drive=24.0), 57, SR // 4)),
                         rms(self.play(self.synth(**comp), 57, SR // 4)) * 0.7)      # the limiter bites harder
 
+    def test_bus_return_into_the_main_rack(self):
+        """BUS RETURN INTO: what a bus gives back goes through the main rack's effects too."""
+        # a bus with nothing on it but a level change, and a main-rack utility that mutes
+        k = {**QUIET_FX, "f1_type": 0, "bus1_send": 1.0,
+             "fx1_type": FX.index("UTILITY"), "fx1_place": 1.0, "fx1_mix": 1.0, "fx1_a": 0.5,
+             "fx2_type": FX.index("UTILITY"), "fx2_mix": 1.0, "fx2_a": 0.0}
+        after = rms(self.play(self.synth(**k), 57, SR // 4))
+        into = rms(self.play(self.synth(**k, bus_return=1.0), 57, SR // 4))
+        self.assertGreater(after, 0.01)          # beside the rack: the bus still sounds
+        self.assertLess(into, after * 0.2)       # into it: the main utility turns it down too
+
     def test_dimension_spreads_a_mono_sound(self):
         s = self.synth(**{**QUIET_FX, "fx1_type": FX.index("DIMENSION")}, f1_type=0, a_unison=1, fx1_mix=0.5, fx1_c=0.8, fx1_e=1.0)
         s.e.note_on(57, 0.9)

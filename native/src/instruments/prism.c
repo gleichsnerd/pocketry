@@ -264,7 +264,7 @@ enum { EP_A, EP_D, EP_S, EP_R, EP_H, EP_CA, EP_CD, EP_CR, EP_N };
 enum { LP_RATE, LP_SYNC, LP_SHAPE, LP_MODE, LP_PHASE, LP_RISE, LP_SMOOTH, LP_N };
 enum { MP_SRC, MP_DST, MP_AMT, MP_AUX, MP_CURVE, MP_BIP, MP_N };
 enum { FP_TYPE, FP_MIX, FP_K, FP_PLACE = FP_K + FX_KNOBS, FP_OUT, FP_LO, FP_HI, FP_WLO, FP_WHI, FP_N };
-enum { BS_SEND1, BS_SEND2, BS_SPLIT_LO, BS_SPLIT_HI, BS_DRIVE, BS_N };
+enum { BS_SEND1, BS_SEND2, BS_SPLIT_LO, BS_SPLIT_HI, BS_DRIVE, BS_RETURN, BS_N };
 enum { AE_HOLD, AE_CA, AE_CD, AE_CR, AE_RISE, AE_RSYNC, AE_FALL, AE_N };
 enum { prism_A = 0, prism_SUB = NOSC * OSC_N, prism_NOISE = prism_SUB + 5, prism_F1 = prism_NOISE + 8,
        prism_F2 = prism_F1 + FL_N, prism_ROUTE = prism_F2 + FL_N, prism_ENV = prism_ROUTE + 1,
@@ -323,6 +323,7 @@ static const pk_param_info prism_params[prism_COUNT] = {
     {"split_low", "SPLIT LOW", "Hz", 40.f, 2000.f, 200.f, PK_PARAM_LOG},
     {"split_high", "SPLIT HIGH", "Hz", 500.f, 16000.f, 3000.f, PK_PARAM_LOG},
     {"rack_drive", "RACK DRIVE", "dB", 0.f, 36.f, 0.f, 0},
+    {"bus_return", "BUS RETURN", "AFTER|INTO", 0.f, 1.f, 0.f, PK_PARAM_STEPPED},
     {"amp_hold", "HOLD", "ms", 0.f, 5000.f, 0.f, 0},
     {"amp_curve_a", "CURVE A", "", -1.f, 1.f, 0.f, 0},
     {"amp_curve_d", "CURVE D", "", -1.f, 1.f, 0.f, 0},
@@ -1770,10 +1771,19 @@ static void prism_process(void *self, float *io, int frames) {
                 memset(m->busbuf[b], 0, sizeof(float) * 2 * (size_t)n);
         }
         int split = 0; /* whether the main rack is in three bands just now */
+        /* BUS RETURN: the buses come back AFTER the main rack (beside it), or INTO it, ahead of
+         * its first slot, so the main rack works on them too. The buses run first either way. */
+        const int into = bq[BS_RETURN] >= 0.5f;
+        for (int pass = 0; pass < 2; pass++) {
+        if (pass == 1 && into)
+            for (int b = 0; b < 2; b++)
+                if (send[b] > 0.f || m->bus_used)
+                    for (int i = 0; i < 2 * n; i++) m->mixbuf[i] += m->busbuf[b][i];
         for (int s = 0; s < FX_SLOTS; s++) {
             const float *q = m->p + prism_FX + FP_N * s;
             int type = (int)(q[FP_TYPE] + 0.5f), place = (int)(q[FP_PLACE] + 0.5f);
             if (type == FX_OFF && m->fx[s].type == FX_OFF) continue;
+            if ((place == PL_BUS1 || place == PL_BUS2) != (pass == 0)) continue;
             float *buf = m->mixbuf;
             if (place == PL_BUS1 || place == PL_BUS2) {
                 buf = m->busbuf[place - PL_BUS1];
@@ -1806,8 +1816,9 @@ static void prism_process(void *self, float *io, int frames) {
             }
             if (type != FX_OFF && SEEN(m->fx[s].pk) > fxpk) fxpk = SEEN(m->fx[s].pk);
         }
+        }
         if (split) merge_bands(m, n);
-        for (int b = 0; b < 2; b++) /* the returns: each bus that was filled this block */
+        for (int b = 0; b < 2 && !into; b++) /* the returns: each bus that was filled this block */
             if (send[b] > 0.f || m->bus_used)
                 for (int i = 0; i < 2 * n; i++) m->mixbuf[i] += m->busbuf[b][i];
         float pk = 0.f;

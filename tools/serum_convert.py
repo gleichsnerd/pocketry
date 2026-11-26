@@ -1095,6 +1095,9 @@ class Convert:
             q = pp(d.get(f"RoutingSlot{i}"))
             for b in (1, 2):
                 self.bus_send[b - 1] = max(self.bus_send[b - 1], clamp(q.get(f"kParamFXBus{b}Level", 0.0) / 100, 0, 1))
+        # Serum's buses come back into the main rack, ahead of its effects (fitted: daydream's bus
+        # delay reads closer through its main reverb than beside it); Prism's default is beside
+        v["bus_return"] = 1.0
         for b in (1, 2):   # a bus: what the sources send it, at the bus's own volume
             if any(r == b for r, *_ in kept):
                 vol = clamp(pp(d.get("Global0")).get(f"kParamFXBus{b}Vol", 0.7), 0, 1)
@@ -1113,6 +1116,13 @@ class Convert:
             v[f"{n}_type"] = float(FX_TYPES.index(name))
             v[f"{n}_place"] = float(place)
             wet = q.get("kParamWet")
+            if name == "UTILITY" and wet is not None and set(q) <= {"kParamWet", "kParamWidth"}:
+                # width alone is linear in the side: a part-wet utility is a whole-wet one at the
+                # width in between, which keeps more of a wide one (Serum's runs past Prism's 200%)
+                w = clamp(wet / 100, 0, 1)
+                knobs = list(knobs)
+                knobs[1] = clamp(((1 - w) + w * q.get("kParamWidth", 100.0) / 100) / 2, 0, 1)
+                wet = 100.0
             if name in ("COMP", "MULTIBAND", "EQ", "DISTORTION", "FILTER", "UTILITY"):
                 v[f"{n}_mix"] = clamp((wet if wet is not None else 100.0) / 100, 0, 1)
             else:

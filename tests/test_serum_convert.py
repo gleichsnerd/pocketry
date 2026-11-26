@@ -358,6 +358,15 @@ class Converting(unittest.TestCase):
         self.assertAlmostEqual(v[f"fx{n}_whi"], 1800.0)
         self.assertEqual(v[f"fx{n}_e"], 1.0)                             # its own tone left open
 
+    def test_a_part_wet_widener_and_the_bus_return(self):
+        doc = preset_doc()
+        doc["FXRack0"] = {"FX": [{"FXUtils": {"plainParams": {"kParamWet": 32.0, "kParamWidth": 300.0}}, "type": 12}]}
+        v = self.convert(doc).values
+        n = next(i for i in range(1, 13) if sc.FX_TYPES[int(v[f"fx{i}_type"])] == "UTILITY")
+        self.assertEqual(v[f"fx{n}_mix"], 1.0)                           # folded into one whole-wet width
+        self.assertAlmostEqual(v[f"fx{n}_b"], round((0.68 + 0.32 * 3.0) / 2, 4))
+        self.assertEqual(v["bus_return"], 1.0)                           # Serum's buses feed its main rack
+
     def test_eq_bands_as_serum_has_them(self):
         """Measured in Serum: type 0 is a shelf, 1 a bell, 2 a cut (12 dB an octave, -3 dB at its
         frequency); left alone the bands sit near 280 Hz and 2 kHz."""
