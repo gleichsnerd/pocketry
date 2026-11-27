@@ -362,6 +362,10 @@ class Library:
 Tables = Library  # the old name
 
 
+LEVEL_KNOBS = {"A LEVEL": "a_level", "B LEVEL": "b_level", "C LEVEL": "c_level", "SUB LEVEL": "sub_level",
+               "NOISE LEVEL": "noise_level"}
+
+
 def delay_ms(t: float) -> float:
     """Serum's delay time knob, synced: an octave about every 0.05 from a quarter note at 0.083,
     landing on the nearest whole division (milliseconds at 120 BPM)."""
@@ -1447,12 +1451,23 @@ class Convert:
             self.note(f"{len(out) - ROUTES} routes past Prism's {ROUTES} left out")
         for k in range(ROUTES):
             s, dname, amt, aux, bip = out[k] if k < len(out) else ("OFF", "OFF", 0.0, "OFF", 0.0)
+            curve = 0.0
+            lvl = LEVEL_KNOBS.get(dname)
+            if lvl and not bip and not s.startswith("LFO") and s != "OFF":
+                # measured (t11, t20, t125): a volume knob is linear, but routes add under its square
+                # root: gain = (sqrt(knob) + route)^2. From a knob at nothing that is the route
+                # squared (Prism's route CURVE at -0.5); from a knob set, the change at full swing
+                base = math.sqrt(max(v.get(lvl, 0.0), 0.0))
+                if base == 0.0:
+                    amt, curve = math.copysign(amt * amt, amt), -0.5
+                else:
+                    amt = clamp(clamp(base + amt, 0, 1) ** 2 - base * base, -1, 1)
             v[f"mod{k + 1}_source"] = float(P_SOURCES.index(s))
             v[f"mod{k + 1}_dest"] = float(P_DESTS.index(dname))
             v[f"mod{k + 1}_amount"] = round(amt, 4)
             v[f"mod{k + 1}_aux"] = float(P_SOURCES.index(aux))
             v[f"mod{k + 1}_bipolar"] = bip
-            v[f"mod{k + 1}_curve"] = 0.0
+            v[f"mod{k + 1}_curve"] = curve
 
     def preset(self, extras: dict) -> dict:
         doc = {"version": 1, "module": "prism", "name": self.name,

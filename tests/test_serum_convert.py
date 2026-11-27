@@ -231,7 +231,7 @@ class Converting(unittest.TestCase):
     def test_routes_with_aux_and_to_the_rack(self):
         c = self.convert()
         r = self.routes(c.values)
-        self.assertIn(("VELOCITY", "A LEVEL", 0.7, "OFF"), r)
+        self.assertIn(("VELOCITY", "A LEVEL", 0.49, "OFF"), r)           # from a knob at nothing: squared
         self.assertIn(("KEY", "F1 CUTOFF", round(0.2 * sc.CUT_MOD * 60 / 127, 4), "OFF"), r)
         self.assertIn(("LFO 1", "A POSITION", -0.5, "OFF"), r)
         self.assertIn(("MACRO 1", "F1 CUTOFF", round(0.4 * sc.CUT_MOD, 4), "OFF"), r)
@@ -378,6 +378,16 @@ class Converting(unittest.TestCase):
         doc["VoiceFilter0"] = {"plainParams": {"kParamEnable": 1.0}}
         r = {(x[0], x[1]): x[2] for x in self.routes(self.convert(doc).values)}
         self.assertAlmostEqual(r[("MACRO 1", "A PITCH")], round(200 / 4800, 4), places=4)   # 200 cents a full route
+        # a volume route adds under the knob's square root: from nothing, the route squared
+        doc2 = preset_doc()
+        doc2["Oscillator0"]["plainParams"] = {"kParamVolume": 0.0}
+        doc2["ModSlot22"] = {"source": [2, 0], "destModuleTypeString": "Oscillator", "destModuleID": 0,
+                             "destModuleParamID": 1, "destModuleParamName": "kParamVolume",
+                             "plainParams": {"kParamAmount": 60.0}}
+        v2 = self.convert(doc2).values
+        k = next(i for i in range(1, 33) if sc.P_DESTS[int(v2[f"mod{i}_dest"])] == "A LEVEL" and sc.P_SOURCES[int(v2[f"mod{i}_source"])] == "ENV 1")
+        self.assertAlmostEqual(v2[f"mod{k}_amount"], 0.36, places=3)
+        self.assertEqual(v2[f"mod{k}_curve"], -0.5)
         doc["Macro1"] = {"plainParams": {"kParamValue": 0.78125}}       # under 1%: not 78%
         self.assertAlmostEqual(self.convert(doc).values["macro2"], 0.0078125)
         self.assertTrue(any(k[0] == "ENV 1" for k in r))
@@ -684,7 +694,11 @@ class Converting(unittest.TestCase):
         from pocketry.audio.host import wavetables as wt
         self.assertEqual(wt.frame_length(out / doc["wavetables"]["a"]), 2048)
         loud = sc.loudness(doc["values"], doc, out)
-        self.assertAlmostEqual(loud, sc.LOUDNESS, delta=sc.LOUDNESS * 0.15)   # evened out by LEVEL
+        if doc["values"]["level"] < 1.0:
+            self.assertAlmostEqual(loud, sc.LOUDNESS, delta=sc.LOUDNESS * 0.15)   # evened out by LEVEL
+        else:   # a quiet one: LEVEL at full and still under (its velocity route squared, as Serum's)
+            self.assertLess(loud, sc.LOUDNESS)
+            self.assertIn("quiet: LEVEL at full and still under the others", notes)
 
     def test_a_table_another_preset_embeds_is_used(self):
         other = preset_doc(presetName="key_two")
