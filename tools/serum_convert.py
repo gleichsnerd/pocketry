@@ -209,7 +209,7 @@ P_DESTS = ("OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|
          "|A BALANCE|B BALANCE|C BALANCE|SUB BALANCE|NOISE BALANCE"
          + "".join(f"|FX {i} WET LO" for i in range(1, 13)) + "".join(f"|FX {i} WET HI" for i in range(1, 13))).split("|")
 FILTER_TYPES = ("OFF|LOW 12|LOW 24|HIGH 12|HIGH 24|BAND|NOTCH|COMB|LOW 6|LOW 18|BAND 24|PEAK|ALLPASS|FORMANT|"
-                "LADDER|COMB-|DIFFUSE").split("|")
+                "LADDER|COMB-|DIFFUSE|RING").split("|")
 WARPS = ("OFF|BEND|SYNC|PWM|ASYM|MIRROR|FLIP|QUANTIZE|PHASE DIST|SELF FM|FM|AM|RING|FOLD|DRIVE|LOW-PASS|"
          "HIGH-PASS|EVEN/ODD").split("|")
 FX_TYPES = ("OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|"
@@ -261,6 +261,12 @@ def filter_type(name: str) -> tuple[int, bool]:
         # Serum's reverb filter tilts hard toward its cutoff, cutting what's below and above
         # (fitted on warm heart, the only factory preset with one: a 24 dB band beats diffusion)
         return 10, False
+    if n in ("RM", "RMT"):
+        return 17, n == "RM"   # Serum's ring mod filters: the sound times a sine at the cutoff (x2: taken as one)
+    if n == "BandReject":
+        return 6, True
+    if n in ("PZ_SVF", "Exp"):
+        return 1, False
     if "Diffus" in n:
         return 16, False
     if re.match(r"LH\d", n):

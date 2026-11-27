@@ -20,7 +20,7 @@ from test_string import peak_hz, rms
 SRC = "OFF|ENV 1|ENV 2|ENV 3|LFO 1|LFO 2|LFO 3|LFO 4|VELOCITY|KEY|MACRO 1|MACRO 2|MACRO 3|MACRO 4|NOTE RANDOM|ENV 4|LFO 5|LFO 6|LFO 7|LFO 8|LFO 9|LFO 10|MACRO 5|MACRO 6|MACRO 7|MACRO 8|PRESSURE|PITCH BEND|NOTE RANDOM 2|SLIDE".split("|")
 FX = "OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|UTILITY|CONVOLVE".split("|")
 WARPS = "OFF|BEND|SYNC|PWM|ASYM|MIRROR|FLIP|QUANTIZE|PHASE DIST|SELF FM|FM|AM|RING|FOLD|DRIVE|LOW-PASS|HIGH-PASS|EVEN/ODD".split("|")
-FILTERS = "OFF|LOW 12|LOW 24|HIGH 12|HIGH 24|BAND|NOTCH|COMB|LOW 6|LOW 18|BAND 24|PEAK|ALLPASS|FORMANT|LADDER|COMB-|DIFFUSE".split("|")
+FILTERS = "OFF|LOW 12|LOW 24|HIGH 12|HIGH 24|BAND|NOTCH|COMB|LOW 6|LOW 18|BAND 24|PEAK|ALLPASS|FORMANT|LADDER|COMB-|DIFFUSE|RING".split("|")
 
 
 def dest(name):
@@ -391,6 +391,14 @@ class Full(unittest.TestCase):
             if bip == 2.0:
                 self.assertGreater(min(semis), -0.3)          # never below the note
                 self.assertGreater(max(semis), 0.6)           # but up to a semitone above
+
+    def test_ring_filter(self):
+        """RING multiplies the sound by a sine at the cutoff: a 220 Hz sine ringed at 100 Hz is 120 and 320."""
+        s = self.synth(**QUIET_FX, a_position=0.0, a_random=0.0, f1_type=FILTERS.index("RING"), f1_cutoff=100.0,
+                       f1_key=0.0, f1_var=0.0)
+        x = self.play(s, 57, SR // 2)[SR // 10:]
+        self.assertGreater(tone_at(x, 120.0), tone_at(x, 220.0) * 10)
+        self.assertGreater(tone_at(x, 320.0), tone_at(x, 220.0) * 10)
 
     def test_mod_wheel_source(self):
         """MOD WHEEL is a held 0..1 source: with the wheel up a pitch route bends the note."""

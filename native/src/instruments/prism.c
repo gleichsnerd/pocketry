@@ -25,7 +25,7 @@
  *   NOISE: LEVEL, COLOR, TYPE (WHITE, SAMPLE), PITCH (the sample follows the
  *     key), ROUTE, PHASE, RANDOM.
  *   F1, F2: TYPE (OFF, LOW 12/24, HIGH 12/24, BAND, NOTCH, COMB, LOW 6,
- *     LOW 18, BAND 24, PEAK, ALLPASS, FORMANT, LADDER, COMB-, DIFFUSE),
+ *     LOW 18, BAND 24, PEAK, ALLPASS, FORMANT, LADDER, COMB-, DIFFUSE, RING),
  *     CUTOFF, RESO, DRIVE, KEY, MIX, VAR (what each kind does with it: PEAK
  *     its gain, FORMANT the vowel, ALLPASS its stages, COMB its damping,
  *     LADDER its bass), SPREAD (left and right cutoffs apart). ROUTE:
@@ -158,9 +158,9 @@ enum { R_F1, R_F2, R_BOTH, R_DIRECT };
     {p "_scan", P " SCAN", "x", -2.f, 2.f, 0.f, 0},                                           \
     {p "_balance", P " BALANCE", "", 0.f, 1.f, 0.5f, 0},                                       \
     {p "_stack", P " STACK", STACKS, 0.f, STACK_COUNT - 1.f, 0.f, PK_PARAM_STEPPED}
-#define FILTER_TYPES "OFF|LOW 12|LOW 24|HIGH 12|HIGH 24|BAND|NOTCH|COMB|LOW 6|LOW 18|BAND 24|PEAK|ALLPASS|FORMANT|LADDER|COMB-|DIFFUSE"
+#define FILTER_TYPES "OFF|LOW 12|LOW 24|HIGH 12|HIGH 24|BAND|NOTCH|COMB|LOW 6|LOW 18|BAND 24|PEAK|ALLPASS|FORMANT|LADDER|COMB-|DIFFUSE|RING"
 enum { FT_OFF, FT_LP12, FT_LP24, FT_HP12, FT_HP24, FT_BAND, FT_NOTCH, FT_COMB, FT_LP6, FT_LP18, FT_BAND24, FT_PEAK,
-       FT_ALLPASS, FT_FORMANT, FT_LADDER, FT_COMBN, FT_DIFFUSE, FT_COUNT };
+       FT_ALLPASS, FT_FORMANT, FT_LADDER, FT_COMBN, FT_DIFFUSE, FT_RING, FT_COUNT };
 #define FILTER_PARAMS(p, P, on)                                                            \
     {p "_type", P " TYPE", FILTER_TYPES, 0.f, FT_COUNT - 1.f, on, PK_PARAM_STEPPED},        \
     {p "_cutoff", P " CUTOFF", "Hz", 20.f, 20000.f, 2000.f, PK_PARAM_LOG},                  \
@@ -1078,6 +1078,7 @@ static void osc_block(prism *m, pvoice *v, int w, const osc_now *o, int n, const
 typedef struct {
     int type;
     float g[2], k, drive, mix, gain, ig, var, a1[2]; /* per channel: g (svf), a1 (one-poles); ig 1/sqrt(gain) */
+    float inc[2];     /* RING: the carrier, cycles a sample */
     int delay[2];
     float fb, damp;
     float fg[3], fk;  /* FORMANT: three bands */
@@ -1102,6 +1103,7 @@ static void filt_setup(prism *m, int which, float note, const float *mod, filt_n
         float cc = clampf(cut * powf(2.f, (c ? 1.f : -1.f) * spread), 20.f, m->sr * 0.45f);
         f->g[c] = pk_svf_g(cc, m->sr);
         f->a1[c] = 1.f - expf(-6.2831853f * cc / m->sr);
+        f->inc[c] = cc / m->sr;
         int d = (int)(m->sr / cc + 0.5f);
         f->delay[c] = d < 1 ? 1 : (d >= COMB_MAX / 4 - 1 && f->type == FT_DIFFUSE ? COMB_MAX / 4 - 2 : (d >= COMB_MAX ? COMB_MAX - 1 : d));
     }
@@ -1182,6 +1184,12 @@ static inline float filt_run(const filt_now *f, pvoice *v, int which, int ch, fl
             y += band * (b == 0 ? 1.f : b == 1 ? 0.7f : 0.4f);
         }
         y *= 1.5f;
+        break;
+    }
+    case FT_RING: { /* the input times a sine at the cutoff (keyed like any cutoff); VAR leaves some dry under it */
+        st[6] += f->inc[ch];
+        if (st[6] >= 1.f) st[6] -= 1.f;
+        y = in * (sinf(6.2831853f * st[6]) * (1.f - 0.5f * f->var) + 0.5f * f->var);
         break;
     }
     case FT_LADDER: { /* four one-poles with the output fed back, each saturating */
