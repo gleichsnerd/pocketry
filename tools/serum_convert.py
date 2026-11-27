@@ -1415,10 +1415,13 @@ class Convert:
             # a unipolar source, and a bipolar one spans the same range centred (half each way).
             # Prism's bipolar stretches a unipolar source to -1..1 at the same amount, so those
             # take half; Fine's routes go to PITCH (200 cents of its 48 semitones), which a full route can reach
-            if bip and sname.startswith(("ENV", "MACRO", "VELOCITY")):
+            # Serum's LFOs run 0..1 as sources: a plain route moves its destination up from the
+            # knob only (Prism's swing -1..1, so they take BIPOLAR UNI), and a bipolar one swings
+            # half the span each way (Prism's native swing, at half the amount)
+            if bip and sname.startswith(("ENV", "MACRO", "VELOCITY", "LFO")):
                 amt *= 0.5
-            if s.get("destModuleParamName") == "kParamFine" and sname.startswith("LFO"):
-                amt *= 0.5   # an LFO swings both ways about the knob: half the span each way
+            if sname.startswith("LFO"):
+                bip = 0.0 if bip else 2.0
             a = clamp(amt * scale, -1, 1)
             if self.stepped(s, sname, aname, dname, a, bip):
                 continue

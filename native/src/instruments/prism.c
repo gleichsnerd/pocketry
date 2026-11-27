@@ -233,7 +233,7 @@ static inline int d_lfo(int l) { return l < 4 ? 25 + l : 44 + (l - 4); }
     {"mod" #n "_amount", "MOD " #n " AMOUNT", "", -1.f, 1.f, 0.f, 0},                             \
     {"mod" #n "_aux", "MOD " #n " AUX", SOURCES, 0.f, S_COUNT - 1.f, 0.f, PK_PARAM_STEPPED},       \
     {"mod" #n "_curve", "MOD " #n " CURVE", "", -1.f, 1.f, 0.f, 0},                               \
-    {"mod" #n "_bipolar", "MOD " #n " BIPOLAR", "OFF|ON", 0.f, 1.f, 0.f, PK_PARAM_STEPPED}
+    {"mod" #n "_bipolar", "MOD " #n " BIPOLAR", "OFF|ON|UNI", 0.f, 2.f, 0.f, PK_PARAM_STEPPED}
 #define FX_PARAMS(n)                                                                          \
     {"fx" #n "_type", "FX " #n " TYPE", FX_NAMES, 0.f, FX_TYPES - 1.f, 0.f, PK_PARAM_STEPPED},    \
     {"fx" #n "_mix", "FX " #n " MIX", "", 0.f, 1.f, 0.3f, 0},                                     \
@@ -1282,7 +1282,10 @@ static inline int macro_src(int k) { return k < 4 ? S_MACRO1 + k : S_MACRO5 + (k
 
 static inline float route_value(const route_t *r, const float *src) {
     float s = src[r->src];
-    if (r->bip && unipolar(r->src)) s = 2.f * s - 1.f;
+    /* BIPOLAR: OFF takes the source as it is, ON stretches a 0..1 source to -1..1, UNI squeezes a
+     * swinging one (an LFO, a random) to 0..1, so it moves its destination one way only */
+    if (r->bip == 1 && unipolar(r->src)) s = 2.f * s - 1.f;
+    else if (r->bip == 2 && !unipolar(r->src)) s = 0.5f * (s + 1.f);
     if (r->curve != 0.f) s = (s < 0.f ? -1.f : 1.f) * powf(fabsf(s), powf(4.f, -r->curve));
     float v = s * r->amt;
     if (r->aux > S_OFF) v *= src[r->aux];
@@ -1717,7 +1720,7 @@ static void prism_process(void *self, float *io, int frames) {
         const float *q = m->p + prism_MOD + MP_N * r;
         int s = (int)(q[MP_SRC] + 0.5f), d = (int)(q[MP_DST] + 0.5f), a = (int)(q[MP_AUX] + 0.5f);
         if (s > S_OFF && s < S_COUNT && d > D_OFF && d < D_COUNT && q[MP_AMT] != 0.f)
-            routes[nr++] = (route_t){s, d, a > S_OFF && a < S_COUNT ? a : S_OFF, q[MP_BIP] >= 0.5f, q[MP_AMT], q[MP_CURVE]};
+            routes[nr++] = (route_t){s, d, a > S_OFF && a < S_COUNT ? a : S_OFF, (int)(q[MP_BIP] + 0.5f), q[MP_AMT], q[MP_CURVE]};
     }
     /* the FREE LFOs move once for everyone */
     float free_now[NLFO];

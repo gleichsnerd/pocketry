@@ -235,7 +235,7 @@ class Converting(unittest.TestCase):
         self.assertIn(("KEY", "F1 CUTOFF", round(0.2 * sc.CUT_MOD * 60 / 127, 4), "OFF"), r)
         self.assertIn(("LFO 1", "A POSITION", -0.5, "OFF"), r)
         self.assertIn(("MACRO 1", "F1 CUTOFF", round(0.4 * sc.CUT_MOD, 4), "OFF"), r)
-        self.assertIn(("LFO 1", "B PITCH", round(100 / 4800, 4), "MACRO 1"), r)   # +-100 cents, scaled by the macro
+        self.assertIn(("LFO 1", "B PITCH", round(200 / 4800, 4), "MACRO 1"), r)   # up to 200 cents, one way (UNI), by the macro
         self.assertIn(("ENV 1", "FX 2 MIX", 0.3, "OFF"), r)            # Serum's effect 1 of its rack is our FX 2
         self.assertEqual(c.macro_names[0], "OPEN UP")
 

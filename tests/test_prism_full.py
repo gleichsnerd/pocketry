@@ -377,6 +377,21 @@ class Full(unittest.TestCase):
         self.assertLess(rms(self.play(self.synth(**comp, rack_drive=24.0), 57, SR // 4)),
                         rms(self.play(self.synth(**comp), 57, SR // 4)) * 0.7)      # the limiter bites harder
 
+    def test_route_bipolar_uni_moves_one_way(self):
+        """BIPOLAR UNI squeezes a swinging LFO to 0..1: a pitch route then only bends upward."""
+        k = {**QUIET_FX, "f1_type": 0, "lfo1_rate": 4.0, "lfo1_shape": 0.0,
+             "mod1_source": float(SRC.index("LFO 1")), "mod1_dest": float(dest("A PITCH")),
+             "mod1_amount": 1.0 / 48}
+        hz0 = 440 * 2 ** ((57 - 69) / 12)
+        for bip, lo, hi in ((0.0, -1.5, 1.5), (2.0, -0.2, 1.5)):
+            x = self.play(self.synth(**k, mod1_bipolar=bip), 57, SR)
+            seg = SR // 8
+            semis = [12 * math.log2(peak_hz(x[i:i + seg], hz0 * 0.8, hz0 * 1.25) / hz0) for i in range(0, len(x) - seg, seg)]
+            self.assertGreater(min(semis), lo - 0.3)
+            if bip == 2.0:
+                self.assertGreater(min(semis), -0.3)          # never below the note
+                self.assertGreater(max(semis), 0.6)           # but up to a semitone above
+
     def test_fx_filter_slope(self):
         """SLOPE low: the FX filter's low-pass falls 6 dB an octave, gentler than its 12 dB."""
         base = {**QUIET_FX, "f1_type": 0, "fx1_type": FX.index("FILTER"), "fx1_mix": 1.0,
