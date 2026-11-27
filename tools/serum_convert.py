@@ -1075,7 +1075,7 @@ class Convert:
             val = pp(m).get("kParamValue", 0.0)
             # (a test render moved a Fine route by twice the macro's setting, but doubling broke the
             # factory presets that lean on macros: kept as set, an open question)
-            self.values[f"macro{k + 1}"] = clamp(val / 100 if val > 1 else val, 0, 1)
+            self.values[f"macro{k + 1}"] = clamp(val / 100, 0, 1)   # 0-100 always (t116-t122)
             self.macro_names[k] = str(m.get("name") or "").strip()
 
     def set_voice(self):

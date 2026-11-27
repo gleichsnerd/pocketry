@@ -378,6 +378,8 @@ class Converting(unittest.TestCase):
         doc["VoiceFilter0"] = {"plainParams": {"kParamEnable": 1.0}}
         r = {(x[0], x[1]): x[2] for x in self.routes(self.convert(doc).values)}
         self.assertAlmostEqual(r[("MACRO 1", "A PITCH")], round(200 / 4800, 4), places=4)   # 200 cents a full route
+        doc["Macro1"] = {"plainParams": {"kParamValue": 0.78125}}       # under 1%: not 78%
+        self.assertAlmostEqual(self.convert(doc).values["macro2"], 0.0078125)
         self.assertTrue(any(k[0] == "ENV 1" for k in r))
 
     def test_round_four_filters_and_effects(self):
