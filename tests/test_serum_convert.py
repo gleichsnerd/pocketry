@@ -235,7 +235,7 @@ class Converting(unittest.TestCase):
         self.assertIn(("KEY", "F1 CUTOFF", round(0.2 * sc.CUT_MOD * 60 / 127, 4), "OFF"), r)
         self.assertIn(("LFO 1", "A POSITION", -0.5, "OFF"), r)
         self.assertIn(("MACRO 1", "F1 CUTOFF", round(0.4 * sc.CUT_MOD, 4), "OFF"), r)
-        self.assertIn(("LFO 1", "B FINE", 1.0, "MACRO 1"), r)           # scaled by the macro, live
+        self.assertIn(("LFO 1", "B PITCH", round(100 / 4800, 4), "MACRO 1"), r)   # +-100 cents, scaled by the macro
         self.assertIn(("ENV 1", "FX 2 MIX", 0.3, "OFF"), r)            # Serum's effect 1 of its rack is our FX 2
         self.assertEqual(c.macro_names[0], "OPEN UP")
 
@@ -362,6 +362,23 @@ class Converting(unittest.TestCase):
         n = next(i for i in range(1, 13) if sc.FX_TYPES[int(v[f"fx{i}_type"])] == "CHORUS")
         self.assertAlmostEqual(v[f"fx{n}_whi"], 1800.0)
         self.assertEqual(v[f"fx{n}_e"], 1.0)                             # its own tone left open
+
+    def test_sfz_paths_with_double_slashes_and_route_spans(self):
+        r = sc.sfz_regions("// a comment\n<region> sample=RDE88_V Samples//XFRde88 V1 A-1.flac lokey=1")
+        self.assertEqual(r[0]["sample"], "RDE88_V Samples//XFRde88 V1 A-1.flac")
+        # measured: a route spans its destination's range; bipolar spans it centred (half a way)
+        doc = preset_doc()
+        doc["Macro0"] = {"plainParams": {"kParamValue": 50.0}}
+        doc["ModSlot20"] = {"source": [25, 0], "destModuleTypeString": "Oscillator", "destModuleID": 0,
+                            "destModuleParamID": 5, "destModuleParamName": "kParamFine",
+                            "plainParams": {"kParamAmount": 100.0}}
+        doc["ModSlot21"] = {"source": [2, 0], "destModuleTypeString": "VoiceFilter", "destModuleID": 0,
+                            "destModuleParamID": 3, "destModuleParamName": "kParamFreq",
+                            "plainParams": {"kParamAmount": 40.0, "kParamBipolar": 1.0}}
+        doc["VoiceFilter0"] = {"plainParams": {"kParamEnable": 1.0}}
+        r = {(x[0], x[1]): x[2] for x in self.routes(self.convert(doc).values)}
+        self.assertAlmostEqual(r[("MACRO 1", "A PITCH")], round(200 / 4800, 4), places=4)   # 200 cents a full route
+        self.assertTrue(any(k[0] == "ENV 1" for k in r))
 
     def test_round_four_filters_and_effects(self):
         """Measured in Serum (t99-t115): where filter types land, the FX filter's default slope, the

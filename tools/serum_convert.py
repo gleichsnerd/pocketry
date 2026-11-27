@@ -456,7 +456,7 @@ def safe(name: str) -> str:
 def sfz_regions(text: str) -> list:
     """The <region>s of an SFZ, each with its <group>'s opcodes under its own."""
     out, group, cur, where = [], {}, None, None
-    for tok in re.findall(r"<\w+>|[\w]+=(?:[^=<]+?)(?=\s+\w+=|\s*<|\s*$)", re.sub(r"//[^\n]*", "", text)):
+    for tok in re.findall(r"<\w+>|[\w]+=(?:[^=<]+?)(?=\s+\w+=|\s*<|\s*$)", re.sub(r"(?:^|(?<=\s))//[^\n]*", "", text)):
         if tok.startswith("<"):
             if cur is not None:
                 out.append(cur)
@@ -1253,7 +1253,7 @@ class Convert:
                 return self._no("to an oscillator Prism lacks")
             W = "ABC"[i]
             table = {"kParamVolume": (f"{W} LEVEL", 1.0), "kParamPan": (f"{W} PAN", 1.0),
-                     "kParamFine": (f"{W} FINE", 1.0), "kParamDetune": (f"{W} DETUNE", 1.0),
+                     "kParamFine": (f"{W} PITCH", 200 / 4800), "kParamDetune": (f"{W} DETUNE", 1.0),
                      "kParamOctave": (f"{W} PITCH", 2.0), "kParamSemi": (f"{W} PITCH", 0.5),
                      "kParamPitch": (f"{W} PITCH", 0.5), "kParamCoarsePit": (f"{W} PITCH", 2.0),
                      "kParamPosition": (f"{W} POSITION", 1.0), "kParamStart": (f"{W} START", 1.0),
@@ -1411,6 +1411,14 @@ class Convert:
             if dest is None:
                 continue
             dname, scale = dest
+            # measured (t116-t124, on Fine): a Serum route spans its destination's whole range from
+            # a unipolar source, and a bipolar one spans the same range centred (half each way).
+            # Prism's bipolar stretches a unipolar source to -1..1 at the same amount, so those
+            # take half; Fine's routes go to PITCH (200 cents of its 48 semitones), which a full route can reach
+            if bip and sname.startswith(("ENV", "MACRO", "VELOCITY")):
+                amt *= 0.5
+            if s.get("destModuleParamName") == "kParamFine" and sname.startswith("LFO"):
+                amt *= 0.5   # an LFO swings both ways about the knob: half the span each way
             a = clamp(amt * scale, -1, 1)
             if self.stepped(s, sname, aname, dname, a, bip):
                 continue
