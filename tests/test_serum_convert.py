@@ -526,7 +526,7 @@ class Converting(unittest.TestCase):
                                            log=lambda *_: None, balance=False)
         d = json.loads(jp.read_text())
         self.assertEqual(d["samples"]["c"][0]["path"], "samples/Strings.wav")
-        self.assertEqual(d["samples"]["c"][0]["root"], 60)              # its pitch, found
+        self.assertEqual(d["samples"]["c"][0]["root"], 60)              # Serum: middle C without a baseNote (t128)
         self.assertTrue((out / d["samples"]["b"][1]["path"]).is_file())
 
     def test_granular_and_spectral_oscillators_come_over_as_prisms(self):

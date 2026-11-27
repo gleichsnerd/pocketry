@@ -818,7 +818,9 @@ class Convert:
             self.note(f"osc {'ABC'[i]}'s sample '{Path(str(rel or '?')).name}' not found: give --serum your Serum folder")
             return
         v[f"{w}_type"] = {"Sample": 1.0, "Granular": 2.0, "Spectral": 3.0}[mode]
-        self.samples[w] = [self.zone(found, -1, rel=str(rel))]  # root: found when it's written
+        # measured (t128, t129): without a baseNote Serum takes a sample's root as middle C (60),
+        # whatever pitch it sounds at; with one, that note
+        self.samples[w] = [self.zone(found, int(s.get("baseNote", 60)), rel=str(rel))]
         self.set_loop(w, p, pp(s))
         q = pp(s)
         if mode == "Sample":
