@@ -105,7 +105,7 @@
 #define COMB_MAX 4096 /* the comb's longest delay: below 12 Hz at 48 kHz */
 #define LFO_TAB 256
 #define LUT_N 256    /* a phase warp, as a curve this many steps long */
-#define MAX_ZONES 64
+#define MAX_ZONES 128 /* a factory piano: 128 (velocity layers over the keys) */
 #define CHUNK 512     /* the rack runs on this many frames at a time */
 #define MAX_WORKERS 7 /* threads beside the audio thread that may take voices */
 #define SHARE_FROM 40 /* voices x (copies + 2) from which the workers are woken */
@@ -192,10 +192,10 @@ enum { LS_SINE, LS_TRI, LS_UP, LS_DOWN, LS_SQUARE, LS_RANDOM, LS_SMOOTH, LS_DRAW
 #define SOURCES                                                                                                     \
     "OFF|ENV 1|ENV 2|ENV 3|LFO 1|LFO 2|LFO 3|LFO 4|VELOCITY|KEY|MACRO 1|MACRO 2|MACRO 3|MACRO 4|NOTE RANDOM|ENV 4|" \
     "LFO 5|LFO 6|LFO 7|LFO 8|LFO 9|LFO 10|MACRO 5|MACRO 6|MACRO 7|MACRO 8|PRESSURE|PITCH BEND|NOTE RANDOM 2|SLIDE|" \
-    "RISE|FALL"
+    "RISE|FALL|MOD WHEEL"
 enum { S_OFF, S_ENV1, S_ENV2, S_ENV3, S_LFO1, S_LFO2, S_LFO3, S_LFO4, S_VEL, S_KEY, S_MACRO1, S_MACRO2, S_MACRO3,
        S_MACRO4, S_RANDOM, S_ENV4, S_LFO5, S_LFO6, S_LFO7, S_LFO8, S_LFO9, S_LFO10, S_MACRO5, S_MACRO6, S_MACRO7,
-       S_MACRO8, S_PRESSURE, S_BEND, S_RANDOM2, S_SLIDE, S_RISE, S_FALL, S_COUNT }; /* 32 at most: a mask */
+       S_MACRO8, S_PRESSURE, S_BEND, S_RANDOM2, S_SLIDE, S_RISE, S_FALL, S_WHEEL, S_COUNT }; /* 64 at most: a mask */
 #define DESTS                                                                                                    \
     "OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|B PITCH|B FINE|B POSITION|B WARP|"      \
     "B DETUNE|B PAN|SUB LEVEL|NOISE LEVEL|F1 CUTOFF|F1 RESO|F1 DRIVE|F1 MIX|F2 CUTOFF|F2 RESO|F2 DRIVE|F2 MIX|"   \
@@ -211,14 +211,15 @@ enum { S_OFF, S_ENV1, S_ENV2, S_ENV3, S_LFO1, S_LFO2, S_LFO3, S_LFO4, S_VEL, S_K
     "F1 LEVEL|F2 LEVEL|NOISE COLOR|NOISE PAN|SUB PAN|SUB PITCH|A WIDTH|B WIDTH|C WIDTH|A SCAN|B SCAN|C SCAN|"   \
     "LFO 1 SMOOTH|LFO 2 SMOOTH|LFO 3 SMOOTH|LFO 4 SMOOTH|LFO 5 SMOOTH|LFO 6 SMOOTH|LFO 7 SMOOTH|LFO 8 SMOOTH|LFO 9 SMOOTH|LFO 10 SMOOTH|LFO 1 PHASE|LFO 2 PHASE|LFO 3 PHASE|LFO 4 PHASE|LFO 5 PHASE|LFO 6 PHASE|LFO 7 PHASE|LFO 8 PHASE|LFO 9 PHASE|LFO 10 PHASE|"   \
     "FX 1 LEVEL|FX 2 LEVEL|FX 3 LEVEL|FX 4 LEVEL|FX 5 LEVEL|FX 6 LEVEL|FX 7 LEVEL|FX 8 LEVEL|FX 9 LEVEL|FX 10 LEVEL|FX 11 LEVEL|FX 12 LEVEL|FX 1 LO CUT|FX 2 LO CUT|FX 3 LO CUT|FX 4 LO CUT|FX 5 LO CUT|FX 6 LO CUT|FX 7 LO CUT|FX 8 LO CUT|FX 9 LO CUT|FX 10 LO CUT|FX 11 LO CUT|FX 12 LO CUT|FX 1 HI CUT|FX 2 HI CUT|FX 3 HI CUT|FX 4 HI CUT|FX 5 HI CUT|FX 6 HI CUT|FX 7 HI CUT|FX 8 HI CUT|FX 9 HI CUT|FX 10 HI CUT|FX 11 HI CUT|FX 12 HI CUT|"   \
-    "AMP CURVE A|AMP CURVE D|AMP CURVE R|ENV 2 CURVE A|ENV 2 CURVE D|ENV 2 CURVE R|ENV 3 CURVE A|ENV 3 CURVE D|ENV 3 CURVE R|ENV 4 CURVE A|ENV 4 CURVE D|ENV 4 CURVE R|A PHASE|B PHASE|C PHASE|A BALANCE|B BALANCE|C BALANCE|SUB BALANCE|NOISE BALANCE"
+    "AMP CURVE A|AMP CURVE D|AMP CURVE R|ENV 2 CURVE A|ENV 2 CURVE D|ENV 2 CURVE R|ENV 3 CURVE A|ENV 3 CURVE D|ENV 3 CURVE R|ENV 4 CURVE A|ENV 4 CURVE D|ENV 4 CURVE R|A PHASE|B PHASE|C PHASE|A BALANCE|B BALANCE|C BALANCE|SUB BALANCE|NOISE BALANCE|"   \
+    "FX 1 WET LO|FX 2 WET LO|FX 3 WET LO|FX 4 WET LO|FX 5 WET LO|FX 6 WET LO|FX 7 WET LO|FX 8 WET LO|FX 9 WET LO|FX 10 WET LO|FX 11 WET LO|FX 12 WET LO|FX 1 WET HI|FX 2 WET HI|FX 3 WET HI|FX 4 WET HI|FX 5 WET HI|FX 6 WET HI|FX 7 WET HI|FX 8 WET HI|FX 9 WET HI|FX 10 WET HI|FX 11 WET HI|FX 12 WET HI"
 /* destinations keep their numbers (presets store them): ones added later go on the end */
 enum { D_OFF, D_SUB = 15, D_NOISE = 16, D_F1_CUT = 17, D_F2_CUT = 21, D_AMP = 29, D_PAN = 30, D_PITCH = 31,
        D_F1_VAR = 42, D_ENV = 50, D_FX_MIX = 65, D_FX_A = 73, D_FX_B = 81, D_FX9_MIX = 89, D_FX9_A = 93,
        D_FX9_B = 97, D_BUS = 101, D_AMPENV = 103, D_FX_C = 107 /* C-F, 12 slots each */, D_F_LEVEL = 155,
        D_NZ_COLOR = 157, D_NZ_PAN = 158, D_SUB_PAN = 159, D_SUB_PITCH = 160, D_WIDTH0 = 161, D_SCAN0 = 164,
        D_LFO_SMOOTH0 = 167, D_LFO_PHASE0 = 177, D_FX_OUT = 187, D_FX_LO = 199, D_FX_HI = 211,
-       D_AMP_CURVE = 223, D_ENV_CURVE = 226, D_OPHASE0 = 235, D_BALANCE0 = 238, D_COUNT = 243 };
+       D_AMP_CURVE = 223, D_ENV_CURVE = 226, D_OPHASE0 = 235, D_BALANCE0 = 238, D_FX_WLO = 243, D_FX_WHI = 255, D_COUNT = 267 };
 static inline int d_fx_mix(int s) { return s < 8 ? D_FX_MIX + s : D_FX9_MIX + s - 8; }
 static inline int d_fx_a(int s) { return s < 8 ? D_FX_A + s : D_FX9_A + s - 8; }
 static inline int d_fx_b(int s) { return s < 8 ? D_FX_B + s : D_FX9_B + s - 8; }
@@ -264,7 +265,7 @@ enum { EP_A, EP_D, EP_S, EP_R, EP_H, EP_CA, EP_CD, EP_CR, EP_N };
 enum { LP_RATE, LP_SYNC, LP_SHAPE, LP_MODE, LP_PHASE, LP_RISE, LP_SMOOTH, LP_N };
 enum { MP_SRC, MP_DST, MP_AMT, MP_AUX, MP_CURVE, MP_BIP, MP_N };
 enum { FP_TYPE, FP_MIX, FP_K, FP_PLACE = FP_K + FX_KNOBS, FP_OUT, FP_LO, FP_HI, FP_WLO, FP_WHI, FP_N };
-enum { BS_SEND1, BS_SEND2, BS_SPLIT_LO, BS_SPLIT_HI, BS_DRIVE, BS_RETURN, BS_N };
+enum { BS_SEND1, BS_SEND2, BS_SPLIT_LO, BS_SPLIT_HI, BS_DRIVE, BS_RETURN, BS_WHEEL, BS_N };
 enum { AE_HOLD, AE_CA, AE_CD, AE_CR, AE_RISE, AE_RSYNC, AE_FALL, AE_N };
 enum { prism_A = 0, prism_SUB = NOSC * OSC_N, prism_NOISE = prism_SUB + 5, prism_F1 = prism_NOISE + 8,
        prism_F2 = prism_F1 + FL_N, prism_ROUTE = prism_F2 + FL_N, prism_ENV = prism_ROUTE + 1,
@@ -324,6 +325,7 @@ static const pk_param_info prism_params[prism_COUNT] = {
     {"split_high", "SPLIT HIGH", "Hz", 500.f, 16000.f, 3000.f, PK_PARAM_LOG},
     {"rack_drive", "RACK DRIVE", "dB", 0.f, 36.f, 0.f, 0},
     {"bus_return", "BUS RETURN", "AFTER|INTO", 0.f, 1.f, 0.f, PK_PARAM_STEPPED},
+    {"mod_wheel", "MOD WHEEL", "", 0.f, 1.f, 0.f, 0}, /* where the wheel sits: the MOD WHEEL source */
     {"amp_hold", "HOLD", "ms", 0.f, 5000.f, 0.f, 0},
     {"amp_curve_a", "CURVE A", "", -1.f, 1.f, 0.f, 0},
     {"amp_curve_d", "CURVE D", "", -1.f, 1.f, 0.f, 0},
@@ -1275,7 +1277,8 @@ static void prism_start(prism *m, int i, int fresh) {
 
 static inline int unipolar(int s) {
     return (s >= S_ENV1 && s <= S_ENV3) || s == S_ENV4 || s == S_VEL || (s >= S_MACRO1 && s <= S_MACRO4) ||
-           (s >= S_MACRO5 && s <= S_MACRO8) || s == S_PRESSURE || s == S_SLIDE || s == S_RISE || s == S_FALL;
+           (s >= S_MACRO5 && s <= S_MACRO8) || s == S_PRESSURE || s == S_SLIDE || s == S_RISE || s == S_FALL ||
+           s == S_WHEEL;
 }
 static inline int lfo_src(int l) { return l < 4 ? S_LFO1 + l : S_LFO5 + (l - 4); }
 static inline int macro_src(int k) { return k < 4 ? S_MACRO1 + k : S_MACRO5 + (k - 4); }
@@ -1292,7 +1295,8 @@ static inline float route_value(const route_t *r, const float *src) {
     return v;
 }
 static inline int dest_is_fx(int d) { /* the rack's, sends included */
-    return (d >= D_FX_MIX && d < D_AMPENV) || (d >= D_FX_C && d < D_F_LEVEL) || (d >= D_FX_OUT && d < D_AMP_CURVE);
+    return (d >= D_FX_MIX && d < D_AMPENV) || (d >= D_FX_C && d < D_F_LEVEL) || (d >= D_FX_OUT && d < D_AMP_CURVE) ||
+           (d >= D_FX_WLO && d < D_COUNT);
 }
 
 /* ---- the whole: voices into the mix, then the rack ---------------------------------------------- */
@@ -1337,9 +1341,9 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
     const float bend = m->poly.bend / 12.f;
     /* the sources some route reads: an envelope or LFO no route reads isn't worked out (the
      * newest voice works all of them out, for the views) */
-    uint32_t used = 0;
-    for (int r = 0; r < nr; r++) used |= 1u << routes[r].src | 1u << routes[r].aux;
-    if (vi == m->newest) used = ~0u;
+    uint64_t used = 0;
+    for (int r = 0; r < nr; r++) used |= 1ull << routes[r].src | 1ull << routes[r].aux;
+    if (vi == m->newest) used = ~0ull;
     {
         pk_voice *pv = &m->poly.v[vi];
         pvoice *v = &m->v[vi];
@@ -1356,6 +1360,7 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
             src[S_RANDOM2] = v->rnd2 * 2.f - 1.f;
             src[S_PRESSURE] = fmaxf(m->press, v->press);
             src[S_SLIDE] = fmaxf(m->slide, v->slide);
+            src[S_WHEEL] = m->p[prism_BUS + BS_WHEEL];
             { /* RISE over RISE TIME (or bars of the song's tempo), FALL over FALL TIME once let go */
                 const float *aq = m->p + prism_AMPENV;
                 static const float beats[9] = {0.f, 1.f, 2.f, 4.f, 8.f, 16.f, 32.f, 64.f, 128.f};
@@ -1750,6 +1755,7 @@ static void prism_process(void *self, float *io, int frames) {
         if ((int)(m->p[prism_LFO + LP_N * l + LP_MODE] + 0.5f) == 0) fsrc[lfo_src(l)] = free_now[l];
     fsrc[S_PRESSURE] = fmaxf(fsrc[S_PRESSURE], m->press);
     fsrc[S_BEND] = clampf(m->poly.bend / 12.f, -1.f, 1.f);
+    fsrc[S_WHEEL] = m->p[prism_BUS + BS_WHEEL];
     float fxmod[D_COUNT] = {0};
     for (int r = 0; r < nr; r++)
         if (dest_is_fx(routes[r].dst)) fxmod[routes[r].dst] += route_value(&routes[r], fsrc);
@@ -1800,7 +1806,8 @@ static void prism_process(void *self, float *io, int frames) {
             for (int i = 0; i < FX_KNOBS; i++) k[i] = q[FP_K + i];
             for (int i = 0; i < FX_KNOBS && i < 6; i++) k[i] = clampf(k[i] + fxmod[d_fx_knob(s, i)], 0.f, 1.f);
             float mix = clampf(q[FP_MIX] + fxmod[d_fx_mix(s)], 0.f, 1.f);
-            fx_run(&m->fx[s], type, buf, m->wet, n, k, mix, bpm, q[FP_WLO], q[FP_WHI]);
+            fx_run(&m->fx[s], type, buf, m->wet, n, k, mix, bpm, modded(m, prism_FX + FP_N * s + FP_WLO, fxmod[D_FX_WLO + s]),
+                   modded(m, prism_FX + FP_N * s + FP_WHI, fxmod[D_FX_WHI + s]));
             if (type != FX_OFF) { /* the slot's own output: LEVEL, then LO and HI CUT (12 dB) */
                 const int b = prism_FX + FP_N * s;
                 float gain = powf(10.f, modded(m, b + FP_OUT, fxmod[D_FX_OUT + s]) / 20.f);

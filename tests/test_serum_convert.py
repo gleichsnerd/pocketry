@@ -414,11 +414,21 @@ class Converting(unittest.TestCase):
         doc["ModSlot20"] = {"source": [1, 0], "destModuleTypeString": "Oscillator", "destModuleID": 0,
                             "destModuleParamID": 5, "destModuleParamName": "kParamFine",
                             "plainParams": {"kParamAmount": 100.0}}
-        conv = self.convert(doc)
-        v = conv.values
-        k = conv.macro_names.index("MOD WHEEL")
-        self.assertEqual(v[f"macro{k + 1}"], 0.5)
-        self.assertIn(f"MACRO {k + 1}", [r[0] for r in self.routes(v)])
+        v = self.convert(doc).values
+        self.assertEqual(v["mod_wheel"], 0.5)                             # the wheel where Serum parks it
+        self.assertIn("MOD WHEEL", [r[0] for r in self.routes(v)])        # and its own source
+
+    def test_effect_controls_that_now_route(self):
+        doc = preset_doc()
+        doc["FXRack0"] = {"FX": [{"FXChorus": {"plainParams": {"kParamWet": 50.0}}, "type": 3},
+                                 {"FXDistortion": {"plainParams": {"kParamDrive": 30.0}}, "type": 9}]}
+        for i, (param, kind, idx) in enumerate((("kParamFilt", "FXChorus", 0), ("kParamDrive", "FXDistortion", 1))):
+            doc[f"ModSlot{i}"] = {"source": [2, 0], "destModuleTypeString": kind, "destModuleID": idx,
+                                  "destModuleParamID": 0, "destModuleParamName": param,
+                                  "destModuleIndex": idx, "plainParams": {"kParamAmount": 50.0}}
+        dests = [r[1] for r in self.routes(self.convert(doc).values)]
+        self.assertTrue(any(d.endswith("WET HI") for d in dests), dests)
+        self.assertTrue(any(d.endswith(" A") and d.startswith("FX") for d in dests), dests)
 
     def test_a_part_wet_widener_and_the_bus_return(self):
         doc = preset_doc()
@@ -445,7 +455,7 @@ class Converting(unittest.TestCase):
         """Measured in Serum: a route from source 2 follows the amp envelope (Env0), 3 Env1;
         1 moves nothing. Every envelope's sustain is a level in dB, as the amp's."""
         c = sc.Convert.__new__(sc.Convert)
-        self.assertEqual([c.src_name(s, 0) for s in (1, 2, 3, 5)], [None, "ENV 1", "ENV 2", "ENV 4"])
+        self.assertEqual([c.src_name(s, 0) for s in (1, 2, 3, 5)], ["MOD WHEEL", "ENV 1", "ENV 2", "ENV 4"])
         doc = preset_doc()
         doc["Env1"] = {"plainParams": {"kParamSustain": 0.5}}
         self.assertAlmostEqual(self.convert(doc).values["env2_sustain"], 0.25)

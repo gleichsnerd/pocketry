@@ -27,7 +27,7 @@
 #include "pk_poly.h"
 
 #define MULTI_MAGIC 7177.f
-#define MULTI_ZONES 64
+#define MULTI_ZONES 128
 #define MULTI_REC 8
 enum { multi_TUNE, multi_FILTER, multi_VELOCITY, multi_LEVEL, multi_A, multi_D, multi_S, multi_R, multi_GLIDE,
        multi_MODE, multi_COUNT };

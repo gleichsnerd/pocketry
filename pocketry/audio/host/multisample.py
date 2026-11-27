@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 MAGIC = 7177.0
-MAX_ZONES = 64
+MAX_ZONES = 128
 AUDIO_EXT = {".wav", ".flac", ".mp3"}
 _NAMES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 _DYNAMICS = ["ppp", "pp", "p", "mp", "mf", "f", "ff", "fff"]

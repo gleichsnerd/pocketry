@@ -392,6 +392,28 @@ class Full(unittest.TestCase):
                 self.assertGreater(min(semis), -0.3)          # never below the note
                 self.assertGreater(max(semis), 0.6)           # but up to a semitone above
 
+    def test_mod_wheel_source(self):
+        """MOD WHEEL is a held 0..1 source: with the wheel up a pitch route bends the note."""
+        import sys; sys.path.insert(0, "tools"); import serum_convert as sc
+        k = {**QUIET_FX, "f1_type": 0, "mod1_source": float(sc.P_SOURCES.index("MOD WHEEL")),
+             "mod1_dest": float(dest("A PITCH")), "mod1_amount": 12.0 / 48}
+        hz0 = 440 * 2 ** ((57 - 69) / 12)
+        down = peak_hz(self.play(self.synth(**k), 57, SR // 2), hz0 * 0.8, hz0 * 2.5)
+        up = peak_hz(self.play(self.synth(**k, mod_wheel=1.0), 57, SR // 2), hz0 * 0.8, hz0 * 2.5)
+        self.assertAlmostEqual(down / hz0, 1.0, delta=0.03)
+        self.assertAlmostEqual(up / hz0, 2.0, delta=0.06)
+
+    def test_route_to_the_wet_band(self):
+        """FX n WET HI is a route destination: a macro closing it darkens only the effect's wet."""
+        import sys; sys.path.insert(0, "tools"); import serum_convert as sc
+        base = {**QUIET_FX, "f1_type": 0, "fx1_type": FX.index("DISTORTION"), "fx1_mix": 1.0, "fx1_a": 0.6,
+                "mod1_source": float(SRC.index("MACRO 1")), "mod1_dest": float(sc.P_DESTS.index("FX 1 WET HI")),
+                "mod1_amount": -0.8}
+        hi = lambda x: rms([x[i] - x[i - 1] for i in range(1, len(x))])
+        open_ = self.play(self.synth(**base, macro1=0.0), 45, SR // 2)
+        shut = self.play(self.synth(**base, macro1=1.0), 45, SR // 2)
+        self.assertLess(hi(shut), 0.3 * hi(open_))
+
     def test_fx_filter_slope(self):
         """SLOPE low: the FX filter's low-pass falls 6 dB an octave, gentler than its 12 dB."""
         base = {**QUIET_FX, "f1_type": 0, "fx1_type": FX.index("FILTER"), "fx1_mix": 1.0,

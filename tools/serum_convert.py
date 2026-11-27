@@ -191,7 +191,7 @@ SRC_MACRO = range(25, 33)         # macros 1-8
 # Prism's (native/src/instruments/prism.c)
 P_SOURCES = ("OFF|ENV 1|ENV 2|ENV 3|LFO 1|LFO 2|LFO 3|LFO 4|VELOCITY|KEY|MACRO 1|MACRO 2|MACRO 3|MACRO 4|"
              "NOTE RANDOM|ENV 4|LFO 5|LFO 6|LFO 7|LFO 8|LFO 9|LFO 10|MACRO 5|MACRO 6|MACRO 7|MACRO 8|PRESSURE|"
-             "PITCH BEND|NOTE RANDOM 2|SLIDE|RISE|FALL").split("|")
+             "PITCH BEND|NOTE RANDOM 2|SLIDE|RISE|FALL|MOD WHEEL").split("|")
 P_DESTS = ("OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|B PITCH|B FINE|B POSITION|B WARP|"
            "B DETUNE|B PAN|SUB LEVEL|NOISE LEVEL|F1 CUTOFF|F1 RESO|F1 DRIVE|F1 MIX|F2 CUTOFF|F2 RESO|F2 DRIVE|F2 MIX|"
            "LFO 1 RATE|LFO 2 RATE|LFO 3 RATE|LFO 4 RATE|AMP|PAN|PITCH|C LEVEL|C PITCH|C FINE|C POSITION|C WARP|"
@@ -206,7 +206,8 @@ P_DESTS = ("OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|
          "|LFO 1 SMOOTH|LFO 2 SMOOTH|LFO 3 SMOOTH|LFO 4 SMOOTH|LFO 5 SMOOTH|LFO 6 SMOOTH|LFO 7 SMOOTH|LFO 8 SMOOTH|LFO 9 SMOOTH|LFO 10 SMOOTH|LFO 1 PHASE|LFO 2 PHASE|LFO 3 PHASE|LFO 4 PHASE|LFO 5 PHASE|LFO 6 PHASE|LFO 7 PHASE|LFO 8 PHASE|LFO 9 PHASE|LFO 10 PHASE"
          "|FX 1 LEVEL|FX 2 LEVEL|FX 3 LEVEL|FX 4 LEVEL|FX 5 LEVEL|FX 6 LEVEL|FX 7 LEVEL|FX 8 LEVEL|FX 9 LEVEL|FX 10 LEVEL|FX 11 LEVEL|FX 12 LEVEL|FX 1 LO CUT|FX 2 LO CUT|FX 3 LO CUT|FX 4 LO CUT|FX 5 LO CUT|FX 6 LO CUT|FX 7 LO CUT|FX 8 LO CUT|FX 9 LO CUT|FX 10 LO CUT|FX 11 LO CUT|FX 12 LO CUT|FX 1 HI CUT|FX 2 HI CUT|FX 3 HI CUT|FX 4 HI CUT|FX 5 HI CUT|FX 6 HI CUT|FX 7 HI CUT|FX 8 HI CUT|FX 9 HI CUT|FX 10 HI CUT|FX 11 HI CUT|FX 12 HI CUT"
          "|AMP CURVE A|AMP CURVE D|AMP CURVE R|ENV 2 CURVE A|ENV 2 CURVE D|ENV 2 CURVE R|ENV 3 CURVE A|ENV 3 CURVE D|ENV 3 CURVE R|ENV 4 CURVE A|ENV 4 CURVE D|ENV 4 CURVE R|A PHASE|B PHASE|C PHASE"
-         "|A BALANCE|B BALANCE|C BALANCE|SUB BALANCE|NOISE BALANCE").split("|")
+         "|A BALANCE|B BALANCE|C BALANCE|SUB BALANCE|NOISE BALANCE"
+         + "".join(f"|FX {i} WET LO" for i in range(1, 13)) + "".join(f"|FX {i} WET HI" for i in range(1, 13))).split("|")
 FILTER_TYPES = ("OFF|LOW 12|LOW 24|HIGH 12|HIGH 24|BAND|NOTCH|COMB|LOW 6|LOW 18|BAND 24|PEAK|ALLPASS|FORMANT|"
                 "LADDER|COMB-|DIFFUSE").split("|")
 WARPS = ("OFF|BEND|SYNC|PWM|ASYM|MIRROR|FLIP|QUANTIZE|PHASE DIST|SELF FM|FM|AM|RING|FOLD|DRIVE|LOW-PASS|"
@@ -578,7 +579,7 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         # shaper, 100% about 13, and the output isn't evened out for it
         dd = 13.0 * clamp(q.get("kParamDrive", 25.0) / 100, 0, 1) ** 1.5
         k = [dd / 36, mode / 8, 0.0, 1.0, 0.5, clamp(0.667 + (1.07 * dd - 6.3) / 36, 0, 1)]
-        return "DISTORTION", k, {"kParamFreq": 3}
+        return "DISTORTION", k, {"kParamFreq": 3, "kParamDrive": 0}
     if kind == "FXFilter":
         t, _ = filter_type(q.get("kParamType", "L12"))
         kind_ = 2 if t in (3, 4) else 1 if t in (5, 10) else 3 if t == 6 else 0
@@ -598,7 +599,7 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         hz = 73.0 * sh * abs(sh)
         k = [clamp(0.5 + math.copysign(math.sqrt(abs(hz) / 2000) / 2, hz), 0, 1),
              clamp(q.get("kParamFeedback", 0.0) / 100, 0, 1), 1.0, 0.5, 0.5, 0.5]
-        return "FREQ SHIFT", k, {}
+        return "FREQ SHIFT", k, {"kParamShift": 0}
     if kind == "FXUtils":
         mono = q.get("kParamLFMono", 0) >= 0.5
         k = [0.5, clamp(q.get("kParamWidth", 100.0) / 200, 0, 1), 0.5,
@@ -897,9 +898,9 @@ class Convert:
             self.note(f"osc {'ABC'[i]}'s multisample ({', '.join(sorted(missing)) or 'no regions'}) not found: "
                       "give --serum your Serum folder")
             return
-        if len(zones) > 64:
-            self.note(f"osc {'ABC'[i]}: {len(zones)} zones, the first 64 kept")
-            zones = zones[:64]
+        if len(zones) > 128:
+            self.note(f"osc {'ABC'[i]}: {len(zones)} zones, the first 128 kept")
+            zones = zones[:128]
         if missing:
             self.note(f"osc {'ABC'[i]}: some of its multisample not found ({', '.join(sorted(missing))})")
         v[f"{w}_type"] = 1.0
@@ -1086,6 +1087,7 @@ class Convert:
 
     def set_voice(self):
         v, g = self.values, pp(self.doc.get("Global0"))
+        v["mod_wheel"] = clamp(g.get("kParamModWheel", 0.0) / 100, 0, 1)   # where the preset leaves it
         if g.get("kParamMonoToggle", 0) >= 0.5:
             v["play_mode"] = 2.0 if g.get("kParamLegato", 0) >= 0.5 else 1.0
         if g.get("kParamPortamentoTime"):
@@ -1208,6 +1210,8 @@ class Convert:
             return "VELOCITY"
         if src == SRC_NOTE:
             return "KEY"
+        if src == SRC_MODWHEEL:
+            return "MOD WHEEL"   # measured: source 1 is the wheel; Prism's MOD WHEEL sits where Serum's does
         return None
 
     BASE = {"CUTOFF": ("cutoff", "log"), "RESO": ("reso", 1.0), "DRIVE": ("drive", 1.0), "MIX": ("mix", 1.0),
@@ -1321,11 +1325,15 @@ class Convert:
             slot_own = {"kParamLevelOut": "LEVEL"}
             if kind == "FXUtils":
                 slot_own.update({"kParamHPF": "LO CUT", "kParamLPF": "HI CUT"})
+            if kind == "FXChorus":
+                slot_own["kParamFilt"] = "WET HI"   # the chorus's own low-pass is the slot's wet band
             if name in slot_own:
                 return (f"FX {slot + 1} {slot_own[name]}", 1.0)
             knob = where.get(name)
             if knob is not None and 0 <= knob < 6:
-                return (f"FX {slot + 1} {'ABCDEF'[knob]}", 1.0)
+                # the distortion's drive is 13 dB of Prism's 36 at full; the shift swings both ways
+                scale = {("FXDistortion", "kParamDrive"): 13 / 36, ("FXBode", "kParamShift"): 0.5}.get((kind, name), 1.0)
+                return (f"FX {slot + 1} {'ABCDEF'[knob]}", scale)
             return self._no("to effect controls Prism can't move")
         return self._no(f"to {(kind or '?').lower()} {str(name)[6:].lower()}")
 
@@ -1392,19 +1400,21 @@ class Convert:
             if src[0] in SRC_CONTROLLER:
                 self.drop("from MIDI controllers (still unless played)")
                 continue
-            if src[0] == SRC_MODWHEEL:
-                # the mod wheel: a macro parked where Serum's wheel sits stands in for it
-                held = pp(d.get("Global0")).get("kParamModWheel", 0.0) / 100
-                if held == 0.0 and q.get("kParamBipolar", 0) < 0.5:
-                    self.drop("from the mod wheel at rest (nothing unless moved)")
-                    continue
-                sname = self.held_macro(round(clamp(held, 0, 1), 4))
-                if sname is None:
-                    self.drop("from a held controller, with no macro free to hold it")
-                    continue
             if sname is None:
                 self.drop("from sources Prism lacks")
                 continue
+            flex = (s.get("flex") or [{}])[0] or {}
+            if flex.get("xVals") and (sname == "MOD WHEEL" or sname.startswith("MACRO")):
+                # a still source through the route's own curve (drawn as an LFO's, top down): it
+                # holds where the curve puts it, on a macro parked there
+                u = v.get("mod_wheel", 0.0) if sname == "MOD WHEEL" else v.get(f"macro{sname.split()[1]}", 0.0)
+                out_u = (self.drawn(flex, 101)[int(round(clamp(u, 0, 1) * 100))] + 1) / 2
+                if abs(out_u - u) > 1e-3:
+                    held = self.held_macro(round(out_u, 4))
+                    if held is None:
+                        self.drop("through a curve, with no macro free to hold where it puts it")
+                        continue
+                    sname = held
             aux = src[1] if len(src) > 1 else 0
             aname = self.src_name(aux, 1) if aux else None
             if aux and aname is None:
@@ -1424,7 +1434,7 @@ class Convert:
             # Serum's LFOs run 0..1 as sources: a plain route moves its destination up from the
             # knob only (Prism's swing -1..1, so they take BIPOLAR UNI), and a bipolar one swings
             # half the span each way (Prism's native swing, at half the amount)
-            if bip and sname.startswith(("ENV", "MACRO", "VELOCITY", "LFO")):
+            if bip and sname.startswith(("ENV", "MACRO", "VELOCITY", "LFO", "MOD WHEEL")):
                 amt *= 0.5
             if sname.startswith("LFO"):
                 bip = 0.0 if bip else 2.0

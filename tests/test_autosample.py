@@ -90,7 +90,7 @@ class Freeze(AppCase):
         with self.assertRaises(ValueError):
             a.autosample("frozen", "frozen")                            # itself
         with self.assertRaises(ValueError):
-            a.autosample("lead", "frozen", notes=range(0, 128), velocities=(1.0,))
+            a.autosample("lead", "frozen", notes=range(0, 128), velocities=(0.5, 1.0))
         got = []
         ev = threading.Event()
         a.autosample("lead", "frozen", notes=(60,), hold=0.2, release=0.1,
