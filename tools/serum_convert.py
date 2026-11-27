@@ -243,7 +243,7 @@ def filter_type(name: str) -> tuple[int, bool]:
     n = str(name)
     exact = {"L6": 8, "L12": 1, "L18": 9, "L24": 2, "MgL12": 1, "MgL18": 9, "MgL24": 2, "H6": 3, "H12": 3, "H18": 4,
              "H24": 4, "MgH12": 3, "MgH24": 4, "B12": 5, "B24": 10, "N12": 6, "N24": 6, "Allpasses": 12,
-             "LadderAcid": 14, "Comb+": 7, "Comb-": 15}
+             "LadderAcid": 14, "Comb+": 7, "Comb-": 15, "DirtyMg": 14, "Phase24P": 6}
     if n in exact:
         return exact[n], True
     if "Ladder" in n or "Acid" in n:
@@ -273,6 +273,20 @@ def filter_type(name: str) -> tuple[int, bool]:
     if re.match(r"(L|MgL)", n) or "Low" in n:
         return (2 if "24" in n else 9 if "18" in n else 8 if "6" in n else 1), False
     return 0, False
+
+
+def cutoff_scale(name: str) -> float:
+    """Where a Serum filter type's knob lands against Prism's cutoff (measured on a saw at E4, the
+    knob at half, reso 30): its high-passes cut about two thirds as high, DirtyMg an octave below
+    its knob, Phase24P's notch half an octave above."""
+    n = str(name)
+    if n == "DirtyMg":
+        return 0.5
+    if n.startswith("Phase"):
+        return 1.5
+    if n.startswith(("H", "MgH")):
+        return 0.65
+    return 1.0
 
 
 def pp(block) -> dict:
@@ -521,7 +535,8 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         return "FLANGER", [0.6, 0.5, 0.6, 0.2, 0.06 * q.get("kParamWidth", 50.0) / 100, 0.5], \
             {"kParamRate": 0, "kParamDepth": 1, "kParamFeedback": 2, "kParamWidth": 4}
     if kind == "FXPhaser":
-        return "PHASER", [0.3, 0.5, 0.4, 0.5, 0.4, 0.5], \
+        # measured at its defaults: about as wide as Prism's with the sides a seventh of a cycle apart
+        return "PHASER", [0.3, 0.5, 0.4, 0.5, 0.4, 0.35], \
             {"kParamRate": 0, "kParamDepth": 1, "kParamFeedback": 2, "kParamFreq": 3}
     if kind == "FXComp":
         if q.get("kParamMultiband", 0) >= 0.5:
@@ -563,16 +578,23 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
     if kind == "FXFilter":
         t, _ = filter_type(q.get("kParamType", "L12"))
         kind_ = 2 if t in (3, 4) else 1 if t in (5, 10) else 3 if t == 6 else 0
+        # measured: left at its default type, Serum's FX filter falls a gentle 6 dB an octave from
+        # its cutoff (Prism's SLOPE low); a type named keeps 12 dB
         k = [kind_ / 3, norm_log(cutoff_hz(q.get("kParamFreq", 0.5)), 20, 20000), clamp(q.get("kParamReso", 10.0) / 100, 0, 1),
-             clamp(q.get("kParamDrive", 0.0) / 100, 0, 1), 0.5, 0.5]
+             clamp(q.get("kParamDrive", 0.0) / 100, 0, 1), 0.0 if "kParamType" not in q else 0.5, 0.5]
         return "FILTER", k, {"kParamFreq": 1, "kParamReso": 2, "kParamDrive": 3}
     if kind == "FXHyperD":
         k = [clamp(q.get("kParamDimESize", 50.0) / 100, 0, 1), norm_log(q.get("kParamRate", 0.5), 0.05, 2),
              clamp(0.8 * q.get("kParamDetune", 25.0) / 25, 0, 1), 0.5, 1.0, 0.5]   # measured: wide
         return "DIMENSION", k, {"kParamDimESize": 0, "kParamRate": 1, "kParamDetune": 2}
     if kind == "FXBode":
-        k = [clamp(0.5 + q.get("kParamShift", 0.0) / 200, 0, 1), 0.0, 0.0, 0.5, 0.5, 0.5]
-        return "FREQ SHIFT", k, {"kParamShift": 0}
+        # measured: Shift 30 moves the left side 6.6 Hz down and the right 6.6 Hz up, nothing dry
+        # (one point: taken as square-law, 73 Hz at full); Prism's knob is square-law to 2 kHz
+        sh = q.get("kParamShift", 0.0) / 100
+        hz = 73.0 * sh * abs(sh)
+        k = [clamp(0.5 + math.copysign(math.sqrt(abs(hz) / 2000) / 2, hz), 0, 1),
+             clamp(q.get("kParamFeedback", 0.0) / 100, 0, 1), 1.0, 0.5, 0.5, 0.5]
+        return "FREQ SHIFT", k, {}
     if kind == "FXUtils":
         mono = q.get("kParamLFMono", 0) >= 0.5
         k = [0.5, clamp(q.get("kParamWidth", 100.0) / 200, 0, 1), 0.5,
@@ -936,7 +958,7 @@ class Convert:
         if not exact:
             self.note(f"filter {k + 1} {q['kParamType']} made {FILTER_TYPES[t].lower()}")
         v[f"{n}_type"] = float(t)
-        v[f"{n}_cutoff"] = cutoff_hz(q["kParamFreq"])
+        v[f"{n}_cutoff"] = clamp(cutoff_hz(q["kParamFreq"]) * cutoff_scale(q["kParamType"]), 20, 20000)
         v[f"{n}_reso"] = clamp(q["kParamReso"] / 100, 0, 1)
         v[f"{n}_drive"] = clamp(q["kParamDrive"] / 100, 0, 1)
         v[f"{n}_mix"] = clamp(q["kParamWet"] / 100, 0, 1)
@@ -1003,9 +1025,7 @@ class Convert:
         if q.get("kParamBeatSync", 1.0) >= 0.5:
             beats = 8.0 / max(rate, 1e-3)   # measured: 2 a bar, 4 two beats (a rate as at 30 BPM)
             if q.get("kParamDotted", 0) >= 0.5:
-                beats *= 1.5
-            if q.get("kParamTriplets", 0) >= 0.5:
-                beats *= 2 / 3
+                beats *= 0.75   # measured: dotted runs it a quarter faster; triplets changed nothing
             v[f"{n}_sync"] = float(min(range(1, 16), key=lambda d: abs(math.log(DIVISION_BEATS[d] / beats))))
         else:
             v[f"{n}_sync"] = 0.0
@@ -1053,6 +1073,8 @@ class Convert:
         for k in range(8):
             m = self.doc.get(f"Macro{k}") or {}
             val = pp(m).get("kParamValue", 0.0)
+            # (a test render moved a Fine route by twice the macro's setting, but doubling broke the
+            # factory presets that lean on macros: kept as set, an open question)
             self.values[f"macro{k + 1}"] = clamp(val / 100 if val > 1 else val, 0, 1)
             self.macro_names[k] = str(m.get("name") or "").strip()
 

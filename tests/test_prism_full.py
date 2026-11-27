@@ -377,6 +377,16 @@ class Full(unittest.TestCase):
         self.assertLess(rms(self.play(self.synth(**comp, rack_drive=24.0), 57, SR // 4)),
                         rms(self.play(self.synth(**comp), 57, SR // 4)) * 0.7)      # the limiter bites harder
 
+    def test_fx_filter_slope(self):
+        """SLOPE low: the FX filter's low-pass falls 6 dB an octave, gentler than its 12 dB."""
+        base = {**QUIET_FX, "f1_type": 0, "fx1_type": FX.index("FILTER"), "fx1_mix": 1.0,
+                "fx1_a": 0.0, "fx1_b": math.log(200 / 20) / math.log(1000), "fx1_c": 0.0}
+        steep = self.play(self.synth(**base), 57, SR // 2)
+        gentle = self.play(self.synth(**base, fx1_e=0.0), 57, SR // 2)
+        hz = 440 * 2 ** ((57 - 69) / 12)
+        # far above the cutoff the 6 dB slope keeps much more of the harmonics
+        self.assertGreater(tone_at(gentle, hz * 16), tone_at(steep, hz * 16) * 3)
+
     def test_bus_return_into_the_main_rack(self):
         """BUS RETURN INTO: what a bus gives back goes through the main rack's effects too."""
         # a bus with nothing on it but a level change, and a main-rack utility that mutes

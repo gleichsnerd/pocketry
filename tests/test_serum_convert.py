@@ -363,6 +363,22 @@ class Converting(unittest.TestCase):
         self.assertAlmostEqual(v[f"fx{n}_whi"], 1800.0)
         self.assertEqual(v[f"fx{n}_e"], 1.0)                             # its own tone left open
 
+    def test_round_four_filters_and_effects(self):
+        """Measured in Serum (t99-t115): where filter types land, the FX filter's default slope, the
+        frequency shifter's split, the phaser's width and a dotted LFO."""
+        self.assertEqual(sc.filter_type("DirtyMg")[0], sc.FILTER_TYPES.index("LADDER"))
+        self.assertEqual(sc.filter_type("Phase24P")[0], sc.FILTER_TYPES.index("NOTCH"))
+        self.assertEqual([sc.cutoff_scale(t) for t in ("H18", "HP12", "DirtyMg", "Phase24P", "MgL6")],
+                         [0.65, 0.65, 0.5, 1.5, 1.0])
+        self.assertEqual(sc.fx_knobs("FXFilter", {}, [])[1][4], 0.0)                     # 6 dB an octave
+        self.assertEqual(sc.fx_knobs("FXFilter", {"kParamType": "MgL12"}, [])[1][4], 0.5)
+        name, k, _ = sc.fx_knobs("FXBode", {"kParamShift": 30.0}, [])
+        hz = 2000 * ((k[0] - 0.5) * 2) ** 2
+        self.assertEqual(name, "FREQ SHIFT")
+        self.assertAlmostEqual(hz, 6.57, places=1)
+        self.assertEqual(k[2], 1.0)                                                       # the sides mirrored
+        self.assertEqual(sc.fx_knobs("FXPhaser", {}, [])[1][5], 0.35)
+
     def test_the_mod_wheel_where_serum_parks_it(self):
         doc = preset_doc()
         doc["Global0"] = {"plainParams": {"kParamModWheel": 50.0}}
