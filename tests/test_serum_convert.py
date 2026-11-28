@@ -615,6 +615,35 @@ class Converting(unittest.TestCase):
         v = self.convert(doc, [lib]).values
         self.assertNotIn("FALL", [x[0] for x in self.routes(v)])
 
+    def test_a_routes_drawn_curve_bends_it_as_serum_does(self):
+        self.assertAlmostEqual(sc.route_bend(0.5, 0.5), 0.5)
+        k = 5 * math.log(0.604 / 0.396)                     # measured: k 2.2 at 0.604, slow first
+        self.assertAlmostEqual(sc.route_bend(0.5, 0.604), (math.exp(k / 2) - 1) / (math.exp(k) - 1))
+        self.assertLess(sc.route_bend(0.5, 0.85), 0.05)
+        self.assertGreater(sc.route_bend(0.5, 0.2), 0.9)
+        doc = preset_doc()
+        for k_ in range(7):
+            doc.pop(f"ModSlot{k_}", None)
+        doc["ModSlot0"] = {"source": [3, 0], "destModuleTypeString": "Oscillator", "destModuleID": 0,
+                           "destModuleParamName": "kParamFine", "destModuleParamID": 5,
+                           "flex": [{"curveVals": [0.604, 0.5], "numPoints": 1, "xVals": [0.0, 1.0], "yVals": [1.0, 0.0]}, {}],
+                           "plainParams": {"kParamAmount": 50.0, "kParamMainCurveData": 1.0}}
+        v = self.convert(doc).values
+        self.assertLess(v["mod1_curve"], -0.3)            # a power near 2 (Prism's CURVE -0.5 is 2)
+
+    def test_a_plates_low_cut_damping_and_width(self):
+        k = sc.fx_knobs("FXReverb", {"kParamSize": 50.0}, [])[1]
+        self.assertGreater(k[1], 0.85)                    # rings about 12 s
+        self.assertAlmostEqual(k[2], 0.0)                 # FreqB unset: open
+        self.assertAlmostEqual(k[4], 0.12)                # Width unset: narrow
+        k = sc.fx_knobs("FXReverb", {"kParamSize": 50.0, "kParamFreqB": 66.0, "kParamWidth": 39.0}, [])[1]
+        self.assertGreater(k[2], 0.5)
+        self.assertGreater(k[4], 0.2)
+        doc = preset_doc()
+        doc["FXRack0"] = {"FX": [{"FXReverb": {"plainParams": {"kParamWet": 100.0, "kParamFreq": 56.6}}, "type": 6}]}
+        v = self.convert(doc).values
+        self.assertAlmostEqual(v["fx1_wlo"], 20 * 2700 ** 0.566, delta=5)   # the wet's steep low cut, near 1.7 kHz
+
     def test_routes_from_macros_add_up_under_a_volumes_square_root(self):
         doc = preset_doc()
         doc["Oscillator1"] = {"plainParams": {"kParamEnable": 1.0, "kParamVolume": 0.0}}

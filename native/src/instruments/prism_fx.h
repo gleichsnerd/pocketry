@@ -17,7 +17,8 @@
  *   DISTORTION A drive (0-36 dB), B mode (tube, soft, hard, diode, fold, sine fold,
  *              asym, crush, bits), C low cut before, D tone after, E bias, F output
  *   FILTER     A type (low, band, high, notch), B cutoff, C reso, D drive
- *   DIMENSION  four delayed copies drifting apart: A size, B rate, C depth, E width
+ *   DIMENSION  the middle kept, two short delays' swing added to one side and taken from the
+ *              other: A size, B rate, C depth, E width
  *   FREQ SHIFT A shift (+-2 kHz about the middle), B feedback, C stereo (R shifts the other way)
  *   UTILITY    A gain (+-24 dB), B width (0-2), C pan, D low end mono (off-500 Hz), E flip
  *   CONVOLVE   an impulse response (load_sample [7194, slot, channels, rate, samples...]):
@@ -352,6 +353,33 @@ static void fx_mod_delay(pfx *f, float *x, int n, int voices, float base_ms, flo
         if (f->ph[0] >= 1.f) f->ph[0] -= 1.f;
     }
 }
+/* DIMENSION: the sound kept whole in the middle, with the difference of two short delays swinging
+ * against each other (half a cycle apart) added to one side and taken from the other, so it
+ * widens without hollowing out and sums back to the dry in mono. A size (3-30 ms), B rate, C
+ * depth, E width (the side's share). */
+static void fx_dimension(pfx *f, float *x, int n, const float *k) {
+    const float sr = f->sr;
+    const int max = (int)(0.06f * sr) + 4;
+    float *buf = f->mem;
+    float base = 3.f + 27.f * k[0], depth = 0.2f + 3.f * k[2], hz = fx_log(k[1], 0.05f, 2.f), w = k[4];
+    float lp = fx_onepole_a(6000.f, sr);
+    for (int s = 0; s < n; s++) {
+        float m = 0.5f * (x[2 * s] + x[2 * s + 1]);
+        buf[f->w] = m;
+        float d[2];
+        for (int c = 0; c < 2; c++) {
+            float ph = f->ph[0] + (c ? 0.5f : 0.f);
+            float at = (base + depth * 0.5f * (1.f + sinf(6.2831853f * ph))) * sr / 1000.f;
+            d[c] = fx_lerp_read(buf, max, f->w, fmaxf(1.f, fminf(at, (float)max - 2.f)));
+        }
+        f->st[0] += (d[0] - d[1] - f->st[0]) * lp; /* the swing, a little darkened */
+        float side = f->st[0] * w;
+        x[2 * s] += side, x[2 * s + 1] -= side;
+        if (++f->w >= max) f->w = 0;
+        f->ph[0] += hz / sr;
+        if (f->ph[0] >= 1.f) f->ph[0] -= 1.f;
+    }
+}
 static void fx_phaser(pfx *f, float *x, int n, const float *k) {
     const float sr = f->sr;
     float hz = fx_log(k[0], 0.02f, 10.f), depth = k[1], fb = k[2] * 0.9f, centre = fx_log(k[3], 100.f, 8000.f);
@@ -593,8 +621,7 @@ static void fx_run(pfx *f, int type, float *io, float *wet, int n, const float *
     case FX_DIST: fx_dist(f, wet, n, k); break;
     case FX_FILTER: fx_filter(f, wet, n, k); break;
     case FX_DIMENSION:
-        fx_mod_delay(f, wet, n, 4, 5.f + 25.f * k[0], 3.f * k[2], fx_log(k[1], 0.05f, 2.f), 0.f, 20000.f,
-                     k[4] * 2.f, 0.125f); /* half a copy apart: at 0.5 four copies land on each other, L as R */
+        fx_dimension(f, wet, n, k);
         break;
     case FX_SHIFT: fx_shift(f, wet, n, k); break;
     case FX_UTILITY: fx_utility(f, wet, n, k); break;

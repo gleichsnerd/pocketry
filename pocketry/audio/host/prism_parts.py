@@ -200,10 +200,10 @@ class PrismParts:
 
     # -- impulse responses ------------------------------------------------------------------
     def load_ir(self, slot_key: str, fx: int, path) -> float:
-        """FX slot `fx`'s (1-8) impulse response for CONVOLVE (None clears it); its seconds."""
+        """FX slot `fx`'s (1-12) impulse response for CONVOLVE (None clears it); its seconds."""
         from .samples import load_sample
-        if not 1 <= fx <= 8:
-            raise ValueError("an FX slot 1-8")
+        if not 1 <= fx <= 12:
+            raise ValueError("an FX slot 1-12")
         slot = self._slot(slot_key)
         if path is None:
             buf = (C.c_float * 4)(MAGIC_IR, float(fx - 1), 0.0, 0.0)
@@ -212,11 +212,12 @@ class PrismParts:
             return 0.0
         path = str(Path(path).expanduser())
         _uni, most, _threads = limits(self.audio.profile)
-        s = load_sample(path, most + 0.1)
-        buf = (C.c_float * (4 + s.frames))()
-        buf[0], buf[1], buf[2], buf[3] = MAGIC_IR, float(fx - 1), 1.0, float(s.sample_rate)
-        C.memmove(C.addressof(buf) + 16, s.data, 4 * s.frames)
-        self.audio.engine.load_sample(slot.index, buf, 4 + s.frames, float(self.audio.engine.sample_rate))
+        s = load_sample(path, most + 0.1, stereo=True)   # a stereo IR keeps its two sides
+        n = s.frames * (2 if s.channels == 2 else 1)
+        buf = (C.c_float * (4 + n))()
+        buf[0], buf[1], buf[2], buf[3] = MAGIC_IR, float(fx - 1), float(min(s.channels, 2)), float(s.sample_rate)
+        C.memmove(C.addressof(buf) + 16, s.data, 4 * n)
+        self.audio.engine.load_sample(slot.index, buf, 4 + n, float(self.audio.engine.sample_rate))
         self._part(slot_key).setdefault("irs", {})[str(fx)] = path
         return s.frames / s.sample_rate
 

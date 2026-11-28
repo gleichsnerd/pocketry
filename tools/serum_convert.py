@@ -428,6 +428,31 @@ def reverb_rt(rtype: str, q: dict) -> float:
 ENV_LEVEL_CURVE = -0.74
 
 
+def route_bend(t: float, c: float) -> float:
+    """A drawn curve's segment bend (0.5 straight) on t in 0-1. Measured (t240-t243, a route's own
+    curve on an envelope into Fine): (e^kt - 1) / (e^k - 1) with k = 5 ln(c / (1 - c)), slow first
+    above 0.5 (0.604: k 2.2, 0.85: 8.6, 0.2: -6.9)."""
+    if not 0 < t < 1:
+        return t
+    c = clamp(c, 0.01, 0.99)
+    k = 5.0 * math.log(c / (1 - c))
+    if abs(k) < 1e-4:
+        return t
+    return (math.exp(k * t) - 1) / (math.exp(k) - 1)
+
+
+def curve_power(ys: list) -> float | None:
+    """The power p in y = u^p closest to a curve sampled at u = 0..1 (rising from 0 to 1), or None
+    when it doesn't rise from nothing to full."""
+    n = len(ys) - 1
+    if n < 2 or abs(ys[0]) > 0.02 or abs(ys[-1] - 1) > 0.02 or any(b < a - 1e-3 for a, b in zip(ys, ys[1:])):
+        return None
+    pairs = [(math.log(j / n), math.log(max(ys[j], 1e-4))) for j in range(1, n) if 0.35 <= j / n <= 0.65]
+    num = sum(a * b for a, b in pairs)
+    den = sum(a * a for a, _b in pairs)
+    return clamp(num / den, 0.1, 16) if den else None
+
+
 def fx_level_db(level: float) -> float:
     """An effect's output LEVEL (0-1) in dB. Measured (t161-t164): gain = (2 x level) squared, so
     0.25 is -12 dB, 0.375 -5, 0.5 as is, 0.75 +7; 0 is silence (Prism's -24 dB, the bottom)."""
@@ -576,11 +601,20 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         # Abyss keep Size as their decay, which matches the factory presets best; Space and Vintage take
         # their measured decay
         rt = reverb_rt(rtype, q) if rtype in ("kSpace", "kVintage", "kAbyss") else None
-        k = [size, size if rt is None else norm_log(clamp(rt, 0.3, 20), 0.3, 20), 1 - q.get("kParamFreqB", 50.0) / 100,
+        k = [size, size if rt is None else norm_log(clamp(rt, 0.3, 20), 0.3, 20),
+             1 - q.get("kParamFreqB", 50.0) / 100,
              clamp(q.get("kParamPreDelay", 0.0) / 0.25, 0, 1),
              0.0 if rtype == "kSpace" else q.get("kParamWidth", 100.0) / 200, q.get("kParamFreq", 0.0) / 100]
         where = {"kParamSize": 0, "kParamFeedback": 1, "kParamFreqB": 2, "kParamPreDelay": 3, "kParamDelay": 3,
                  "kParamWidth": 4, "kParamFreq": 5}
+        if rtype == "kPlate":
+            # measured (t194, t252-t257): Serum's plate rings about 12 s, builds over its first 50 ms,
+            # sits narrow (the side 15 dB under at Width 0, its default; 39 makes it 10 under), and
+            # FreqB 20 or below is open
+            k[1] = norm_log(clamp(12.0 * (size / 0.5) ** 2, 0.3, 20), 0.3, 20)   # (size: fitted on dark room)
+            k[2] = clamp((q.get("kParamFreqB", 20.0) - 20) / 80, 0, 1)
+            k[3] = max(k[3], 0.12)
+            k[4] = clamp(0.12 + 0.004 * q.get("kParamWidth", 0.0), 0, 1)
         return "REVERB", k, where
     if kind == "FXDelay":
         # measured on blips: the time knob runs to the beat, 0.04 -> 1/8, 0.083 -> 1/4, 0.141 -> 1/2
@@ -658,8 +692,9 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
     if kind == "FXHyperD":
         k = [clamp(q.get("kParamDimESize", 50.0) / 100, 0, 1), norm_log(q.get("kParamRate", 0.5), 0.05, 2),
              clamp(0.8 * q.get("kParamDetune", 25.0) / 25, 0, 1), 0.5,
-             # the width grows with the size (fitted: a size of 0 sits at 0.6, 10 already at full)
-             clamp(0.6 + 0.04 * q.get("kParamDimESize", 50.0), 0, 1), 0.5]
+             # measured (t247-t250, all wet on a saw): the side 4.1 dB under the middle at size 0,
+             # 2.7 at 100, the whole 1.5 dB up
+             clamp(0.45 + 0.0007 * q.get("kParamDimESize", 50.0), 0, 1), 0.5]
         return "DIMENSION", k, {"kParamDimESize": 0, "kParamRate": 1, "kParamDetune": 2}
     if kind == "FXBode":
         # measured: Shift 30 moves the left side 6.6 Hz down and the right 6.6 Hz up, nothing dry
@@ -1154,7 +1189,7 @@ class Convert:
             span = xs[k + 1] - xs[k]
             t = 0.0 if span <= 0 else (x - xs[k]) / span
             c = cs[k] if k < len(cs) else 0.5
-            t = t ** (4 ** ((c - 0.5) * 2)) if 0 < t < 1 else t   # 0.5: straight
+            t = route_bend(t, c)
             y = ys[k] + (ys[k + 1] - ys[k]) * t
             out.append(round(clamp(1 - 2 * y, -1, 1), 4))
         return out
@@ -1301,6 +1336,11 @@ class Convert:
             v[f"{n}_wlo"], v[f"{n}_whi"] = 20.0, 20000.0
             if name == "CHORUS":
                 v[f"{n}_whi"] = clamp(q.get("kParamFilt", 1000.0) * 1.8, 20, 20000)
+            if name == "REVERB" and q.get("kParamType", "kPlate") == "kPlate":
+                # the plate's low cut is steep (t252: Freq 56.6 takes 25 dB off below 250 Hz): the
+                # slot's wet low cut (24 dB an octave), not the reverb's own gentle one
+                v[f"{n}_wlo"] = clamp(20.0 * 2700 ** (clamp(q.get("kParamFreq", 10.0), 0, 100) / 100), 20, 20000)
+                v[f"{n}_f"] = 0.0
             if name == "DELAY":
                 f0, bw = q.get("kParamFreq", 1000.0), q.get("kParamBW", 2.0)
                 if "kParamFreq" not in q and "kParamBW" not in q:
@@ -1312,6 +1352,8 @@ class Convert:
                 ir = self.L.find(body.get("relativePathToIR"))
                 if ir:
                     self.irs[s + 1] = ir
+                    # (all wet, t251, Serum came out 11 dB over Prism's evened-out IR; but the
+                    # factory presets, part wet, sit better as they are: left, an open question)
                 else:
                     self.note(f"impulse '{Path(str(body.get('relativePathToIR') or '?')).stem}' not found: a reverb instead")
             self.fx_at[(r, idx)] = (s, where)
@@ -1512,6 +1554,7 @@ class Convert:
     def set_routes(self):
         v, d = self.values, self.doc
         out, feeds = [], {}   # feeds: macro (0-7) -> the routes into it
+        curved = {}           # id(route) -> the power its own drawn curve raises the source to
         for k in sorted((k for k in d if k.startswith("ModSlot") and pp(d[k])), key=lambda k: int(k[7:])):
             s = d[k]
             q = pp(s)
@@ -1585,7 +1628,16 @@ class Convert:
             if sname == "KEY":
                 self.recentre(dname, a)
                 a = clamp(a * 60 / 127, -1, 1)
-            out.append((sname, dname, a, aname or "OFF", bip))
+            r_ = (sname, dname, a, aname or "OFF", bip)
+            if flex.get("xVals") and q.get("kParamMainCurveData", 0) >= 0.5 and not (
+                    sname in ("MOD WHEEL", "KEY") or sname.startswith(("MACRO", "LFO", "NOTE RANDOM", "PITCH BEND"))):
+                # a moving source through the route's own curve: Prism bends a route by a power
+                pw = curve_power([(x + 1) / 2 for x in self.drawn(flex, 41)])
+                if pw is None:
+                    self.drop("through a curve Prism can't bend that way")
+                elif abs(pw - 1) > 0.05:
+                    curved[id(r_)] = pw
+            out.append(r_)
         # a route into a macro moves whatever that macro moves: Prism has no route into a macro,
         # so each one becomes routes straight to the macro's own destinations (amounts multiplied)
         for _ in range(2):   # a macro feeding a macro feeding a third
@@ -1652,6 +1704,10 @@ class Convert:
                         curve = ENV_LEVEL_CURVE
                 else:
                     amt = clamp(clamp(base + amt, 0, 1) ** 2 - base * base, -1, 1)
+            if k < len(out) and id(out[k]) in curved:
+                # the curve's power on top of whatever bend the route already takes (Prism's CURVE
+                # c raises the source to 4^-c)
+                curve = clamp(-math.log(curved[id(out[k])] * 4 ** -curve, 4), -1, 1)
             v[f"mod{k + 1}_source"] = float(P_SOURCES.index(s))
             v[f"mod{k + 1}_dest"] = float(P_DESTS.index(dname))
             v[f"mod{k + 1}_amount"] = round(amt, 4)
@@ -1724,11 +1780,12 @@ def send_extras(engine, index: int, doc: dict, base: Path) -> None:
         buf = (C.c_float * (2 + len(pts)))(7193.0, float(int(n) - 1), *pts)
         engine.load_sample(index, buf, 2 + len(pts), sr)
     for n, rel in (doc.get("irs") or {}).items():
-        s = load_sample(base / rel, 4.1)
-        buf = (C.c_float * (4 + s.frames))()
-        buf[0], buf[1], buf[2], buf[3] = 7194.0, float(int(n) - 1), 1.0, float(s.sample_rate)
-        C.memmove(C.addressof(buf) + 16, s.data, 4 * s.frames)
-        engine.load_sample(index, buf, 4 + s.frames, sr)
+        s = load_sample(base / rel, 4.1, stereo=True)
+        k = s.frames * (2 if s.channels == 2 else 1)
+        buf = (C.c_float * (4 + k))()
+        buf[0], buf[1], buf[2], buf[3] = 7194.0, float(int(n) - 1), float(min(s.channels, 2)), float(s.sample_rate)
+        C.memmove(C.addressof(buf) + 16, s.data, 4 * k)
+        engine.load_sample(index, buf, 4 + k, sr)
 
 
 def loudness(values: dict, doc: dict | None = None, base: Path | None = None, seconds: float = 1.5) -> float:

@@ -316,6 +316,18 @@ class Full(unittest.TestCase):
         self.assertTrue(loud)
         self.assertGreater(loud[-1] + 240, 2400)          # the tap, late by its 50 ms (and the block)
 
+    def test_a_stereo_impulse_keeps_its_two_sides(self):
+        s = self.synth(f1_type=0, a_unison=1, fx2_type=FX.index("CONVOLVE"), fx2_mix=1.0, fx2_a=1.0, fx2_c=0.0,
+                       fx2_d=1.0, fx2_e=0.5)
+        ir = [0.0] * (2 * 4800)
+        ir[2 * 100] = 1.0                                 # left: a tap at 100 samples
+        ir[2 * 1300 + 1] = 1.0                            # right: one at 1300
+        self.load(s, [7194.0, 1.0, 2.0, float(SR)] + ir)
+        s.e.note_on(57, 0.9)
+        x = s.render(SR // 4)
+        side = [a - b for a, b in zip(x[0::2], x[1::2])]
+        self.assertGreater(rms(side[SR // 10:]), 0.01)    # the two sides differ: not summed to one
+
     def test_routes_reach_the_rack(self):
         s = self.synth(f1_type=0, fx1_type=FX.index("UTILITY"), fx1_mix=1.0, fx1_a=0.5,
                        mod1_source=SRC.index("MACRO 1"), mod1_dest=DESTS.index("FX 1 A"), mod1_amount=-0.5, macro1=1.0)
@@ -496,6 +508,18 @@ class Full(unittest.TestCase):
         x = s.render(SR // 2)[SR // 5:]
         side = [a - b for a, b in zip(x[0::2], x[1::2])]
         self.assertGreater(rms(side), rms(x[0::2]) * 0.05)              # left and right part ways
+        s = self.synth(**{**QUIET_FX, "fx1_type": FX.index("DIMENSION")}, f1_type=0, a_unison=1, fx1_mix=1.0, fx1_e=0.45)
+        s.e.note_on(57, 0.9)
+        x = s.render(SR // 2)[SR // 5:]
+        left, right = x[0::2], x[1::2]
+        mid = [(a + b) / 2 for a, b in zip(left, right)]
+        side = [(a - b) / 2 for a, b in zip(left, right)]
+        dry = self.synth(**QUIET_FX, f1_type=0, a_unison=1)
+        dry.e.note_on(57, 0.9)
+        d = dry.render(SR // 2)[SR // 5:]
+        # all wet it keeps the middle whole (sums back to the dry in mono) and the side under it
+        self.assertAlmostEqual(rms(mid) / rms([(a + b) / 2 for a, b in zip(d[0::2], d[1::2])]), 1.0, delta=0.1)
+        self.assertLess(rms(side), rms(mid))
 
     def test_a_curved_envelope_moves_smoothly(self):
         """A curved stage is stepped per block and drawn across it: no steps at the block edges,

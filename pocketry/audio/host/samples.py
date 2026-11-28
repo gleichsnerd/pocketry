@@ -61,9 +61,10 @@ def _decoder_lib():
     return _decoder or None
 
 
-def load_sample(path, max_seconds: float = MAX_SECONDS) -> Sample:
-    """Any supported file as a mono Sample. Stereo is mixed down. Raises
-    ValueError for a file that cannot be read."""
+def load_sample(path, max_seconds: float = MAX_SECONDS, stereo: bool = False) -> Sample:
+    """Any supported file as a mono Sample. Stereo is mixed down, unless `stereo`: then a
+    two-channel file stays two channels, interleaved (channels 2). Raises ValueError for a
+    file that cannot be read."""
     lib = _decoder_lib()
     if lib is None:
         if str(path).lower().endswith(".wav"):
@@ -78,6 +79,10 @@ def load_sample(path, max_seconds: float = MAX_SECONDS) -> Sample:
     try:
         n = min(frames.value, int(max_seconds * rate.value))
         ch = channels.value
+        if stereo and ch == 2:
+            out = (C.c_float * (2 * n))()
+            C.memmove(out, ptr, n * 8)
+            return Sample(out, n, rate.value, str(path), 2, bool(cut.value) or n < frames.value)
         out = (C.c_float * n)()
         if ch == 1:
             C.memmove(out, ptr, n * 4)
