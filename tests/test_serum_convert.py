@@ -386,7 +386,7 @@ class Converting(unittest.TestCase):
         v2 = self.convert(doc2).values
         k = next(i for i in range(1, 33) if sc.P_DESTS[int(v2[f"mod{i}_dest"])] == "A LEVEL" and sc.P_SOURCES[int(v2[f"mod{i}_source"])] == "ENV 1")
         self.assertAlmostEqual(v2[f"mod{k}_amount"], 0.36, places=3)
-        self.assertEqual(v2[f"mod{k}_curve"], -0.5)
+        self.assertEqual(v2[f"mod{k}_curve"], sc.ENV_LEVEL_CURVE)   # an envelope: power 2.8 (t229, t230)
         doc["Macro1"] = {"plainParams": {"kParamValue": 0.78125}}       # under 1%: not 78%
         self.assertAlmostEqual(self.convert(doc).values["macro2"], 0.0078125)
         self.assertTrue(any(k[0] == "ENV 1" for k in r))
