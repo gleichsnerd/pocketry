@@ -374,6 +374,9 @@ class Library:
         data = wt.get("embeddedWTData")
         if isinstance(data, list) and data:
             return data, 2048, "embedded", rel
+        if not wt.get("relativePathToWT"):
+            # no table named: Serum's built-in "Default", one saw frame at every position (t300/t301)
+            return default_saw(), 2048, "default", "Default"
         found = self.find(rel)
         if found:
             return found, 2048, "tables", rel
@@ -490,6 +493,11 @@ def table_frames(data, flen: int) -> int:
     except (OSError, struct.error):
         pass
     return 0
+
+
+def default_saw(n: int = 2048) -> list:
+    """Serum's built-in "Default" table: a single plain saw, rising then falling at the middle."""
+    return [((i / n + 0.5) % 1.0) * 2.0 - 1.0 for i in range(n)]
 
 
 def stand_in(rel: str, n: int = 2048) -> list:
@@ -1297,6 +1305,8 @@ class Convert:
                 continue   # dry: as good as off
             if kind == "FXFilter" and q.get("kParamEnable", 1.0) < 0.5:
                 continue
+            if kind == "FXConv" and not body.get("relativePathToIR"):
+                continue   # no impulse loaded: Serum passes the sound through untouched (t302)
             notes = []
             name, knobs, where = fx_knobs(kind, q, notes)
             for n_ in notes:

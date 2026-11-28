@@ -260,6 +260,12 @@ class Converting(unittest.TestCase):
         c = self.convert(doc)
         self.assertAlmostEqual(c.values["bus1_send"], 0.4)              # A sends 80%, the bus at half
 
+    def test_a_convolve_with_no_impulse_passes_through(self):
+        doc = preset_doc()   # measured (t302): no IR loaded, Serum's convolve leaves the sound alone
+        doc["FXRack0"] = {"FX": [{"FXConv": {"plainParams": {"kParamWet": 100.0}}, "type": 11}]}
+        v = self.convert(doc).values
+        self.assertEqual(sc.FX_TYPES[int(v["fx1_type"])], "OFF")
+
     def test_the_band_splitter(self):
         doc = preset_doc()
         doc["FXRack0"] = {"FX": [
@@ -853,6 +859,13 @@ class Converting(unittest.TestCase):
                        log=lambda *_: None, balance=False)
         doc = json.loads((out / "pad test one.json").read_text())
         self.assertEqual(doc["wavetables"]["b"], "tables/SawRounded.wav")
+
+    def test_a_table_with_no_path_is_serums_default_saw(self):
+        lib = sc.Library([])   # measured (t300, t301): a plain saw at every position
+        data, flen, how, rel = lib.table({})
+        self.assertEqual((how, rel, flen, len(data)), ("default", "Default", 2048, 2048))
+        self.assertGreater(data[1023], 0.99)              # rises to the middle, then falls
+        self.assertEqual(data[1024], -1.0)
 
     def test_your_serum_folder_is_searched(self):
         tables = self.dir / "Tables" / "Analog"
