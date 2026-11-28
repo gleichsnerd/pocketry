@@ -424,7 +424,7 @@ typedef struct prism {
     float *combs;
     float lfo_ph[NLFO], lfo_held[NLFO], lfo_prev[NLFO], lfo_x[NLFO][3]; /* the FREE ones */
     float press, slide;
-    uint32_t rng;
+    uint32_t rng, lfo_rng; /* lfo_rng: the FREE LFOs' own, so they never move the notes' random starts */
     int newest, max_uni, alt; /* ALTERNATE: flips with each note */
     float max_ir;
     pfx fx[FX_SLOTS];
@@ -1804,7 +1804,7 @@ static void prism_process(void *self, float *io, int frames) {
         const float *lq = m->p + prism_LFO + LP_N * l;
         float ph = m->lfo_ph[l] + lq[LP_PHASE];
         free_now[l] = lfo_value(m, l, ph - floorf(ph), m->lfo_held[l], m->lfo_prev[l], m->lfo_x[l]);
-        lfo_advance(m, &m->rng, l, &m->lfo_ph[l], &m->lfo_held[l], &m->lfo_prev[l], m->lfo_x[l], lfo_hz(m, l, 0.f) * (float)frames / m->sr, 0);
+        lfo_advance(m, &m->lfo_rng, l, &m->lfo_ph[l], &m->lfo_held[l], &m->lfo_prev[l], m->lfo_x[l], lfo_hz(m, l, 0.f) * (float)frames / m->sr, 0);
     }
     int busy = 0, any_fx = 0;
     m->bus_used = 0;
@@ -2206,6 +2206,7 @@ static void *prism_create(const pk_ctx *ctx) {
     pk_cond_init(&m->go);
     for (int i = 0; i < prism_COUNT; i++) m->p[i] = prism_params[i].def;
     m->rng = 0x9e3779b9u;
+    m->lfo_rng = 0x6a09e667u;
     m->max_uni = UNI;
     m->max_ir = 4.f;
     m->nz_stream = -1;
