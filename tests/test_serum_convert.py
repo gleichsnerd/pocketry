@@ -205,7 +205,8 @@ class Converting(unittest.TestCase):
         c = self.convert()
         v = c.values
         self.assertEqual(c.name, "pad test one")
-        self.assertEqual((v["a_unison"], v["a_detune"]), (12, 20.0))
+        self.assertEqual(v["a_unison"], 12)
+        self.assertAlmostEqual(v["a_detune"], 200 * 0.2 ** 1.25)              # measured: 200 x Detune^1.25 cents out
         self.assertIn(v["a_position"], (0.0, 1.0))       # half way: a whole frame, not a blend
         self.assertEqual(v["a_warp_mode"], sc.WARPS.index("FM"))
         self.assertAlmostEqual(v["a_warp"], 0.3)

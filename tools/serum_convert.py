@@ -202,7 +202,7 @@ SRC_MACRO = range(25, 33)         # macros 1-8
 # Prism's (native/src/instruments/prism.c)
 P_SOURCES = ("OFF|ENV 1|ENV 2|ENV 3|LFO 1|LFO 2|LFO 3|LFO 4|VELOCITY|KEY|MACRO 1|MACRO 2|MACRO 3|MACRO 4|"
              "NOTE RANDOM|ENV 4|LFO 5|LFO 6|LFO 7|LFO 8|LFO 9|LFO 10|MACRO 5|MACRO 6|MACRO 7|MACRO 8|PRESSURE|"
-             "PITCH BEND|NOTE RANDOM 2|SLIDE|RISE|FALL|MOD WHEEL|ALTERNATE").split("|")
+             "PITCH BEND|NOTE RANDOM 2|SLIDE|RISE|FALL|MOD WHEEL|ALTERNATE|ONE").split("|")
 P_DESTS = ("OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|B PITCH|B FINE|B POSITION|B WARP|"
            "B DETUNE|B PAN|SUB LEVEL|NOISE LEVEL|F1 CUTOFF|F1 RESO|F1 DRIVE|F1 MIX|F2 CUTOFF|F2 RESO|F2 DRIVE|F2 MIX|"
            "LFO 1 RATE|LFO 2 RATE|LFO 3 RATE|LFO 4 RATE|AMP|PAN|PITCH|C LEVEL|C PITCH|C FINE|C POSITION|C WARP|"
@@ -820,11 +820,15 @@ class Convert:
         stack = str(p.get("kParamUnisonStack", ""))   # Serum's unison stacked on octaves (and fifths)
         if stack:
             v[f"{w}_stack"] = 2.0 if "Fifth" in stack else 1.0 if stack.startswith(("kOctave", "kCenter")) else 0.0
-        v[f"{w}_detune"] = clamp(p["kParamDetune"] * 100, 0, 100)
+        # measured (t273-t290): the outer copies sit 200 x Detune^1.25 cents out (0.25: 35 cents, 0.5:
+        # 84), whatever the count, the rest evenly between, or crowding the middle for the exponential
+        # (about the square) and super (about 1.4) modes
+        v[f"{w}_detune"] = clamp(200 * max(p["kParamDetune"], 0.0) ** 1.25, 0, 200)
+        v[f"{w}_spread"] = {"kDetuneExp": 2.0, "kDetuneSuper": 1.4}.get(str(p.get("kParamDetuneMode", "")), 1.0)
         v[f"{w}_pan"] = clamp(p["kParamPan"] / 100 if abs(p["kParamPan"]) > 1 else p["kParamPan"], -1, 1)
         # Serum spreads unison wide by default: every other copy hard left and right (measured),
         # Prism's WIDTH 2
-        v[f"{w}_width"] = clamp(p.get("kParamUnisonStereo", 100.0) / 50, 0, 2)
+        v[f"{w}_width"] = clamp(abs(p.get("kParamUnisonStereo", 100.0)) / 50, 0, 2)   # (t277: -100 as wide as 100)
         v[f"{w}_key_lo"] = float(clamp(int(p.get("kParamKeyZoneMin", 0)), 0, 127))
         v[f"{w}_key_hi"] = float(clamp(int(p.get("kParamKeyZoneMax", 127)), 0, 127))
         v[f"{w}_route"] = self.route_of(i)
@@ -1496,6 +1500,10 @@ class Convert:
                 slot_own.update({"kParamHPF": "LO CUT", "kParamLPF": "HI CUT"})
             if kind == "FXChorus":
                 slot_own["kParamFilt"] = "WET HI"   # the chorus's own low-pass is the slot's wet band
+            if kind == "FXDelay" and name == "kParamFreq":
+                # the echoes' band moves whole: its low and high edges together (Serum's Freq spans
+                # about 9 of the 10 octaves Prism's wet cuts do)
+                return (f"FX {slot + 1} WET BAND", 0.88)
             if name in slot_own:
                 return (f"FX {slot + 1} {slot_own[name]}", 1.0)
             knob = where.get(name)
@@ -1552,7 +1560,8 @@ class Convert:
             self.macro_names[k] = "HELD"
             held[value] = f"MACRO {k + 1}"
             return held[value]
-        return None
+        # every macro taken: ONE (always 1) carries it, the value worked into the amount at the end
+        return f"ONE@{value}"
 
     def set_routes(self):
         v, d = self.values, self.doc
@@ -1598,7 +1607,7 @@ class Convert:
                 out_u = (self.drawn(flex, 101)[int(round(clamp(u, 0, 1) * 100))] + 1) / 2
                 if abs(out_u - u) > 1e-3:
                     held = self.held_macro(round(out_u, 4))
-                    if held is None:
+                    if held is None or held.startswith("ONE@"):   # (ONE here broke rainy mood: unsure)
                         self.drop("through a curve, with no macro free to hold where it puts it")
                         continue
                     sname = held
@@ -1628,7 +1637,7 @@ class Convert:
             # Serum's LFOs run 0..1 as sources: a plain route moves its destination up from the
             # knob only (Prism's swing -1..1, so they take BIPOLAR UNI), and a bipolar one swings
             # half the span each way (Prism's native swing, at half the amount)
-            if bip and sname.startswith(("ENV", "MACRO", "VELOCITY", "LFO", "MOD WHEEL", "NOTE RANDOM", "ALTERNATE",
+            if bip and sname.startswith(("ENV", "MACRO", "ONE@", "VELOCITY", "LFO", "MOD WHEEL", "NOTE RANDOM", "ALTERNATE",
                                          "PITCH BEND")):
                 amt *= 0.5
             if sname.startswith(("LFO", "NOTE RANDOM", "PITCH BEND")):
@@ -1648,6 +1657,10 @@ class Convert:
                     self.drop("through a curve Prism can't bend that way")
                 elif abs(pw - 1) > 0.05:
                     curved[id(r_)] = pw
+            if dname.endswith(" WET BAND"):
+                lo = (sname, dname.replace("WET BAND", "WET LO"), a, aname or "OFF", bip)
+                out.append(lo)
+                r_ = (sname, dname.replace("WET BAND", "WET HI"), a, aname or "OFF", bip)
             out.append(r_)
         # a route into a macro moves whatever that macro moves: Prism has no route into a macro,
         # so each one becomes routes straight to the macro's own destinations (amounts multiplied)
@@ -1719,6 +1732,13 @@ class Convert:
                 # the curve's power on top of whatever bend the route already takes (Prism's CURVE
                 # c raises the source to 4^-c)
                 curve = clamp(-math.log(curved[id(out[k])] * 4 ** -curve, 4), -2, 2)
+            if s.startswith("ONE@"):
+                # a parked value through the route as Prism would bend it, then a steady push from ONE
+                u = float(s[4:])
+                x = 2 * u - 1 if bip == 1.0 else u
+                if curve:
+                    x = math.copysign(abs(x) ** (4 ** -curve), x)
+                s, amt, bip, curve = "ONE", clamp(x * amt, -1, 1), 0.0, 0.0
             v[f"mod{k + 1}_source"] = float(P_SOURCES.index(s))
             v[f"mod{k + 1}_dest"] = float(P_DESTS.index(dname))
             v[f"mod{k + 1}_amount"] = round(amt, 4)

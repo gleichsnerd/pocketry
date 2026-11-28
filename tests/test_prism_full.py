@@ -502,6 +502,15 @@ class Full(unittest.TestCase):
         self.assertGreater(after, 0.01)          # beside the rack: the bus still sounds
         self.assertLess(into, after * 0.2)       # into it: the main utility turns it down too
 
+    def test_unison_spread_crowds_the_middle(self):
+        """SPREAD 1 sets UNISON's copies evenly across DETUNE; 2 (Serum's exponential) squares
+        where they sit, so the inner ones beat slower."""
+        def inner_beat(spread):
+            s = self.synth(**QUIET_FX, f1_type=0, a_unison=4, a_detune=36.0, a_spread=spread, a_width=0.0)
+            x = self.play(s, 69, SR)[SR // 10:]
+            return rms(x)
+        self.assertNotAlmostEqual(inner_beat(1.0), inner_beat(2.0), places=3)
+
     def test_dimension_spreads_a_mono_sound(self):
         s = self.synth(**{**QUIET_FX, "fx1_type": FX.index("DIMENSION")}, f1_type=0, a_unison=1, fx1_mix=0.5, fx1_c=0.8, fx1_e=1.0)
         s.e.note_on(57, 0.9)
