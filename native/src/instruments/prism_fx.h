@@ -448,7 +448,7 @@ static void fx_multiband(pfx *f, float *x, int n, const float *k) {
             f->st[b] = e;
             float db = 20.f * log10f(e + 1e-9f), red = 0.f;
             if (db > thr) red = -(db - thr) * depth;                                       /* down, above it */
-            else if (db > -60.f) red = fminf(fmaxf(thr - 6.f - db, 0.f), 30.f) * up * 0.6f; /* up, quiet parts */
+            else if (db > -75.f) red = fminf(fmaxf(thr - 15.f - db, 0.f), 40.f) * up * 0.7f; /* up: 15 dB under it (t352-t357) */
             if (red > 24.f) red = 24.f;
             float g = fx_db(red) * gains[b];
             out[0] += band[b][0] * g, out[1] += band[b][1] * g;

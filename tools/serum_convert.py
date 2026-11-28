@@ -394,7 +394,7 @@ Tables = Library  # the old name
 
 
 LFO_DEFAULT_RATE = 8.0   # a synced LFO left alone: a quarter note (t337b)
-MB_OFFSET, MB_UP, MB_TOP = -12.0, 0.2, 5.0   # Serum's threshold against Prism's (dB), and how its BELOW lifts (fitted)
+MB_OFFSET, MB_UP, MB_TOP = -12.0, 1.0, 5.0   # Serum's threshold against Prism's (dB), and how its BELOW lifts (fitted)
 
 LEVEL_KNOBS = {"A LEVEL": "a_level", "B LEVEL": "b_level", "C LEVEL": "c_level", "SUB LEVEL": "sub_level",
                "NOISE LEVEL": "noise_level"}
