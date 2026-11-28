@@ -185,8 +185,9 @@ SRC_VEL, SRC_NOTE = 16, 17
 # Serum sources that sit still while notes are just played: MIDI controllers. Routes from them
 # are left out: the factory references read that way (home's bipolar fine route from 20, clear
 # sky's pans from 21 and 22), though a lone test render held 20 at its bottom (-100 cents)
-SRC_CONTROLLER = {59}             # not measured yet: left out
-SRC_RANDOM = {21: "NOTE RANDOM", 22: "NOTE RANDOM 2"}   # measured (t133, t134): a fresh 0..1 each note
+SRC_CONTROLLER = set()            # all measured now
+SRC_RANDOM = {21: "NOTE RANDOM", 22: "NOTE RANDOM 2", 59: "NOTE RANDOM"}   # measured (t133, t134, t181):
+                                  # a fresh 0..1 each note (59 a third; Prism has two, so it shares the first)
 SRC_ALT = {23: 1.0, 24: -1.0}     # measured (t135, t136): 1, 0, 1, ... with each note (24: 0, 1, 0, ...)
 SRC_REST = {18: 0.0, 19: 0.0, 38: 1.0}   # measured (t130-t140): still, resting there in a render (38 is
                                   # always full). 39, 40 and 52 also read 0 alone, but presets' own renders
@@ -390,6 +391,19 @@ def delay_ms(t: float) -> float:
     return 500.0 * 2 ** round(math.log2(max(beats, 1e-3)))
 
 
+# Serum's reverb types (measured, t190-t202): RT60 in seconds. Hall stays as the mapping always
+# was. (All wet, Plate also sits 5.6 dB over the Hall, Vintage and Abyss 1.3, Space 2.3 under:
+# not carried, as a slot's LEVEL would move the dry sound too)
+REVERB_RT = {"kVintage": 2.3, "kSpace": 1.2}   # with Delay left alone. Plate and Abyss ring past the 1 s a render
+                                                 # leaves to hear them: not pinned, left as Hall
+
+
+def fx_level_db(level: float) -> float:
+    """An effect's output LEVEL (0-1) in dB. Measured (t161-t164): gain = (2 x level) squared, so
+    0.25 is -12 dB, 0.375 -5, 0.5 as is, 0.75 +7; 0 is silence (Prism's -24 dB, the bottom)."""
+    return round(clamp(40 * math.log10(max(2 * level, 1e-6)), -24, 24), 2)
+
+
 def space_mix(w: float) -> float:
     """Serum's wet (0-1) as Prism's MIX for a time effect: Serum crossfades at equal power
     (measured on its delay); Prism keeps the dry whole to half way and the wet full past it,
@@ -523,11 +537,15 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
     k = [0.5] * 6
     where = {}
     if kind == "FXReverb":
-        # (a held saw alone rings longer and narrower in Serum, but on the factory presets the
-        # plain mapping matches them better: kept)
+        # measured on a held saw, all wet (t190-t202): the type sets the decay, the level and the
+        # width far more than Size or Feedback do (Hall ~3 s at size 20 and 50, Feedback 50 no
+        # longer). Plate and Abyss ring 10 s and more, Vintage 2.3, Space 1.2 and in mono
         size = q.get("kParamSize", 50.0) / 100
-        k = [size, size, 1 - q.get("kParamFreqB", 50.0) / 100, clamp(q.get("kParamPreDelay", 0.0) / 0.25, 0, 1),
-             q.get("kParamWidth", 100.0) / 200, q.get("kParamFreq", 0.0) / 100]
+        rtype = q.get("kParamType", "kPlate")
+        rt = None if "kParamDelay" in q else REVERB_RT.get(rtype)   # Delay set: its own decay, unmeasured
+        k = [size, size if rt is None else norm_log(rt, 0.3, 20), 1 - q.get("kParamFreqB", 50.0) / 100,
+             clamp(q.get("kParamPreDelay", 0.0) / 0.25, 0, 1),
+             0.0 if rtype == "kSpace" else q.get("kParamWidth", 100.0) / 200, q.get("kParamFreq", 0.0) / 100]
         where = {"kParamSize": 0, "kParamFeedback": 1, "kParamFreqB": 2, "kParamPreDelay": 3, "kParamDelay": 3,
                  "kParamWidth": 4, "kParamFreq": 5}
         return "REVERB", k, where
@@ -1180,6 +1198,10 @@ class Convert:
                 v[f"bus{b}_send"] = round(self.bus_send[b - 1] * vol, 4)
                 if self.bus_send[b - 1] == 0:
                     self.note(f"FX bus {b}: nothing sends to it, so its effects stay quiet (as in Serum)")
+        if len(kept) > FX_SLOTS:   # too many: a bus nothing sends to is silent in Serum too, so its effects go first
+            silent = [k for k in kept if k[0] in (1, 2) and self.bus_send[k[0] - 1] == 0]
+            for k in silent[:len(kept) - FX_SLOTS]:
+                kept.remove(k)
         if len(kept) > FX_SLOTS:
             self.note(f"{len(kept) - FX_SLOTS} effects past Prism's {FX_SLOTS} left out: "
                       + ", ".join(k[2].lower() for k in kept[FX_SLOTS:]))
@@ -1208,7 +1230,7 @@ class Convert:
                 v[f"{n}_{'abcdef'[j]}"] = round(clamp(float(x), 0, 1), 4)
             # every Serum effect's output LEVEL (0-1, half way as is: taken as +-24 dB) is the slot's
             # LEVEL; the utility's high- and low-pass are the slot's LO and HI CUT
-            v[f"{n}_out"] = round(clamp((q.get("kParamLevelOut", 0.5) - 0.5) * 48, -24, 24), 2)
+            v[f"{n}_out"] = fx_level_db(q.get("kParamLevelOut", 0.5))
             v[f"{n}_lo"] = clamp(q.get("kParamHPF", 20.0), 20, 20000) if name == "UTILITY" else 20.0
             v[f"{n}_hi"] = clamp(q.get("kParamLPF", 20000.0), 20, 20000) if name == "UTILITY" else 20000.0
             v[f"{n}_wlo"], v[f"{n}_whi"] = 20.0, 20000.0
@@ -1334,7 +1356,7 @@ class Convert:
             if self.values.get(f"f{i + 1}_type", 0) == 0:
                 return self._no("to a filter that's off")
             table = {"kParamFreq": ("CUTOFF", CUT_MOD), "kParamReso": ("RESO", 1.0), "kParamDrive": ("DRIVE", 1.0),
-                     "kParamWet": ("MIX", 1.0), "kParamVar": ("VAR", 1.0), "kParamLevelOut": ("LEVEL", 1.0)}
+                     "kParamWet": ("MIX", 1.0), "kParamVar": ("VAR", 1.0), "kParamLevelOut": ("LEVEL", 0.72)}  # the dB slope at 0.5: 35 of 48
             if name in table:
                 return (f"F{i + 1} {table[name][0]}", table[name][1])
             return self._no(f"to filter {str(name)[6:].lower()}")

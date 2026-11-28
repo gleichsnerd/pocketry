@@ -456,6 +456,22 @@ class Converting(unittest.TestCase):
         self.assertEqual(v["f1_var"], 0.0)                      # VAR does nothing to Serum's
         self.assertEqual(sc.filter_type("RMT"), (0, False))
 
+    def test_round_eleven_effect_level_and_reverb_types(self):
+        # an effect's LEVEL is (2 x level) squared (t161-t164)
+        self.assertAlmostEqual(sc.fx_level_db(0.375), -5.0, delta=0.01)
+        self.assertAlmostEqual(sc.fx_level_db(0.75), 7.04, delta=0.01)
+        self.assertEqual(sc.fx_level_db(0.0), -24.0)            # silent: Prism's bottom
+        # reverb types: Space is short and mono, Vintage 2.3 s; a set Delay keeps the old mapping
+        space = sc.fx_knobs("FXReverb", {"kParamType": "kSpace", "kParamSize": 50.0}, [])[1]
+        self.assertAlmostEqual(space[1], sc.norm_log(1.2, 0.3, 20), places=4)
+        self.assertEqual(space[4], 0.0)
+        hall = sc.fx_knobs("FXReverb", {"kParamType": "kHall", "kParamSize": 40.0}, [])[1]
+        self.assertAlmostEqual(hall[1], 0.4)
+        delay = sc.fx_knobs("FXReverb", {"kParamType": "kVintage", "kParamSize": 40.0, "kParamDelay": 30.0}, [])[1]
+        self.assertAlmostEqual(delay[1], 0.4)
+        # source 59 is a third note random
+        self.assertEqual(sc.SRC_RANDOM[59], "NOTE RANDOM")
+
     def test_effect_controls_that_now_route(self):
         doc = preset_doc()
         doc["FXRack0"] = {"FX": [{"FXChorus": {"plainParams": {"kParamWet": 50.0}}, "type": 3},
@@ -662,7 +678,7 @@ class Converting(unittest.TestCase):
             doc[f"ModSlot{k}"] = {"source": [6, 0], "destModuleTypeString": kind, "destModuleID": i,
                                   "destModuleParamName": name, "plainParams": {"kParamAmount": 25.0}}
         v = self.convert(doc).values
-        self.assertEqual((v["fx1_out"], v["fx1_lo"], v["fx1_hi"]), (-12.0, 150.0, 7845.0))
+        self.assertEqual((v["fx1_out"], v["fx1_lo"], v["fx1_hi"]), (-12.04, 150.0, 7845.0))
         self.assertEqual([sc.P_DESTS[int(v[f"mod{k}_dest"])] for k in (1, 2, 3, 4)],
                          ["FX 1 HI CUT", "ENV 3 CURVE R", "A PHASE", "FX 1 LEVEL"])
 
