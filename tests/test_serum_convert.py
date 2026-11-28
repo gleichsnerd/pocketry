@@ -163,8 +163,17 @@ class Pieces(unittest.TestCase):
         self.assertEqual(name, "DELAY")
         self.assertAlmostEqual(2000 ** k[0], 2000, delta=1)     # synced: past a bar, held at Prism's longest
         self.assertEqual(where["kParamFeedback"], 2)
-        self.assertEqual(sc.fx_knobs("FXComp", {"kParamMultiband": 1.0, "kParamGain0": 12.0}, [])[:2],
-                         ("MULTIBAND", [0.6, 0.5, 0.75, 0.5, 0.5 + 5 / 48, 0.5]))
+        # left alone (t317): -18.1 dB at 4:1, nothing lifted; MAKEUP 20 log10 on every band (t331)
+        name, k, _ = sc.fx_knobs("FXComp", {"kParamMultiband": 1.0, "kParamGain0": 12.0}, [])
+        self.assertEqual(name, "MULTIBAND")
+        self.assertEqual((k[0], k[5]), (0.75, 0.0))
+        self.assertAlmostEqual(k[1], (18.1 - sc.MB_OFFSET) / 48)
+        self.assertEqual(k[2:4], [0.75, 0.5])
+        k = sc.fx_knobs("FXComp", {"kParamMultiband": 1.0, "kParamMakeup": 2.0, "kParamRatio": 1e6,
+                                   "kParamThresh": 0.5}, [])[1]
+        self.assertEqual(k[0], 1.0)                                                  # a limiter
+        self.assertAlmostEqual(k[1], -(40 * math.log10(0.5) + sc.MB_OFFSET) / 48)    # -12 dB
+        self.assertAlmostEqual(k[3], 0.5 + 20 * math.log10(2) / 48)                  # +6 dB
         notes = []
         self.assertEqual(sc.fx_knobs("FXSomethingElse", {}, notes)[0], "")
         self.assertTrue(notes)

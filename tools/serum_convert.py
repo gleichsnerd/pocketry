@@ -393,6 +393,8 @@ class Library:
 Tables = Library  # the old name
 
 
+MB_OFFSET, MB_UP, MB_TOP = -12.0, 1.0, 5.0   # Serum's threshold against Prism's (dB), and how its BELOW lifts (fitted)
+
 LEVEL_KNOBS = {"A LEVEL": "a_level", "B LEVEL": "b_level", "C LEVEL": "c_level", "SUB LEVEL": "sub_level",
                "NOISE LEVEL": "noise_level"}
 
@@ -664,9 +666,19 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
             {"kParamRate": 0, "kParamDepth": 1, "kParamFeedback": 2, "kParamFreq": 3}
     if kind == "FXComp":
         if q.get("kParamMultiband", 0) >= 0.5:
-            g = [q.get(f"kParamGain{i}", 0.0) for i in range(3)]
-            g[2] += 5.0   # measured: Serum's lets the top through 5 dB more than Prism's
-            k = [0.6, 0.5] + [clamp(0.5 + x / 48, 0, 1) for x in g] + [0.5]
+            # measured (t317-t332): each band squeezed above THRESH (40 log10 of the setting, dB;
+            # -18.1 left alone) at RATIO (4:1 left alone; 10^6 a limiter), lifted from below by BELOW
+            # (0 left alone), then MAKEUP (shown as GAIN: 20 log10 of the setting, at most 18 dB)
+            # and each band's own GAIN (0 low, 1 mid, 2 high) after
+            th = q.get("kParamThresh")
+            t_db = 40 * math.log10(max(th, 1e-4)) if th is not None else -18.1
+            ratio = q.get("kParamRatio", 4.0)
+            depth = 1.0 if ratio > 100 else clamp(1 - 1 / max(ratio, 1.0), 0, 1)
+            mk = min(20 * math.log10(max(q.get("kParamMakeup", 1.0), 1e-3)), 18.0)
+            g = [q.get(f"kParamGain{i}", 0.0) + mk for i in range(3)]
+            g[2] += MB_TOP   # Serum's lets the top through more than Prism's (fitted)
+            k = [depth, clamp(-(t_db + MB_OFFSET) / 48, 0, 1)] + [clamp(0.5 + x / 48, 0, 1) for x in g] + \
+                [clamp(q.get("kParamRatioBelow", 0.0) * MB_UP, 0, 1)]
             return "MULTIBAND", k, {"kParamGain0": 2, "kParamGain1": 3, "kParamGain2": 4}
         th = q.get("kParamThresh", 0.5)
         # measured (ratio 4 on a falling note): 0.1 does nothing, 0.5 about -10 dB, 0.8 about -33

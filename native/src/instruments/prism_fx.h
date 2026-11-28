@@ -10,8 +10,10 @@
  *   PHASER     A rate, B depth, C feedback, D centre, E stages (2-12), F stereo phase
  *   COMP       A threshold (0 to -60 dB), B ratio (1-20; all the way: a limiter), C attack,
  *              D release, E makeup (0-30 dB), F knee
- *   MULTIBAND  three bands squeezed down from above and lifted from below (the "OTT"
- *              sound): A depth, B time, C low, D mid, E high (each band's level), F upward
+ *   MULTIBAND  three bands (below 120 Hz, to 2.5 kHz, above) squeezed down from above
+ *              and lifted from below (the "OTT" sound): A depth (0 nothing, 0.75 4:1, 1 a
+ *              limiter), B threshold (0 to -48 dB), C low, D mid, E high (each band's
+ *              level after, +-24 dB), F upward
  *   EQ         two bands: A/B/C freq, gain (-24..24 dB), Q of the first, D/E/F of the
  *              second; a Q at 0 makes the first a low shelf and the second a high shelf
  *   DISTORTION A drive (0-36 dB), B mode (tube, soft, hard, diode, fold, sine fold,
@@ -427,9 +429,9 @@ static void fx_comp(pfx *f, float *x, int n, const float *k) {
 static void fx_multiband(pfx *f, float *x, int n, const float *k) {
     const float sr = f->sr;
     float g1 = pk_svf_g(120.f, sr), g2 = pk_svf_g(2500.f, sr), kk = pk_svf_k(0.0f);
-    float depth = k[0], time = fx_log(k[1], 0.2f, 4.f), up = k[5];
+    float depth = k[0], thr = -48.f * k[1], time = 1.f, up = k[5];
     float gains[3] = {fx_db((k[2] - 0.5f) * 48.f), fx_db((k[3] - 0.5f) * 48.f), fx_db((k[4] - 0.5f) * 48.f)};
-    float at = expf(-1.f / (0.002f * time * sr)), rl = expf(-1.f / (0.08f * time * sr));
+    float at = expf(-1.f / (0.03f * time * sr)), rl = expf(-1.f / (0.09f * time * sr)); /* about Serum's 90 ms */
     for (int s = 0; s < n; s++) {
         float band[3][2];
         for (int c = 0; c < 2; c++) {
@@ -445,8 +447,9 @@ static void fx_multiband(pfx *f, float *x, int n, const float *k) {
             e = lv > e ? at * e + (1.f - at) * lv : rl * e + (1.f - rl) * lv;
             f->st[b] = e;
             float db = 20.f * log10f(e + 1e-9f), red = 0.f;
-            if (db > -12.f) red = (db + 12.f) * (1.f / (1.f + 9.f * depth) - 1.f);        /* down, above -12 */
-            else if (db > -60.f && db < -30.f) red = (-30.f - db) * up * depth * 0.6f;   /* up, quiet parts */
+            if (db > thr) red = -(db - thr) * depth;                                       /* down, above it */
+            else if (db > -60.f) red = fminf(fmaxf(thr - 6.f - db, 0.f), 30.f) * up * 0.6f; /* up, quiet parts */
+            if (red > 24.f) red = 24.f;
             float g = fx_db(red) * gains[b];
             out[0] += band[b][0] * g, out[1] += band[b][1] * g;
         }

@@ -593,6 +593,14 @@ class Full(unittest.TestCase):
             self.finite_and_heard(x, dest)
             self.assertGreater(max(abs(a - b) for a, b in zip(x, plain)), 0.01, dest)
 
+    def test_the_multiband_squeezes_from_its_threshold(self):
+        base = dict(f1_type=0, fx1_type=7, fx1_mix=1.0, fx1_a=1.0, fx1_c=0.5, fx1_d=0.5, fx1_e=0.5, fx1_f=0.0)
+        top = rms(self.play(self.synth(**base, fx1_b=0.0), 57, SR // 2)[SR // 4:])        # at 0 dB: hardly touched
+        low = rms(self.play(self.synth(**base, fx1_b=1.0), 57, SR // 2)[SR // 4:])        # at -48 dB: held down
+        self.assertLess(low, top * 0.25)
+        up = rms(self.play(self.synth(**dict(base, fx1_b=0.0, fx1_d=0.75)), 57, SR // 2)[SR // 4:])   # the mid +12 dB
+        self.assertGreater(up, top * 2.0)
+
     def test_every_slot_has_its_own_level_and_cuts(self):
         base = dict(f1_type=0, fx1_type=13, fx1_mix=1.0, fx1_a=0.5)   # a UTILITY doing nothing
         plain = rms(self.play(self.synth(**base), 57, SR // 4))

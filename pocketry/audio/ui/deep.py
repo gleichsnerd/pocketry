@@ -190,7 +190,7 @@ FX_KNOBS = {
     "REVERB": "size decay damp pre-dly width lo-cut", "DELAY": "time-L time-R feedback tone mode sync",
     "CHORUS": "rate depth delay feedback tone width", "FLANGER": "rate depth feedback delay stereo -",
     "PHASER": "rate depth feedback centre stages stereo", "COMP": "thresh ratio attack release makeup knee",
-    "MULTIBAND": "depth time low mid high upward", "EQ": "freq-1 gain-1 q-1 freq-2 gain-2 q-2",
+    "MULTIBAND": "depth threshold low mid high upward", "EQ": "freq-1 gain-1 q-1 freq-2 gain-2 q-2",
     "DISTORTION": "drive mode lo-cut tone bias output", "FILTER": "type cutoff reso drive slope -",
     "DIMENSION": "size rate depth - width -", "FREQ SHIFT": "shift feedback stereo - - -",
     "UTILITY": "gain width pan mono-lo flip -", "CONVOLVE": "length - lo-cut hi-cut width -",
