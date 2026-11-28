@@ -1699,7 +1699,8 @@ def loudness(values: dict, doc: dict | None = None, base: Path | None = None, se
         e.close()
 
 
-LOUDNESS = 0.1  # the loudest 0.1 s of a converted preset's chord, set by its LEVEL
+LOUDNESS = 0.18  # the loudest 0.1 s of a converted preset's chord, set by its LEVEL (and OUTPUT past it);
+# measured against 58 Serum renders, this puts the median within 1 dB of Serum's
 
 
 def _root(path: Path) -> int:
@@ -1781,8 +1782,10 @@ def convert_all(paths, out, serum_dirs=(), defaults=None, log=print, balance: bo
             got = loudness(c.values, extras, out)
             if got > 1e-5:
                 lvl = c.values.get("level", 0.7) * LOUDNESS / got
-                if lvl > 1.0:
-                    c.note("quiet: LEVEL at full and still under the others")
+                # past LEVEL at full, OUTPUT (after the rack) makes up the rest
+                c.values["out_gain"] = round(clamp(20 * math.log10(max(lvl, 1e-9)), 0, 24), 2) if lvl > 1.0 else 0.0
+                if lvl > 1.0 and 20 * math.log10(lvl) > 24:
+                    c.note("quiet: LEVEL and OUTPUT at full and still under the others")
                 c.values["level"] = clamp(lvl, 0.05, 1.0)
                 # the rack meets the voices as loud as Serum's effects meet them, whatever LEVEL is
                 c.values["rack_drive"] = clamp(RACK_DRIVE + 20 * math.log10(0.7 / c.values["level"]), 0, 36)

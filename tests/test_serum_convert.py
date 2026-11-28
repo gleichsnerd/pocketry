@@ -761,11 +761,10 @@ class Converting(unittest.TestCase):
         from pocketry.audio.host import wavetables as wt
         self.assertEqual(wt.frame_length(out / doc["wavetables"]["a"]), 2048)
         loud = sc.loudness(doc["values"], doc, out)
+        # evened out by LEVEL, and past LEVEL at full by OUTPUT (a velocity route squared, as Serum's)
+        self.assertAlmostEqual(loud, sc.LOUDNESS, delta=sc.LOUDNESS * 0.15)
         if doc["values"]["level"] < 1.0:
-            self.assertAlmostEqual(loud, sc.LOUDNESS, delta=sc.LOUDNESS * 0.15)   # evened out by LEVEL
-        else:   # a quiet one: LEVEL at full and still under (its velocity route squared, as Serum's)
-            self.assertLess(loud, sc.LOUDNESS)
-            self.assertIn("quiet: LEVEL at full and still under the others", notes)
+            self.assertEqual(doc["values"]["out_gain"], 0.0)
 
     def test_a_table_another_preset_embeds_is_used(self):
         other = preset_doc(presetName="key_two")
