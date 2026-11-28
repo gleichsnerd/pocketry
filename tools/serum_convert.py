@@ -829,6 +829,16 @@ class Convert:
         # Serum spreads unison wide by default: every other copy hard left and right (measured),
         # Prism's WIDTH 2
         v[f"{w}_width"] = clamp(abs(p.get("kParamUnisonStereo", 100.0)) / 50, 0, 2)   # (t277: -100 as wide as 100)
+        # measured (t273-t283, against one saw): Serum's unison gets louder with its count (2 copies
+        # -1.9 dB, 4 -0.6, 8 +0.8, 16 +1.6) and 5 dB quieter folded to mono; Prism's stays put
+        n_uni = int(v[f"{w}_unison"])
+        if n_uni > 1 and v.get(f"{w}_type", 0.0) == 0.0:
+            xs, ys = (1, 2, 3, 4), (-1.9, -0.6, 0.8, 1.6)
+            x = min(math.log2(n_uni), 4)
+            k = min(range(3), key=lambda j: 0 if xs[j] <= x <= xs[j + 1] else 9)
+            db = ys[k] + (ys[k + 1] - ys[k]) * (x - xs[k]) / (xs[k + 1] - xs[k])
+            db -= 5.0 * (1 - v[f"{w}_width"] / 2)
+            v[f"{w}_level"] = clamp(v.get(f"{w}_level", 0.0) * 10 ** (db / 20), 0, 1)
         v[f"{w}_key_lo"] = float(clamp(int(p.get("kParamKeyZoneMin", 0)), 0, 127))
         v[f"{w}_key_hi"] = float(clamp(int(p.get("kParamKeyZoneMax", 127)), 0, 127))
         v[f"{w}_route"] = self.route_of(i)
