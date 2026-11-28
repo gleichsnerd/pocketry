@@ -431,7 +431,8 @@ static void fx_multiband(pfx *f, float *x, int n, const float *k) {
     float g1 = pk_svf_g(120.f, sr), g2 = pk_svf_g(2500.f, sr), kk = pk_svf_k(0.0f);
     float depth = k[0], thr = -48.f * k[1], time = 1.f, up = k[5];
     float gains[3] = {fx_db((k[2] - 0.5f) * 48.f), fx_db((k[3] - 0.5f) * 48.f), fx_db((k[4] - 0.5f) * 48.f)};
-    float at = expf(-1.f / (0.03f * time * sr)), rl = expf(-1.f / (0.09f * time * sr)); /* about Serum's 90 ms */
+    /* it clamps within a couple of ms, as Serum's does (t367: a 30 ms attack let 15 dB by) */
+    float at = expf(-1.f / (0.002f * time * sr)), rl = expf(-1.f / (0.09f * time * sr)); /* about Serum's 90 ms */
     for (int s = 0; s < n; s++) {
         float band[3][2];
         for (int c = 0; c < 2; c++) {

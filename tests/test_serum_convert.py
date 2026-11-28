@@ -252,7 +252,8 @@ class Converting(unittest.TestCase):
     def test_the_rack(self):
         v = self.convert().values
         self.assertEqual([sc.FX_TYPES[int(v[f"fx{n}_type"])] for n in range(1, 4)], ["REVERB", "DELAY", "OFF"])
-        self.assertAlmostEqual(v["fx1_mix"], sc.space_mix(0.3))       # Serum's 30% wet, at equal power
+        # Serum's 30% wet, at equal power, a bare plate's tail as much louder as Serum's is
+        self.assertAlmostEqual(v["fx1_mix"], sc.space_mix(0.3, sc.reverb_wet_db("kPlate", sc.reverb_rt("kPlate", {}))))
         doc = preset_doc()
         doc["FXRack1"] = {"FX": [{"FXReverb": {"plainParams": {"kParamWet": 100.0}}, "type": 6},
                                  {"FXEQ": {"plainParams": {"kParamGain1": 3.0}}, "type": 7}]}
@@ -948,6 +949,15 @@ class Converting(unittest.TestCase):
         sc.write_table(tables / "SawRounded.wav", sc.stand_in("saw"), 2048)
         self.assertEqual(sc.Library([self.dir / "Tables"]).table({"relativePathToWT": "/Analog/SawRounded.wav"})[2], "tables")
         self.assertEqual(sc.Library([self.dir / "Tables"]).table({"relativePathToWT": "Elsewhere/SawRounded.wav"})[2], "tables")
+
+    def test_a_limiter_clamps_at_once(self):
+        slow = sc.fx_knobs("FXComp", {"kParamRatio": 1e6, "kParamAttack": 343.0}, [])[1]
+        self.assertAlmostEqual(slow[2], 0.0)                         # ATTACK goes for nothing at the top of RATIO
+        self.assertGreater(sc.fx_knobs("FXComp", {"kParamRatio": 4.0, "kParamAttack": 343.0}, [])[1][2], 0.9)
+
+    def test_a_bare_reverb_rings_shorter(self):
+        self.assertLess(sc.reverb_rt("kPlate", {}), sc.reverb_rt("kPlate", {"kParamSize": 50.0}))
+        self.assertEqual(sc.reverb_rt("kHall", {}), sc.reverb_rt("kHall", {"kParamSize": 50.0}))
 
 
 if __name__ == "__main__":

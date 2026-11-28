@@ -180,6 +180,33 @@ def features(x: np.ndarray, name: str = "") -> dict:
             "centroid": centroid, "bands": bands_db, "flat": flat, "pc": pc, "width": width}
 
 
+def punch(x: np.ndarray) -> float:
+    """How far a render's first 120 ms stand over the body after them (300-900 ms), dB: the bang a
+    note starts with, which the envelope's mean over the whole note hardly shows."""
+    x = x[None, :] if x.ndim == 1 else x
+    top = np.abs(x).max(axis=0)
+    if not len(top) or top.max() <= 0:
+        return 0.0
+    on = int(np.argmax(top > 0.02 * top.max()))
+    body = x[:, on + int(0.3 * SR):on + int(0.9 * SR)]
+    if body.shape[1] < FRAME:
+        return 0.0
+    return float(_db(top[on:on + int(0.12 * SR)].max() ** 2) - _db((body ** 2).mean()))
+
+
+def spectrogram(x: np.ndarray, step: float = 0.1) -> np.ndarray:
+    """Octave bands (31 Hz up, nine of them) every `step` seconds, dB, as (slices, bands)."""
+    x = x[None, :] if x.ndim == 1 else x
+    n = int(step * SR)
+    edges = [31.25 * 2 ** k for k in range(10)]
+    f = np.fft.rfftfreq(n, 1 / SR)
+    rows = []
+    for i in range(0, x.shape[1] - n + 1, n):
+        p = (np.abs(np.fft.rfft(x[:, i:i + n] * np.hanning(n), axis=1)) ** 2).mean(axis=0)
+        rows.append([_db(p[(f >= lo) & (f < hi)].sum() / n, 1e-20) for lo, hi in zip(edges, edges[1:])])
+    return np.array(rows) if rows else np.zeros((0, 9))
+
+
 def compare(serum: np.ndarray, prism: np.ndarray, name: str = "") -> dict:
     """How Prism's render differs from Serum's (Prism minus Serum), and one score (0: alike)."""
     a, b = features(serum, name), features(prism, name)
@@ -195,6 +222,18 @@ def compare(serum: np.ndarray, prism: np.ndarray, name: str = "") -> dict:
          "attack": b["attack"] - a["attack"], "decay": b["decay"] - a["decay"],
          "noise": float(10 * np.log10(b["flat"] / a["flat"])), "notes": float(a["pc"] @ b["pc"]),
          "width": b["width"] - a["width"]}
+    # two the score doesn't weigh (kept as it was, so rounds compare): the bang at the start, and the
+    # spectrum slice by slice (levels evened), which shows what a whole-note mean hides (a part an
+    # octave out, a sweep going the other way)
+    d["onset"] = punch(prism) - punch(serum)
+    sa, sb = spectrogram(serum), spectrogram(prism)
+    k = min(len(sa), len(sb))
+    if k:
+        sa, sb = sa[:k] - sa[:k].max(), sb[:k] - sb[:k].max()
+        on = (sa > -50) | (sb > -50)
+        d["motion"] = float(np.abs(np.maximum(sa, -60) - np.maximum(sb, -60))[on].mean()) if on.any() else 0.0
+    else:
+        d["motion"] = 0.0
     d["score"] = float(2 * abs(d["bright"]) + bands / 3 + envelope / 3 + abs(d["attack"]) / 100 +
                   abs(d["decay"]) / 500 + abs(d["noise"]) / 6 + 5 * (1 - d["notes"]) + abs(d["width"]) / 6)
     return d
@@ -211,6 +250,8 @@ def hints(d: dict) -> list:
         out.append(f"attack {'slower' if d['attack'] > 0 else 'faster'} by {abs(d['attack']):.0f} ms")
     if abs(d["decay"]) > 200:
         out.append(f"tail {'longer' if d['decay'] > 0 else 'shorter'} by {abs(d['decay']) / 1000:.1f} s")
+    if abs(d.get("onset", 0.0)) > 4:
+        out.append(f"starts {'harder' if d['onset'] > 0 else 'softer'} by {abs(d['onset']):.0f} dB")
     if d["notes"] < 0.85:
         out.append(f"different notes ({d['notes']:.2f})")
     if abs(d["width"]) > 4:

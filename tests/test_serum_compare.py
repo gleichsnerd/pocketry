@@ -40,6 +40,14 @@ class Compare(unittest.TestCase):
         d = sc.compare(x, x, "pad test")
         self.assertEqual(d["score"], 0.0)
         self.assertEqual(sc.hints(d), [])
+        self.assertEqual((d["onset"], d["motion"]), (0.0, 0.0))
+
+    def test_a_bang_at_the_start_and_a_part_an_octave_out_show(self):
+        x = chord()
+        y = x.copy()
+        y[..., :2400] *= 4.0                              # the first 50 ms 12 dB up
+        self.assertGreater(sc.compare(x, y, "pad test")["onset"], 8)
+        self.assertGreater(sc.compare(x, chord(notes=(48, 51, 55, 58)), "pad test")["motion"], 3)
 
     def test_each_difference_shows_where_it_is(self):
         x = chord()

@@ -411,6 +411,9 @@ def delay_ms(t: float) -> float:
 # Space's Delay is their decay (log-spaced points between; Hall at 240 barely falls: Prism's 20 s);
 # Vintage, Plate and Abyss ring the same whatever Delay says. Left out, Delay sits at Hall 2.8, Space 1.1
 REVERB_RT = {"kVintage": 2.5, "kPlate": 7.0, "kAbyss": 14.0}
+# with Size left out too every type but Hall rings shorter than at Size 50 (t369: Serum's own default
+# Size is a smaller room): the decay measured there
+REVERB_RT_BARE = {"kVintage": 1.6, "kPlate": 2.7, "kAbyss": 10.9, "kSpace": 0.85}
 REVERB_DELAY_RT = {"kHall": ([0, 10, 50, 100, 240], [1.2, 1.84, 4.77, 14.6, 82.0], 2.8),
                    "kSpace": ([0, 0.5, 25, 90, 250], [0.6, 0.69, 1.07, 2.52, 8.0], 1.14)}
 
@@ -420,7 +423,7 @@ REVERB_DELAY_RT = {"kHall": ([0, 10, 50, 100, 240], [1.2, 1.84, 4.77, 14.6, 82.0
 # own (the mapping was always fitted with Hall)
 REVERB_WET_DB = {"kHall": 3.9, "kVintage": 8.8, "kPlate": 7.9, "kAbyss": -5.8, "kSpace": 5.0}
 REVERB_WET_REF = 3.9
-REVERB_WET_ON = False
+REVERB_WET_ON = True
 
 
 def reverb_wet_db(rtype: str, rt: float) -> float:
@@ -430,6 +433,8 @@ def reverb_wet_db(rtype: str, rt: float) -> float:
 
 
 def reverb_rt(rtype: str, q: dict) -> float:
+    if "kParamSize" not in q and "kParamDelay" not in q and rtype in REVERB_RT_BARE:
+        return REVERB_RT_BARE[rtype]
     if rtype in REVERB_DELAY_RT:
         xs, ys, left = REVERB_DELAY_RT[rtype]
         if "kParamDelay" not in q:
@@ -441,6 +446,9 @@ def reverb_rt(rtype: str, q: dict) -> float:
     return REVERB_RT.get(rtype, 2.8)
 
 
+# RATIO at its top is a limiter, and Serum's clamps at once whatever ATTACK says (dream keys sets 343
+# and its first 200 ms sit 10 dB under what a 100 ms attack lets by): the attack it gets, ms
+LIMIT_ATTACK = 0.05
 ENV_LEVEL_CURVE = -0.74
 
 
@@ -632,7 +640,8 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
             # measured (t194, t252-t257): Serum's plate rings about 12 s, builds over its first 50 ms,
             # sits narrow (the side 15 dB under at Width 0, its default; 39 makes it 10 under), and
             # FreqB 20 or below is open
-            k[1] = norm_log(clamp(12.0 * (size / 0.5) ** 2, 0.3, 20), 0.3, 20)   # (size: fitted on dark room)
+            k[1] = norm_log(clamp(12.0 * (size / 0.5) ** 2 if "kParamSize" in q else reverb_rt(rtype, q),
+                                  0.3, 20), 0.3, 20)   # (size: fitted on dark room)
             k[2] = clamp((q.get("kParamFreqB", 20.0) - 20) / 80, 0, 1)
             k[3] = max(k[3], 0.12)
             k[4] = clamp(0.12 + 0.004 * q.get("kParamWidth", 0.0), 0, 1)
@@ -686,7 +695,8 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         db = 48 * th * th if th <= 1.0 else th
         ratio = q.get("kParamRatio", 4.0)
         k = [clamp(db / 60, 0, 1), 1.0 if ratio > 100 else clamp((ratio - 1) / 19, 0, 1),
-             norm_log(q.get("kParamAttack", 10.0), 0.05, 100), norm_log(q.get("kParamRelease", 100.0), 5, 2000),
+             norm_log(LIMIT_ATTACK if ratio > 100 else clamp(q.get("kParamAttack", 10.0), 0.05, 100), 0.05, 100),
+             norm_log(q.get("kParamRelease", 100.0), 5, 2000),
              clamp(q.get("kParamMakeup", 0.0) / 30, 0, 1), 0.3]
         return "COMP", k, {"kParamThresh": 0, "kParamRatio": 1, "kParamAttack": 2, "kParamRelease": 3, "kParamMakeup": 4}
     if kind == "FXEQ":
@@ -1624,7 +1634,7 @@ class Convert:
             return False
         if not sname.startswith("MACRO") or aname or not dname.endswith(" PITCH") or dname[0] not in "ABC":
             return False
-        m = self.values.get(f"macro{sname.split()[1]}", 0.0)
+        m = float(sname.split("@")[1]) if "@" in sname else self.values.get(f"macro{sname.split()[1]}", 0.0)
         semis = a * ((2 * m - 1) if bip else m) * 48            # a PITCH route spans 48 semitones
         step = 12 if name == "kParamOctave" else 1
         semis = round(semis / step) * step
@@ -1745,8 +1755,12 @@ class Convert:
                 if abs(out_u - u) > 1e-3:
                     held = self.held_macro(round(out_u, 4))
                     if held is None or held.startswith("ONE@"):   # (ONE here broke rainy mood: unsure)
-                        self.drop("through a curve, with no macro free to hold where it puts it")
-                        continue
+                        if s.get("destModuleTypeString") == "Oscillator" and s.get("destModuleParamName") in (
+                                "kParamOctave", "kParamSemi", "kParamCoarsePit"):
+                            held = f"MACRO@{out_u}"   # a switch: a fixed step, no macro needed (stepped)
+                        else:
+                            self.drop("through a curve, with no macro free to hold where it puts it")
+                            continue
                     sname = held
             aux = src[1] if len(src) > 1 else 0
             if aux in SRC_REST:
@@ -1781,6 +1795,9 @@ class Convert:
                 bip = 0.0 if bip else 2.0   # Prism's swing -1..1; Serum's 0..1
             a = clamp(amt * scale, -1, 1)
             if self.stepped(s, sname, aname, dname, a, bip):
+                continue
+            if sname.startswith("MACRO@"):
+                self.drop("through a curve, with no macro free to hold where it puts it")
                 continue
             if sname == "KEY":
                 self.recentre(dname, a)
@@ -1873,7 +1890,13 @@ class Convert:
                         # not 2 (Prism's CURVE -0.74), on Serum's own envelope shape
                         curve = ENV_LEVEL_CURVE
                 else:
-                    amt = clamp(clamp(base + amt, 0, 1) ** 2 - base * base, -1, 1)
+                    # scaled by a macro that stands still (its AUX), the route only pushes that far
+                    # under the root (t371: rainy mood's sub came out 8 dB hot without this)
+                    m = v.get(f"macro{int(aux.split()[1])}", 0.0) if aux.startswith("MACRO") else 1.0
+                    if 1e-3 < m < 1.0:
+                        amt = clamp((clamp(base + amt * m, 0, 1) ** 2 - base * base) / m, -1, 1)
+                    else:
+                        amt = clamp(clamp(base + amt, 0, 1) ** 2 - base * base, -1, 1)
             if k < len(out) and id(out[k]) in curved:
                 # the curve's power on top of whatever bend the route already takes (Prism's CURVE
                 # c raises the source to 4^-c)

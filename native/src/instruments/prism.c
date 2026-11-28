@@ -1252,7 +1252,10 @@ static void prism_start(prism *m, int i, int fresh) {
         v->amp.stage = E_ATTACK, v->amp.x = 0.f, v->amp.from = fresh ? 0.f : v->amp.level, v->amp_out = v->amp.from;
     for (int w = 0; w < NOSC; w++) {
         const float *q = m->p + prism_A + w * OSC_N;
-        v->zone[w] = m->smp[w].nz > 0 ? pick_zone(&m->smp[w], pv->note, pv->vel) : -1;
+        /* a multisample is read by the key the oscillator sounds, OCTAVE and SEMI moved: an octave
+         * down is the lower strings, not these slowed to half speed */
+        const int at = pv->note + (int)lroundf(12.f * q[OSC_OCTAVE] + q[OSC_SEMI]);
+        v->zone[w] = m->smp[w].nz > 0 ? pick_zone(&m->smp[w], m->smp[w].nz > 1 ? at : pv->note, pv->vel) : -1;
         const int type = (int)(q[OSC_TYPE] + 0.5f);
         if (type == T_GRAIN && pv->stage == PK_ENV_ATTACK) { /* grains start afresh, the first at once */
             for (int g = 0; g < GR_MAX; g++) v->gr[w][g].len = 0.f;

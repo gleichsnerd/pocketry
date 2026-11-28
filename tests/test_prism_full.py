@@ -189,6 +189,18 @@ class Full(unittest.TestCase):
         s.left(SR // 2)
         self.assertAlmostEqual(peak_hz(self.play(s, 84, SR // 4)[2400:], 100, 2000), 1000.0, delta=12)
 
+    def test_a_transposed_multisample_reads_the_zone_it_sounds_in(self):
+        s = self.synth(a_type=1, a_level=0.8, f1_type=0, a_loop=1, a_octave=-1)
+        lo, hi = sine(220.0, 0.3), sine(1000.0, 0.3)   # the zones' own sounds, each at its root
+        recs = [57, 0, 70, 0.0, 1.0, 0, len(lo), SR, 84, 71, 127, 0.0, 1.0, len(lo), len(hi), SR]
+        self.load(s, [7191.0, 0.0, 2.0] + recs + lo + hi)
+        # key 84 an octave down sounds 72: still the upper zone, its 1000 Hz at half speed
+        self.assertAlmostEqual(peak_hz(self.play(s, 84, SR // 4)[2400:], 100, 2000), 500.0, delta=8)
+        s.e.all_notes_off()
+        s.left(SR // 2)
+        # key 81 sounds 69: the lower zone's sound at its own speed, not the upper one slowed
+        self.assertAlmostEqual(peak_hz(self.play(s, 81, SR // 4)[2400:], 100, 2000), 440.0, delta=8)
+
     def test_noise_from_a_sample(self):
         s = self.synth(a_level=0.0, noise_level=1.0, noise_type=1, f1_type=0)
         snd = sine(700.0, 0.4)
