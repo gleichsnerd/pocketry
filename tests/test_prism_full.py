@@ -593,6 +593,14 @@ class Full(unittest.TestCase):
             self.finite_and_heard(x, dest)
             self.assertGreater(max(abs(a - b) for a, b in zip(x, plain)), 0.01, dest)
 
+    def test_main_takes_the_voices_off_the_main_rack(self):
+        full = rms(self.play(self.synth(f1_type=0), 57, SR // 4))
+        none = rms(self.play(self.synth(f1_type=0, main_send=0.0), 57, SR // 4))
+        sent = rms(self.play(self.synth(f1_type=0, main_send=0.0, bus1_send=1.0, fx1_type=13, fx1_place=1,
+                                        fx1_mix=1.0), 57, SR // 4))
+        self.assertLess(none, full * 1e-3)
+        self.assertGreater(sent, full * 0.5)     # still heard through a bus
+
     def test_the_multiband_squeezes_from_its_threshold(self):
         base = dict(f1_type=0, fx1_type=7, fx1_mix=1.0, fx1_a=1.0, fx1_c=0.5, fx1_d=0.5, fx1_e=0.5, fx1_f=0.0)
         top = rms(self.play(self.synth(**base, fx1_b=0.0), 57, SR // 2)[SR // 4:])        # at 0 dB: hardly touched

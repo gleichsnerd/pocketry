@@ -268,7 +268,7 @@ enum { EP_A, EP_D, EP_S, EP_R, EP_H, EP_CA, EP_CD, EP_CR, EP_N };
 enum { LP_RATE, LP_SYNC, LP_SHAPE, LP_MODE, LP_PHASE, LP_RISE, LP_SMOOTH, LP_N };
 enum { MP_SRC, MP_DST, MP_AMT, MP_AUX, MP_CURVE, MP_BIP, MP_N };
 enum { FP_TYPE, FP_MIX, FP_K, FP_PLACE = FP_K + FX_KNOBS, FP_OUT, FP_LO, FP_HI, FP_WLO, FP_WHI, FP_N };
-enum { BS_SEND1, BS_SEND2, BS_SPLIT_LO, BS_SPLIT_HI, BS_DRIVE, BS_RETURN, BS_WHEEL, BS_SLOPE, BS_GAIN, BS_N };
+enum { BS_SEND1, BS_SEND2, BS_SPLIT_LO, BS_SPLIT_HI, BS_DRIVE, BS_RETURN, BS_WHEEL, BS_SLOPE, BS_GAIN, BS_MAIN, BS_N };
 enum { AE_HOLD, AE_CA, AE_CD, AE_CR, AE_RISE, AE_RSYNC, AE_FALL, AE_N };
 enum { prism_A = 0, prism_SUB = NOSC * OSC_N, prism_NOISE = prism_SUB + 6, prism_F1 = prism_NOISE + 8,
        prism_F2 = prism_F1 + FL_N, prism_ROUTE = prism_F2 + FL_N, prism_ENV = prism_ROUTE + 1,
@@ -332,6 +332,7 @@ static const pk_param_info prism_params[prism_COUNT] = {
     {"mod_wheel", "MOD WHEEL", "", 0.f, 1.f, 0.f, 0}, /* where the wheel sits: the MOD WHEEL source */
     {"split_slope", "SPLIT SLOPE", "12 dB|24 dB", 0.f, 1.f, 0.f, PK_PARAM_STEPPED},
     {"out_gain", "OUTPUT", "dB", -12.f, 24.f, 0.f, 0}, /* after the rack: makeup past LEVEL at full */
+    {"main_send", "MAIN", "", 0.f, 1.f, 1.f, 0}, /* how much of the voices goes straight to the main rack */
     {"amp_hold", "HOLD", "ms", 0.f, 5000.f, 0.f, 0},
     {"amp_curve_a", "CURVE A", "", -1.f, 1.f, 0.f, 0},
     {"amp_curve_d", "CURVE D", "", -1.f, 1.f, 0.f, 0},
@@ -1849,6 +1850,11 @@ static void prism_process(void *self, float *io, int frames) {
                 for (int i = 0; i < 2 * n; i++) m->busbuf[b][i] = m->mixbuf[i] * send[b];
             else if (m->bus_used)
                 memset(m->busbuf[b], 0, sizeof(float) * 2 * (size_t)n);
+        }
+        /* MAIN: what of the voices goes on to the main rack itself (the rest only through the buses) */
+        if (bq[BS_MAIN] < 1.f) {
+            const float g = clampf(bq[BS_MAIN], 0.f, 1.f);
+            for (int i = 0; i < 2 * n; i++) m->mixbuf[i] *= g;
         }
         int split = 0; /* the main rack just now: whole (0), in three bands (1), or mid and side (2) */
         /* BUS RETURN: the buses come back AFTER the main rack (beside it), or INTO it, ahead of

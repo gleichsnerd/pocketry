@@ -1237,8 +1237,10 @@ class Convert:
         l, v = self.doc.get(f"LFO{i}") or {}, self.values
         q = pp(l)
         n = f"lfo{i + 1}"
-        rate = q.get("kParamRate", 2.0) * (10.0 if q.get("kParamRate10x", 0) >= 0.5 else 1.0)   # free: Hz (measured)
-        if q.get("kParamBeatSync", 1.0) >= 0.5:
+        sync = q.get("kParamBeatSync", 1.0) >= 0.5
+        # left alone a synced LFO runs a quarter note (t337b: shown as 1/4, half a second at 120)
+        rate = q.get("kParamRate", 8.0 if sync else 2.0) * (10.0 if q.get("kParamRate10x", 0) >= 0.5 else 1.0)   # free: Hz (measured)
+        if sync:
             beats = 8.0 / max(rate, 1e-3)   # measured: 2 a bar, 4 two beats (a rate as at 30 BPM)
             if q.get("kParamDotted", 0) >= 0.5:
                 beats *= 0.75   # measured: dotted runs it a quarter faster; triplets changed nothing
@@ -1381,6 +1383,7 @@ class Convert:
         # Serum's buses come back into the main rack, ahead of its effects (fitted: daydream's bus
         # delay reads closer through its main reverb than beside it); Prism's default is beside
         v["bus_return"] = 1.0
+        v["main_send"] = round(self.main_share(), 4)
         for b in (1, 2):   # a bus: what the sources send it, at the bus's own volume
             if any(r == b for r, *_ in kept):
                 vol = clamp(pp(d.get("Global0")).get(f"kParamFXBus{b}Vol", 0.7), 0, 1)
@@ -1631,6 +1634,29 @@ class Convert:
         self.drop(f"from a macro to an oscillator's octave or semitone switch: set at the macro's step")
         return True
 
+    def main_share(self) -> float:
+        """How much of the voices goes straight on to the main rack: a source or a filter routed to
+        NONE reaches it only through the FX buses (electric piano sends everything that way)."""
+        def dest(i):
+            return pp(self.doc.get(f"RoutingSlot{i}")).get("kParamRoutingDest", ROUTE_DEFAULT.get(i, "kRoutingDestFilter"))
+        fmain = [0.0 if dest(5 + k) == "kRoutingDestNone" else 1.0 for k in (0, 1)]
+        num = den = 0.0
+        for i in range(5):
+            if not self.source_on(i):
+                continue
+            sh = self.src_share(i)
+            d = dest(i)
+            if d == "kRoutingDestNone":
+                m = 0.0
+            elif d == "kRoutingDestDirect":
+                m = 1.0
+            else:
+                b = clamp(pp(self.doc.get(f"RoutingSlot{i}")).get("kParamFilterBalance", 0.0) / 100, 0, 1)
+                m = (1 - b) * fmain[0] + b * fmain[1]
+            num += sh * m
+            den += sh
+        return clamp(num / den, 0, 1) if den > 0 else 1.0
+
     def src_share(self, i) -> float:
         """Roughly how much of the sound source i (A, B, C, noise, sub) makes: its volume (with
         half of what routes add to it) against the loudest source's."""
@@ -1762,7 +1788,14 @@ class Convert:
             if flex.get("xVals") and q.get("kParamMainCurveData", 0) >= 0.5 and not (
                     sname in ("MOD WHEEL", "KEY") or sname.startswith(("MACRO", "LFO", "NOTE RANDOM", "PITCH BEND"))):
                 # a moving source through the route's own curve: Prism bends a route by a power
-                pw = curve_power([(x + 1) / 2 for x in self.drawn(flex, 41)])
+                ys = [(x + 1) / 2 for x in self.drawn(flex, 41)]
+                pw = curve_power(ys)
+                top = ys[-1]
+                if pw is None and abs(ys[0]) <= 0.02 and 0.02 < top < 0.98 and all(
+                        y1 >= y0 - 1e-3 for y0, y1 in zip(ys, ys[1:])):
+                    # a curve that stops short of full: the route only reaches that far
+                    pw = curve_power([y / top for y in ys])
+                    r_ = (sname, dname, a * top, aname or "OFF", bip)
                 if pw is None:
                     self.drop("through a curve Prism can't bend that way")
                 elif abs(pw - 1) > 0.05:

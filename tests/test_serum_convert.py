@@ -307,6 +307,23 @@ class Converting(unittest.TestCase):
         self.assertEqual((v["a_octave"], v["a_semi"], v["a_fine"]), (-4.0, -12.0, -100.0))
         self.assertIn(("ONE", "A PITCH", round(-23 / 48, 4)), [x[:3] for x in self.routes(v)])
 
+    def test_a_source_routed_to_none_reaches_main_only_through_the_buses(self):
+        doc = preset_doc()   # measured (t335): osc A to NONE, no sends: silence
+        for i in range(5):
+            doc.pop(f"RoutingSlot{i}", None)
+        doc["Oscillator1"] = {"plainParams": {"kParamEnable": 0.0}}
+        doc["Oscillator2"] = {"plainParams": {"kParamEnable": 0.0}}
+        doc["Oscillator4"] = {"plainParams": {"kParamEnable": 0.0}}
+        self.assertEqual(self.convert(doc).values["main_send"], 1.0)
+        doc["RoutingSlot0"] = {"plainParams": {"kParamRoutingDest": "kRoutingDestNone", "kParamFXBus1Level": 100.0}}
+        self.assertEqual(self.convert(doc).values["main_send"], 0.0)
+
+    def test_a_synced_lfo_left_alone_runs_a_quarter(self):
+        doc = preset_doc()   # measured (t337b): shown as 1/4, half a second at 120
+        doc["LFO0"] = {"plainParams": {"kParamMode": "Envelope"}}
+        v = self.convert(doc).values
+        self.assertEqual(sc.DIVISION_BEATS[int(v["lfo1_sync"])], 1)
+
     def test_the_sub_counts_from_the_note(self):
         doc = preset_doc()   # measured (t316): osc A's semitones leave Serum's sub be
         doc["Oscillator0"]["plainParams"].update({"kParamOctave": 1.0, "kParamPitch": 5.0})
