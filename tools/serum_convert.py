@@ -393,6 +393,7 @@ class Library:
 Tables = Library  # the old name
 
 
+LFO_DEFAULT_RATE = 8.0   # a synced LFO left alone: a quarter note (t337b)
 MB_OFFSET, MB_UP, MB_TOP = -12.0, 0.2, 5.0   # Serum's threshold against Prism's (dB), and how its BELOW lifts (fitted)
 
 LEVEL_KNOBS = {"A LEVEL": "a_level", "B LEVEL": "b_level", "C LEVEL": "c_level", "SUB LEVEL": "sub_level",
@@ -1239,7 +1240,7 @@ class Convert:
         n = f"lfo{i + 1}"
         sync = q.get("kParamBeatSync", 1.0) >= 0.5
         # left alone a synced LFO runs a quarter note (t337b: shown as 1/4, half a second at 120)
-        rate = q.get("kParamRate", 8.0 if sync else 2.0) * (10.0 if q.get("kParamRate10x", 0) >= 0.5 else 1.0)   # free: Hz (measured)
+        rate = q.get("kParamRate", LFO_DEFAULT_RATE if sync else 2.0) * (10.0 if q.get("kParamRate10x", 0) >= 0.5 else 1.0)   # free: Hz (measured)
         if sync:
             beats = 8.0 / max(rate, 1e-3)   # measured: 2 a bar, 4 two beats (a rate as at 30 BPM)
             if q.get("kParamDotted", 0) >= 0.5:
