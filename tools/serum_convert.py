@@ -279,6 +279,9 @@ def filter_type(name: str) -> tuple[int, bool]:
         return 17, True
     if n == "BandReject":
         return 6, True
+    if re.match(r"(H|L)EQ\d", n):
+        # a shelving EQ (its VAR the gain, 50 flat): not a high- or low-pass, left out
+        return 0, False
     if n in ("PZ_SVF", "Exp"):
         return 1, False
     if "Diffus" in n:
@@ -686,6 +689,9 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         return "DISTORTION", k, {"kParamFreq": 3, "kParamDrive": 0}
     if kind == "FXFilter":
         t, _ = filter_type(q.get("kParamType", "L12"))
+        if t == 0:
+            notes.append(f"FX filter {q.get('kParamType')} left out (Prism's FX filter has no such type)")
+            return "", [], {}
         kind_ = 2 if t in (3, 4) else 1 if t in (5, 10) else 3 if t == 6 else 0
         # measured: left at its default type, Serum's FX filter falls a gentle 6 dB an octave from
         # its cutoff (Prism's SLOPE low); a type named keeps 12 dB
@@ -1474,8 +1480,10 @@ class Convert:
         if kind == "RoutingSlot" and name == "kParamFilterBalance" and i in (0, 1, 2, 3, 4):
             return (f"{['A', 'B', 'C', 'NOISE', 'SUB'][i]} BALANCE", 1.0)
         if kind == "RoutingSlot" and name in ("kParamFXBus1Level", "kParamFXBus2Level"):
-            # a source's send: Prism has one send to each bus, for everything
-            return (f"BUS {name[11]} SEND", 1.0)
+            # a source's send: Prism has one send to each bus, for everything, so a route moving one
+            # source's send moves the whole sound's by that source's share of it (fitted: sublime
+            # spark sends only its quiet top bell to a long convolution)
+            return (f"BUS {name[11]} SEND", self.src_share(i))
         if kind == "VoiceFilter" and i in (0, 1):
             if self.values.get(f"f{i + 1}_type", 0) == 0:
                 return self._no("to a filter that's off")
@@ -1547,6 +1555,21 @@ class Convert:
         self.values[f"{w}_octave"], self.values[f"{w}_semi"] = float(octave), float(clamp(total - 12 * octave, -12, 12))
         self.drop(f"from a macro to an oscillator's octave or semitone switch: set at the macro's step")
         return True
+
+    def src_share(self, i) -> float:
+        """Roughly how much of the sound source i (A, B, C, noise, sub) makes: its volume (with
+        half of what routes add to it) against the loudest source's."""
+        if not isinstance(i, int) or not 0 <= i <= 4:
+            return 1.0
+        keys = ["a_level", "b_level", "c_level", "noise_level", "sub_level"]
+        lv = [self.values.get(k, 0.0) for k in keys]
+        for k, m in self.doc.items():
+            if k.startswith("ModSlot") and isinstance(m, dict) and pp(m) and m.get("destModuleParamName") == "kParamVolume":
+                j = int(m.get("destModuleID") or 0)
+                if 0 <= j <= 4 and m.get("destModuleTypeString") == "Oscillator":
+                    lv[j] += 0.5 * max(pp(m).get("kParamAmount", 0.0), 0.0) / 100
+        top = max(lv)
+        return clamp(lv[i] / top, 0, 1) if top > 0 else 1.0
 
     def held_macro(self, value: float) -> str | None:
         """A macro no route uses and Serum left alone, parked at `value`: where a controller rests."""
