@@ -958,7 +958,10 @@ class Convert:
             v[f"{w}_level"] = 0.0
             self.note(f"osc {'ABC'[i]}'s sample '{Path(str(rel or '?')).name}' not found: give --serum your Serum folder")
             return
-        v[f"{w}_type"] = {"Sample": 1.0, "Granular": 2.0, "Spectral": 3.0}[mode]
+        # Serum's spectral oscillator keeps the sample's sound (a chord stays a chord, t312) and plays
+        # it at any pitch and speed: Prism's grains do that (its SPECTRAL, the sample's spectrum at
+        # the harmonics of one note, doesn't), long and dense, about 7 dB up (t312-t314)
+        v[f"{w}_type"] = {"Sample": 1.0, "Granular": 2.0, "Spectral": 2.0}[mode]
         # measured (t128, t129): without a baseNote Serum takes a sample's root as middle C (60),
         # whatever pitch it sounds at; with one, that note
         self.samples[w] = [self.zone(found, int(s.get("baseNote", 60)), rel=str(rel))]
@@ -992,9 +995,12 @@ class Convert:
                 v[f"{w}_width"] = clamp(q["kParamRandomPan"] / 100, 0, 1)
             v[f"{w}_warp_mode"] = v[f"{w}_warp2_mode"] = 0.0
         else:
-            # the spectral oscillator has the wavetable's warps and some of its own (comb, gate,
-            # shepard, harmonics): the shared ones carry over
-            self.set_warps(i, q)
+            v[f"{w}_warp"], v[f"{w}_warp2"] = 0.4, 0.8     # grains about 150 ms, 125 a second
+            v[f"{w}_blend"] = v[f"{w}_width"] = 0.0
+            v[f"{w}_warp_mode"] = v[f"{w}_warp2_mode"] = 0.0
+            v[f"{w}_level"] = clamp(v.get(f"{w}_level", 0.0) * 2.24, 0, 1)
+            if q.get("kParamWarpMenu") or q.get("kParamWarpMenu2"):
+                self.note(f"osc {'ABC'[i]}: the spectral warps left out")
 
     def set_loop(self, w, p, q):
         v = self.values
@@ -1003,6 +1009,15 @@ class Convert:
             v[f"{w}_loop"] = 1.0
             v[f"{w}_loop_start"] = clamp((ls or 0.0) / 100, 0, 1)
             v[f"{w}_loop_end"] = clamp((le if le is not None else 100.0) / 100, 0, 1)
+        # the loop's direction: left alone it is ONE-SHOT (the loop points then as above); FWD/REV
+        # LOOP is Prism's BOUNCE, FORWARD (and TAILED, its tail aside) a plain loop
+        mode = p.get("kParamLoopMode")
+        if mode in ("kForward", "kTailed", "kPingPong"):
+            v[f"{w}_loop"] = 2.0 if mode == "kPingPong" else 1.0
+            v.setdefault(f"{w}_loop_start", 0.0)
+            v.setdefault(f"{w}_loop_end", 1.0)
+        elif mode == "kReverse":
+            self.note(f"osc {w.upper()}: its sample plays backwards in Serum; forwards here")
         if "kParamRandomStart" in p:
             v[f"{w}_smp_random"] = clamp(p["kParamRandomStart"] / 100, 0, 1)
         if "kParamStart" in q or "kParamStart" in p:

@@ -713,7 +713,7 @@ class Converting(unittest.TestCase):
                                                                "kParamWarp2": 0.5, "kParamWarpMenu2": "kShepardFilt"}}}
         c = self.convert(doc, [lib])
         v = c.values
-        self.assertEqual((v["c_type"], v["b_type"]), (2.0, 3.0))
+        self.assertEqual((v["c_type"], v["b_type"]), (2.0, 2.0))   # Serum's spectral: long dense grains (t312-t314)
         self.assertAlmostEqual(v["c_position"], 0.4)
         self.assertAlmostEqual(v["c_blend"], 0.3)
         self.assertAlmostEqual(v["c_width"], 0.7)
@@ -721,9 +721,13 @@ class Converting(unittest.TestCase):
         self.assertAlmostEqual(v["c_warp2"], 2 * sc.norm_log(20, 2, 200) - 1, places=4)    # 20 a second
         self.assertEqual([len(c.samples[w]) for w in "bc"], [1, 1])
         self.assertAlmostEqual(v["b_position"], 0.25)                                       # where its scan starts
-        self.assertEqual((v["b_warp_mode"], v["b_warp2"]), (float(sc.WARPS.index("DRIVE")), 0.0))
+        self.assertEqual((v["b_warp"], v["b_warp2"], v["b_level"]), (0.4, 0.8, 1))   # 7 dB up, to the top
         self.assertEqual((v["b_scan"], v["c_scan"]), (0.5, 0.0))   # B scans at half speed; C's position is manual
-        self.assertIn("osc B: warp ShepardFilt left out", c.notes)
+        self.assertIn("osc B: the spectral warps left out", c.notes)
+        doc["Oscillator1"]["plainParams"]["kParamLoopMode"] = "kPingPong"   # Serum's FWD/REV LOOP
+        doc["Oscillator2"]["plainParams"]["kParamLoopMode"] = "kForward"
+        v = self.convert(doc, [lib]).values
+        self.assertEqual((v["b_loop"], v["c_loop"]), (2.0, 1.0))
 
     def test_serum_2_pitch_and_coarse_pitch(self):
         doc = preset_doc()
