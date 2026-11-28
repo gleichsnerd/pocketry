@@ -297,7 +297,7 @@ class Converting(unittest.TestCase):
             # a macro on osc A's octave switch, bipolar, just past half way: no whole step, no shift
             "ModSlot10": {"source": [27, 0], "destModuleTypeString": "Oscillator", "destModuleID": 0,
                           "destModuleParamName": "kParamOctave", "plainParams": {"kParamAmount": 100.0, "kParamBipolar": 1.0}},
-            # a MIDI controller: still while notes are just played
+            # a random each note (measured): Prism's NOTE RANDOM, swinging half each way
             "ModSlot11": {"source": [21, 0], "destModuleTypeString": "Oscillator", "destModuleID": 0,
                           "destModuleParamName": "kParamPan", "plainParams": {"kParamAmount": 100.0, "kParamBipolar": 1.0}},
             # into the sub at no level: kept, it brings the sub up
@@ -313,12 +313,11 @@ class Converting(unittest.TestCase):
         r = self.routes(v)
         self.assertEqual(v["a_octave"], 0.0)
         self.assertFalse([x for x in r if x[1] == "A PITCH" and x[0] == "MACRO 3"])
-        self.assertFalse([x for x in r if x[1] == "A PAN"])
+        self.assertEqual([x[:3] for x in r if x[1] == "A PAN"], [("NOTE RANDOM", "A PAN", 0.5)])
         self.assertIn(("VELOCITY", "SUB LEVEL"), [(x[0], x[1]) for x in r])
         self.assertFalse([x for x in r if x[1] == "C LEVEL"])
         self.assertEqual(v["sub_octave"], 3.0)                                      # +1, from the note
         self.assertEqual(v["b_warp"], 0.0)                                          # warp menu at OFF
-        self.assertIn("MIDI controllers", " | ".join(c.notes))
         # a macro far enough over moves it a whole octave, into the oscillator itself
         doc["Macro2"] = {"plainParams": {"kParamValue": 90.0}}
         v = self.convert(doc).values
@@ -417,6 +416,45 @@ class Converting(unittest.TestCase):
         v = self.convert(doc).values
         self.assertEqual(v["mod_wheel"], 0.5)                             # the wheel where Serum parks it
         self.assertIn("MOD WHEEL", [r[0] for r in self.routes(v)])        # and its own source
+
+    def test_sources_measured_in_round_eight(self):
+        doc = preset_doc()
+        fine = {"destModuleTypeString": "Oscillator", "destModuleID": 0, "destModuleParamID": 5,
+                "destModuleParamName": "kParamFine"}
+        doc["ModSlot20"] = {"source": [23, 0], **fine, "plainParams": {"kParamAmount": 30.0, "kParamBipolar": 1.0}}
+        doc["ModSlot21"] = {"source": [24, 0], **fine, "plainParams": {"kParamAmount": 30.0, "kParamBipolar": 1.0}}
+        doc["ModSlot22"] = {"source": [18, 0], **fine, "plainParams": {"kParamAmount": 30.0, "kParamBipolar": 1.0}}
+        doc["ModSlot23"] = {"source": [19, 0], **fine, "plainParams": {"kParamAmount": 30.0}}
+        c = self.convert(doc)
+        r = [x for x in self.routes(c.values) if x[1] == "A PITCH"]
+        alt = sorted(x[2] for x in r if x[0] == "ALTERNATE")
+        self.assertEqual(len(alt), 2)
+        self.assertAlmostEqual(alt[0], -alt[1])                           # 24 is 23 turned over
+        held = [x for x in r if x[0].startswith("MACRO")]                 # 18 bipolar sits a swing down
+        self.assertEqual(len(held), 1)
+        self.assertEqual(c.values[f"macro{held[0][0].split()[1]}"], 0.0)
+        self.assertEqual(len(r), 3)                                       # 19, plain from rest: nothing
+
+    def test_band_and_mid_side_splitters(self):
+        util = {"FXUtils": {"plainParams": {"kParamLevelOut": 0.0}}, "type": 12}
+        doc = preset_doc()
+        doc["FXRack0"] = {"FX": [{"FXSplit": {"plainParams": {"kParamFreq": 500.0, "kParamModuleCount2": 1.0}}, "type": 13},
+                                 util, {"FXChorus": {"plainParams": {}}, "type": 3}]}
+        v = self.convert(doc).values
+        places = [sc.PLACES[int(v[f"fx{i}_place"])] for i in range(1, 13) if v[f"fx{i}_type"]]
+        self.assertEqual(places, ["MID", "MAIN"])               # band 2 is Prism's MID; then the whole again
+        self.assertEqual((v["split_low"], v["split_high"]), (500.0, 16000.0))
+        doc["FXRack0"]["FX"][0] = {"FXSplitMS": {"plainParams": {"kParamModuleCount1": 1.0}}, "type": 15}
+        v = self.convert(doc).values
+        self.assertEqual([sc.PLACES[int(v[f"fx{i}_place"])] for i in range(1, 13) if v[f"fx{i}_type"]], ["M", "MAIN"])
+
+    def test_ring_mod_filter(self):
+        doc = preset_doc()
+        doc["VoiceFilter0"] = {"plainParams": {"kParamEnable": 1.0, "kParamType": "RM", "kParamFreq": 0.3, "kParamVar": 67.0}}
+        v = self.convert(doc).values
+        self.assertEqual(sc.FILTER_TYPES[int(v["f1_type"])], "RING")
+        self.assertEqual(v["f1_var"], 0.0)                      # VAR does nothing to Serum's
+        self.assertEqual(sc.filter_type("RMT"), (0, False))
 
     def test_effect_controls_that_now_route(self):
         doc = preset_doc()

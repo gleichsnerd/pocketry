@@ -192,10 +192,10 @@ enum { LS_SINE, LS_TRI, LS_UP, LS_DOWN, LS_SQUARE, LS_RANDOM, LS_SMOOTH, LS_DRAW
 #define SOURCES                                                                                                     \
     "OFF|ENV 1|ENV 2|ENV 3|LFO 1|LFO 2|LFO 3|LFO 4|VELOCITY|KEY|MACRO 1|MACRO 2|MACRO 3|MACRO 4|NOTE RANDOM|ENV 4|" \
     "LFO 5|LFO 6|LFO 7|LFO 8|LFO 9|LFO 10|MACRO 5|MACRO 6|MACRO 7|MACRO 8|PRESSURE|PITCH BEND|NOTE RANDOM 2|SLIDE|" \
-    "RISE|FALL|MOD WHEEL"
+    "RISE|FALL|MOD WHEEL|ALTERNATE"
 enum { S_OFF, S_ENV1, S_ENV2, S_ENV3, S_LFO1, S_LFO2, S_LFO3, S_LFO4, S_VEL, S_KEY, S_MACRO1, S_MACRO2, S_MACRO3,
        S_MACRO4, S_RANDOM, S_ENV4, S_LFO5, S_LFO6, S_LFO7, S_LFO8, S_LFO9, S_LFO10, S_MACRO5, S_MACRO6, S_MACRO7,
-       S_MACRO8, S_PRESSURE, S_BEND, S_RANDOM2, S_SLIDE, S_RISE, S_FALL, S_WHEEL, S_COUNT }; /* 64 at most: a mask */
+       S_MACRO8, S_PRESSURE, S_BEND, S_RANDOM2, S_SLIDE, S_RISE, S_FALL, S_WHEEL, S_ALT, S_COUNT }; /* 64 at most: a mask */
 #define DESTS                                                                                                    \
     "OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|B PITCH|B FINE|B POSITION|B WARP|"      \
     "B DETUNE|B PAN|SUB LEVEL|NOISE LEVEL|F1 CUTOFF|F1 RESO|F1 DRIVE|F1 MIX|F2 CUTOFF|F2 RESO|F2 DRIVE|F2 MIX|"   \
@@ -244,15 +244,15 @@ static inline int d_lfo(int l) { return l < 4 ? 25 + l : 44 + (l - 4); }
     {"fx" #n "_d", "FX " #n " D", "", 0.f, 1.f, 0.5f, 0},                                         \
     {"fx" #n "_e", "FX " #n " E", "", 0.f, 1.f, 0.5f, 0},                                         \
     {"fx" #n "_f", "FX " #n " F", "", 0.f, 1.f, 0.5f, 0},                                         \
-    {"fx" #n "_place", "FX " #n " PLACE", PLACES, 0.f, 5.f, 0.f, PK_PARAM_STEPPED},              \
+    {"fx" #n "_place", "FX " #n " PLACE", PLACES, 0.f, 7.f, 0.f, PK_PARAM_STEPPED},              \
     {"fx" #n "_out", "FX " #n " LEVEL", "dB", -24.f, 24.f, 0.f, 0},                                \
     {"fx" #n "_lo", "FX " #n " LO CUT", "Hz", 20.f, 20000.f, 20.f, PK_PARAM_LOG},                  \
     {"fx" #n "_hi", "FX " #n " HI CUT", "Hz", 20.f, 20000.f, 20000.f, PK_PARAM_LOG},                \
     {"fx" #n "_wlo", "FX " #n " WET LO CUT", "Hz", 20.f, 20000.f, 20.f, PK_PARAM_LOG},             \
     {"fx" #n "_whi", "FX " #n " WET HI CUT", "Hz", 20.f, 20000.f, 20000.f, PK_PARAM_LOG}
 /* where an effect slot runs: the main rack, a send bus, or one band of the main rack split in three */
-#define PLACES "MAIN|BUS 1|BUS 2|LOW|MID|HIGH"
-enum { PL_MAIN, PL_BUS1, PL_BUS2, PL_LOW, PL_MID, PL_HIGH };
+#define PLACES "MAIN|BUS 1|BUS 2|LOW|MID|HIGH|M|S"
+enum { PL_MAIN, PL_BUS1, PL_BUS2, PL_LOW, PL_MID, PL_HIGH, PL_M, PL_S }; /* M, S: the main rack as mid and side */
 
 enum { T_TABLE, T_SAMPLE, T_GRAIN, T_SPECTRAL }; /* OSC TYPE */
 #define GR_MAX UNI /* grains at once, per oscillator per voice (each with one of the copies' readers) */
@@ -375,7 +375,7 @@ typedef struct {
     env e[NENV];
     float lfo_ph[NLFO], lfo_held[NLFO], lfo_prev[NLFO], lfo_sm[NLFO], lfo_x[NLFO][3];
     float age;                /* seconds since the note began: the LFOs' RISE */
-    float rnd, rnd2, press, slide;
+    float rnd, rnd2, press, slide, alt;
     env amp;        /* the amp envelope, when it has a hold or curves (else pk_voice_adsr runs it) */
     float amp_out;  /* its level at the end of the last block, ramped from */
     float src[S_COUNT];       /* its sources as last worked out: the rack follows the newest's */
@@ -418,7 +418,7 @@ typedef struct prism {
     float lfo_ph[NLFO], lfo_held[NLFO], lfo_prev[NLFO], lfo_x[NLFO][3]; /* the FREE ones */
     float press, slide;
     uint32_t rng;
-    int newest, max_uni;
+    int newest, max_uni, alt; /* ALTERNATE: flips with each note */
     float max_ir;
     pfx fx[FX_SLOTS];
     pk_svf cut[FX_SLOTS][2][2]; /* each slot's LO CUT and HI CUT, per channel */
@@ -1228,6 +1228,7 @@ static void prism_start(prism *m, int i, int fresh) {
     m->newest = i;
     v->rnd = urand(&m->rng);
     v->rnd2 = urand(&m->rng);
+    if (fresh || m->poly.v[i].stage == PK_ENV_ATTACK) v->alt = (float)(m->alt ^= 1); /* 1 on the first note, 0 on the next */
     for (int e = 0; e < NENV; e++) v->e[e].stage = E_ATTACK, v->e[e].x = 0.f, v->e[e].from = fresh ? 0.f : v->e[e].level;
     pk_voice *pv = &m->poly.v[i];
     v->key = pv->note;
@@ -1286,7 +1287,7 @@ static void prism_start(prism *m, int i, int fresh) {
 static inline int unipolar(int s) {
     return (s >= S_ENV1 && s <= S_ENV3) || s == S_ENV4 || s == S_VEL || (s >= S_MACRO1 && s <= S_MACRO4) ||
            (s >= S_MACRO5 && s <= S_MACRO8) || s == S_PRESSURE || s == S_SLIDE || s == S_RISE || s == S_FALL ||
-           s == S_WHEEL;
+           s == S_WHEEL || s == S_ALT;
 }
 static inline int lfo_src(int l) { return l < 4 ? S_LFO1 + l : S_LFO5 + (l - 4); }
 static inline int macro_src(int k) { return k < 4 ? S_MACRO1 + k : S_MACRO5 + (k - 4); }
@@ -1340,6 +1341,21 @@ static void split_bands(prism *m, int n) {
 static void merge_bands(prism *m, int n) {
     for (int i = 0; i < 2 * n; i++) m->mixbuf[i] = m->band[0][i] + m->band[1][i] + m->band[2][i];
 }
+/* mid and side, each on both channels (so stereo effects see them whole), and back */
+static void split_ms(prism *m, int n) {
+    for (int i = 0; i < n; i++) {
+        float l = m->mixbuf[2 * i], r = m->mixbuf[2 * i + 1], mid = 0.5f * (l + r), side = 0.5f * (l - r);
+        m->band[0][2 * i] = m->band[0][2 * i + 1] = mid;
+        m->band[1][2 * i] = m->band[1][2 * i + 1] = side;
+    }
+}
+static void merge_ms(prism *m, int n) {
+    for (int i = 0; i < n; i++) {
+        float mid = 0.5f * (m->band[0][2 * i] + m->band[0][2 * i + 1]);
+        float side = 0.5f * (m->band[1][2 * i] + m->band[1][2 * i + 1]);
+        m->mixbuf[2 * i] = mid + side, m->mixbuf[2 * i + 1] = mid - side;
+    }
+}
 
 static void render_voice(prism *m, int vi, float *io, int frames, const route_t *routes, int nr, const float *free_now,
                          float *loud) {
@@ -1369,6 +1385,7 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
             src[S_PRESSURE] = fmaxf(m->press, v->press);
             src[S_SLIDE] = fmaxf(m->slide, v->slide);
             src[S_WHEEL] = m->p[prism_BUS + BS_WHEEL];
+            src[S_ALT] = v->alt;
             { /* RISE over RISE TIME (or bars of the song's tempo), FALL over FALL TIME once let go */
                 const float *aq = m->p + prism_AMPENV;
                 static const float beats[9] = {0.f, 1.f, 2.f, 4.f, 8.f, 16.f, 32.f, 64.f, 128.f};
@@ -1787,7 +1804,7 @@ static void prism_process(void *self, float *io, int frames) {
             else if (m->bus_used)
                 memset(m->busbuf[b], 0, sizeof(float) * 2 * (size_t)n);
         }
-        int split = 0; /* whether the main rack is in three bands just now */
+        int split = 0; /* the main rack just now: whole (0), in three bands (1), or mid and side (2) */
         /* BUS RETURN: the buses come back AFTER the main rack (beside it), or INTO it, ahead of
          * its first slot, so the main rack works on them too. The buses run first either way. */
         const int into = bq[BS_RETURN] >= 0.5f;
@@ -1805,10 +1822,16 @@ static void prism_process(void *self, float *io, int frames) {
             if (place == PL_BUS1 || place == PL_BUS2) {
                 buf = m->busbuf[place - PL_BUS1];
             } else if (place >= PL_LOW && place <= PL_HIGH) {
+                if (split == 2) merge_ms(m, n), split = 0;
                 if (!split) split_bands(m, n), split = 1;
                 buf = m->band[place - PL_LOW];
+            } else if (place == PL_M || place == PL_S) {
+                if (split == 1) merge_bands(m, n), split = 0;
+                if (!split) split_ms(m, n), split = 2;
+                buf = m->band[place - PL_M];
             } else if (split) {
-                merge_bands(m, n), split = 0;
+                if (split == 1) merge_bands(m, n); else merge_ms(m, n);
+                split = 0;
             }
             float k[FX_KNOBS];
             for (int i = 0; i < FX_KNOBS; i++) k[i] = q[FP_K + i];
@@ -1835,7 +1858,8 @@ static void prism_process(void *self, float *io, int frames) {
             if (type != FX_OFF && SEEN(m->fx[s].pk) > fxpk) fxpk = SEEN(m->fx[s].pk);
         }
         }
-        if (split) merge_bands(m, n);
+        if (split == 1) merge_bands(m, n);
+        else if (split == 2) merge_ms(m, n);
         for (int b = 0; b < 2 && !into; b++) /* the returns: each bus that was filled this block */
             if (send[b] > 0.f || m->bus_used)
                 for (int i = 0; i < 2 * n; i++) m->mixbuf[i] += m->busbuf[b][i];

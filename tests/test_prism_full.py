@@ -392,6 +392,32 @@ class Full(unittest.TestCase):
                 self.assertGreater(min(semis), -0.3)          # never below the note
                 self.assertGreater(max(semis), 0.6)           # but up to a semitone above
 
+    def test_mid_and_side_places(self):
+        """PLACE M and S run an effect on the mid or the side alone: a centred note has no side, so a
+        utility turned all the way down on S leaves it be, and on M takes it away."""
+        base = {**QUIET_FX, "f1_type": 0, "fx1_type": FX.index("UTILITY"), "fx1_mix": 1.0, "fx1_out": -24.0}
+        whole = rms(self.play(self.synth(**{**base, "fx1_type": 0}), 57, SR // 2)[SR // 10:])
+        side = rms(self.play(self.synth(**base, fx1_place=7.0), 57, SR // 2)[SR // 10:])
+        mid = rms(self.play(self.synth(**base, fx1_place=6.0), 57, SR // 2)[SR // 10:])
+        self.assertAlmostEqual(side / whole, 1.0, delta=0.05)
+        self.assertLess(mid / whole, 0.1)
+
+    def test_alternate_source(self):
+        """ALTERNATE is 1 on the first note, 0 on the next, 1 on the one after."""
+        import sys; sys.path.insert(0, "tools"); import serum_convert as sc
+        s = self.synth(**QUIET_FX, f1_type=0, mod1_source=float(sc.P_SOURCES.index("ALTERNATE")),
+                       mod1_dest=float(dest("A PITCH")), mod1_amount=12.0 / 48)
+        hz0 = 440 * 2 ** ((57 - 69) / 12)
+        got = []
+        for _ in range(3):
+            x = self.play(s, 57, SR // 4)
+            got.append(peak_hz(x[SR // 10:], hz0 * 0.8, hz0 * 2.5) / hz0)
+            s.e.note_off(57)
+            s.left(SR // 4)
+        self.assertAlmostEqual(got[0], 2.0, delta=0.08)
+        self.assertAlmostEqual(got[1], 1.0, delta=0.04)
+        self.assertAlmostEqual(got[2], 2.0, delta=0.08)
+
     def test_ring_filter(self):
         """RING multiplies the sound by a sine at the cutoff: a 220 Hz sine ringed at 100 Hz is 120 and 320."""
         s = self.synth(**QUIET_FX, a_position=0.0, a_random=0.0, f1_type=FILTERS.index("RING"), f1_cutoff=100.0,

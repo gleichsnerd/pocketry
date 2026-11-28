@@ -185,13 +185,20 @@ SRC_VEL, SRC_NOTE = 16, 17
 # Serum sources that sit still while notes are just played: MIDI controllers. Routes from them
 # are left out: the factory references read that way (home's bipolar fine route from 20, clear
 # sky's pans from 21 and 22), though a lone test render held 20 at its bottom (-100 cents)
-SRC_CONTROLLER = {20, 21, 22, 59}
+SRC_CONTROLLER = {59}             # not measured yet: left out
+SRC_RANDOM = {21: "NOTE RANDOM", 22: "NOTE RANDOM 2"}   # measured (t133, t134): a fresh 0..1 each note
+SRC_ALT = {23: 1.0, 24: -1.0}     # measured (t135, t136): 1, 0, 1, ... with each note (24: 0, 1, 0, ...)
+SRC_REST = {18: 0.0, 19: 0.0, 38: 1.0}   # measured (t130-t140): still, resting there in a render (38 is
+                                  # always full). 39, 40 and 52 also read 0 alone, but presets' own renders
+                                  # disagree (pluck liminal aesthetic): left out
+SRC_BEND = 20                     # the pitch bend: 0 in a bare render (t132, t157), centred under a player
+                                  # and in key home's reference (its bend goes to Fine, bipolar, at full)
 SRC_MACRO = range(25, 33)         # macros 1-8
 
 # Prism's (native/src/instruments/prism.c)
 P_SOURCES = ("OFF|ENV 1|ENV 2|ENV 3|LFO 1|LFO 2|LFO 3|LFO 4|VELOCITY|KEY|MACRO 1|MACRO 2|MACRO 3|MACRO 4|"
              "NOTE RANDOM|ENV 4|LFO 5|LFO 6|LFO 7|LFO 8|LFO 9|LFO 10|MACRO 5|MACRO 6|MACRO 7|MACRO 8|PRESSURE|"
-             "PITCH BEND|NOTE RANDOM 2|SLIDE|RISE|FALL|MOD WHEEL").split("|")
+             "PITCH BEND|NOTE RANDOM 2|SLIDE|RISE|FALL|MOD WHEEL|ALTERNATE").split("|")
 P_DESTS = ("OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|B PITCH|B FINE|B POSITION|B WARP|"
            "B DETUNE|B PAN|SUB LEVEL|NOISE LEVEL|F1 CUTOFF|F1 RESO|F1 DRIVE|F1 MIX|F2 CUTOFF|F2 RESO|F2 DRIVE|F2 MIX|"
            "LFO 1 RATE|LFO 2 RATE|LFO 3 RATE|LFO 4 RATE|AMP|PAN|PITCH|C LEVEL|C PITCH|C FINE|C POSITION|C WARP|"
@@ -229,7 +236,7 @@ SELF_PD = 0.25     # a route to Serum's self PD, its share on Prism's self FM (f
                    # 3am thoughts; the knob itself carries over 1:1, as clear wind and snowlight show)
 NOISE_ROUTE = 0.01 # a route to a noise-driven warp: measured (t96) to do next to nothing, as its knob
 NOISE_WARP = 0.01  # Serum noise warp -> Prism FM-from-noise depth (measured: its hiss sits ~60 dB down)
-PLACES = ("MAIN", "BUS 1", "BUS 2", "LOW", "MID", "HIGH")
+PLACES = ("MAIN", "BUS 1", "BUS 2", "LOW", "MID", "HIGH", "M", "S")
 CUT_LO, CUT_HI = 8.0, 22000.0      # Serum's cutoff knob, 0..1, log between these
 CUT_MOD = math.log(CUT_HI / CUT_LO) / math.log(20000.0 / 20.0)   # its range in Prism's
 OSCS = "abc"
@@ -261,8 +268,11 @@ def filter_type(name: str) -> tuple[int, bool]:
         # Serum's reverb filter tilts hard toward its cutoff, cutting what's below and above
         # (fitted on warm heart, the only factory preset with one: a 24 dB band beats diffusion)
         return 10, False
-    if n in ("RM", "RMT"):
-        return 17, n == "RM"   # Serum's ring mod filters: the sound times a sine at the cutoff (x2: taken as one)
+    if n == "RM":
+        # measured (t141, t142): the sound times a sine at the cutoff, none of it left (87.5 Hz at 0.3,
+        # 424.5 at 0.5: within 1.5% of the cutoff law). RMT is something else (37 dB down at VAR 0,
+        # pushed past 20 kHz at full): left out
+        return 17, True
     if n == "BandReject":
         return 6, True
     if n in ("PZ_SVF", "Exp"):
@@ -976,6 +986,8 @@ class Convert:
         v[f"{n}_drive"] = clamp(q["kParamDrive"] / 100, 0, 1)
         v[f"{n}_mix"] = clamp(q["kParamWet"] / 100, 0, 1)
         v[f"{n}_var"] = clamp(q["kParamVar"] / 100, 0, 1)
+        if q["kParamType"] == "RM":
+            v[f"{n}_var"] = 0.0   # measured (t141, t158, t160): VAR and RESO do nothing to Serum's ring mod
         v[f"{n}_spread"] = clamp(q.get("kParamStereo", 0.0) / 100, 0, 1)
         # Serum's key tracking turns about a lower note than Prism's middle C: at 100% its
         # cutoff sits 5 times the knob's around middle C (measured on chords from G3 to G4)
@@ -1123,6 +1135,17 @@ class Convert:
                 if band_left:
                     place = PLACES.index(band_left[0][0])
                     band_left[0][1] -= 1
+            if kind in ("FXSplit", "FXSplitMS") and r == 0:
+                # measured (t144-t149): the next ModuleCount1 effects take band 1 (below Freq, ~24 dB
+                # an octave; or the mid), the ModuleCount2 after them band 2 (above; or the side), then
+                # the bands sum again; both counts 0 left alone. Prism's band split is three-way: the
+                # top crossover goes out of the way and its MID band is Serum's upper one
+                if kind == "FXSplit":
+                    v["split_low"] = clamp(q.get("kParamFreq", 200.0), 40, 2000)
+                    v["split_high"] = 16000.0
+                bands = ("LOW", "MID") if kind == "FXSplit" else ("M", "S")
+                band_left = [[b, int(q.get(f"kParamModuleCount{k}", 0))] for k, b in ((1, bands[0]), (2, bands[1]))]
+                continue
             if kind == "FXSplit3":
                 if r == 0:
                     v["split_low"] = clamp(q.get("kParamFreq", 200.0), 40, 2000)
@@ -1218,6 +1241,12 @@ class Convert:
             return "KEY"
         if src == SRC_MODWHEEL:
             return "MOD WHEEL"   # measured: source 1 is the wheel; Prism's MOD WHEEL sits where Serum's does
+        if src in SRC_RANDOM:
+            return SRC_RANDOM[src]
+        if src == SRC_BEND:
+            return "PITCH BEND"
+        if src in SRC_ALT:
+            return "ALTERNATE"
         return None
 
     BASE = {"CUTOFF": ("cutoff", "log"), "RESO": ("reso", 1.0), "DRIVE": ("drive", 1.0), "MIX": ("mix", 1.0),
@@ -1386,7 +1415,7 @@ class Convert:
             if k in used or self.values.get(f"macro{k + 1}") or self.macro_names[k] or f"MACRO {k + 1}" in held.values():
                 continue
             self.values[f"macro{k + 1}"] = value
-            self.macro_names[k] = "MOD WHEEL" if value else "HELD"
+            self.macro_names[k] = "HELD"
             held[value] = f"MACRO {k + 1}"
             return held[value]
         return None
@@ -1406,9 +1435,26 @@ class Convert:
             if src[0] in SRC_CONTROLLER:
                 self.drop("from MIDI controllers (still unless played)")
                 continue
+            bip = 1.0 if q.get("kParamBipolar", 0) >= 0.5 else 0.0
+            if sname is None and src[0] in SRC_REST:
+                # a source that sits still in a render: a plain route from 0 does nothing, a bipolar
+                # one sits a whole swing down (a macro parked where the source rests)
+                rest = SRC_REST[src[0]]
+                if rest == 0.0 and not bip:
+                    self.drop("from controllers at rest")
+                    continue
+                sname = self.held_macro(rest)
+                if sname is None:
+                    self.drop("from a still source, with no macro free to hold it")
+                    continue
             if sname is None:
                 self.drop("from sources Prism lacks")
                 continue
+            if src[0] == 24:
+                if not bip:
+                    self.drop("from the alternator's other phase, unipolar")
+                    continue
+                amt = -amt   # 0, 1, 0, ...: the same swing turned over
             flex = (s.get("flex") or [{}])[0] or {}
             if flex.get("xVals") and (sname == "MOD WHEEL" or sname.startswith("MACRO")):
                 # a still source through the route's own curve (drawn as an LFO's, top down): it
@@ -1425,7 +1471,6 @@ class Convert:
             aname = self.src_name(aux, 1) if aux else None
             if aux and aname is None:
                 self.drop("unscaled")
-            bip = 1.0 if q.get("kParamBipolar", 0) >= 0.5 else 0.0
             if s.get("destModuleTypeString") == "Macro" and s.get("destModuleParamName") == "kParamValue":
                 feeds.setdefault(int(s.get("destModuleID") or 0), []).append((sname, amt, aname or "OFF", bip))
                 continue
@@ -1440,10 +1485,11 @@ class Convert:
             # Serum's LFOs run 0..1 as sources: a plain route moves its destination up from the
             # knob only (Prism's swing -1..1, so they take BIPOLAR UNI), and a bipolar one swings
             # half the span each way (Prism's native swing, at half the amount)
-            if bip and sname.startswith(("ENV", "MACRO", "VELOCITY", "LFO", "MOD WHEEL")):
+            if bip and sname.startswith(("ENV", "MACRO", "VELOCITY", "LFO", "MOD WHEEL", "NOTE RANDOM", "ALTERNATE",
+                                         "PITCH BEND")):
                 amt *= 0.5
-            if sname.startswith("LFO"):
-                bip = 0.0 if bip else 2.0
+            if sname.startswith(("LFO", "NOTE RANDOM", "PITCH BEND")):
+                bip = 0.0 if bip else 2.0   # Prism's swing -1..1; Serum's 0..1
             a = clamp(amt * scale, -1, 1)
             if self.stepped(s, sname, aname, dname, a, bip):
                 continue
