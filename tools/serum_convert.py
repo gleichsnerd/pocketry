@@ -189,9 +189,12 @@ SRC_CONTROLLER = set()            # all measured now
 SRC_RANDOM = {21: "NOTE RANDOM", 22: "NOTE RANDOM 2", 59: "NOTE RANDOM"}   # measured (t133, t134, t181):
                                   # a fresh 0..1 each note (59 a third; Prism has two, so it shares the first)
 SRC_ALT = {23: 1.0, 24: -1.0}     # measured (t135, t136): 1, 0, 1, ... with each note (24: 0, 1, 0, ...)
-SRC_REST = {18: 0.0, 19: 0.0, 38: 1.0}   # measured (t130-t140): still, resting there in a render (38 is
-                                  # always full). 39, 40 and 52 also read 0 alone, but presets' own renders
-                                  # disagree (pluck liminal aesthetic): left out
+SRC_REST = {18: 0.0, 19: 0.0, 38: 1.0,   # measured (t130-t140): still, resting there in a render (38 is
+             41: 0.0, 42: 0.0, 43: 0.0, 44: 0.0, 50: 0.0, 58: 0.0, 49: 0.375}
+                                  # always full; t264-t272: 41-44, 50 and 58 sit at 0, 49 at 0.375 on E4;
+                                  # 47 wanders). 39, 40 and 52 also read 0 alone, but presets' own renders
+                                  # disagree (pluck liminal aesthetic): left out. As an aux, a source at
+                                  # rest scales its route by where it rests (t258-t261: 18 and 19 silence it)
 SRC_BEND = 20                     # the pitch bend: 0 in a bare render (t132, t157), centred under a player
                                   # and in key home's reference (its bend goes to Fine, bipolar, at full)
 SRC_MACRO = range(25, 33)         # macros 1-8
@@ -450,7 +453,7 @@ def curve_power(ys: list) -> float | None:
     pairs = [(math.log(j / n), math.log(max(ys[j], 1e-4))) for j in range(1, n) if 0.35 <= j / n <= 0.65]
     num = sum(a * b for a, b in pairs)
     den = sum(a * a for a, _b in pairs)
-    return clamp(num / den, 0.1, 16) if den else None
+    return clamp(num / den, 1 / 16, 16) if den else None
 
 
 def fx_level_db(level: float) -> float:
@@ -1600,6 +1603,14 @@ class Convert:
                         continue
                     sname = held
             aux = src[1] if len(src) > 1 else 0
+            if aux in SRC_REST:
+                # scaled by a source that sits still: at nothing the route does nothing, at full
+                # it's as if unscaled
+                if SRC_REST[aux] == 0.0:
+                    self.drop("scaled by a controller at rest (nothing)")
+                    continue
+                amt *= SRC_REST[aux]
+                aux = 0
             aname = self.src_name(aux, 1) if aux else None
             if aux and aname is None:
                 self.drop("unscaled")
@@ -1707,7 +1718,7 @@ class Convert:
             if k < len(out) and id(out[k]) in curved:
                 # the curve's power on top of whatever bend the route already takes (Prism's CURVE
                 # c raises the source to 4^-c)
-                curve = clamp(-math.log(curved[id(out[k])] * 4 ** -curve, 4), -1, 1)
+                curve = clamp(-math.log(curved[id(out[k])] * 4 ** -curve, 4), -2, 2)
             v[f"mod{k + 1}_source"] = float(P_SOURCES.index(s))
             v[f"mod{k + 1}_dest"] = float(P_DESTS.index(dname))
             v[f"mod{k + 1}_amount"] = round(amt, 4)

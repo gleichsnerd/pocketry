@@ -233,7 +233,7 @@ static inline int d_lfo(int l) { return l < 4 ? 25 + l : 44 + (l - 4); }
     {"mod" #n "_dest", "MOD " #n " DEST", DESTS, 0.f, D_COUNT - 1.f, 0.f, PK_PARAM_STEPPED},       \
     {"mod" #n "_amount", "MOD " #n " AMOUNT", "", -1.f, 1.f, 0.f, 0},                             \
     {"mod" #n "_aux", "MOD " #n " AUX", SOURCES, 0.f, S_COUNT - 1.f, 0.f, PK_PARAM_STEPPED},       \
-    {"mod" #n "_curve", "MOD " #n " CURVE", "", -1.f, 1.f, 0.f, 0},                               \
+    {"mod" #n "_curve", "MOD " #n " CURVE", "", -2.f, 2.f, 0.f, 0},                              \
     {"mod" #n "_bipolar", "MOD " #n " BIPOLAR", "OFF|ON|UNI", 0.f, 2.f, 0.f, PK_PARAM_STEPPED}
 #define FX_PARAMS(n)                                                                          \
     {"fx" #n "_type", "FX " #n " TYPE", FX_NAMES, 0.f, FX_TYPES - 1.f, 0.f, PK_PARAM_STEPPED},    \

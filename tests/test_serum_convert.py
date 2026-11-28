@@ -615,6 +615,17 @@ class Converting(unittest.TestCase):
         v = self.convert(doc, [lib]).values
         self.assertNotIn("FALL", [x[0] for x in self.routes(v)])
 
+    def test_a_route_scaled_by_a_resting_source(self):
+        doc = preset_doc()
+        for k_ in range(7):
+            doc.pop(f"ModSlot{k_}", None)
+        base = {"destModuleTypeString": "Oscillator", "destModuleID": 0, "destModuleParamName": "kParamFine",
+                "destModuleParamID": 5, "plainParams": {"kParamAmount": 100.0, "kParamBipolar": 1.0}}
+        doc["ModSlot0"] = {**base, "source": [6, 18]}      # measured (t259): an aux at rest silences it
+        self.assertEqual(self.routes(self.convert(doc).values), [])
+        doc["ModSlot0"] = {**base, "source": [6, 38]}      # (t261) one at full leaves it whole
+        self.assertEqual([(r[0], r[3]) for r in self.routes(self.convert(doc).values)], [("LFO 1", "OFF")])
+
     def test_a_routes_drawn_curve_bends_it_as_serum_does(self):
         self.assertAlmostEqual(sc.route_bend(0.5, 0.5), 0.5)
         k = 5 * math.log(0.604 / 0.396)                     # measured: k 2.2 at 0.604, slow first
