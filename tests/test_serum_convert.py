@@ -596,6 +596,39 @@ class Converting(unittest.TestCase):
         self.assertEqual(d["samples"]["c"][0]["root"], 60)              # Serum: middle C without a baseNote (t128)
         self.assertTrue((out / d["samples"]["b"][1]["path"]).is_file())
 
+    def test_a_multisamples_own_release_cuts_it_off_through_fall(self):
+        lib = self.dir / "Serum 2"
+        sc.write_table(lib / "Keys/K C3.wav", [math.sin(2 * math.pi * 261.6 * i / 44100) * 0.5 for i in range(4410)], 0)
+        doc = preset_doc()
+        doc["Env0"] = {"plainParams": {"kParamRelease": 1.0}}
+        doc["Oscillator1"] = {"plainParams": {"kParamEnable": 1.0, "kParamType": "kOsc_MultiSample", "kParamVolume": 0.5},
+                              "MultiSampleOsc1": {"embedded_sfz": "<group> ampeg_release=0.7\n<region> sample=Keys/K C3.wav\n",
+                                                  "plainParams": {"kParamEnvOverride": 1.0, "kParamEnvRelease": 0.2}}}
+        v = self.convert(doc, [lib]).values
+        r = self.routes(v)
+        self.assertIn(("FALL", "B LEVEL"), [x[:2] for x in r])         # the panel's 0.2 s, over the amp's 1 s
+        self.assertAlmostEqual(v["fall_time"], 200.0)
+        doc["Oscillator1"]["MultiSampleOsc1"].pop("plainParams")     # no override: the SFZ's 0.7 s
+        v = self.convert(doc, [lib]).values
+        self.assertAlmostEqual(v["fall_time"], 700.0)
+        doc["Env0"] = {"plainParams": {"kParamRelease": 0.5}}        # the amp lets go first: nothing to cut
+        v = self.convert(doc, [lib]).values
+        self.assertNotIn("FALL", [x[0] for x in self.routes(v)])
+
+    def test_routes_from_macros_add_up_under_a_volumes_square_root(self):
+        doc = preset_doc()
+        doc["Oscillator1"] = {"plainParams": {"kParamEnable": 1.0, "kParamVolume": 0.0}}
+        doc["Macro0"] = {"plainParams": {"kParamValue": 40.0}}
+        doc["Macro1"] = {"plainParams": {"kParamValue": 20.0}}
+        for k in range(7):
+            doc.pop(f"ModSlot{k}", None)
+        for k, src in enumerate((25, 26)):
+            doc[f"ModSlot{k}"] = {"source": [src, 0], "destModuleTypeString": "Oscillator", "destModuleID": 1,
+                                  "destModuleParamName": "kParamVolume", "plainParams": {"kParamAmount": 100.0}}
+        v = self.convert(doc).values
+        got = sum(a * v[f"macro{int(s.split()[1])}"] for s, d, a, *_ in self.routes(v) if d == "B LEVEL")
+        self.assertAlmostEqual(got, (0.4 + 0.2) ** 2, places=3)    # (0.4 + 0.2) squared, not 0.4^2 + 0.2^2
+
     def test_granular_and_spectral_oscillators_come_over_as_prisms(self):
         lib = self.dir / "Serum 2"
         sc.write_table(lib / "Samples/Choir.wav", [math.sin(2 * math.pi * 261.6 * i / 44100) * 0.5 for i in range(44100)], 0)
@@ -725,12 +758,16 @@ class Converting(unittest.TestCase):
                            "destModuleParamName": "kParamWet", "plainParams": {"kParamAmount": 60.0}}
         doc["ModSlot1"] = {"source": [26, 0], "destModuleTypeString": "FXChorus", "destModuleID": 201,  # bus 2's second
                            "destModuleParamName": "kParamWet", "plainParams": {"kParamAmount": 30.0}}
+        doc["Macro0"] = {"plainParams": {"kParamValue": 50.0}}
         v = self.convert(doc).values
         kinds = [sc.FX_TYPES[int(v[f"fx{k}_type"])] for k in (1, 2, 3)]
         self.assertEqual(kinds, ["REVERB", "DELAY", "CHORUS"])
         self.assertEqual(v["fx1_mix"], 0.0)
         dests = [sc.P_DESTS[int(v[f"mod{k}_dest"])] for k in (1, 2)]
         self.assertEqual(dests, ["FX 1 MIX", "FX 3 MIX"])
+        doc["Macro0"] = {"plainParams": {"kParamValue": 0.0}}   # the macro down: the reverb stays dry, so out
+        v = self.convert(doc).values
+        self.assertEqual([sc.FX_TYPES[int(v[f"fx{k}_type"])] for k in (1, 2, 3)], ["DELAY", "CHORUS", "OFF"])
 
     def test_warps_from_the_sub_the_other_oscillator_and_distortions(self):
         doc = preset_doc()

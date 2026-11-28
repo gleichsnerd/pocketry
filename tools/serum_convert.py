@@ -657,7 +657,9 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         return "FILTER", k, {"kParamFreq": 1, "kParamReso": 2, "kParamDrive": 3}
     if kind == "FXHyperD":
         k = [clamp(q.get("kParamDimESize", 50.0) / 100, 0, 1), norm_log(q.get("kParamRate", 0.5), 0.05, 2),
-             clamp(0.8 * q.get("kParamDetune", 25.0) / 25, 0, 1), 0.5, 1.0, 0.5]   # measured: wide
+             clamp(0.8 * q.get("kParamDetune", 25.0) / 25, 0, 1), 0.5,
+             # the width grows with the size (fitted: a size of 0 sits at 0.6, 10 already at full)
+             clamp(0.6 + 0.04 * q.get("kParamDimESize", 50.0), 0, 1), 0.5]
         return "DIMENSION", k, {"kParamDimESize": 0, "kParamRate": 1, "kParamDetune": 2}
     if kind == "FXBode":
         # measured: Shift 30 moves the left side 6.6 Hz down and the right 6.6 Hz up, nothing dry
@@ -690,6 +692,7 @@ class Convert:
         self.doc, self.L = doc, lib
         self.values = dict(defaults or {})
         self.tables, self.samples, self.noise, self.lfo_shapes, self.irs = {}, {}, None, {}, {}
+        self.sample_release = {}
         self.notes, self.macro_names = [], [""] * 8
         self.bus_send = [0.0, 0.0]   # the most any playing source sends to FX bus 1 and 2
         self.name = str(doc.get("presetName") or "Serum preset").replace("_", " ")
@@ -973,6 +976,17 @@ class Convert:
         v[f"{w}_type"] = 1.0
         v[f"{w}_loop"] = 0.0
         self.samples[w] = zones
+        # the multisample's own amp envelope: its release (the SFZ's ampeg_release, or the panel's
+        # when it overrides) cuts the sample off however long the amp envelope's release is
+        mq = pp(ms)
+        rel = mq.get("kParamEnvRelease") if (mq.get("kParamEnvOverride", 0.0) >= 0.5 or "kParamEnvRelease" in mq) else None
+        if rel is None and regions and "ampeg_release" in regions[0]:
+            try:
+                rel = float(regions[0]["ampeg_release"])
+            except ValueError:
+                rel = None
+        if rel is not None:
+            self.sample_release[w] = max(0.0, float(rel))
         self.set_loop(w, p, pp(ms))
 
     def set_noise_sub(self):
@@ -1173,8 +1187,20 @@ class Convert:
                 kind = next((x for x in f if x.startswith("FX")), "?")
                 found.append((r, idx, kind, f.get(kind) or {}))
         # effects a route moves: kept even when dry now, as a route may open them up
-        moved = {fx_address(m) for k, m in d.items() if k.startswith("ModSlot") and isinstance(m, dict)
-                 and str(m.get("destModuleTypeString", "")).startswith("FX") and pp(m)}
+        # an effect left dry still sounds when a route moves its wet; not when that route's source is
+        # a macro sitting at nothing (and nothing moves the macro) or its amount is nothing
+        slots = [m for k, m in d.items() if k.startswith("ModSlot") and isinstance(m, dict)]
+        fed = {int(m.get("destModuleID", -1)) for m in slots if m.get("destModuleTypeString") == "Macro"}
+
+        def live(m):
+            src = (m.get("source") or [0])[0]
+            if not pp(m).get("kParamAmount"):
+                return False
+            if src in SRC_MACRO and (src - SRC_MACRO.start) not in fed:
+                return pp(d.get(f"Macro{src - SRC_MACRO.start}")).get("kParamValue", 0.0) > 0.0
+            return True
+        moved = {fx_address(m) for m in slots if str(m.get("destModuleTypeString", "")).startswith("FX")
+                 and m.get("destModuleParamName") in ("kParamWet", "kParamDimEWet") and live(m)}
         kept = []
         band_left = []   # after a band splitter: how many modules each band (low, mid, high) still takes
         for r, idx, kind, body in found:
@@ -1207,6 +1233,8 @@ class Convert:
                 else:
                     self.note(f"FX bus {r}'s band splitter left out")
                 continue
+            if kind == "FXHyperD" and "kParamDimEWet" in q:   # hyper and dimension: either one wet sounds
+                q = {**q, "kParamWet": max(q.get("kParamWet", 0.0), q["kParamDimEWet"])}
             if q.get("kParamWet", 1.0) == 0.0 and kind not in ("FXEQ", "FXUtils") and (r, idx) not in moved:
                 continue   # dry: as good as off
             if kind == "FXFilter" and q.get("kParamEnable", 1.0) < 0.5:
@@ -1572,17 +1600,50 @@ class Convert:
             out += new
             if not new:
                 break
+        # a sample's own release shorter than the amp envelope's: FALL (0-1 over FALL TIME once let
+        # go) takes its LEVEL down to nothing over that release
+        amp_rel = v.get("env_release", 15.0) / 1000
+        cut = {w: r for w, r in self.sample_release.items() if r < 0.8 * amp_rel and (v.get(f"{w}_level", 0) > 0 or any(
+            d == f"{w.upper()} LEVEL" for _s, d, *_ in out))}
+        if cut:
+            v["fall_time"] = clamp(min(cut.values()) * 1000, 10, 30000)
+            out = [("FALL", f"{w.upper()} LEVEL", -1.0, "OFF", 0.0) for w in sorted(cut)] + out
         if len(out) > ROUTES:
             self.note(f"{len(out) - ROUTES} routes past Prism's {ROUTES} left out")
+        # Serum adds every route to a volume under the knob's square root, so routes from macros (which
+        # stand still while it plays) add up before squaring: each gets its share of the gain they make
+        # together, straight, and the routes that do move swing from the knob and macros together
+        base_of, macro_amt = {}, {}
+        for k in range(min(len(out), ROUTES)):
+            s, dname, amt, aux, bip = out[k]
+            lvl = LEVEL_KNOBS.get(dname)
+            if lvl and not bip and s.startswith("MACRO") and aux == "OFF":
+                mv = v.get(f"macro{int(s.split()[1])}", 0.0)
+                macro_amt.setdefault(dname, []).append((k, mv, amt))
+        for dname, rs in macro_amt.items():
+            lvl = LEVEL_KNOBS[dname]
+            root = math.sqrt(max(v.get(lvl, 0.0), 0.0))
+            pushes = [mv * a for _k, mv, a in rs]
+            total = clamp(root + sum(pushes), -1, 1)
+            # pushed below nothing, the deficit stays (squared, as a negative): the routes that move
+            # have to climb out of it before they're heard, as under Serum's square
+            gain = math.copysign(total * total, total) - root * root
+            base_of[dname] = max(total, 0.0)
+            for (k, mv, a), push in zip(rs, pushes):
+                s, dn, _amt, aux, bip = out[k]
+                share = gain * push / sum(pushes) if sum(pushes) else 0.0
+                out[k] = (s, dn, clamp(share / mv, -1, 1) if mv > 1e-6 else clamp(a * abs(a), -1, 1), aux, bip)
         for k in range(ROUTES):
             s, dname, amt, aux, bip = out[k] if k < len(out) else ("OFF", "OFF", 0.0, "OFF", 0.0)
             curve = 0.0
             lvl = LEVEL_KNOBS.get(dname)
-            if lvl and not bip and not s.startswith("LFO") and s != "OFF":
+            if lvl and dname in base_of and s.startswith("MACRO") and not bip and aux == "OFF":
+                pass   # worked out above
+            elif lvl and not bip and not s.startswith("LFO") and s != "OFF":
                 # measured (t11, t20, t125): a volume knob is linear, but routes add under its square
                 # root: gain = (sqrt(knob) + route)^2. From a knob at nothing that is the route
                 # squared (Prism's route CURVE at -0.5); from a knob set, the change at full swing
-                base = math.sqrt(max(v.get(lvl, 0.0), 0.0))
+                base = base_of.get(dname, math.sqrt(max(v.get(lvl, 0.0), 0.0)))
                 if base == 0.0:
                     amt, curve = math.copysign(amt * amt, amt), -0.5
                     if s.startswith("ENV"):
