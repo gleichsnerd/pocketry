@@ -264,6 +264,10 @@ def filter_type(name: str) -> tuple[int, bool]:
         return (15 if "-" in n else 7), True
     if n.startswith("Formant") or "Vowel" in n:
         return 13, True
+    if n == "LH12":
+        return 1, True    # low 12, its resonance stronger (set_filter, t309)
+    if n == "PP12":
+        return 11, True   # a bell at the cutoff, RESO its gain (set_filter, t303-t305)
     if n.startswith("Peak") or "Bell" in n:
         return 11, True
     if n.startswith(("Allpass", "Phaser", "Flange")):
@@ -1090,8 +1094,10 @@ class Convert:
         o, p, on = self.osc(4)
         if on:   # even at no level: a route may bring it up
             v["sub_level"] = clamp(p["kParamVolume"], 0, 1) * SUB_GAIN
-            # Serum's sub octave less osc A's (Serum renders bear it out); Prism's counts from the note
-            v["sub_octave"] = clamp(round(p["kParamOctave"] - v.get("a_octave", 0.0)) + 2, 0, 4)
+            # Serum's sub counts from the note alone (renders bear it out: osc A's octave and, t316,
+            # its semitone leave it be): Prism's FOLLOW at KEY
+            v["sub_follow"] = 1.0
+            v["sub_octave"] = clamp(round(p["kParamOctave"]) + 2, 0, 4)
             v["sub_route"] = self.route_of(4)
         else:
             v["sub_level"] = 0.0
@@ -1117,6 +1123,16 @@ class Convert:
         v[f"{n}_drive"] = clamp(q["kParamDrive"] / 100, 0, 1)
         v[f"{n}_mix"] = clamp(q["kParamWet"] / 100, 0, 1)
         v[f"{n}_var"] = clamp(q["kParamVar"] / 100, 0, 1)
+        if q["kParamType"] == "PP12":
+            # measured (t303-t305): a bell at the cutoff whose RESO is its gain, about -6 dB at 0,
+            # flat at 50 and +7 dB, narrower, at 100: Prism's PEAK with VAR the gain, RESO the width
+            r = clamp(q["kParamReso"] / 100, 0, 1)
+            v[f"{n}_var"] = 0.25 + 0.5 * r if r <= 0.5 else 0.5 + 0.3 * (r - 0.5)
+            v[f"{n}_reso"] = 0.9 * r
+        if q["kParamType"] == "LH12":
+            # measured (t309): a 12 dB low-pass at the cutoff, resonating harder than Prism's (its 50
+            # is Prism's 0.7-0.75; its FREQ knob a high-pass left low)
+            v[f"{n}_reso"] = clamp(q["kParamReso"] / 100 * 1.5, 0, 0.95)
         if q["kParamType"] == "RM":
             v[f"{n}_var"] = 0.0   # measured (t141, t158, t160): VAR and RESO do nothing to Serum's ring mod
         v[f"{n}_spread"] = clamp(q.get("kParamStereo", 0.0) / 100, 0, 1)
@@ -1497,6 +1513,8 @@ class Convert:
         if kind == "VoiceFilter" and i in (0, 1):
             if self.values.get(f"f{i + 1}_type", 0) == 0:
                 return self._no("to a filter that's off")
+            if name == "kParamReso" and pp(self.doc.get(f"VoiceFilter{i}")).get("kParamType") == "PP12":
+                return (f"F{i + 1} VAR", 0.5)   # the bell's RESO is its gain: Prism's VAR (set_filter)
             table = {"kParamFreq": ("CUTOFF", CUT_MOD), "kParamReso": ("RESO", 1.0), "kParamDrive": ("DRIVE", 1.0),
                      "kParamWet": ("MIX", 1.0), "kParamVar": ("VAR", 1.0), "kParamLevelOut": ("LEVEL", 0.72)}  # the dB slope at 0.5: 35 of 48
             if name in table:

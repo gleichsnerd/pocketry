@@ -260,6 +260,27 @@ class Converting(unittest.TestCase):
         c = self.convert(doc)
         self.assertAlmostEqual(c.values["bus1_send"], 0.4)              # A sends 80%, the bus at half
 
+    def test_pp12_is_a_bell_and_lh12_a_harder_low_pass(self):
+        doc = preset_doc()   # measured (t303-t305, t309)
+        doc["VoiceFilter0"] = {"plainParams": {"kParamEnable": 1.0, "kParamType": "PP12", "kParamReso": 0.0}}
+        doc["VoiceFilter1"] = {"plainParams": {"kParamEnable": 1.0, "kParamType": "LH12", "kParamReso": 50.0}}
+        doc["ModSlot9"] = {"source": [3, 0], "destModuleTypeString": "VoiceFilter", "destModuleID": 0,
+                           "destModuleParamName": "kParamReso", "plainParams": {"kParamAmount": 100.0}}
+        c = self.convert(doc)
+        v = c.values
+        self.assertEqual(sc.FILTER_TYPES[int(v["f1_type"])], "PEAK")
+        self.assertAlmostEqual(v["f1_var"], 0.25)          # about 6 dB down at RESO 0
+        self.assertEqual(sc.FILTER_TYPES[int(v["f2_type"])], "LOW 12")
+        self.assertAlmostEqual(v["f2_reso"], 0.75)
+        self.assertIn("F1 VAR", [x[1] for x in self.routes(v)])   # the bell's RESO is its gain
+
+    def test_the_sub_counts_from_the_note(self):
+        doc = preset_doc()   # measured (t316): osc A's semitones leave Serum's sub be
+        doc["Oscillator0"]["plainParams"].update({"kParamOctave": 1.0, "kParamPitch": 5.0})
+        doc["Oscillator4"] = {"plainParams": {"kParamEnable": 1.0, "kParamOctave": -1.0, "kParamVolume": 0.5}}
+        v = self.convert(doc).values
+        self.assertEqual((v["sub_follow"], v["sub_octave"]), (1.0, 1.0))
+
     def test_a_convolve_with_no_impulse_passes_through(self):
         doc = preset_doc()   # measured (t302): no IR loaded, Serum's convolve leaves the sound alone
         doc["FXRack0"] = {"FX": [{"FXConv": {"plainParams": {"kParamWet": 100.0}}, "type": 11}]}

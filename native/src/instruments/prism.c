@@ -21,7 +21,8 @@
  *     SAMPLE), ROUTE (F1, F2, FILTERS: both as ROUTE has them, DIRECT),
  *     and for a sample START, LOOP (OFF, ON, BOUNCE), LOOP START, LOOP END
  *     and KEYTRACK.
- *   SUB: LEVEL, OCTAVE (-2, -1, 0 from A's pitch), SHAPE, ROUTE.
+ *   SUB: LEVEL, OCTAVE (-2 to +2 from A's pitch, or the key's), SHAPE, ROUTE,
+ *     FOLLOW (OSC A: its octave and semitone move the sub too; KEY: the note).
  *   NOISE: LEVEL, COLOR, TYPE (WHITE, SAMPLE), PITCH (the sample follows the
  *     key), ROUTE, PHASE, RANDOM.
  *   F1, F2: TYPE (OFF, LOW 12/24, HIGH 12/24, BAND, NOTCH, COMB, LOW 6,
@@ -269,13 +270,13 @@ enum { MP_SRC, MP_DST, MP_AMT, MP_AUX, MP_CURVE, MP_BIP, MP_N };
 enum { FP_TYPE, FP_MIX, FP_K, FP_PLACE = FP_K + FX_KNOBS, FP_OUT, FP_LO, FP_HI, FP_WLO, FP_WHI, FP_N };
 enum { BS_SEND1, BS_SEND2, BS_SPLIT_LO, BS_SPLIT_HI, BS_DRIVE, BS_RETURN, BS_WHEEL, BS_SLOPE, BS_GAIN, BS_N };
 enum { AE_HOLD, AE_CA, AE_CD, AE_CR, AE_RISE, AE_RSYNC, AE_FALL, AE_N };
-enum { prism_A = 0, prism_SUB = NOSC * OSC_N, prism_NOISE = prism_SUB + 5, prism_F1 = prism_NOISE + 8,
+enum { prism_A = 0, prism_SUB = NOSC * OSC_N, prism_NOISE = prism_SUB + 6, prism_F1 = prism_NOISE + 8,
        prism_F2 = prism_F1 + FL_N, prism_ROUTE = prism_F2 + FL_N, prism_ENV = prism_ROUTE + 1,
        prism_LFO = prism_ENV + NENV * EP_N, prism_MACRO = prism_LFO + NLFO * LP_N, prism_MOD = prism_MACRO + NMAC,
        prism_FX = prism_MOD + NMOD * MP_N, prism_BUS = prism_FX + FX_SLOTS * FP_N, prism_AMPENV = prism_BUS + BS_N,
        prism_LEVEL = prism_AMPENV + AE_N,
        prism_COUNT = prism_LEVEL + PK_POLY_COUNT };
-enum { SB_LEVEL, SB_OCTAVE, SB_SHAPE, SB_ROUTE, SB_BALANCE };
+enum { SB_LEVEL, SB_OCTAVE, SB_SHAPE, SB_ROUTE, SB_BALANCE, SB_FOLLOW };
 enum { NZ_LEVEL, NZ_COLOR, NZ_TYPE, NZ_PITCH, NZ_ROUTE, NZ_PHASE, NZ_RANDOM, NZ_BALANCE };
 
 static const pk_param_info prism_params[prism_COUNT] = {
@@ -287,6 +288,7 @@ static const pk_param_info prism_params[prism_COUNT] = {
     {"sub_shape", "SUB SHAPE", "SINE|TRIANGLE|SAW|SQUARE", 0.f, 3.f, 0.f, PK_PARAM_STEPPED},
     {"sub_route", "SUB ROUTE", ROUTES, 0.f, 3.f, R_BOTH, PK_PARAM_STEPPED},
     {"sub_balance", "SUB BALANCE", "", 0.f, 1.f, 0.5f, 0},
+    {"sub_follow", "SUB FOLLOW", "OSC A|KEY", 0.f, 1.f, 0.f, PK_PARAM_STEPPED},
     {"noise_level", "NOISE LEVEL", "", 0.f, 1.f, 0.f, 0},
     {"noise_color", "NOISE COLOR", "", -1.f, 1.f, 0.f, 0},
     {"noise_type", "NOISE TYPE", "WHITE|SAMPLE", 0.f, 1.f, 0.f, PK_PARAM_STEPPED},
@@ -1510,7 +1512,7 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
             const float sub = modded(m, prism_SUB + SB_LEVEL, mod[D_SUB]);
             const int sub_shape = (int)(sq[SB_SHAPE] + 0.5f), sub_route = (int)(sq[SB_ROUTE] + 0.5f);
             const float sub_inc = pk_note_hz(note + 48.f * (mod[D_PITCH] + mod[D_SUB_PITCH]) + 12.f * (roundf(sq[SB_OCTAVE]) - 2.f) +
-                                             12.f * roundf(m->p[prism_A + OSC_OCTAVE]) + roundf(m->p[prism_A + OSC_SEMI])) / m->sr;
+                                             (sq[SB_FOLLOW] < 0.5f ? 12.f * roundf(m->p[prism_A + OSC_OCTAVE]) + roundf(m->p[prism_A + OSC_SEMI]) : 0.f)) / m->sr;
             const float noise = modded(m, prism_NOISE + NZ_LEVEL, mod[D_NOISE]);
             const float color = modded(m, prism_NOISE + NZ_COLOR, mod[D_NZ_COLOR]);
             /* the sub and noise sit in the middle; routes may pan them (a balance: the far side dips) */

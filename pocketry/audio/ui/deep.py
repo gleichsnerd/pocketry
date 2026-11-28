@@ -319,7 +319,7 @@ def prism_pages(slot: str) -> list:
         ("OSC A", _ids(slot, [f"a_{n}" for n in OSC]), "knobs"),
         ("OSC B", _ids(slot, [f"b_{n}" for n in OSC]), "knobs"),
         ("OSC C", _ids(slot, [f"c_{n}" for n in OSC]), "knobs"),
-        ("SUB+NOISE", _ids(slot, ["sub_level", "sub_octave", "sub_shape", "sub_route", "sub_balance", "noise_level",
+        ("SUB+NOISE", _ids(slot, ["sub_level", "sub_octave", "sub_shape", "sub_route", "sub_balance", "sub_follow", "noise_level",
                                   "noise_color", "noise_type", "noise_pitch", "noise_route", "noise_phase", "noise_random",
                                   "noise_balance", "route"]), "knobs"),
         ("FILTERS", _ids(slot, [f"f{n}_{k}" for n in (1, 2) for k in ("type", "cutoff", "reso", "drive", "key", "mix",

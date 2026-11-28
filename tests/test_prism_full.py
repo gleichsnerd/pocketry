@@ -578,6 +578,13 @@ class Full(unittest.TestCase):
                                  mod1_amount=0.25), 57, SR // 2, vel=1.0)[SR // 10:]
         self.assertAlmostEqual(peak_hz(x, 100, 1200), 440.0, delta=10)
 
+    def test_the_sub_follows_osc_a_or_the_key(self):
+        # OSC A: A's octave and semitones move the sub; KEY: the note alone
+        for follow, hz in ((0, 220.0 * 2 ** (5 / 12)), (1, 220.0)):
+            x = self.play(self.synth(a_level=0.0, a_semi=5, sub_level=0.8, sub_octave=2, sub_follow=follow, f1_type=0),
+                          57, SR // 2, vel=1.0)[SR // 10:]
+            self.assertAlmostEqual(peak_hz(x, 100, 1200), hz, delta=8)
+
     def test_routes_move_an_lfos_phase_and_smoothing(self):
         base = dict(f1_type=0, lfo1_rate=4.0, lfo1_shape=3, lfo1_mode=1, mod1_source=4, mod1_dest=31, mod1_amount=0.05)
         plain = self.play(self.synth(**base), 57, SR // 4, vel=1.0)
