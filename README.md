@@ -1180,7 +1180,11 @@ Three oscillators, A, B and C, each a WAVETABLE (its own table: OCTAVE,
 SEMI, FINE, POSITION, UNISON 1-16 with DETUNE, BLEND and WIDTH, PAN, start
 PHASE and RANDOM) or a SAMPLE (one file across the keys, or a multisample
 of up to 64 zones, from memory or streamed from disk: START, START RANDOM,
-LOOP off, on or BOUNCE between LOOP START and END, KEYTRACK), GRANULAR
+LOOP off, on or BOUNCE between LOOP START and END, KEYTRACK; a stereo
+recording plays in stereo, its side kept beside the mixed-down middle,
+unless the device's profile says `"prism": {"stereo_samples": false}`; a
+multisample moved by OCTAVE or SEMI reads the zone of the key it sounds,
+so an octave down is the lower recordings, not these slowed), GRANULAR
 (grains of the sample through a window, as long as the key is held:
 POSITION where, WARP the grain size 10-500 ms, WARP 2 how many a second,
 2-200, BLEND how far they wander, DETUNE and WIDTH their spread, SCAN
@@ -1610,7 +1614,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 977 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 979 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

@@ -51,7 +51,9 @@
  * wavetable engine takes them (each starts with the built-in one);
  * 7191: a sample for an oscillator [7191, osc, zones, zones x (root, lo,
  * hi, vlo, vhi, start, frames, rate), then the audio, or PK_STREAM_MARK
- * and a stream]; 7192: the noise's sample [7192, rate, audio | MARK,
+ * and a stream]; 7200: that sample's side, (left - right) / 2 over the same
+ * frames, for one recorded in stereo [7200, osc, audio | MARK, stream] (the
+ * sample itself is the middle; a new 7191 drops it); 7192: the noise's sample [7192, rate, audio | MARK,
  * stream]; 7193: a drawn LFO [7193, lfo (0-9), points...]; 7194: an impulse
  * response for an effect slot [7194, slot, channels, rate, samples...];
  * 7195: this device's limits [7195, most unison voices, longest impulse
@@ -96,6 +98,7 @@
 #define MAGIC_LIMITS 7195.f
 #define MAGIC_COMMIT 7196.f
 #define MAGIC_LATER_A 7197.f /* B 7198, C 7199 */
+#define MAGIC_SIDE 7200.f
 #define NOSC 3
 #define UNI 16
 #define NLFO 10
@@ -349,8 +352,8 @@ typedef struct {
     int start, len;
 } pzone;
 typedef struct { /* a sample oscillator's sound: zones over one buffer or stream */
-    float *audio;
-    int stream, frames, nz;
+    float *audio, *side; /* side: (left - right) / 2, when it was recorded in stereo */
+    int stream, side_stream, frames, nz;
     pzone z[MAX_ZONES];
 } psample;
 typedef struct {
@@ -368,7 +371,7 @@ typedef struct {
     uint32_t rng;
     signed char dir[NOSC][UNI];
     unsigned char done[NOSC][UNI];
-    pk_reader rd[NOSC][UNI];
+    pk_reader rd[NOSC][UNI], rs[NOSC][UNI]; /* rs: the side's */
     int zone[NOSC];
     float wst[NOSC][UNI][5];  /* per copy: the warp filter's state [0, 2..4], its last sample [1] (SELF FM) */
     float sub_ph;
@@ -855,6 +858,17 @@ static inline float smp_at(const prism *m, const psample *s, pk_reader *r, long 
     r->stream = s->stream;
     return pk_reader_at(r, m->ctx, i);
 }
+/* the side at f, between two frames (it carries no pitch of its own to keep clean) */
+static inline float side_read(const prism *m, const psample *s, pk_reader *r, const pzone *z, double f) {
+    long i = (long)floor(f);
+    float t = (float)(f - (double)i);
+    long a = z->start + i, b = i + 1 < z->len ? a + 1 : a;
+    if (a < 0 || b >= s->frames) return 0.f;
+    if (s->side) return s->side[a] + (s->side[b] - s->side[a]) * t;
+    r->stream = s->side_stream;
+    float x0 = pk_reader_at(r, m->ctx, a);
+    return x0 + (pk_reader_at(r, m->ctx, b) - x0) * t;
+}
 static inline float smp_read(const prism *m, const psample *s, pk_reader *r, const pzone *z, double f) {
     long i = (long)floor(f);
     float t = (float)(f - (double)i);
@@ -1062,9 +1076,14 @@ static void osc_block(prism *m, pvoice *v, int w, const osc_now *o, int n, const
         } else {
             if (v->done[w][u]) continue;
             const psample *sm = &m->smp[w];
+            const int wide = sm->side || sm->side_stream >= 0;
             double p = v->ph[w][u];
             for (int i = 0; i < n; i++) {
                 float s = smp_read(m, sm, &v->rd[w][u], o->z, p);
+                if (wide) { /* a stereo recording: its side goes out left and against it right, as it was */
+                    float d = side_read(m, sm, &v->rs[w][u], o->z, p) * ma;
+                    L[i] += d, R[i] -= d;
+                }
                 double inc = o->inc[u];
                 if (o->fm != 0.f) inc *= 1.0 + 2.0 * o->fm * src[i];
                 p += v->dir[w][u] >= 0 ? inc : -inc;
@@ -1790,7 +1809,7 @@ static void prism_process(void *self, float *io, int frames) {
     for (int vi = 0; vi < PK_POLY_VOICES; vi++) { /* a streamed block is good for one call only */
         pvoice *v = &m->v[vi];
         for (int w = 0; w < NOSC; w++)
-            for (int u = 0; u < UNI; u++) pk_reader_begin(&v->rd[w][u]);
+            for (int u = 0; u < UNI; u++) pk_reader_begin(&v->rd[w][u]), pk_reader_begin(&v->rs[w][u]);
         pk_reader_begin(&v->nz_rd);
     }
     route_t routes[NMOD];
@@ -2030,9 +2049,9 @@ static int load_zones(prism *m, const float *data, int frames) {
         memcpy(copy, data + head, sizeof(float) * (size_t)audio_frames);
     }
     psample *s = &m->smp[w];
-    free(s->audio);
-    s->audio = copy;
-    s->stream = stream;
+    free(s->audio), free(s->side);
+    s->audio = copy, s->side = NULL;
+    s->stream = stream, s->side_stream = -1;
     s->frames = audio_frames;
     s->nz = n;
     memcpy(s->z, z, sizeof(pzone) * (size_t)n);
@@ -2112,6 +2131,27 @@ static int prism_load(void *self, const float *data, int frames, float sr) {
         return 0;
     }
     if (magic == MAGIC_SAMPLE) return frames >= 3 ? load_zones(m, data, frames) : -1;
+    if (magic == MAGIC_SIDE) { /* the side of the sample an oscillator has: the same frames, or it's refused */
+        int w = frames >= 2 ? (int)data[1] : -1;
+        if (w < 0 || w >= NOSC || m->smp[w].nz <= 0) return -1;
+        psample *s = &m->smp[w];
+        float *copy = NULL;
+        int stream = -1;
+        if (frames == 4 && data[2] == PK_STREAM_MARK) {
+            stream = (int)data[3];
+            if (!m->ctx->host || stream < 0 || m->ctx->host->frames(m->ctx->host->self, stream) != s->frames) return -1;
+        } else if (frames - 2 == s->frames) {
+            copy = (float *)malloc(sizeof(float) * (size_t)s->frames);
+            if (!copy) return -1;
+            memcpy(copy, data + 2, sizeof(float) * (size_t)s->frames);
+        } else if (frames != 2) {
+            return -1;
+        }
+        float *old = s->side;
+        s->side = copy, s->side_stream = stream;
+        free(old);
+        return 0;
+    }
     if (magic == MAGIC_NOISE) {
         int n = frames - 2, stream = -1;
         float rate = data[1] > 0.f ? data[1] : sr;
@@ -2194,7 +2234,7 @@ static void prism_destroy(void *self) {
     for (int w = 0; w < NOSC; w++) table_drop(&m->bld[w]), free_table(m->spec[w]);
     pk_cond_free(&m->go);
     pk_mutex_free(&m->mu);
-    for (int w = 0; w < NOSC; w++) free_table(m->mip[w]), free(m->smp[w].audio);
+    for (int w = 0; w < NOSC; w++) free_table(m->mip[w]), free(m->smp[w].audio), free(m->smp[w].side);
     free(m->nz_audio);
     free(m->combs);
     for (int s = 0; s < FX_SLOTS; s++) fx_free(&m->fx[s]);
@@ -2221,7 +2261,7 @@ static void *prism_create(const pk_ctx *ctx) {
         m->mip[w] = (float *)bt; /* never written: a table of its own replaces it */
         m->frames[w] = bt ? bf : -1;
         ok &= m->frames[w] >= 0;
-        m->smp[w].stream = -1;
+        m->smp[w].stream = m->smp[w].side_stream = -1;
     }
     for (int s = 0; s < FX_SLOTS; s++) ok &= fx_init(&m->fx[s], m->sr) == 0;
     if (!ok) {

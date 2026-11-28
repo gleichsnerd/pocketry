@@ -1662,6 +1662,11 @@ void pk_f32_to_s16(const float *in, int count, int16_t *out) {
     }
 }
 
+void pk_f32_to_side_f32(const float *in, int frames, float *out) { /* interleaved stereo: (left - right) / 2 */
+    if (!in || !out) return;
+    for (int i = 0; i < frames; i++) out[i] = 0.5f * (in[2 * (size_t)i] - in[2 * (size_t)i + 1]);
+}
+
 void pk_f32_to_mono_f32(const float *in, int frames, int channels, float *out) {
     if (!in || !out || channels < 1) return;
     const float k = 1.f / (float)channels;

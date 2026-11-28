@@ -1970,6 +1970,18 @@ def send_extras(engine, index: int, doc: dict, base: Path) -> None:
             C.memmove(C.addressof(buf) + 4 * (head + at), s.data, 4 * s.frames)
             at += s.frames
         engine.load_sample(index, buf, len(buf), sr)
+        # stereo recordings keep their width: their sides beside the mixed-down sample (7200)
+        from pocketry.audio.host.prism_parts import side_of
+        sides = [side_of(base / z["path"], s.frames) if s.channels == 2 else None for z, s in zip(zones, sounds)]
+        if any(x is not None for x in sides):
+            total = sum(s.frames for s in sounds)
+            sb = (C.c_float * (2 + total))()
+            sb[0], sb[1], at = 7200.0, float("abc".index(osc)), 0
+            for s, side in zip(sounds, sides):
+                if side is not None:
+                    C.memmove(C.addressof(sb) + 4 * (2 + at), side, 4 * s.frames)
+                at += s.frames
+            engine.load_sample(index, sb, 2 + total, sr)
     if doc.get("noise"):
         s = load_sample(base / doc["noise"])
         buf = (C.c_float * (2 + s.frames))()

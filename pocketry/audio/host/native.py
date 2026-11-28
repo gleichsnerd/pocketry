@@ -192,6 +192,7 @@ def _load_core() -> C.CDLL:
         "pk_engine_send_event": (C.c_int, [vp, C.c_int, C.POINTER(_Event), C.c_uint64]),
         "pk_engine_frames": (C.c_uint64, [vp]),
         "pk_f32_to_mono_f32": (None, [C.POINTER(C.c_float), C.c_int, C.c_int, C.POINTER(C.c_float)]),
+        "pk_f32_to_side_f32": (None, [C.POINTER(C.c_float), C.c_int, C.POINTER(C.c_float)]),
         "pk_f32_to_s16": (None, [vp, C.c_int, vp]),
         "pk_pair_to_s16": (None, [vp, C.c_int, C.c_int, C.c_int, vp]),
         "pk_engine_set_param_at": (C.c_int, [vp, C.c_int, C.c_int, C.c_float, C.c_uint64, C.c_int]),

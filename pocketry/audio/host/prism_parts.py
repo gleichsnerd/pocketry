@@ -23,11 +23,13 @@ left out, it's one less than the cores, up to three.
 from __future__ import annotations
 
 import ctypes as C
+import hashlib
 import os
 from pathlib import Path
 
 MAGIC_TABLE = {"a": 7178.0, "b": 7179.0, "c": 7190.0}
 MAGIC_SAMPLE, MAGIC_NOISE, MAGIC_LFO, MAGIC_IR, MAGIC_LIMITS = 7191.0, 7192.0, 7193.0, 7194.0, 7195.0
+MAGIC_SIDE = 7200.0
 OSCS = ("a", "b", "c")
 PIN_SECONDS = 0.5
 
@@ -37,6 +39,21 @@ def limits(profile: dict) -> tuple[int, float, int]:
     p = (profile or {}).get("prism", {})
     auto = max(0, min(3, (os.cpu_count() or 1) - 1))
     return int(p.get("max_unison", 16)), float(p.get("max_ir_seconds", 4.0)), int(p.get("threads", auto))
+
+
+def side_of(path, frames: int):
+    """(left - right) / 2 of a stereo file, `frames` floats, or None for a mono one (or one that
+    reads to another length): what a mixed-down sample lost, for Prism to put back."""
+    from .samples import engine_lib, load_sample
+    try:
+        st = load_sample(path, stereo=True)
+    except (ValueError, OSError):
+        return None
+    if st.channels != 2 or st.frames != frames:
+        return None
+    out = (C.c_float * frames)()
+    engine_lib().pk_f32_to_side_f32(st.data, frames, out)
+    return out
 
 
 class PrismParts:
@@ -77,9 +94,10 @@ class PrismParts:
         if files is None and zones is None:
             buf = (C.c_float * 3)(MAGIC_SAMPLE, float(OSCS.index(osc)), 0.0)
             a.engine.load_sample(slot.index, buf, 3, float(a.engine.sample_rate))
-            old = a._sample_streams.pop(key, None)
-            if old is not None:
-                a.streams.close(old)
+            for k in (key, key + ":side"):
+                old = a._sample_streams.pop(k, None)
+                if old is not None:
+                    a.streams.close(old)
             self._part(slot_key).get("samples", {}).pop(osc, None)
             self.live.pop((slot_key, osc), None)
             return []
@@ -150,9 +168,69 @@ class PrismParts:
             a._sample_streams[key] = sid
         if old is not None:
             a.streams.close(old)
+        self._load_side(slot, osc, key, zones, streamed)
         self._part(slot_key).setdefault("samples", {})[osc] = [z.to_dict() for z in zones]
         self.live[(slot_key, osc)] = zones
         return zones
+
+    def _load_side(self, slot, osc: str, key: str, zones: list, streamed: bool) -> None:
+        """Stereo recordings keep their width: the sample went in mixed down (the middle), and what
+        that lost goes in beside it (load_sample 7200), held or streamed as the sample is. A device
+        short of memory turns it off in its profile ("prism": {"stereo_samples": false})."""
+        a = self.audio
+        old = a._sample_streams.pop(key + ":side", None)
+        try:
+            if not (a.profile or {}).get("prism", {}).get("stereo_samples", True):
+                return
+            w = float(OSCS.index(osc))
+            total = sum(z.sample.frames for z in zones)
+            if streamed:
+                tag = hashlib.sha1("|".join(f"{z.sample.raw_path}:{z.sample.frames}" for z in zones).encode()).hexdigest()[:20]
+                out = a.streams.cache_dir / f"side-{tag}.f32"
+                none = out.with_suffix(".mono")
+                if none.exists():
+                    return
+                if not (out.exists() and out.stat().st_size == 4 * total):
+                    tmp, any_side = out.with_suffix(".part"), False
+                    with open(tmp, "wb") as f:
+                        for z in zones:
+                            side = side_of(z.path, z.sample.frames)
+                            any_side |= side is not None
+                            f.write(bytes(side) if side is not None else bytes(4 * z.sample.frames))
+                    if not any_side:
+                        os.remove(tmp)
+                        none.write_text("")
+                        return
+                    os.replace(tmp, out)
+                sid = a.streams.add_raw(out, total, int(a.engine.sample_rate), pinned_seconds=0.0)
+                at = 0
+                for z in zones:
+                    a.engine.stream_pin(sid, at, int(PIN_SECONDS * z.sample.sample_rate))
+                    at += z.sample.frames
+                try:
+                    a.engine.load_sample(slot.index, (C.c_float * 4)(MAGIC_SIDE, w, -7301.0, float(sid)), 4,
+                                         float(a.engine.sample_rate))
+                except Exception:
+                    a.streams.close(sid)
+                    raise
+                a._sample_streams[key + ":side"] = sid
+                return
+            sides = [side_of(z.path, z.sample.frames) if getattr(z.sample, "channels", 1) == 2 else None for z in zones]
+            if all(x is None for x in sides):
+                return
+            buf = (C.c_float * (2 + total))()
+            buf[0], buf[1] = MAGIC_SIDE, w
+            at = 0
+            for z, side in zip(zones, sides):
+                if side is not None:
+                    C.memmove(C.addressof(buf) + 4 * (2 + at), side, 4 * z.sample.frames)
+                at += z.sample.frames
+            a.engine.load_sample(slot.index, buf, 2 + total, float(a.engine.sample_rate))
+        except Exception:  # noqa: BLE001 -- the sample still plays, in the middle
+            pass
+        finally:
+            if old is not None:
+                a.streams.close(old)
 
     # -- the noise's sample -------------------------------------------------------------
     def load_noise(self, slot_key: str, path) -> int:

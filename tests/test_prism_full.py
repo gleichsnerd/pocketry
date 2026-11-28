@@ -201,6 +201,26 @@ class Full(unittest.TestCase):
         # key 81 sounds 69: the lower zone's sound at its own speed, not the upper one slowed
         self.assertAlmostEqual(peak_hz(self.play(s, 81, SR // 4)[2400:], 100, 2000), 440.0, delta=8)
 
+    def test_a_stereo_sample_keeps_its_two_sides(self):
+        s = self.synth(a_type=1, a_level=0.8, f1_type=0, a_loop=1, a_random=0.0)
+        mid = sine(261.63, 0.5)
+        self.load(s, [7191.0, 0.0, 1.0, 60, 0, 127, 0.0, 1.0, 0, len(mid), SR] + mid)
+        s.e.note_on(60, 0.9)
+        x = s.render(SR // 4)
+        self.assertAlmostEqual(rms(x[4800::2]), rms(x[4801::2]), delta=1e-4)    # mixed down: the same both sides
+        s.e.all_notes_off()
+        s.left(SR // 2)
+        self.load(s, [7200.0, 0.0] + [0.5 * v for v in mid])                    # its side: left 1.5, right 0.5
+        s.e.note_on(60, 0.9)
+        x = s.render(SR // 4)
+        self.assertAlmostEqual(rms(x[4800::2]) / rms(x[4801::2]), 3.0, delta=0.05)
+        with self.assertRaises(Exception):                                     # a side of another length is refused
+            self.load(s, [7200.0, 0.0] + mid[:100])
+        self.load(s, [7191.0, 0.0, 1.0, 60, 0, 127, 0.0, 1.0, 0, len(mid), SR] + mid)   # a new sample drops it
+        s.e.note_on(60, 0.9)
+        x = s.render(SR // 4)
+        self.assertAlmostEqual(rms(x[4800::2]), rms(x[4801::2]), delta=1e-4)
+
     def test_noise_from_a_sample(self):
         s = self.synth(a_level=0.0, noise_level=1.0, noise_type=1, f1_type=0)
         snd = sine(700.0, 0.4)
@@ -794,6 +814,45 @@ class InTheApp(AppCase):
         a.prism_parts.load(dumped)
         self.assertEqual(a.prism_parts.capture("pad")["lfo_shapes"], {"7": [0.0, 1.0, 0.0, -1.0]})
         self.assertEqual(len(a.prism_parts.capture("pad")["samples"]["c"]), 2)
+
+    def test_a_stereo_file_plays_in_stereo(self):
+        a = self.audio
+        path = self.d / "left C4.wav"                     # all of it on the left
+        pcm = array.array("h")
+        for i in range(SR // 2):
+            pcm.extend((int(16000 * math.sin(2 * math.pi * 261.63 * i / SR)), 0))
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(2), w.setsampwidth(2), w.setframerate(SR), w.writeframes(pcm.tobytes())
+
+        def sides():
+            a.load_prism_sample("pad", "a", path)
+            for k, v in dict(a_type=1, a_level=0.8, f1_type=0, a_random=0.0, b_level=0.0).items():
+                a.params.set(f"pad.{k}", v)
+            idx = a.engine.slot("pad").index
+            a.engine.note_on(60, 0.9, slot=idx)
+            buf, out = (C.c_float * 2048)(), array.array("f")
+            for _ in range(8):
+                a.engine.render_multi(buf, 1024, 2)
+                out.extend(array.array("f", bytes(buf)))
+                a.streams.service(64)
+            a.engine.note_off(60, slot=idx)
+            return rms(out[2048::2]), rms(out[2049::2])
+        left, right = sides()
+        self.assertGreater(left, 0.02)
+        self.assertLess(right, 0.02 * left)
+        folder = self.d / "wide"                          # a multisample big enough to stream: its side streams too
+        folder.mkdir()
+        (folder / "left C4.wav").write_bytes(path.read_bytes())
+        (folder / "tone C6.wav").write_bytes(self.wav("t.wav", 1046.5, 0.3).read_bytes())
+        a.MULTI_STREAM_BYTES, path = 0, folder
+        left, right = sides()
+        self.assertIn("pad:a:side", a._sample_streams)
+        self.assertGreater(left, 0.02)
+        self.assertLess(right, 0.05 * left)
+        a.profile = {**(a.profile or {}), "prism": {"stereo_samples": False}}   # a device that keeps them mono
+        left, right = sides()
+        self.assertNotIn("pad:a:side", a._sample_streams)
+        self.assertAlmostEqual(left, right, delta=0.01 * left)
 
     def test_a_preset_carries_them(self):
         a = self.audio
