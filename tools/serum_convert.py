@@ -771,6 +771,7 @@ class Convert:
         self.name = str(doc.get("presetName") or "Serum preset").replace("_", " ")
         self._dropped = {}
         self.fx_at = {}   # (rack, index in it) -> (our slot 0-7, Serum control -> knob)
+        self.pitch_push = {}   # osc -> semitones past its knobs, pushed through its PITCH
         self.run()
 
     def note(self, s: str):
@@ -848,6 +849,11 @@ class Convert:
             self.note(f"osc {'ABC'[i]}: pitch mode {p['kParamPitchMode']} taken as semitones")
         octave = clamp(round(total / 12), -4, 4)
         semi = clamp(round(total - 12 * octave), -12, 12)
+        past = total - 12 * octave - semi - clamp(total - 12 * octave - semi, -1, 1)
+        if abs(past) > 0.01:
+            # past Prism's knobs (+-61 semitones): a steady push on its PITCH (wavetables of whole
+            # recordings, played far down, want every semitone: warped legato chord's at -84)
+            self.pitch_push[w] = past
         v[f"{w}_octave"] = octave
         v[f"{w}_semi"] = semi
         v[f"{w}_fine"] = clamp(p["kParamFine"] + 100 * (total - 12 * octave - semi), -100, 100)
@@ -1673,7 +1679,7 @@ class Convert:
             s = d[k]
             q = pp(s)
             amt = q.get("kParamAmount", 0.0) / 100.0
-            if "kParamOut" in q:   # the slot's OUTPUT scales what it sends (an open question: fitted)
+            if "kParamOut" in q:   # the slot's OUTPUT scales what it sends (t333, t334)
                 amt *= clamp(q["kParamOut"] / 100.0, 0, 1)
             if q.get("kParamBypass", 0) >= 0.5 or abs(amt) < 1e-3:
                 self.drop("switched off")
@@ -1788,6 +1794,8 @@ class Convert:
         if cut:
             v["fall_time"] = clamp(min(cut.values()) * 1000, 10, 30000)
             out = [("FALL", f"{w.upper()} LEVEL", -1.0, "OFF", 0.0) for w in sorted(cut)] + out
+        for w, st in sorted(self.pitch_push.items()):
+            out.append(("ONE@1.0", f"{w.upper()} PITCH", clamp(st / 48, -1, 1), "OFF", 0.0))
         if len(out) > ROUTES:
             self.note(f"{len(out) - ROUTES} routes past Prism's {ROUTES} left out")
         # Serum adds every route to a volume under the knob's square root, so routes from macros (which

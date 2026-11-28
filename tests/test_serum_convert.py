@@ -300,6 +300,13 @@ class Converting(unittest.TestCase):
         after = {x[:2]: x[2] for x in self.routes(self.convert(doc).values)}
         self.assertAlmostEqual(amt[0] * 2, after[("ENV 2", "F1 CUTOFF")], places=3)
 
+    def test_pitch_past_the_knobs_is_pushed_through_pitch(self):
+        doc = preset_doc()   # warped legato chord's osc A: -84 semitones, Prism's knobs reach -61
+        doc["Oscillator0"]["plainParams"].update({"kParamOctave": -4.0, "kParamPitch": -12.0, "kParamCoarsePit": -24.0})
+        v = self.convert(doc).values
+        self.assertEqual((v["a_octave"], v["a_semi"], v["a_fine"]), (-4.0, -12.0, -100.0))
+        self.assertIn(("ONE", "A PITCH", round(-23 / 48, 4)), [x[:3] for x in self.routes(v)])
+
     def test_the_sub_counts_from_the_note(self):
         doc = preset_doc()   # measured (t316): osc A's semitones leave Serum's sub be
         doc["Oscillator0"]["plainParams"].update({"kParamOctave": 1.0, "kParamPitch": 5.0})
