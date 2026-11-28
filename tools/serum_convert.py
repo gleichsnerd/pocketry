@@ -701,6 +701,11 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         return "DISTORTION", k, {"kParamFreq": 3, "kParamDrive": 0}
     if kind == "FXFilter":
         t, _ = filter_type(q.get("kParamType", "L12"))
+        if q.get("kParamType") == "Allpasses":
+            # Serum's allpasses barely colour (t311, RESO 100 still flat); Prism's FX filter has no
+            # allpass and its nearest rings at the cutoff: left out
+            notes.append(f"FX filter {q.get('kParamType')} left out (an allpass: about flat in Serum)")
+            return "", [0.5] * 6, {}
         if t == 0:
             notes.append(f"FX filter {q.get('kParamType')} left out (Prism's FX filter has no such type)")
             return "", [], {}
@@ -1144,6 +1149,12 @@ class Convert:
             r = clamp(q["kParamReso"] / 100, 0, 1)
             v[f"{n}_var"] = 0.25 + 0.5 * r if r <= 0.5 else 0.5 + 0.3 * (r - 0.5)
             v[f"{n}_reso"] = 0.9 * r
+        if q["kParamType"] == "Allpasses":
+            # measured (t310, t311): RESO doesn't ring it (100 is still flat), VAR is its damping
+            # (90 a darkening, combed, from a few hundred Hz): no feedback here, the damping left out
+            v[f"{n}_reso"], v[f"{n}_var"] = 0.0, 0.5
+            if q.get("kParamVar", 0.0) > 30:
+                self.note(f"filter {k + 1} Allpasses: its damping left out")
         if q["kParamType"] == "LH12":
             # measured (t309): a 12 dB low-pass at the cutoff, resonating harder than Prism's (its 50
             # is Prism's 0.7-0.75; its FREQ knob a high-pass left low)
@@ -1395,6 +1406,9 @@ class Convert:
             # LEVEL; the utility's high- and low-pass are the slot's LO and HI CUT
             v[f"{n}_out"] = round(clamp(fx_level_db(q.get("kParamLevelOut", 0.5)) + (0.0 if name in (
                 "COMP", "MULTIBAND", "EQ", "DISTORTION", "FILTER", "UTILITY") else wet_out), -24, 24), 2)
+            if name == "CONVOLVE" and q.get("kParamWet", 100.0) >= 100 and "kParamIpTrim" in q:
+                # its input trim, dB, all wet (fitted on sublime spark; part wet it sits better left be)
+                v[f"{n}_out"] = round(clamp(v[f"{n}_out"] + q["kParamIpTrim"], -24, 24), 2)
             v[f"{n}_lo"] = clamp(q.get("kParamHPF", 20.0), 20, 20000) if name == "UTILITY" else 20.0
             v[f"{n}_hi"] = clamp(q.get("kParamLPF", 20000.0), 20, 20000) if name == "UTILITY" else 20000.0
             v[f"{n}_wlo"], v[f"{n}_whi"] = 20.0, 20000.0
@@ -1647,6 +1661,8 @@ class Convert:
             s = d[k]
             q = pp(s)
             amt = q.get("kParamAmount", 0.0) / 100.0
+            if "kParamOut" in q:   # the slot's OUTPUT scales what it sends (an open question: fitted)
+                amt *= clamp(q["kParamOut"] / 100.0, 0, 1)
             if q.get("kParamBypass", 0) >= 0.5 or abs(amt) < 1e-3:
                 self.drop("switched off")
                 continue

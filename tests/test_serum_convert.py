@@ -274,6 +274,23 @@ class Converting(unittest.TestCase):
         self.assertAlmostEqual(v["f2_reso"], 0.75)
         self.assertIn("F1 VAR", [x[1] for x in self.routes(v)])   # the bell's RESO is its gain
 
+    def test_allpasses_dont_ring_and_a_slots_output_scales_it(self):
+        doc = preset_doc()   # measured (t310, t311): RESO 100 is still flat
+        doc["VoiceFilter0"] = {"plainParams": {"kParamEnable": 1.0, "kParamType": "Allpasses", "kParamReso": 72.0}}
+        doc["FXRack0"] = {"FX": [{"FXFilter": {"plainParams": {"kParamType": "Allpasses", "kParamReso": 72.0}}, "type": 8}]}
+        doc["ModSlot9"] = {"source": [3, 0], "destModuleTypeString": "VoiceFilter", "destModuleID": 0,
+                           "destModuleParamName": "kParamFreq", "plainParams": {"kParamAmount": 80.0, "kParamOut": 50.0}}
+        c = self.convert(doc)
+        v = c.values
+        self.assertEqual((sc.FILTER_TYPES[int(v["f1_type"])], v["f1_reso"]), ("ALLPASS", 0.0))
+        self.assertEqual(sc.FX_TYPES[int(v["fx1_type"])], "OFF")
+        before = {x[:2]: x[2] for x in self.routes(v)}
+        amt = [before[("ENV 2", "F1 CUTOFF")]]
+        plain = dict(doc["ModSlot9"]); plain["plainParams"] = {"kParamAmount": 80.0}
+        doc["ModSlot9"] = plain
+        after = {x[:2]: x[2] for x in self.routes(self.convert(doc).values)}
+        self.assertAlmostEqual(amt[0] * 2, after[("ENV 2", "F1 CUTOFF")], places=3)
+
     def test_the_sub_counts_from_the_note(self):
         doc = preset_doc()   # measured (t316): osc A's semitones leave Serum's sub be
         doc["Oscillator0"]["plainParams"].update({"kParamOctave": 1.0, "kParamPitch": 5.0})
