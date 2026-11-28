@@ -391,11 +391,41 @@ def delay_ms(t: float) -> float:
     return 500.0 * 2 ** round(math.log2(max(beats, 1e-3)))
 
 
-# Serum's reverb types (measured, t190-t202): RT60 in seconds. Hall stays as the mapping always
-# was. (All wet, Plate also sits 5.6 dB over the Hall, Vintage and Abyss 1.3, Space 2.3 under:
-# not carried, as a slot's LEVEL would move the dry sound too)
-REVERB_RT = {"kVintage": 2.3, "kSpace": 1.2}   # with Delay left alone. Plate and Abyss ring past the 1 s a render
-                                                 # leaves to hear them: not pinned, left as Hall
+# Serum's reverb decay, RT60 in seconds (measured on a 0.6 s note left to ring, t210-t228). Hall's and
+# Space's Delay is their decay (log-spaced points between; Hall at 240 barely falls: Prism's 20 s);
+# Vintage, Plate and Abyss ring the same whatever Delay says. Left out, Delay sits at Hall 2.8, Space 1.1
+REVERB_RT = {"kVintage": 2.5, "kPlate": 7.0, "kAbyss": 14.0}
+REVERB_DELAY_RT = {"kHall": ([0, 10, 50, 100, 240], [1.2, 1.84, 4.77, 14.6, 82.0], 2.8),
+                   "kSpace": ([0, 0.5, 25, 90, 250], [0.6, 0.69, 1.07, 2.52, 8.0], 1.14)}
+
+
+# how much louder Serum's reverb tail is than Prism's at the same decay, all wet, against the dry
+# sound (t210-t228): by type at 2.8 s, rising 4.6 dB a decade of decay (Hall's points), less Hall's
+# own (the mapping was always fitted with Hall)
+REVERB_WET_DB = {"kHall": 3.9, "kVintage": 8.8, "kPlate": 7.9, "kAbyss": -5.8, "kSpace": 5.0}
+REVERB_WET_REF = 3.9
+REVERB_WET_ON = False
+
+
+def reverb_wet_db(rtype: str, rt: float) -> float:
+    if not REVERB_WET_ON:   # louder wet lost on every set of factory presets: kept as measured, not applied
+        return 0.0
+    return REVERB_WET_DB.get(rtype, 3.9) + 4.6 * math.log10(max(rt, 0.1) / 2.8) - REVERB_WET_REF
+
+
+def reverb_rt(rtype: str, q: dict) -> float:
+    if rtype in REVERB_DELAY_RT:
+        xs, ys, left = REVERB_DELAY_RT[rtype]
+        if "kParamDelay" not in q:
+            return left
+        d = clamp(q["kParamDelay"], xs[0], xs[-1])
+        i = max(j for j in range(len(xs) - 1) if xs[j] <= d)
+        u = (d - xs[i]) / (xs[i + 1] - xs[i])
+        return math.exp(math.log(ys[i]) + u * (math.log(ys[i + 1]) - math.log(ys[i])))
+    return REVERB_RT.get(rtype, 2.8)
+
+
+ENV_LEVEL_CURVE = -0.74
 
 
 def fx_level_db(level: float) -> float:
@@ -404,11 +434,11 @@ def fx_level_db(level: float) -> float:
     return round(clamp(40 * math.log10(max(2 * level, 1e-6)), -24, 24), 2)
 
 
-def space_mix(w: float) -> float:
+def space_mix(w: float, wet_db: float = 0.0) -> float:
     """Serum's wet (0-1) as Prism's MIX for a time effect: Serum crossfades at equal power
     (measured on its delay); Prism keeps the dry whole to half way and the wet full past it,
-    so the same wet-to-dry balance."""
-    r = math.tan(clamp(w, 0, 1) * math.pi / 2) if w < 1 else 1e9
+    so the same wet-to-dry balance (the wet wet_db louder than Prism's own)."""
+    r = math.tan(clamp(w, 0, 1) * math.pi / 2) * 10 ** (wet_db / 20) if w < 1 else 1e9
     return r / 2 if r <= 1 else 1 - 1 / (2 * r)
 
 
@@ -537,13 +567,16 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
     k = [0.5] * 6
     where = {}
     if kind == "FXReverb":
-        # measured on a held saw, all wet (t190-t202): the type sets the decay, the level and the
-        # width far more than Size or Feedback do (Hall ~3 s at size 20 and 50, Feedback 50 no
-        # longer). Plate and Abyss ring 10 s and more, Vintage 2.3, Space 1.2 and in mono
+        # measured (t190-t228): Size and Feedback hardly move the decay; the type and, for Hall and
+        # Space, Delay do (reverb_rt). Space is mono
         size = q.get("kParamSize", 50.0) / 100
         rtype = q.get("kParamType", "kPlate")
-        rt = None if "kParamDelay" in q else REVERB_RT.get(rtype)   # Delay set: its own decay, unmeasured
-        k = [size, size if rt is None else norm_log(rt, 0.3, 20), 1 - q.get("kParamFreqB", 50.0) / 100,
+        # Hall's decay also hangs on its damping and low cut (frosted piano at Delay 22 rings 1.9 s,
+        # melancholy at 31 4.0, worlds apart at 61 only 2.3: t232-t234), unmapped, so Hall, Plate and
+        # Abyss keep Size as their decay, which matches the factory presets best; Space and Vintage take
+        # their measured decay
+        rt = reverb_rt(rtype, q) if rtype in ("kSpace", "kVintage", "kAbyss") else None
+        k = [size, size if rt is None else norm_log(clamp(rt, 0.3, 20), 0.3, 20), 1 - q.get("kParamFreqB", 50.0) / 100,
              clamp(q.get("kParamPreDelay", 0.0) / 0.25, 0, 1),
              0.0 if rtype == "kSpace" else q.get("kParamWidth", 100.0) / 200, q.get("kParamFreq", 0.0) / 100]
         where = {"kParamSize": 0, "kParamFeedback": 1, "kParamFreqB": 2, "kParamPreDelay": 3, "kParamDelay": 3,
@@ -1225,12 +1258,16 @@ class Convert:
                 v[f"{n}_mix"] = clamp((wet if wet is not None else 100.0) / 100, 0, 1)
             else:
                 w = clamp(wet / 100, 0, 1) if wet is not None else FX_MIX_DEFAULT.get(name, 0.3)
-                v[f"{n}_mix"] = space_mix(w)
+                wdb = reverb_wet_db(q.get("kParamType", "kPlate"), reverb_rt(q.get("kParamType", "kPlate"), q)) \
+                    if name == "REVERB" else 0.0
+                v[f"{n}_mix"] = space_mix(w, wdb)
+                wet_out = wdb if w >= 1 else 0.0   # all wet: the slot's LEVEL carries it
             for j, x in enumerate(knobs):
                 v[f"{n}_{'abcdef'[j]}"] = round(clamp(float(x), 0, 1), 4)
             # every Serum effect's output LEVEL (0-1, half way as is: taken as +-24 dB) is the slot's
             # LEVEL; the utility's high- and low-pass are the slot's LO and HI CUT
-            v[f"{n}_out"] = fx_level_db(q.get("kParamLevelOut", 0.5))
+            v[f"{n}_out"] = round(clamp(fx_level_db(q.get("kParamLevelOut", 0.5)) + (0.0 if name in (
+                "COMP", "MULTIBAND", "EQ", "DISTORTION", "FILTER", "UTILITY") else wet_out), -24, 24), 2)
             v[f"{n}_lo"] = clamp(q.get("kParamHPF", 20.0), 20, 20000) if name == "UTILITY" else 20.0
             v[f"{n}_hi"] = clamp(q.get("kParamLPF", 20000.0), 20, 20000) if name == "UTILITY" else 20000.0
             v[f"{n}_wlo"], v[f"{n}_whi"] = 20.0, 20000.0
@@ -1548,6 +1585,10 @@ class Convert:
                 base = math.sqrt(max(v.get(lvl, 0.0), 0.0))
                 if base == 0.0:
                     amt, curve = math.copysign(amt * amt, amt), -0.5
+                    if s.startswith("ENV"):
+                        # measured (t229, t230): an envelope's swing comes out as it to the power 2.8,
+                        # not 2 (Prism's CURVE -0.74), on Serum's own envelope shape
+                        curve = ENV_LEVEL_CURVE
                 else:
                     amt = clamp(clamp(base + amt, 0, 1) ** 2 - base * base, -1, 1)
             v[f"mod{k + 1}_source"] = float(P_SOURCES.index(s))

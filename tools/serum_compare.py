@@ -41,6 +41,8 @@ FRAME = 960   # 20 ms
 def notes_for(name: str):
     """The notes every render plays: a chord at velocity 0.8 (two chords for keys and plucks;
     one note for leads), as (seconds, note, on) and the length. serum-ref/render.py plays these too."""
+    if "tail" in name:   # a short note left 5 s to ring out (effect tails)
+        return [(0.0, 64, True), (0.6, 64, False)], 6.0, 0.6
     pluck = "pluck" in name or "key" in name
     chord = [64] if "lead" in name else [57, 60, 64, 67]
     plan = [(0.0, chord), (1.5, [55, 59, 62, 65])] if pluck else [(0.0, chord)]

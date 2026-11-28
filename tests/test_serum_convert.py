@@ -463,12 +463,15 @@ class Converting(unittest.TestCase):
         self.assertEqual(sc.fx_level_db(0.0), -24.0)            # silent: Prism's bottom
         # reverb types: Space is short and mono, Vintage 2.3 s; a set Delay keeps the old mapping
         space = sc.fx_knobs("FXReverb", {"kParamType": "kSpace", "kParamSize": 50.0}, [])[1]
-        self.assertAlmostEqual(space[1], sc.norm_log(1.2, 0.3, 20), places=4)
+        self.assertAlmostEqual(space[1], sc.norm_log(1.14, 0.3, 20), places=4)   # Delay left alone: 1.1 s
+        self.assertAlmostEqual(sc.reverb_rt("kSpace", {"kParamDelay": 90.0}), 2.52, places=2)
+        self.assertAlmostEqual(sc.reverb_rt("kHall", {"kParamDelay": 100.0}), 14.6, places=1)
+        self.assertEqual(sc.reverb_rt("kVintage", {"kParamDelay": 250.0}), 2.5)   # Delay does nothing
         self.assertEqual(space[4], 0.0)
         hall = sc.fx_knobs("FXReverb", {"kParamType": "kHall", "kParamSize": 40.0}, [])[1]
         self.assertAlmostEqual(hall[1], 0.4)
-        delay = sc.fx_knobs("FXReverb", {"kParamType": "kVintage", "kParamSize": 40.0, "kParamDelay": 30.0}, [])[1]
-        self.assertAlmostEqual(delay[1], 0.4)
+        vint = sc.fx_knobs("FXReverb", {"kParamType": "kVintage", "kParamSize": 40.0, "kParamDelay": 30.0}, [])[1]
+        self.assertAlmostEqual(vint[1], sc.norm_log(2.5, 0.3, 20), places=4)   # 2.5 s whatever Delay says
         # source 59 is a third note random
         self.assertEqual(sc.SRC_RANDOM[59], "NOTE RANDOM")
 
