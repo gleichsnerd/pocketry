@@ -1143,6 +1143,7 @@ class Convert:
                 if kind == "FXSplit":
                     v["split_low"] = clamp(q.get("kParamFreq", 200.0), 40, 2000)
                     v["split_high"] = 16000.0
+                    v["split_slope"] = 1.0   # measured: ~24 dB an octave
                 bands = ("LOW", "MID") if kind == "FXSplit" else ("M", "S")
                 band_left = [[b, int(q.get(f"kParamModuleCount{k}", 0))] for k, b in ((1, bands[0]), (2, bands[1]))]
                 continue
@@ -1150,6 +1151,7 @@ class Convert:
                 if r == 0:
                     v["split_low"] = clamp(q.get("kParamFreq", 200.0), 40, 2000)
                     v["split_high"] = clamp(q.get("kParamFreq2", 3000.0), 500, 16000)
+                    v["split_slope"] = 1.0   # taken as the 2-band splitter's
                     band_left = [[b, int(q.get(f"kParamModuleCount{k}", 0))] for k, b in ((1, "LOW"), (2, "MID"), (3, "HIGH"))]
                 else:
                     self.note(f"FX bus {r}'s band splitter left out")

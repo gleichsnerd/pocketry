@@ -265,7 +265,7 @@ enum { EP_A, EP_D, EP_S, EP_R, EP_H, EP_CA, EP_CD, EP_CR, EP_N };
 enum { LP_RATE, LP_SYNC, LP_SHAPE, LP_MODE, LP_PHASE, LP_RISE, LP_SMOOTH, LP_N };
 enum { MP_SRC, MP_DST, MP_AMT, MP_AUX, MP_CURVE, MP_BIP, MP_N };
 enum { FP_TYPE, FP_MIX, FP_K, FP_PLACE = FP_K + FX_KNOBS, FP_OUT, FP_LO, FP_HI, FP_WLO, FP_WHI, FP_N };
-enum { BS_SEND1, BS_SEND2, BS_SPLIT_LO, BS_SPLIT_HI, BS_DRIVE, BS_RETURN, BS_WHEEL, BS_N };
+enum { BS_SEND1, BS_SEND2, BS_SPLIT_LO, BS_SPLIT_HI, BS_DRIVE, BS_RETURN, BS_WHEEL, BS_SLOPE, BS_N };
 enum { AE_HOLD, AE_CA, AE_CD, AE_CR, AE_RISE, AE_RSYNC, AE_FALL, AE_N };
 enum { prism_A = 0, prism_SUB = NOSC * OSC_N, prism_NOISE = prism_SUB + 5, prism_F1 = prism_NOISE + 8,
        prism_F2 = prism_F1 + FL_N, prism_ROUTE = prism_F2 + FL_N, prism_ENV = prism_ROUTE + 1,
@@ -326,6 +326,7 @@ static const pk_param_info prism_params[prism_COUNT] = {
     {"rack_drive", "RACK DRIVE", "dB", 0.f, 36.f, 0.f, 0},
     {"bus_return", "BUS RETURN", "AFTER|INTO", 0.f, 1.f, 0.f, PK_PARAM_STEPPED},
     {"mod_wheel", "MOD WHEEL", "", 0.f, 1.f, 0.f, 0}, /* where the wheel sits: the MOD WHEEL source */
+    {"split_slope", "SPLIT SLOPE", "12 dB|24 dB", 0.f, 1.f, 0.f, PK_PARAM_STEPPED},
     {"amp_hold", "HOLD", "ms", 0.f, 5000.f, 0.f, 0},
     {"amp_curve_a", "CURVE A", "", -1.f, 1.f, 0.f, 0},
     {"amp_curve_d", "CURVE D", "", -1.f, 1.f, 0.f, 0},
@@ -425,6 +426,7 @@ typedef struct prism {
     float mixbuf[2 * CHUNK], wet[2 * CHUNK];
     float busbuf[2][2 * CHUNK], band[3][2 * CHUNK]; /* the send buses; the main rack split low, mid, high */
     float split_st[2][4];                             /* per channel: the two crossovers' states */
+    pk_svf split_sv[2][12];                           /* the same at 24 dB: Linkwitz-Riley, four filters each */
     int bus_used;                                     /* a slot sits on a bus: its tail rings on */
     int hush;
     _Atomic float show[7], show_lfo[NLFO], show_env[4]; /* for the views: written here, read on theirs */
@@ -1313,9 +1315,38 @@ static inline int dest_is_fx(int d) { /* the rack's, sends included */
  * module's controls (read) and the readouts if it is the newest: voices can run side by side. */
 /* The main rack into three bands that add back up to it exactly: low below SPLIT LOW, high
  * above SPLIT HIGH (each a 12 dB state-variable filter), mid what's left between. */
+/* 24 dB an octave: Linkwitz-Riley (two Butterworths in a row each side), whose low and high add up flat
+ * (an allpass). The low band goes through the upper crossover's allpass too, so all three line up. */
+static inline void lr4(pk_svf *s, float x, float g, float *lo, float *hi) {
+    const float k = 1.41421356f;
+    float h1, h2;
+    *lo = pk_svf_run(&s[1], pk_svf_run(&s[0], x, g, k, NULL, NULL), g, k, NULL, NULL);
+    pk_svf_run(&s[2], x, g, k, NULL, &h1);
+    pk_svf_run(&s[3], h1, g, k, NULL, &h2);
+    *hi = h2;
+}
+static void split_bands24(prism *m, int n, float lo_hz, float hi_hz) {
+    float g1 = pk_svf_g(fminf(lo_hz, m->sr * 0.45f), m->sr), g2 = pk_svf_g(fminf(hi_hz, m->sr * 0.45f), m->sr);
+    for (int c = 0; c < 2; c++) {
+        pk_svf *sv = m->split_sv[c];
+        for (int i = 0; i < n; i++) {
+            float x = m->mixbuf[2 * i + c], lo, rest, mid, hi, a, b;
+            lr4(sv, x, g1, &lo, &rest);
+            lr4(sv + 4, rest, g2, &mid, &hi);
+            lr4(sv + 8, lo, g2, &a, &b);
+            m->band[0][2 * i + c] = a + b;
+            m->band[1][2 * i + c] = mid;
+            m->band[2][2 * i + c] = hi;
+        }
+    }
+}
 static void split_bands(prism *m, int n) {
     const float *bq = m->p + prism_BUS;
     float lo_hz = bq[BS_SPLIT_LO], hi_hz = fmaxf(bq[BS_SPLIT_HI], lo_hz * 1.25f);
+    if (bq[BS_SLOPE] >= 0.5f) {
+        split_bands24(m, n, lo_hz, hi_hz);
+        return;
+    }
     float g1 = tanf((float)M_PI * fminf(lo_hz, m->sr * 0.45f) / m->sr), g2 = tanf((float)M_PI * fminf(hi_hz, m->sr * 0.45f) / m->sr);
     const float k = 1.41421356f; /* Butterworth */
     float a1 = 1.f / (1.f + g1 * (g1 + k)), b1 = 1.f / (1.f + g2 * (g2 + k));
@@ -1841,7 +1872,8 @@ static void prism_process(void *self, float *io, int frames) {
                    modded(m, prism_FX + FP_N * s + FP_WHI, fxmod[D_FX_WHI + s]));
             if (type != FX_OFF) { /* the slot's own output: LEVEL, then LO and HI CUT (12 dB) */
                 const int b = prism_FX + FP_N * s;
-                float gain = powf(10.f, modded(m, b + FP_OUT, fxmod[D_FX_OUT + s]) / 20.f);
+                const float lvl = modded(m, b + FP_OUT, fxmod[D_FX_OUT + s]);
+                float gain = lvl <= -23.99f ? 0.f : powf(10.f, lvl / 20.f); /* all the way down: silent */
                 float lo = modded(m, b + FP_LO, fxmod[D_FX_LO + s]), hi = modded(m, b + FP_HI, fxmod[D_FX_HI + s]);
                 int do_lo = lo > 20.5f, do_hi = hi < 19900.f;
                 if (gain != 1.f || do_lo || do_hi) {

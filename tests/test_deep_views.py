@@ -52,7 +52,7 @@ class DeepViews(AppCase):
         every = {pid for _t, ids, *_ in drone_pages("dr") if isinstance(ids, list) for pid in ids}
         self.assertEqual(len(every), 112)                                   # every drone control has a place
         every = {pid for _t, ids, *_ in prism_pages("pr") if isinstance(ids, list) for pid in ids}
-        self.assertEqual(len(every), 795 - 64 * 6 - 12 * 14)                 # the routes and effects have pages of their own
+        self.assertEqual(len(every), 796 - 64 * 6 - 12 * 14)                 # the routes and effects have pages of their own
 
     def test_drone_draws_every_page(self):
         self.audio.engine.note_on(57, 0.9)

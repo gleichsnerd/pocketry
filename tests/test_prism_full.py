@@ -392,6 +392,27 @@ class Full(unittest.TestCase):
                 self.assertGreater(min(semis), -0.3)          # never below the note
                 self.assertGreater(max(semis), 0.6)           # but up to a semitone above
 
+    def test_split_slope_24(self):
+        """SPLIT SLOPE 24 dB: the bands still add up whole, and a band muted cuts the other side harder."""
+        base = {**QUIET_FX, "f1_type": 0, "split_low": 1000.0, "split_high": 16000.0}
+        whole = self.play(self.synth(**base), 45, SR // 2)[SR // 10:]
+        util = {"fx1_type": FX.index("UTILITY"), "fx1_mix": 1.0, "fx1_out": 0.0, "fx1_place": 3.0}
+        for slope in (0.0, 1.0):   # an effect that does nothing on LOW: the split alone, summed back
+            x = self.play(self.synth(**{**base, **util, "split_slope": slope}), 45, SR // 2)[SR // 10:]
+            self.assertAlmostEqual(rms(x) / rms(whole), 1.0, delta=0.05)
+        cut = {**util, "fx1_out": -24.0}   # LOW all the way down: silent
+        gentle = self.play(self.synth(**{**base, **cut}), 45, SR // 2)[SR // 10:]
+        steep = self.play(self.synth(**{**base, **cut, "split_slope": 1.0}), 45, SR // 2)[SR // 10:]
+        self.assertLess(rms(steep), rms(gentle) * 0.25)   # a sine three octaves under the crossover
+        hi = self.play(self.synth(**{**base, **cut, "split_slope": 1.0}), 93, SR // 2)[SR // 10:]
+        hi0 = self.play(self.synth(**base), 93, SR // 2)[SR // 10:]
+        self.assertAlmostEqual(rms(hi) / rms(hi0), 1.0, delta=0.1)   # a sine above it goes by
+
+    def test_slot_level_at_the_bottom_is_silent(self):
+        k = {**QUIET_FX, "f1_type": 0, "fx1_type": FX.index("UTILITY"), "fx1_mix": 1.0}
+        self.assertLess(rms(self.play(self.synth(**{**k, "fx1_out": -24.0}), 57, SR // 4)), 1e-6)
+        self.assertGreater(rms(self.play(self.synth(**{**k, "fx1_out": -23.0}), 57, SR // 4)), 1e-3)
+
     def test_mid_and_side_places(self):
         """PLACE M and S run an effect on the mid or the side alone: a centred note has no side, so a
         utility turned all the way down on S leaves it be, and on M takes it away."""
