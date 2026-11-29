@@ -993,7 +993,7 @@ class Converting(unittest.TestCase):
         plain = self.convert(doc).values["a_detune"]
         doc["ModSlot9"] = {"source": [40, 0], "destModuleTypeString": "Oscillator", "destModuleID": 0,
                            "destModuleParamName": "kParamDetune", "plainParams": {"kParamAmount": 65.8}}
-        self.assertAlmostEqual(self.convert(doc).values["a_detune"], 200 * (0.117 + 0.658) ** 1.25, delta=0.01)
+        self.assertAlmostEqual(self.convert(doc).values["a_detune"], 200 * (0.117 + 0.5 * 0.658) ** 1.25, delta=0.01)
         self.assertGreater(self.convert(doc).values["a_detune"], 4 * plain)   # spiralling's: +-71 cents for +-13.5 (t385)
 
     def test_a_bare_reverb_rings_shorter(self):

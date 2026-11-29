@@ -184,9 +184,11 @@ SRC_LFO = range(6, 16)            # LFO 1-10
 SRC_VEL, SRC_NOTE = 16, 17
 # 39 and 40 read 0 on a single voice (t262, t263, t385: no pitch moved at all) yet 40 to osc A's
 # DETUNE spreads spiralling's six unison voices from +-13.5 cents to +-71, evenly and steadily (t385,
-# with the route and without: the knob's own law, the whole route added). To a DETUNE they stand at 1
+# with the route and without; Prism's DETUNE is the outermost voice's). By the knob's own law that is
+# half the route added: to a DETUNE they stand at 0.5
 SRC_UNISON = (39, 40)
-UNISON_SRC_MEAN = 1.0
+UNISON_SRC_MEAN = 0.5
+UNISON_BLEND = 0.37
 # Serum sources that sit still while notes are just played: MIDI controllers. Routes from them
 # are left out: the factory references read that way (home's bipolar fine route from 20, clear
 # sky's pans from 21 and 22), though a lone test render held 20 at its bottom (-100 cents)
@@ -946,6 +948,11 @@ class Convert:
         v[f"{w}_semi"] = semi
         v[f"{w}_fine"] = clamp(p["kParamFine"] + 100 * (total - 12 * octave - semi), -100, 100)
         v[f"{w}_unison"] = clamp(int(round(p["kParamUnison"])), 1, 16)
+        if v[f"{w}_unison"] >= 3:
+            # measured (t385, six voices resolved line by line): Serum's unison left alone has the
+            # outer voices 3 to 5 dB under the middle pair, the next 1 to 2 under; Prism's BLEND at
+            # half holds them all level, which sounds further out of tune at a wide detune
+            v[f"{w}_blend"] = UNISON_BLEND
         stack = str(p.get("kParamUnisonStack", ""))   # Serum's unison stacked on octaves (and fifths)
         if stack:
             v[f"{w}_stack"] = 2.0 if "Fifth" in stack else 1.0 if stack.startswith(("kOctave", "kCenter")) else 0.0
