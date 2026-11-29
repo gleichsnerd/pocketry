@@ -246,7 +246,9 @@ class Converting(unittest.TestCase):
         self.assertIn(("LFO 1", "A POSITION", -0.5, "OFF"), r)
         self.assertIn(("MACRO 1", "F1 CUTOFF", round(0.4 * sc.CUT_MOD, 4), "OFF"), r)
         self.assertIn(("LFO 1", "B PITCH", round(200 / 4800, 4), "MACRO 1"), r)   # up to 200 cents, one way (UNI), by the macro
-        self.assertIn(("ENV 1", "FX 2 MIX", 0.3, "OFF"), r)            # Serum's effect 1 of its rack is our FX 2
+        # Serum's effect 1 of its rack is our FX 2; a delay's MIX bends against its wet, so the route
+        # takes the chord over its swing
+        self.assertTrue(any(x[:2] == ("ENV 1", "FX 2 MIX") and abs(x[2] - 0.3) < 0.01 for x in r))
         self.assertEqual(c.macro_names[0], "OPEN UP")
 
     def test_the_rack(self):

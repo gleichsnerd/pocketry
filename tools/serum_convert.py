@@ -909,6 +909,7 @@ class Convert:
         self.name = str(doc.get("presetName") or "Serum preset").replace("_", " ")
         self._dropped = {}
         self.fx_at = {}   # (rack, index in it) -> (our slot 0-7, Serum control -> knob)
+        self.wet_chord = {}   # (rack, index) -> Prism MIX a unit of a route to its wet moves (delay, flanger, phaser)
         self.pitch_push = {}   # osc -> semitones past its knobs, pushed through its PITCH
         self.run()
 
@@ -1587,6 +1588,22 @@ class Convert:
                     if name == "REVERB" else 0.0
                 # part wet Serum's reverb gains less on Prism's (t369 at 30%: about 0.4 of the dB)
                 v[f"{n}_mix"] = delay_mix(w) if name == "DELAY" else space_mix(w, wdb * w ** 0.75)
+                # where its wet rests with the macros as they are set (a route from a macro nothing
+                # moves): these three's MIX bends against WET, so a route to it takes the chord
+                # from the wet as written to there (or over the route's whole swing, from another)
+                w_rest, w_far = w, w
+                for m in slots:
+                    if fx_address(m) == (r, idx) and m.get("destModuleParamName") == "kParamWet" and live(m):
+                        src, amt = (m.get("source") or [0])[0], pp(m).get("kParamAmount", 0.0) / 100
+                        w_far += amt
+                        if src in SRC_MACRO and (src - SRC_MACRO.start) not in fed:
+                            w_rest += amt * pp(d.get(f"Macro{src - SRC_MACRO.start}")).get("kParamValue", 0.0) / 100
+                w_rest, w_far = clamp(w_rest, 0, 1), clamp(w_far, 0, 1)
+                bend = delay_mix if name == "DELAY" else (lambda x: flanger_mix(x)[0]) if name in ("FLANGER", "PHASER") else None
+                if bend:
+                    to = w_rest if abs(w_rest - w) > 1e-3 else w_far
+                    if abs(to - w) > 1e-3:
+                        self.wet_chord[(r, idx)] = (bend(to) - bend(w)) / (to - w)
                 flange = flanger_mix(w) if name in ("FLANGER", "PHASER") else None   # the phaser taken as alike (its levels all wet agree)
                 if flange:
                     v[f"{n}_mix"] = flange[0]
@@ -1616,13 +1633,15 @@ class Convert:
                     f0 = q.get("kParamFreq", 1000.0)
                     qq = 1 / (2 * math.sinh(math.log(2) / 2 * DELAY_BW * max(q.get("kParamBW", 2.0), 0.05)))
                     v[f"{n}_wlo"], v[f"{n}_whi"] = clamp(f0 * qq, 20, 20000), clamp(f0 / qq, 20, 20000)
-                if 0 < w < 1:
+                if 0 < w_rest < 1:
                     # Serum turns the dry down as the wet comes up (equal power; t390: 3.4 dB at
                     # 53%), where Prism holds it whole to half way: the slot comes down by that
-                    m = v[f"{n}_mix"]
+                    # (as the wet rests, with its macros where they are set)
+                    m = delay_mix(w_rest)
                     held = 1.0 if m <= 0.5 else max(2 * (1 - m), 1e-3)
-                    v[f"{n}_out"] = round(clamp(v[f"{n}_out"] + 20 * math.log10(max(math.cos(w * math.pi / 2), 1e-3) / held), -24, 24), 2)
+                    v[f"{n}_out"] = round(clamp(v[f"{n}_out"] + 20 * math.log10(max(math.cos(w_rest * math.pi / 2), 1e-3) / held), -24, 24), 2)
                 if q.get("kParamMode", 0.0) >= 2:
+                    self.wet_chord[(r, idx)] = 0.0   # (and no route opens what gives no echo)
                     # tap -> delay gives no echo at all, only the dry turned down as the wet comes
                     # up (t390, t391: silent all wet, and with its times set or left alone)
                     if 0 < w < 1 and v[f"{n}_mix"] > 0.5:
@@ -1801,6 +1820,9 @@ class Convert:
             slot, where = at
             if name == "kParamWet" or name == "kParamDimEWet":   # the dimension's own wet is its mix
                 # a flanger or phaser all wet is the dry and the copy alike: half Prism's MIX
+                chord = self.wet_chord.get(fx_address(s))
+                if chord is not None:
+                    return (f"FX {slot + 1} MIX", chord) if chord else self._no("to a tap delay's wet, which gives no echo")
                 return (f"FX {slot + 1} MIX", 0.5 if kind in ("FXFlanger", "FXPhaser") else 1.0)
             slot_own = {"kParamLevelOut": "LEVEL"}
             if kind == "FXUtils":
