@@ -52,7 +52,7 @@ class DeepViews(AppCase):
         every = {pid for _t, ids, *_ in drone_pages("dr") if isinstance(ids, list) for pid in ids}
         self.assertEqual(len(every), 112)                                   # every drone control has a place
         every = {pid for _t, ids, *_ in prism_pages("pr") if isinstance(ids, list) for pid in ids}
-        self.assertEqual(len(every), 800 - 64 * 6 - 12 * 14)                 # the routes and effects have pages of their own
+        self.assertEqual(len(every), 816 - 64 * 6 - 12 * 14)                 # the routes and effects have pages of their own
 
     def test_drone_draws_every_page(self):
         self.audio.engine.note_on(57, 0.9)
@@ -108,7 +108,8 @@ class DeepViews(AppCase):
         self.assertIn("FX 1  OFF", joined[23])
         self.assertIn("FX 12 F", joined[28])
         self.assertIn("SPLIT LOW", joined[29])
-        self.assertIn("CURVE R", joined[30])
+        self.assertIn("F2 > MAIN", joined[30])                               # each source's own sends
+        self.assertIn("CURVE R", joined[31])
 
     def test_an_effects_page_says_what_its_knobs_do(self):
         self.audio.params.set("pr.fx2_type", 1)                              # REVERB

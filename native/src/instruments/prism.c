@@ -118,7 +118,7 @@
 #define WARPS "OFF|BEND|SYNC|PWM|ASYM|MIRROR|FLIP|QUANTIZE|PHASE DIST|SELF FM|FM|AM|RING|FOLD|DRIVE|LOW-PASS|HIGH-PASS|EVEN/ODD|DEEP FM"
 enum { W_OFF, W_BEND, W_SYNC, W_PWM, W_ASYM, W_MIRROR, W_FLIP, W_QUANT, W_PD, W_SELFFM, W_FM, W_AM, W_RING, W_FOLD,
        W_DRIVE, W_LP, W_HP, W_EVENODD, W_DEEPFM, W_COUNT };
-#define ROUTES "F1|F2|FILTERS|DIRECT"
+#define ROUTES "F1|F2|FILTERS|DIRECT|NONE" /* NONE: heard only through what it sends the buses */
 /* UNISON's copies on DETUNE alone, or stacked on these intervals (round again an octave up) */
 #define STACKS "DETUNE|OCTAVES|FIFTHS|MAJOR|MINOR|SUS4|MAJ7|MIN7|POWER"
 enum { STACK_COUNT = 9 };
@@ -130,7 +130,7 @@ static inline float stack_iv(int mode, int u) {
     if (mode <= 0 || mode >= STACK_COUNT) return 0.f;
     return (float)STACK_IV[mode][u % STACK_N[mode]] + 36.f * (float)(u / STACK_N[mode]);
 }
-enum { R_F1, R_F2, R_BOTH, R_DIRECT };
+enum { R_F1, R_F2, R_BOTH, R_DIRECT, R_NONE };
 
 #define OSC_PARAMS(p, P, on, src)                                                            \
     {p "_level", P " LEVEL", "", 0.f, 1.f, on, 0},                                             \
@@ -151,7 +151,7 @@ enum { R_F1, R_F2, R_BOTH, R_DIRECT };
     {p "_warp_src", P " WARP SOURCE", "A|B|C|SUB|NOISE|F1|F2", 0.f, 6.f, src, PK_PARAM_STEPPED},     \
     {p "_blend", P " BLEND", "", 0.f, 1.f, 0.5f, 0},                                           \
     {p "_type", P " TYPE", "WAVETABLE|SAMPLE|GRANULAR|SPECTRAL", 0.f, 3.f, 0.f, PK_PARAM_STEPPED}, \
-    {p "_route", P " ROUTE", ROUTES, 0.f, 3.f, R_BOTH, PK_PARAM_STEPPED},                     \
+    {p "_route", P " ROUTE", ROUTES, 0.f, 4.f, R_BOTH, PK_PARAM_STEPPED},                     \
     {p "_start", P " START", "", 0.f, 1.f, 0.f, 0},                                            \
     {p "_loop", P " LOOP", "OFF|ON|BOUNCE", 0.f, 2.f, 0.f, PK_PARAM_STEPPED},                 \
     {p "_loop_start", P " LOOP START", "", 0.f, 1.f, 0.f, 0},                                  \
@@ -272,7 +272,10 @@ enum { EP_A, EP_D, EP_S, EP_R, EP_H, EP_CA, EP_CD, EP_CR, EP_N };
 enum { LP_RATE, LP_SYNC, LP_SHAPE, LP_MODE, LP_PHASE, LP_RISE, LP_SMOOTH, LP_N };
 enum { MP_SRC, MP_DST, MP_AMT, MP_AUX, MP_CURVE, MP_BIP, MP_N };
 enum { FP_TYPE, FP_MIX, FP_K, FP_PLACE = FP_K + FX_KNOBS, FP_OUT, FP_LO, FP_HI, FP_WLO, FP_WHI, FP_N };
-enum { BS_SEND1, BS_SEND2, BS_SPLIT_LO, BS_SPLIT_HI, BS_DRIVE, BS_RETURN, BS_WHEEL, BS_SLOPE, BS_GAIN, BS_MAIN, BS_DRIFT, BS_N };
+enum { BS_SEND1, BS_SEND2, BS_SPLIT_LO, BS_SPLIT_HI, BS_DRIVE, BS_RETURN, BS_WHEEL, BS_SLOPE, BS_GAIN, BS_MAIN, BS_DRIFT,
+       BS_SRC, /* each source's own send to bus 1 and 2: A, B, C, SUB, NOISE, FILTER 1, FILTER 2 */
+       BS_FOUT = BS_SRC + 14, /* how much of each filter goes on to the main */
+       BS_N = BS_FOUT + 2 };
 enum { AE_HOLD, AE_CA, AE_CD, AE_CR, AE_RISE, AE_RSYNC, AE_FALL, AE_N };
 enum { prism_A = 0, prism_SUB = NOSC * OSC_N, prism_NOISE = prism_SUB + 6, prism_F1 = prism_NOISE + 8,
        prism_F2 = prism_F1 + FL_N, prism_ROUTE = prism_F2 + FL_N, prism_ENV = prism_ROUTE + 1,
@@ -290,14 +293,14 @@ static const pk_param_info prism_params[prism_COUNT] = {
     {"sub_level", "SUB LEVEL", "", 0.f, 1.f, 0.f, 0},
     {"sub_octave", "SUB OCTAVE", "-2|-1|0|+1|+2", 0.f, 4.f, 1.f, PK_PARAM_STEPPED},
     {"sub_shape", "SUB SHAPE", "SINE|TRIANGLE|SAW|SQUARE", 0.f, 3.f, 0.f, PK_PARAM_STEPPED},
-    {"sub_route", "SUB ROUTE", ROUTES, 0.f, 3.f, R_BOTH, PK_PARAM_STEPPED},
+    {"sub_route", "SUB ROUTE", ROUTES, 0.f, 4.f, R_BOTH, PK_PARAM_STEPPED},
     {"sub_balance", "SUB BALANCE", "", 0.f, 1.f, 0.5f, 0},
     {"sub_follow", "SUB FOLLOW", "OSC A|KEY", 0.f, 1.f, 0.f, PK_PARAM_STEPPED},
     {"noise_level", "NOISE LEVEL", "", 0.f, 1.f, 0.f, 0},
     {"noise_color", "NOISE COLOR", "", -1.f, 1.f, 0.f, 0},
     {"noise_type", "NOISE TYPE", "WHITE|SAMPLE", 0.f, 1.f, 0.f, PK_PARAM_STEPPED},
     {"noise_pitch", "NOISE PITCH", "OFF|ON", 0.f, 1.f, 0.f, PK_PARAM_STEPPED},
-    {"noise_route", "NOISE ROUTE", ROUTES, 0.f, 3.f, R_BOTH, PK_PARAM_STEPPED},
+    {"noise_route", "NOISE ROUTE", ROUTES, 0.f, 4.f, R_BOTH, PK_PARAM_STEPPED},
     {"noise_phase", "NOISE PHASE", "", 0.f, 1.f, 0.f, 0},
     {"noise_random", "NOISE RANDOM", "", 0.f, 1.f, 1.f, 0},
     {"noise_balance", "NOISE BALANCE", "", 0.f, 1.f, 0.5f, 0},
@@ -338,6 +341,24 @@ static const pk_param_info prism_params[prism_COUNT] = {
     {"out_gain", "OUTPUT", "dB", -12.f, 24.f, 0.f, 0}, /* after the rack: makeup past LEVEL at full */
     {"main_send", "MAIN", "", 0.f, 1.f, 1.f, 0}, /* how much of the voices goes straight to the main rack */
     {"drift", "DRIFT", "ct", 0.f, 30.f, 0.f, 0}, /* how far each unison copy wanders in pitch on its own */
+    /* a source's own send to a bus, beside BUS 1 and 2 SEND (which send everything): the source as
+     * the voice plays it, before the filters; a filter's is what comes out of it */
+    {"a_bus1", "A > BUS 1", "", 0.f, 1.f, 0.f, 0},
+    {"a_bus2", "A > BUS 2", "", 0.f, 1.f, 0.f, 0},
+    {"b_bus1", "B > BUS 1", "", 0.f, 1.f, 0.f, 0},
+    {"b_bus2", "B > BUS 2", "", 0.f, 1.f, 0.f, 0},
+    {"c_bus1", "C > BUS 1", "", 0.f, 1.f, 0.f, 0},
+    {"c_bus2", "C > BUS 2", "", 0.f, 1.f, 0.f, 0},
+    {"sub_bus1", "SUB > BUS 1", "", 0.f, 1.f, 0.f, 0},
+    {"sub_bus2", "SUB > BUS 2", "", 0.f, 1.f, 0.f, 0},
+    {"noise_bus1", "NOISE > BUS 1", "", 0.f, 1.f, 0.f, 0},
+    {"noise_bus2", "NOISE > BUS 2", "", 0.f, 1.f, 0.f, 0},
+    {"f1_bus1", "F1 > BUS 1", "", 0.f, 1.f, 0.f, 0},
+    {"f1_bus2", "F1 > BUS 2", "", 0.f, 1.f, 0.f, 0},
+    {"f2_bus1", "F2 > BUS 1", "", 0.f, 1.f, 0.f, 0},
+    {"f2_bus2", "F2 > BUS 2", "", 0.f, 1.f, 0.f, 0},
+    {"f1_out", "F1 > MAIN", "", 0.f, 1.f, 1.f, 0}, /* at nothing a filter is heard only through its sends */
+    {"f2_out", "F2 > MAIN", "", 0.f, 1.f, 1.f, 0},
     {"amp_hold", "HOLD", "ms", 0.f, 5000.f, 0.f, 0},
     {"amp_curve_a", "CURVE A", "", -1.f, 1.f, 0.f, 0},
     {"amp_curve_d", "CURVE D", "", -1.f, 1.f, 0.f, 0},
@@ -411,6 +432,7 @@ typedef struct { /* a thread that takes voices when there are some to take */
     int id;
     pk_thread th;
     float buf[2 * CHUNK], loud;
+    float sbuf[4 * CHUNK]; /* what its voices' sources send the buses themselves: bus 1 L R, then bus 2 */
     unsigned buf_gen; /* the round its buffer holds */
 } pworker;
 typedef struct prism {
@@ -437,6 +459,8 @@ typedef struct prism {
     pfx fx[FX_SLOTS];
     pk_svf cut[FX_SLOTS][2][2]; /* each slot's LO CUT and HI CUT, per channel */
     float mixbuf[2 * CHUNK], wet[2 * CHUNK];
+    float sendbuf[4 * CHUNK]; /* the sources' own sends this block (bus 1 L R, bus 2 L R), when src_sends */
+    int src_sends;
     float busbuf[2][2 * CHUNK], band[3][2 * CHUNK]; /* the send buses; the main rack split low, mid, high */
     float split_st[2][4];                             /* per channel: the two crossovers' states */
     pk_svf split_sv[2][12];                           /* the same at 24 dB: Linkwitz-Riley, four filters each */
@@ -1438,8 +1462,8 @@ static void merge_ms(prism *m, int n) {
     }
 }
 
-static void render_voice(prism *m, int vi, float *io, int frames, const route_t *routes, int nr, const float *free_now,
-                         float *loud) {
+static void render_voice(prism *m, int vi, float *io, float *sx, int frames, const route_t *routes, int nr,
+                         const float *free_now, float *loud) {
     PK_POLY_ENV(prism, m, ampenv);
     const float level = PK_POLY_LEVEL(prism, m) * 0.35f;
     const int serial = m->p[prism_ROUTE] < 0.5f;
@@ -1668,7 +1692,7 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
             for (int w = 0; w < NOSC; w++) memcpy(v->prev[w], om[w], sizeof(float) * (size_t)n);
             for (int j = 0; j < n; j++) {
                 const int i = at + j;
-                float bus[4][2] = {{0}}; /* F1, F2, FILTERS, DIRECT */
+                float bus[5][2] = {{0}}; /* F1, F2, FILTERS, DIRECT, and NONE (which goes nowhere) */
                 float side[2][2] = {{0}}; /* FILTERS side by side: what each filter takes, by BALANCE */
 #define PK_FEED(r, b, l, rr)                                                                    \
     do {                                                                                        \
@@ -1684,21 +1708,25 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
                 if (sub > 0.f) PK_FEED(sub_route, bal[NOSC], om[3][j] * sub_g[0], om[3][j] * sub_g[1]);
                 if (noise > 0.f) PK_FEED(nz_route, bal[NOSC + 1], nz[0][j] * nz_g[0], nz[1][j] * nz_g[1]);
 #undef PK_FEED
-                float y[2];
+                float y[2], fy[2][2];
+                const float fmain[2] = {m->p[prism_BUS + BS_FOUT], m->p[prism_BUS + BS_FOUT + 1]};
                 for (int c = 0; c < 2; c++) {
                     float both = bus[R_BOTH][c], x;
                     float y1, y2;
                     if (!serial && f1.type && f2.type) {
                         y1 = flev[0] * filt_run(&f1, v, 0, c, side[0][c] + bus[R_F1][c]);
                         y2 = flev[1] * filt_run(&f2, v, 1, c, side[1][c] + bus[R_F2][c]);
-                        x = y1 + y2;
+                        x = y1 * fmain[0] + y2 * fmain[1];
                     } else {
                         y1 = flev[0] * filt_run(&f1, v, 0, c, both + bus[R_F1][c]);
-                        x = y2 = flev[1] * filt_run(&f2, v, 1, c, y1 + bus[R_F2][c]);
+                        y2 = flev[1] * filt_run(&f2, v, 1, c, y1 + bus[R_F2][c]);
+                        /* (with no second filter the first is what goes on) */
+                        x = f2.type ? y2 * fmain[1] : y1 * fmain[0] + flev[1] * bus[R_F2][c] * fmain[1];
                     }
                     if (c == 0) v->fout[0][j] = 0.5f * y1, v->fout[1][j] = 0.5f * y2;
                     else v->fout[0][j] += 0.5f * y1, v->fout[1][j] += 0.5f * y2;
                     y[c] = x + bus[R_DIRECT][c];
+                    fy[0][c] = y1, fy[1][c] = y2;
                 }
                 for (int w = 0; w < 2; w++) {
                     int t = w ? f2.type : f1.type;
@@ -1708,6 +1736,19 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
                           pv->vel * level * amp_mod;
                 io[2 * i] += y[0] * e;
                 io[2 * i + 1] += y[1] * e;
+                if (m->src_sends) { /* the sources' own sends: each as the voice plays it, at the voice's level */
+                    const float *sq = m->p + prism_BUS + BS_SRC;
+                    for (int b = 0; b < 2; b++) {
+                        float l = 0.f, r = 0.f;
+                        for (int w = 0; w < NOSC; w++)
+                            if (o[w].n && sq[2 * w + b] > 0.f) l += sq[2 * w + b] * ol[w][j], r += sq[2 * w + b] * orr[w][j];
+                        if (sub > 0.f && sq[6 + b] > 0.f) l += sq[6 + b] * om[3][j] * sub_g[0], r += sq[6 + b] * om[3][j] * sub_g[1];
+                        if (noise > 0.f && sq[8 + b] > 0.f) l += sq[8 + b] * nz[0][j] * nz_g[0], r += sq[8 + b] * nz[1][j] * nz_g[1];
+                        if (sq[10 + b] > 0.f) l += sq[10 + b] * fy[0][0], r += sq[10 + b] * fy[0][1];
+                        if (sq[12 + b] > 0.f) l += sq[12 + b] * fy[1][0], r += sq[12 + b] * fy[1][1];
+                        sx[(size_t)b * 2 * CHUNK + 2 * i] += l * e, sx[(size_t)b * 2 * CHUNK + 2 * i + 1] += r * e;
+                    }
+                }
                 if (e > *loud) *loud = e;
             }
             if (vi == m->newest) {
@@ -1722,7 +1763,7 @@ static void render_voice(prism *m, int vi, float *io, int frames, const route_t 
 }
 
 /* Take voices of round `gen` while there are any; each into buf (cleared first if it held an older round). */
-static int take_voices(prism *m, unsigned gen, float *buf, unsigned *buf_gen, float *loud) {
+static int take_voices(prism *m, unsigned gen, float *buf, float *sbuf, unsigned *buf_gen, float *loud) {
     int took = 0;
     for (;;) {
         unsigned t = atomic_load_explicit(&m->ticket, memory_order_acquire);
@@ -1733,9 +1774,10 @@ static int take_voices(prism *m, unsigned gen, float *buf, unsigned *buf_gen, fl
             continue;
         if (*buf_gen != gen) {
             memset(buf, 0, sizeof(float) * 2 * (size_t)m->job_frames);
+            if (m->src_sends) memset(sbuf, 0, sizeof(float) * 4 * CHUNK);
             *buf_gen = gen;
         }
-        render_voice(m, m->job_list[t & 0xffu], buf, m->job_frames, m->job_routes, m->job_nr, m->job_free, loud);
+        render_voice(m, m->job_list[t & 0xffu], buf, sbuf, m->job_frames, m->job_routes, m->job_nr, m->job_free, loud);
         atomic_fetch_add_explicit(&m->finished, 1u, memory_order_acq_rel);
         took++;
     }
@@ -1754,7 +1796,7 @@ static void *worker_main(void *arg) {
         }
         seen = m->gen;
         pk_unlock(&m->mu);
-        take_voices(m, seen, w->buf, &w->buf_gen, &w->loud);
+        take_voices(m, seen, w->buf, w->sbuf, &w->buf_gen, &w->loud);
     }
 }
 static void workers_stop(prism *m) {
@@ -1792,7 +1834,7 @@ static void play_voices(prism *m, float *io, int frames, const route_t *routes, 
                                          ((int)(q[OSC_TYPE] + 0.5f) == T_GRAIN ? 8 : 0);
     }
     if (m->nworkers == 0 || nv < 2 || nv * (copies + 2) < SHARE_FROM) {
-        for (int k = 0; k < nv; k++) render_voice(m, list[k], io, frames, routes, nr, free_now, loud);
+        for (int k = 0; k < nv; k++) render_voice(m, list[k], io, m->sendbuf, frames, routes, nr, free_now, loud);
         return;
     }
     memcpy(m->job_list, list, sizeof(list));
@@ -1806,13 +1848,16 @@ static void play_voices(prism *m, float *io, int frames, const route_t *routes, 
     pk_cond_wake_all(&m->go);
     pk_unlock(&m->mu);
     unsigned mine = gen; /* io is the audio thread's own, already cleared: it's this round's */
-    take_voices(m, gen, io, &mine, loud);
+    take_voices(m, gen, io, m->sendbuf, &mine, loud);
     while ((int)atomic_load_explicit(&m->finished, memory_order_acquire) < nv) { /* only voices under way */
     }
     for (int i = 0; i < m->nworkers; i++) {
         pworker *w = &m->wk[i];
         if (w->buf_gen != gen) continue;
         for (int j = 0; j < 2 * frames; j++) io[j] += w->buf[j];
+        if (m->src_sends)
+            for (int b = 0; b < 2; b++)
+                for (int j = 0; j < 2 * frames; j++) m->sendbuf[b * 2 * CHUNK + j] += w->sbuf[b * 2 * CHUNK + j];
         if (w->loud > *loud) *loud = w->loud;
         w->loud = 0.f;
     }
@@ -1872,6 +1917,9 @@ static void prism_process(void *self, float *io, int frames) {
     for (int at = 0; at < frames; at += CHUNK) {
         int n = frames - at < CHUNK ? frames - at : CHUNK;
         memset(m->mixbuf, 0, sizeof(float) * 2 * (size_t)n);
+        m->src_sends = 0;
+        for (int i = 0; i < 14; i++) m->src_sends |= m->p[prism_BUS + BS_SRC + i] > 0.f;
+        if (m->src_sends) memset(m->sendbuf, 0, sizeof(m->sendbuf));
         if (busy) play_voices(m, m->mixbuf, n, routes, nr, free_now, &loud);
         /* RACK DRIVE: the rack hears the voices louder and gives back as much less, so its
          * compressors, drives and thresholds meet a hotter signal at the same loudness */
@@ -1884,8 +1932,10 @@ static void prism_process(void *self, float *io, int frames) {
         for (int b = 0; b < 2; b++) {
             if (send[b] > 0.f)
                 for (int i = 0; i < 2 * n; i++) m->busbuf[b][i] = m->mixbuf[i] * send[b];
-            else if (m->bus_used)
+            else if (m->bus_used || m->src_sends)
                 memset(m->busbuf[b], 0, sizeof(float) * 2 * (size_t)n);
+            if (m->src_sends) /* and what the sources send it themselves */
+                for (int i = 0; i < 2 * n; i++) m->busbuf[b][i] += m->sendbuf[b * 2 * CHUNK + i] * drive;
         }
         /* MAIN: what of the voices goes on to the main rack itself (the rest only through the buses) */
         if (bq[BS_MAIN] < 1.f) {
@@ -1899,7 +1949,7 @@ static void prism_process(void *self, float *io, int frames) {
         for (int pass = 0; pass < 2; pass++) {
         if (pass == 1 && into)
             for (int b = 0; b < 2; b++)
-                if (send[b] > 0.f || m->bus_used)
+                if (send[b] > 0.f || m->bus_used || m->src_sends)
                     for (int i = 0; i < 2 * n; i++) m->mixbuf[i] += m->busbuf[b][i];
         for (int s = 0; s < FX_SLOTS; s++) {
             const float *q = m->p + prism_FX + FP_N * s;
@@ -1950,7 +2000,7 @@ static void prism_process(void *self, float *io, int frames) {
         if (split == 1) merge_bands(m, n);
         else if (split == 2) merge_ms(m, n);
         for (int b = 0; b < 2 && !into; b++) /* the returns: each bus that was filled this block */
-            if (send[b] > 0.f || m->bus_used)
+            if (send[b] > 0.f || m->bus_used || m->src_sends)
                 for (int i = 0; i < 2 * n; i++) m->mixbuf[i] += m->busbuf[b][i];
         float pk = 0.f;
         const float give = (bq[BS_GAIN] != 0.f ? powf(10.f, bq[BS_GAIN] / 20.f) : 1.f) / drive;

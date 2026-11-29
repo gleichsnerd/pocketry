@@ -270,7 +270,8 @@ class Converting(unittest.TestCase):
         self.assertIn("nothing sends to it", " | ".join(c.notes))
         doc["RoutingSlot0"] = {"plainParams": {"kParamFXBus1Level": 80.0}}
         c = self.convert(doc)
-        self.assertAlmostEqual(c.values["bus1_send"], 0.8 ** 3 * 0.5 / 0.7, places=3)   # A sends 80% (its cube), the bus at half against 0.7
+        self.assertAlmostEqual(c.values["a_bus1"], 0.8 ** 3 * 0.5 / 0.7, places=3)      # A sends 80% (its cube), the bus at half against 0.7
+        self.assertEqual(c.values["bus1_send"], 0.0)                    # (its own send: not everything's)
 
     def test_pp12_is_a_bell_and_lh12_a_harder_low_pass(self):
         doc = preset_doc()   # measured (t303-t305, t309)
@@ -319,7 +320,11 @@ class Converting(unittest.TestCase):
         doc["Oscillator4"] = {"plainParams": {"kParamEnable": 0.0}}
         self.assertEqual(self.convert(doc).values["main_send"], 1.0)
         doc["RoutingSlot0"] = {"plainParams": {"kParamRoutingDest": "kRoutingDestNone", "kParamFXBus1Level": 100.0}}
-        self.assertEqual(self.convert(doc).values["main_send"], 0.0)
+        v = self.convert(doc).values   # the source itself goes nowhere but the bus it sends
+        self.assertEqual((v["a_route"], v["a_bus1"], v["main_send"], v["bus1_send"]), (4.0, 1.0, 1.0, 0.0))   # ROUTE NONE
+        doc["RoutingSlot5"] = {"plainParams": {"kParamRoutingDest": "kRoutingDestNone", "kParamFXBus2Level": 50.0}}
+        v = self.convert(doc).values   # and a filter likewise: nothing on to the main, an eighth to bus 2
+        self.assertEqual((v["f1_out"], v["f1_bus2"]), (0.0, 0.125))
 
     def test_a_synced_lfo_left_alone_runs_a_quarter(self):
         doc = preset_doc()   # measured (t337b): shown as 1/4, half a second at 120

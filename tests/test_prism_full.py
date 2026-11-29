@@ -371,6 +371,23 @@ class Full(unittest.TestCase):
         mid, mid_cut = echoes(93), echoes(93, fx3_wlo=880.0, fx3_whi=3520.0)      # A6, 1760 Hz: its middle
         self.assertAlmostEqual(20 * math.log10(mid_cut[1] / mid[1]), 0.0, delta=1.5)
 
+    def test_sources_send_the_buses_themselves(self):
+        """A > BUS 1 sends oscillator A alone to bus 1; routed to NONE it is heard only through that,
+        and a filter at F1 > MAIN nothing likewise."""
+        base = dict(f1_type=0, b_level=0.0, c_level=0.0, sub_level=0.0, noise_level=0.0)
+        loud = rms(self.play(self.synth(**base)))
+        self.assertGreater(loud, 0.01)
+        self.assertLess(rms(self.play(self.synth(a_route=4, **base))), 1e-6)                    # NONE: nowhere
+        via = rms(self.play(self.synth(a_route=4, a_bus1=1.0, **base)))                          # but through bus 1
+        self.assertAlmostEqual(20 * math.log10(via / loud), 0.0, delta=0.5)
+        half = rms(self.play(self.synth(a_route=4, a_bus1=0.5, **base)))
+        self.assertAlmostEqual(20 * math.log10(half / loud), -6.0, delta=0.5)
+        self.assertLess(rms(self.play(self.synth(a_route=4, b_bus1=1.0, **base))), 1e-6)         # B's send is B's alone
+        filt = dict(base, f1_type=1, f1_cutoff=20000.0, a_route=0)
+        through = rms(self.play(self.synth(**filt)))
+        self.assertLess(rms(self.play(self.synth(f1_out=0.0, **filt))), 1e-6)
+        self.assertAlmostEqual(20 * math.log10(rms(self.play(self.synth(f1_out=0.0, f1_bus2=1.0, **filt))) / through), 0.0, delta=0.5)
+
     def test_convolution_with_an_impulse(self):
         s = self.synth(f1_type=0, fx2_type=FX.index("CONVOLVE"), fx2_mix=1.0, fx2_a=1.0, fx2_c=0.0, fx2_d=1.0, fx2_e=0.5)
         ir = [0.0] * 4800

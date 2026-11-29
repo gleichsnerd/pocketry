@@ -1222,8 +1222,11 @@ WIDTH, SCAN, BALANCE and the PHASE a note starts at, and each LFO's
 SMOOTH and PHASE). After the voices, a rack of twelve
 effects in order, each with its own LEVEL (+-24 dB), LO CUT and HI CUT
 after it, each PLACEd on the main rack, one of two send buses
-(BUS 1 and 2 SEND take the voices before the rack; the buses' effects
-run on what they're sent and come back after it), or one of three bands
+(BUS 1 and 2 SEND take the voices before the rack; each source and
+filter also has a send of its own, A > BUS 1 and the rest on the SENDS
+page, and a source ROUTEd to NONE or a filter at F1 > MAIN nothing is
+heard only through those; the buses' effects run on what they're sent
+and come back after it), or one of three bands
 the main rack splits into at SPLIT LOW and SPLIT HIGH (they add back up
 exactly, at the next MAIN slot or the end):
 REVERB, DELAY (stereo, ping-pong, mono; synced), CHORUS, FLANGER, PHASER,
@@ -1615,7 +1618,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 986 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 987 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

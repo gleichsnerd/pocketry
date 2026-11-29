@@ -335,6 +335,7 @@ def prism_pages(slot: str) -> list:
           for a in range(1, ROUTES + 1, 6)],                       # six rows fit the screen
         *[(f"FX {a}-{a + 1}", FxSlots(slot, a, 2), "knobs") for a in range(1, FX_SLOTS + 1, 2)],
         ("BUSES+SPLIT", _ids(slot, ["bus1_send", "bus2_send", "split_low", "split_high", "split_slope", "rack_drive", "bus_return", "mod_wheel", "out_gain", "main_send", "drift"]), "knobs"),
+        ("SENDS", _ids(slot, ["a_bus1", "a_bus2", "b_bus1", "b_bus2", "c_bus1", "c_bus2", "sub_bus1", "sub_bus2", "noise_bus1", "noise_bus2", "f1_bus1", "f1_bus2", "f2_bus1", "f2_bus2", "f1_out", "f2_out"]), "knobs"),
         ("AMP", _ids(slot, ["level", "glide", "play_mode", "amp_hold", "amp_curve_a", "amp_curve_d", "amp_curve_r",
                             "rise_time", "rise_sync", "fall_time"]),
          "knobs"),

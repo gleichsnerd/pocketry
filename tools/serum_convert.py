@@ -906,6 +906,7 @@ class Convert:
         self.sample_release = {}
         self.notes, self.macro_names = [], [""] * 8
         self.bus_send = [0.0, 0.0]   # the most any playing source sends to FX bus 1 and 2
+        self.src_send = {}           # (source or filter, bus) -> its own send level, 0-1
         self.name = str(doc.get("presetName") or "Serum preset").replace("_", " ")
         self._dropped = {}
         self.fx_at = {}   # (rack, index in it) -> (our slot 0-7, Serum control -> knob)
@@ -960,8 +961,11 @@ class Convert:
             lvl = q.get(f"kParamFXBus{b}Level", 0.0) / 100
             if lvl > 0 and self.source_on(i):
                 self.bus_send[b - 1] = max(self.bus_send[b - 1], clamp(lvl, 0, 1))
+                self.src_send[({0: "a", 1: "b", 2: "c", 3: "noise", 4: "sub"}[i], b)] = clamp(lvl, 0, 1)
         if dest == "kRoutingDestDirect":
             return 3.0
+        if dest == "kRoutingDestNone":
+            return 4.0   # heard only through its sends
         bal = q.get("kParamFilterBalance", 0.0)   # left alone it all goes through filter 1 (measured)
         # where between filter 1 and 2 (0-100): Prism's BALANCE, its filters PARALLEL as Serum's
         self.values[{0: "a", 1: "b", 2: "c", 3: "noise", 4: "sub"}[i] + "_balance"] = clamp(bal / 100, 0, 1)
@@ -1540,19 +1544,27 @@ class Convert:
         for i in range(5, 8):   # the routing slots past the sources (the filters'): their sends count too
             q = pp(d.get(f"RoutingSlot{i}"))
             for b in (1, 2):
-                self.bus_send[b - 1] = max(self.bus_send[b - 1], clamp(q.get(f"kParamFXBus{b}Level", 0.0) / 100, 0, 1))
+                lvl = clamp(q.get(f"kParamFXBus{b}Level", 0.0) / 100, 0, 1)
+                self.bus_send[b - 1] = max(self.bus_send[b - 1], lvl)
+                if lvl > 0 and i < 7:
+                    self.src_send[(f"f{i - 4}", b)] = lvl
+            if i < 7 and q.get("kParamRoutingDest") == "kRoutingDestNone":
+                v[f"f{i - 4}_out"] = 0.0   # a filter routed to NONE is heard only through its sends
         # Serum's buses come back into the main rack, ahead of its effects (fitted: daydream's bus
         # delay reads closer through its main reverb than beside it); Prism's default is beside
         v["bus_return"] = 1.0
-        v["main_send"] = round(self.main_share(), 4)
-        for b in (1, 2):   # a bus: what the sources send it, at the bus's own volume
-            if any(r == b for r, *_ in kept):
-                vol = clamp(pp(d.get("Global0")).get(f"kParamFXBus{b}Vol", 0.7), 0, 1)
-                # a send is the cube of its level (t394: 32% sends 30 dB under, 100% all of it), at
-                # the bus's volume against where that is left (0.7)
-                v[f"bus{b}_send"] = round(clamp(self.bus_send[b - 1] ** BUS_SEND_POWER * vol / 0.7, 0, 1), 4)
-                if self.bus_send[b - 1] == 0:
-                    self.note(f"FX bus {b}: nothing sends to it, so its effects stay quiet (as in Serum)")
+        # each source and filter sends the buses itself (Prism's A > BUS 1 and the rest): a send is
+        # the cube of its level (t394: 32% sends 30 dB under, 100% all of it), at the bus's volume
+        # against where that is left (0.7). A source or filter routed to NONE goes nowhere else
+        v["main_send"] = 1.0
+        for b in (1, 2):
+            vol = clamp(pp(d.get("Global0")).get(f"kParamFXBus{b}Vol", 0.7), 0, 1)
+            v[f"bus{b}_send"] = 0.0
+            for (name, bb), lvl in self.src_send.items():
+                if bb == b:
+                    v[f"{name}_bus{b}"] = round(clamp(lvl ** BUS_SEND_POWER * vol / 0.7, 0, 1), 4)
+            if any(r == b for r, *_ in kept) and self.bus_send[b - 1] == 0:
+                self.note(f"FX bus {b}: nothing sends to it, so its effects stay quiet (as in Serum)")
         for k in [k for k in reversed(kept) if (k[0], k[1]) in spare]:   # those only a macro would open go first
             if len(kept) <= FX_SLOTS:
                 break
