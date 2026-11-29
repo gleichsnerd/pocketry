@@ -57,7 +57,8 @@ enum { FX_OFF, FX_REVERB, FX_DELAY, FX_CHORUS, FX_FLANGER, FX_PHASER, FX_COMP, F
 /* A long impulse is taken in two stages: its first 2 x CV_T samples in the small blocks, at once;
  * the rest in blocks of CV_T, each worked out a sixteenth at a time over the CV_T samples before
  * it is due (the tail lies 2 x CV_T back, so there is that long to do it). Twelve seconds then
- * cost a seventh of what four did in small blocks alone. */
+ * cost a sixth of what four did in small blocks alone (measured: 0.21 s against 1.25 s for six
+ * seconds of sound). */
 #define CV_T 4096
 #define CV_TN (2 * CV_T)
 #define CV_TH (CV_T + 1)             /* the half of a real signal's spectrum that is kept */

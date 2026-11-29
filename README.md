@@ -1261,7 +1261,7 @@ saved from the slot (`"wavetables"`, `"samples"`, `"noise"`, `"lfo_shapes"`,
 `{"prism": {"max_unison": 6, "max_ir_seconds": 1.5}}` holds a handheld to
 what it can play (left alone an impulse runs to 12 seconds: past its first
 sixth of a second it is convolved in long blocks, a share at a time, which
-costs a seventh of what four seconds used to). Six factory presets: Wide saws, Glass pad, Reese, Pluck,
+costs a sixth of what four seconds used to). Six factory presets: Wide saws, Glass pad, Reese, Pluck,
 Wobble, Comb bell.
 
 **Drone** (`pk_drone`) makes drones. Each key held sounds up to four
