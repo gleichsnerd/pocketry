@@ -4,6 +4,7 @@ No real preset is shipped here: the tests write their own, with a small
 CBOR writer below, so they show the format as much as test the reader."""
 import json
 import math
+import numpy as np
 import struct
 import sys
 import tempfile
@@ -1063,6 +1064,16 @@ class Converting(unittest.TestCase):
         peak = lambda v, a: max(abs(x) for x in v[a:a + 480])
         self.assertAlmostEqual(20 * math.log10(peak(faded, 48000) / peak(faded, 0)), -5.1, delta=0.3)
         self.assertEqual(list(sc.shape_ir(path, 100.0, decay=50.0)[1][0][:2000]), list(whole[1][0][:2000]))
+        # TONE tilts it (a 5 kHz impulse train's level against 200 Hz's), DAMPING takes the top sooner
+        def tilt(**k):
+            sp = np.abs(np.fft.rfft(sc.shape_ir(path, 100.0, **k)[1][0][:48000]))
+            return 20 * math.log10(sp[4000:6000].mean() / sp[150:250].mean())
+        self.assertAlmostEqual(tilt(tone=-50.0) - tilt(), -7.5, delta=1.5)
+        self.assertAlmostEqual(tilt(tone=50.0) - tilt(), 10 * math.log10(1 + (270 / 200) ** 2), delta=1.0)
+        self.assertAlmostEqual(tilt(damping=50.0), tilt(), delta=0.01)
+        slow = sc.shape_ir(path, 100.0, damping=100.0)[1][0]
+        top = lambda v, a: np.abs(np.fft.rfft(v[a:a + 4800]))[600:2000].mean()   # 6 to 20 kHz
+        self.assertAlmostEqual(20 * math.log10(top(slow, 43200) / top(slow, 0)) - 20 * math.log10(top(whole[1][0], 43200) / top(whole[1][0], 0)), -4.5, delta=1.0)
         late = sc.shape_ir(path, 100.0, predelay=0.1)[1][0]
         self.assertEqual((len(late), max(abs(x) for x in late[:4800])), (96000 + 4800, 0.0))
 

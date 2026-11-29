@@ -547,12 +547,14 @@ def flanger_mix(w: float) -> tuple:
 
 PD_DEPTH = 1.25
 CONV_SIZE_POWER = 0.7
-CONV_SIZE_CAP = 1.33   # past SIZE 150 it slows no further (t395: 150 and 199 ring down alike, 4.3 dB a second)
+CONV_TONE, CONV_DAMP_DB = (2200.0, 270.0), 5.0   # TONE's corners at -50 and +50; DAMPING 100's fall above 3 kHz, dB a second
+CONV_SIZE_OVER = 0.32   # past SIZE 100 it slows less (t395, t396: ring-down 4.6, 4.4, 4.0, 3.7, 4.0 dB a second at 100, 125, 150, 175, 199)
 CONV_DECAY_DB = 5.1 / 40   # dB a second, for each point DECAY sits under 50
 CONV_LEVEL_DB = -12.0   # Serum 18 dB under the impulse as recorded; Prism 6 dB under its evened-out one
 
 
-def shape_ir(path: Path, size: float, keep: float = 12.0, sr: float = 48000.0, decay=None, predelay: float = 0.0):
+def shape_ir(path: Path, size: float, keep: float = 12.0, sr: float = 48000.0, decay=None, predelay: float = 0.0,
+             tone: float = 0.0, damping: float = 50.0):
     """Serum's convolve, measured clean (t384, against a plain convolution of its own dry sound):
     SIZE is how fast the impulse plays, its length x (SIZE / 100) ^ 0.7 and pitched up to match
     (Cold Abyss at 18 is 0.3 of its 12 s, 1.7 octaves up: the air over spiralling); and the result
@@ -570,7 +572,7 @@ def shape_ir(path: Path, size: float, keep: float = 12.0, sr: float = 48000.0, d
     peak = float(np.abs(x).max())
     if peak > 0:
         x = x / peak   # (Serum seems to: Cold Abyss, peaking at 0.78, came out 1.3 dB over Digital Hall's law)
-    r = min(clamp(size / 100, 0.01, 2) ** CONV_SIZE_POWER, CONV_SIZE_CAP)
+    r = clamp(size / 100, 0.01, 2) ** (CONV_SIZE_POWER if size <= 100 else CONV_SIZE_OVER)
     if abs(r - 1) > 0.005:   # played 1 / r times as fast: the spectrum cut (or padded) to the new rate, then resampled
         n = max(16, int(len(x) * r))
         spec = np.fft.rfft(x, axis=0)
@@ -583,6 +585,25 @@ def shape_ir(path: Path, size: float, keep: float = 12.0, sr: float = 48000.0, d
         # DECAY under half fades the impulse as it goes (t387: at 10 the tail falls 5.1 dB a second
         # faster, at 50 not at all; taken as straight between)
         x = x * (10 ** (-CONV_DECAY_DB * (50 - max(decay, 0.0)) * np.arange(len(x)) / st.sample_rate / 20))[:, None]
+    if abs(tone) > 0.5 or damping > 50.5:
+        # TONE tilts the whole impulse, alike from its first tenth of a second to its fourth
+        # (t384, noise bursts): at -50 the top falls 6 dB an octave from about 2.2 kHz, at +50 the
+        # bottom from about 270 Hz; taken as moving evenly in octaves from open at 0. DAMPING over
+        # half makes the top die sooner (t387: at 100, 17 dB down above 4 kHz after three seconds,
+        # nothing at 50; taken as 5 dB a second above 3 kHz, straight between)
+        spec = np.fft.rfft(x, axis=0)
+        f = np.fft.rfftfreq(len(x), 1 / st.sample_rate)
+        if tone < -0.5:
+            spec = spec * (1 / np.sqrt(1 + (f / (20000 * (CONV_TONE[0] / 20000) ** (min(-tone, 100) / 50))) ** 2))[:, None]
+        elif tone > 0.5:
+            fc = 20 * (CONV_TONE[1] / 20) ** (min(tone, 100) / 50)
+            spec = spec * (f / np.sqrt(f * f + fc * fc))[:, None]
+        if damping > 50.5:
+            low = (1 / (1 + (f / 3000.0) ** 4))[:, None]
+            fall = 10 ** (-CONV_DAMP_DB * (min(damping, 100) - 50) / 50 * np.arange(len(x)) / st.sample_rate / 20)
+            x = np.fft.irfft(spec * low, len(x), axis=0) + np.fft.irfft(spec * (1 - low), len(x), axis=0) * fall[:, None]
+        else:
+            x = np.fft.irfft(spec, len(x), axis=0)
     if predelay > 0:   # PREDELAY, seconds (t387: 0.1 starts 100 ms late): silence ahead of it
         x = np.concatenate([np.zeros((int(min(predelay, 1.0) * st.sample_rate), ch)), x])
     held = x[: int(keep * st.sample_rate)]
@@ -1674,13 +1695,15 @@ class Convert:
                     self.irs[s + 1] = ir
                     size = q.get("kParamSize", 100.0)
                     decay, pre = q.get("kParamDecay"), q.get("kParamPredelay", 0.0)
-                    shaped = shape_ir(ir, size, decay=decay, predelay=pre)
+                    tone, damp = q.get("kParamTone", 0.0), q.get("kParamDamping", 50.0)
+                    shaped = shape_ir(ir, size, decay=decay, predelay=pre, tone=tone, damping=damp)
                     if shaped:
                         rate, chans, db = shaped
-                        if abs(size - 100) > 0.5 or (decay is not None and decay < 50) or pre > 0:
-                            # SIZE, DECAY and PREDELAY are written into the impulse; LENGTH left whole
+                        if abs(size - 100) > 0.5 or (decay is not None and decay < 50) or pre > 0 or abs(tone) > 0.5 or damp > 50.5:
+                            # SIZE, DECAY, PREDELAY, TONE and DAMPING are written into the impulse; LENGTH left whole
                             self.irs[s + 1] = (f"{ir.stem} size {round(size)}" + (f" decay {round(decay)}" if decay is not None and decay < 50 else "")
-                                               + (f" pre {round(pre * 1000)}" if pre > 0 else "") + ".wav", rate, chans)
+                                               + (f" pre {round(pre * 1000)}" if pre > 0 else "") + (f" tone {round(tone)}" if abs(tone) > 0.5 else "")
+                                               + (f" damp {round(damp)}" if damp > 50.5 else "") + ".wav", rate, chans)
                             v[f"{n}_a"] = 1.0
                         # as loud as Serum's, which evens nothing out, with its input trim (dB)
                         db += q.get("kParamIpTrim", 0.0)
