@@ -440,6 +440,12 @@ class Converting(unittest.TestCase):
         self.assertAlmostEqual(sc.space_mix(0.5), 0.5)
         self.assertLess(sc.space_mix(0.37), 0.37)
 
+    def test_delay_offsets_stretch_each_side(self):
+        # t397: OFFSET L 1.5 on a quarter note puts the left at 750 ms and leaves the right at 500
+        k = sc.fx_knobs("FXDelay", {"kParamTimeL": 0.083, "kParamOffsetL": 1.5}, [])[1]
+        self.assertAlmostEqual(2000 ** k[0], 750, delta=2)
+        self.assertAlmostEqual(2000 ** k[1], 500, delta=2)
+
     def test_delay_band_and_levels_as_serum_has_them(self):
         """Measured on blips (t390): the echoes go round through a band-pass 1.6 x BW octaves wide,
         the first echo sits 2.7 dB under the crossfade's wet share and the dry comes down as the
@@ -469,13 +475,18 @@ class Converting(unittest.TestCase):
         self.assertEqual([sc.delay_ms(t) for t in (0.04, 0.06, 0.07, 0.083, 0.141)], [250.0, 250.0, 500.0, 500.0, 1000.0])
 
     def test_chorus_as_serum_has_it(self):
-        """Measured in Serum: its chorus's wet is steeply low-passed at Filt, about 1 kHz left alone."""
+        """Measured in Serum: its chorus's wet falls 12 dB an octave above Filt (about 1 kHz left
+        alone): Prism's chorus TONE; and WET eases in and out of an equal-power crossfade."""
         doc = preset_doc()
         doc["FXRack0"] = {"FX": [{"FXChorus": {"plainParams": {"kParamWet": 50.0}}, "type": 3}]}
         v = self.convert(doc).values
         n = next(i for i in range(1, 13) if sc.FX_TYPES[int(v[f"fx{i}_type"])] == "CHORUS")
-        self.assertAlmostEqual(v[f"fx{n}_whi"], 1000.0 * sc.CHORUS_FILT)   # 1.5 x: the same fall above it
-        self.assertEqual(v[f"fx{n}_e"], 1.0)                             # its own tone left open
+        self.assertEqual(v[f"fx{n}_whi"], 20000.0)                       # the slot's cut left open
+        self.assertAlmostEqual(500 * 40 ** v[f"fx{n}_e"], 1000.0 * sc.CHORUS_FILT, delta=2)
+        self.assertAlmostEqual(v[f"fx{n}_mix"], 0.5, places=3)           # half way: dry and wet alike,
+        self.assertAlmostEqual(v[f"fx{n}_out"], -3.01, places=1)         # each 3 dB down
+        mix, db = sc.chorus_mix(0.9035)                                  # t396: the dry 26 dB down
+        self.assertAlmostEqual(20 * math.log10(2 * (1 - mix)) + db, -26.0, delta=3.5)
 
     def test_sfz_paths_with_double_slashes_and_route_spans(self):
         r = sc.sfz_regions("// a comment\n<region> sample=RDE88_V Samples//XFRde88 V1 A-1.flac lokey=1")

@@ -750,6 +750,19 @@ class Full(unittest.TestCase):
         up = rms(self.play(self.synth(**dict(base, fx1_b=0.0, fx1_d=0.75)), 57, SR // 2)[SR // 4:])   # the mid +12 dB
         self.assertGreater(up, top * 2.0)
 
+    def test_the_multiband_bands_join_without_a_bump(self):
+        # threshold at 0 dB, nothing squeezed: equal gains give the sound back at every pitch, and
+        # the top band alone up 12 dB lifts what is well above its join (2.5 kHz), not what is below
+        def level(note, **k):
+            s = self.synth(f1_type=0, **k)
+            s.e.note_on(note, 0.9)
+            return rms(s.left(SR // 2)[SR // 4:])
+        base = dict(fx1_type=7, fx1_mix=1.0, fx1_a=1.0, fx1_b=0.0, fx1_c=0.5, fx1_d=0.5, fx1_f=0.0)
+        for note in (33, 45, 57, 79, 93, 96, 99, 115):       # through both joins (120 Hz and 2.5 kHz)
+            self.assertAlmostEqual(20 * math.log10(level(note, **base, fx1_e=0.5) / level(note)), 0.0, delta=0.3, msg=note)
+        self.assertAlmostEqual(20 * math.log10(level(79, **base, fx1_e=0.75) / level(79)), 0.0, delta=0.5)
+        self.assertAlmostEqual(20 * math.log10(level(115, **base, fx1_e=0.75) / level(115)), 12.0, delta=1.0)
+
     def test_every_slot_has_its_own_level_and_cuts(self):
         base = dict(f1_type=0, fx1_type=13, fx1_mix=1.0, fx1_a=0.5)   # a UTILITY doing nothing
         plain = rms(self.play(self.synth(**base), 57, SR // 4))

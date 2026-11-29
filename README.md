@@ -1230,7 +1230,8 @@ and come back after it), or one of three bands
 the main rack splits into at SPLIT LOW and SPLIT HIGH (they add back up
 exactly, at the next MAIN slot or the end):
 REVERB, DELAY (stereo, ping-pong, mono; synced), CHORUS, FLANGER, PHASER,
-COMP, MULTIBAND (the "OTT" squeeze), EQ, DISTORTION (nine shapes),
+COMP, MULTIBAND (the "OTT" squeeze: three bands joined so they add back up,
+at 120 Hz and 2.5 kHz or where the slot's WET LO and HI CUT are set), EQ, DISTORTION (nine shapes),
 FILTER, DIMENSION, FREQ SHIFT, UTILITY and CONVOLVE with an impulse
 response, each with a MIX and six knobs A-F (its page says what each does
 for the effect chosen). 718 controls. A wavetable loaded with
@@ -1620,7 +1621,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 990 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 992 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

@@ -90,6 +90,7 @@ typedef struct {
     float st[80];          /* small states: one-poles, allpasses, followers */
     float dsm[2];          /* smoothed delay times, samples */
     pk_svf svf[12];
+    pk_svf mbap[2];        /* MULTIBAND: the top band's phase turn at the low join */
     pk_svf wcut[2][4];     /* WET LO and HI CUT, two stages each, per channel */
     fx_bq bq[4];
     fx_conv *cv;           /* CONVOLVE's impulse response, from load_sample */
@@ -141,6 +142,7 @@ static void fx_clear(pfx *f) {
     memset(f->st, 0, sizeof(f->st));
     f->dsm[0] = f->dsm[1] = 0.f;
     memset(f->svf, 0, sizeof(f->svf));
+    memset(f->mbap, 0, sizeof(f->mbap));
     memset(f->wcut, 0, sizeof(f->wcut));
     for (int i = 0; i < 4; i++) memset(f->bq[i].z1, 0, sizeof(f->bq[i].z1)), memset(f->bq[i].z2, 0, sizeof(f->bq[i].z2));
     if (f->cv) {
@@ -412,6 +414,10 @@ static void fx_delay(pfx *f, float *x, int n, const float *k, float bpm, float w
     float want[2] = {fminf(tl, 2000.f) * sr / 1000.f, fminf(tr, 2000.f) * sr / 1000.f};
     if (mode == 2) want[1] = want[0];
     if (f->dsm[0] == 0.f) f->dsm[0] = want[0], f->dsm[1] = want[1];
+    /* sides of different lengths fade together: the longer one loses more a repeat (Serum's does,
+     * t397: a side half as long again lost 12 dB a repeat to the other's 8) */
+    float least = fmaxf(fminf(want[0], want[1]), 1.f);
+    float fbs[2] = {powf(fb, want[0] / least), powf(fb, want[1] / least)};
     wlo = fmaxf(20.f, fminf(wlo, 20000.f)), whi = fmaxf(wlo, fminf(whi, 20000.f));
     const int banded = wlo > 20.5f || whi < 19900.f;
     const float bg = pk_svf_g(sqrtf(wlo * whi), sr), bk = sqrtf(whi / wlo); /* centre, and 1 / Q */
@@ -445,8 +451,8 @@ static void fx_delay(pfx *f, float *x, int n, const float *k, float bpm, float w
             float m = 0.5f * (in[0] + in[1]);
             buf[f->w] = buf[max + f->w] = m + 0.5f * (d[0] + d[1]) * fb;
         } else {
-            buf[f->w] = in[0] + d[0] * fb;
-            buf[max + f->w] = in[1] + d[1] * fb;
+            buf[f->w] = in[0] + d[0] * fbs[0];
+            buf[max + f->w] = in[1] + d[1] * fbs[1];
         }
         x[2 * s] = d[0], x[2 * s + 1] = d[1];
         if (++f->w >= max) f->w = 0;
@@ -458,7 +464,12 @@ static void fx_mod_delay(pfx *f, float *x, int n, int voices, float base_ms, flo
     const float sr = f->sr;
     const int max = (int)(0.06f * sr) + 4;
     float *buf = f->mem;
-    float tone = fx_onepole_a(tone_hz, sr);
+    /* TONE: a two-pole low-pass with a little lift at its corner (12 dB an octave above it, as
+     * Serum's chorus falls: t57, 7, 20 and 32 dB down at 1.3, 2.4 and 4.8 kHz with its filter at
+     * 1 kHz); right up it is out of the way. The lift is why FEEDBACK is held under 0.73 with it in */
+    const int toned = tone_hz < 19900.f;
+    const float tg = pk_svf_g(fminf(tone_hz, 0.45f * sr), sr), tk = 0.83f;
+    if (toned) fb = fmaxf(-0.73f, fminf(fb, 0.73f));
     for (int s = 0; s < n; s++) {
         float out[2] = {0.f, 0.f};
         for (int c = 0; c < 2; c++) {
@@ -469,8 +480,7 @@ static void fx_mod_delay(pfx *f, float *x, int n, int voices, float base_ms, flo
                 acc += fx_lerp_read(buf + (size_t)c * max, max, f->w, fmaxf(1.f, fminf(d, (float)max - 2.f)));
             }
             acc /= (float)voices;
-            f->st[c] += (acc - f->st[c]) * tone;
-            out[c] = f->st[c];
+            out[c] = toned ? pk_svf_run(&f->svf[c], acc, tg, tk, NULL, NULL) : acc;
         }
         for (int c = 0; c < 2; c++) buf[(size_t)c * max + f->w] = x[2 * s + c] + out[c] * fb;
         float mid = 0.5f * (out[0] + out[1]), side = 0.5f * (out[0] - out[1]) * width;
@@ -551,36 +561,49 @@ static void fx_comp(pfx *f, float *x, int n, const float *k) {
         x[2 * s] *= g, x[2 * s + 1] *= g;
     }
 }
-static void fx_multiband(pfx *f, float *x, int n, const float *k) {
+/* Three bands that sum back to the sound when their gains agree: fourth-order splits (two Butterworth
+ * stages each way, which stay in phase with each other across the join), the top band passed through
+ * the low split's phase turn so all three line up. Taking a band away from the whole instead left a
+ * bump an octave wide at each join whenever the gains differed (t397: +6 dB at 1.4-2.8 kHz). */
+#define MB_F1 120.f
+#define MB_F2 2500.f
+#define MB_UNDER 11.f
+static const float MB_SOONER[3] = {7.f, 0.f, 5.5f}; /* dB the low and top bands clamp ahead of the middle (t325, t397) */
+static void fx_multiband(pfx *f, float *x, int n, const float *k, float wlo, float whi) {
     const float sr = f->sr;
-    float g1 = pk_svf_g(120.f, sr), g2 = pk_svf_g(2500.f, sr), kk = pk_svf_k(0.0f);
+    /* the slot's WET LO and HI CUT move the joins (left at their ends: 120 Hz and 2.5 kHz) */
+    float f1 = wlo > 20.5f ? fminf(wlo, 8000.f) : MB_F1, f2 = whi < 19900.f ? fmaxf(whi, 40.f) : MB_F2;
+    if (f2 < f1 * 1.5f) f2 = f1 * 1.5f;
+    float g1 = pk_svf_g(f1, sr), g2 = pk_svf_g(fminf(f2, 0.45f * sr), sr), kk = 1.41421356f;
     float depth = k[0], thr = -48.f * k[1], time = 1.f, up = k[5];
     float gains[3] = {fx_db((k[2] - 0.5f) * 48.f), fx_db((k[3] - 0.5f) * 48.f), fx_db((k[4] - 0.5f) * 48.f)};
-    /* it clamps within a couple of ms, as Serum's does (t367: a 30 ms attack let 15 dB by) */
-    float at = expf(-1.f / (0.002f * time * sr)), rl = expf(-1.f / (0.09f * time * sr)); /* about Serum's 90 ms */
-    const float ms = 1.f - expf(-1.f / (0.001f * sr));
+    /* it clamps within a few ms, as Serum's does (t367: a 30 ms attack let 15 dB by) */
+    float at = expf(-1.f / (0.003f * time * sr)), rl = expf(-1.f / (0.09f * time * sr)); /* about Serum's 90 ms */
     for (int s = 0; s < n; s++) {
         float band[3][2];
         for (int c = 0; c < 2; c++) {
-            float in = x[2 * s + c];
-            float lo = pk_svf_run(&f->svf[c], pk_svf_run(&f->svf[2 + c], in, g1, kk, NULL, NULL), g1, kk, NULL, NULL);
-            float rest = in - lo;
-            float mid = pk_svf_run(&f->svf[4 + c], pk_svf_run(&f->svf[6 + c], rest, g2, kk, NULL, NULL), g2, kk, NULL, NULL);
-            band[0][c] = lo, band[1][c] = mid, band[2][c] = rest - mid;
+            float in = x[2 * s + c], bp, hp, h1, h2;
+            float under = pk_svf_run(&f->svf[2 + c], pk_svf_run(&f->svf[c], in, g2, kk, NULL, &h1), g2, kk, NULL, NULL);
+            pk_svf_run(&f->svf[4 + c], h1, g2, kk, NULL, &h2);                     /* above the top join */
+            float lo = pk_svf_run(&f->svf[8 + c], pk_svf_run(&f->svf[6 + c], under, g1, kk, NULL, &h1), g1, kk, NULL, NULL);
+            pk_svf_run(&f->svf[10 + c], h1, g1, kk, NULL, &hp);                    /* between the joins */
+            float mid = hp;
+            float lp = pk_svf_run(&f->mbap[c], h2, g1, kk, &bp, &hp);              /* the low join's turn */
+            band[0][c] = lo, band[1][c] = mid, band[2][c] = lp - kk * bp + hp;
         }
         float out[2] = {0.f, 0.f};
         for (int b = 0; b < 3; b++) {
-            /* how loud the band is: its power averaged over a millisecond (a peak reader squeezed a saw
-             * 10 dB harder than Serum does, t388), which the gain then follows up within 2 ms and
-             * down over 90 */
-            float pw = 0.5f * (band[b][0] * band[b][0] + band[b][1] * band[b][1]);
-            f->st[3 + b] += (pw - f->st[3 + b]) * ms;
-            float lv = sqrtf(f->st[3 + b] * 2.f), e = f->st[b];
+            /* how loud the band is: both sides' size together, followed up within 3 ms and down
+             * over 90. That one reader squeezes a low saw (whose top band is a spike every cycle) and
+             * noise as Serum squeezes each (t325-t332, t397); a faster one took 10 dB too much off
+             * the saw, one that averaged first 5 dB too little off the noise */
+            float lv = sqrtf(band[b][0] * band[b][0] + band[b][1] * band[b][1]), e = f->st[b];
             e = lv > e ? at * e + (1.f - at) * lv : rl * e + (1.f - rl) * lv;
             f->st[b] = e;
-            float db = 20.f * log10f(e + 1e-9f), red = 0.f;
+            float raw = 20.f * log10f(e + 1e-9f), db = raw + MB_SOONER[b], red = 0.f;
             if (db > thr) red = -(db - thr) * depth;                                       /* down, above it */
-            else if (db > -75.f) red = fminf(fmaxf(thr - 15.f - db, 0.f), 40.f) * up * 0.7f; /* up: 15 dB under it (t352-t357) */
+            /* up: from 11 dB under it, every band alike (t352-t357) */
+            else if (raw > -75.f) red = fminf(fmaxf(thr - MB_UNDER - raw, 0.f), 40.f) * up * 0.87f;
             if (red > 24.f) red = 24.f;
             float g = fx_db(red) * gains[b];
             out[0] += band[b][0] * g, out[1] += band[b][1] * g;
@@ -751,7 +774,7 @@ static void fx_run(pfx *f, int type, float *io, float *wet, int n, const float *
         break;
     case FX_PHASER: fx_phaser(f, wet, n, k); break;
     case FX_COMP: fx_comp(f, wet, n, k); break;
-    case FX_MULTIBAND: fx_multiband(f, wet, n, k); break;
+    case FX_MULTIBAND: fx_multiband(f, wet, n, k, wlo, whi); break;
     case FX_EQ: fx_eq(f, wet, n, k); break;
     case FX_DIST: fx_dist(f, wet, n, k); break;
     case FX_FILTER: fx_filter(f, wet, n, k); break;
@@ -766,8 +789,9 @@ static void fx_run(pfx *f, int type, float *io, float *wet, int n, const float *
         break;
     default: break;
     }
-    /* WET LO and HI CUT: the wet alone, 24 dB an octave (a delay takes them inside its loop instead) */
-    if (type != FX_DELAY && (wlo > 20.5f || whi < 19900.f)) {
+    /* WET LO and HI CUT: the wet alone, 24 dB an octave (a delay takes them inside its loop instead,
+     * a multiband as where its bands join) */
+    if (type != FX_DELAY && type != FX_MULTIBAND && (wlo > 20.5f || whi < 19900.f)) {
         float glo = pk_svf_g(wlo, f->sr), ghi = pk_svf_g(whi, f->sr), kq = 1.41421356f, band, high;
         for (int i = 0; i < n; i++)
             for (int c = 0; c < 2; c++) {

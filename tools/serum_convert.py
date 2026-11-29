@@ -193,7 +193,7 @@ FLANGER_MIX = 2.2   # its wet against the dry: the tangent of an eighth of a tur
 PHASER_REST, PHASER_CENTRE = (37.0, 590.0, 4.0, 100.0), (3.75, 2.2)   # DEPTH, FREQ, POLES, WIDTH left alone; centre over FREQ at 2 poles, at more
 BUS_SEND_POWER = 3.0
 DELAY_BW = 1.6     # the delay's band in octaves over its BW setting (t390)
-CHORUS_FILT = 1.5   # Prism's wet cut over Serum's Filt for the same fall above it (t57, harmonic by harmonic)
+CHORUS_FILT = 0.9   # Prism's chorus TONE over Serum's Filt for the same fall above it (t57, harmonic by harmonic)
 FLANGER_MS, FLANGER_REST, FLANGER_HZ = (0.1, 3.6), 1.5, 0.08
 CHAOS_HZ, CHAOS_SWING = 6.3, 0.088
 # Serum sources that sit still while notes are just played: MIDI controllers. Routes from them
@@ -408,7 +408,7 @@ Tables = Library  # the old name
 
 
 LFO_DEFAULT_RATE = 8.0   # a synced LFO left alone: a quarter note (t337b)
-MB_OFFSET, MB_UP, MB_TOP = -12.0, 1.0, 5.0   # Serum's threshold against Prism's (dB), and how its BELOW lifts (fitted)
+MB_OFFSET, MB_UP, MB_TOP = -3.0, 1.0, 0.0   # Serum's threshold against Prism's (dB), and how its BELOW lifts (fitted)
 
 LEVEL_KNOBS = {"A LEVEL": "a_level", "B LEVEL": "b_level", "C LEVEL": "c_level", "SUB LEVEL": "sub_level",
                "NOISE LEVEL": "noise_level"}
@@ -535,6 +535,18 @@ def delay_mix(w: float) -> float:
         return 1.0
     r = math.tan(th) * math.sin(th)
     return r / 2 if r <= 1 else 1 - 1 / (2 * r)
+
+
+def chorus_mix(w: float) -> tuple:
+    """Serum's chorus WET (0-1) as Prism's MIX and the dB the slot comes down: an equal-power
+    crossfade whose angle eases in and out (the dry 2.5 dB down at 50%, t59; 26 dB at 90%, t396:
+    a quarter turn x sin^2 of the wet's own quarter turn)."""
+    w = clamp(w, 0, 1)
+    th = math.pi / 2 * math.sin(math.pi / 2 * w) ** 2
+    if w >= 1 or math.cos(th) < 1e-4:
+        return 1.0, 0.0
+    r = math.tan(th)
+    return (r / 2, 20 * math.log10(math.cos(th))) if r <= 1 else (1 - 1 / (2 * r), 20 * math.log10(math.sin(th)))
 
 
 def flanger_mix(w: float) -> tuple:
@@ -786,10 +798,14 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         # 40%. The echoes sit in a band (Freq, BW octaves wide: the slot's WET LO and HI CUT)
         tl, tr = q.get("kParamTimeL", 0.083), q.get("kParamTimeR")
         tr = tl if tr is None or q.get("kParamLink") else tr
+        # OFFSET L and R stretch each side's time (1.5: half as long again; t397)
+        ol, orr = q.get("kParamOffsetL", 1.0), q.get("kParamOffsetR", 1.0)
         mode = int(q.get("kParamMode", 0))
+        if mode == 1:
+            ol = orr = 1.0   # (ping-pong with an offset isn't measured: left as it was)
         f = q.get("kParamFeedback", 40.0) / 100
         fb = f   # (ping-pong too: Prism's takes it once a round trip, as Serum's does, t391)
-        k = [norm_log(clamp(delay_ms(tl), 1, 2000), 1, 2000), norm_log(clamp(delay_ms(tr), 1, 2000), 1, 2000),
+        k = [norm_log(clamp(delay_ms(tl) * ol, 1, 2000), 1, 2000), norm_log(clamp(delay_ms(tr) * orr, 1, 2000), 1, 2000),
              clamp(fb / 1.1, 0, 1), 1.0, [0.1, 0.5, 0.9][min(mode, 2)], 0.0]
         return "DELAY", k, {"kParamTimeL": 0, "kParamTimeR": 1, "kParamFeedback": 2}
     if kind == "FXChorus":
@@ -797,8 +813,8 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         # HI CUT), so the tone stays open
         k = [norm_log(q.get("kParamRate", 0.5), 0.05, 5), clamp(q.get("kParamDepth", 5.0) / 8, 0, 1),
              clamp((q.get("kParamDelay", 5.0) - 1) / 29, 0, 1), clamp(q.get("kParamFeedback", 0.0) / 90, 0, 1),
-             1.0, 0.5]
-        return "CHORUS", k, {"kParamRate": 0, "kParamDepth": 1, "kParamDelay": 2, "kParamFeedback": 3}
+             norm_log(clamp(q.get("kParamFilt", 1000.0) * CHORUS_FILT, 500, 20000), 500, 20000), 0.5]
+        return "CHORUS", k, {"kParamRate": 0, "kParamDepth": 1, "kParamDelay": 2, "kParamFeedback": 3, "kParamFilt": 4}
     if kind == "FXFlanger":
         # measured on noise (t389): one copy swept in a triangle at RATE (Hz; 0.08 left alone) between
         # 0.1 and 3.6 ms at full DEPTH (as it is left; at none it sits at 1.5 ms), the two sides WIDTH
@@ -839,9 +855,12 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
             depth = 1.0 if ratio > 100 else clamp(1 - 1 / max(ratio, 1.0), 0, 1)
             mk = min(20 * math.log10(max(q.get("kParamMakeup", 1.0), 1e-3)), 18.0)
             g = [q.get(f"kParamGain{i}", 0.0) + mk for i in range(3)]
+            # BELOW set band by band: Prism lifts every band alike, by their middle
+            own = [q[f"kParamRatioBelow{i}"] for i in range(3) if f"kParamRatioBelow{i}" in q]
+            below = sum(own) / len(own) if own else q.get("kParamRatioBelow", 0.0)
             g[2] += MB_TOP   # Serum's lets the top through more than Prism's (fitted)
             k = [depth, clamp(-(t_db + MB_OFFSET) / 48, 0, 1)] + [clamp(0.5 + x / 48, 0, 1) for x in g] + \
-                [clamp(q.get("kParamRatioBelow", 0.0) * MB_UP, 0, 1)]
+                [clamp(below * MB_UP, 0, 1)]
             return "MULTIBAND", k, {"kParamGain0": 2, "kParamGain1": 3, "kParamGain2": 4}
         th = q.get("kParamThresh", 0.5)
         # measured (ratio 4 on a falling note): 0.1 does nothing, 0.5 about -10 dB, 0.8 about -33
@@ -1639,12 +1658,13 @@ class Convert:
                         if src in SRC_MACRO and (src - SRC_MACRO.start) not in fed:
                             w_rest += amt * pp(d.get(f"Macro{src - SRC_MACRO.start}")).get("kParamValue", 0.0) / 100
                 w_rest, w_far = clamp(w_rest, 0, 1), clamp(w_far, 0, 1)
-                bend = delay_mix if name == "DELAY" else (lambda x: flanger_mix(x)[0]) if name in ("FLANGER", "PHASER") else None
+                bend = delay_mix if name == "DELAY" else (lambda x: flanger_mix(x)[0]) if name in ("FLANGER", "PHASER") else \
+                    (lambda x: chorus_mix(x)[0]) if name == "CHORUS" else None
                 if bend:
                     to = w_rest if abs(w_rest - w) > 1e-3 else w_far
                     if abs(to - w) > 1e-3:
                         self.wet_chord[(r, idx)] = (bend(to) - bend(w)) / (to - w)
-                flange = flanger_mix(w) if name in ("FLANGER", "PHASER") else None   # the phaser taken as alike (its levels all wet agree)
+                flange = flanger_mix(w) if name in ("FLANGER", "PHASER") else chorus_mix(w) if name == "CHORUS" else None   # the phaser taken as alike (its levels all wet agree)
                 if flange:
                     v[f"{n}_mix"] = flange[0]
                 wet_out = flange[1] if flange else wdb if w >= 1 else 0.0   # all wet: the slot's LEVEL carries it
@@ -1657,8 +1677,13 @@ class Convert:
             v[f"{n}_lo"] = clamp(q.get("kParamHPF", 20.0), 20, 20000) if name == "UTILITY" else 20.0
             v[f"{n}_hi"] = clamp(q.get("kParamLPF", 20000.0), 20, 20000) if name == "UTILITY" else 20000.0
             v[f"{n}_wlo"], v[f"{n}_whi"] = 20.0, 20000.0
-            if name == "CHORUS":
-                v[f"{n}_whi"] = clamp(q.get("kParamFilt", 1000.0) * CHORUS_FILT, 20, 20000)
+            if name == "MULTIBAND":
+                # where its bands join: Prism's multiband takes the slot's WET LO and HI CUT as its
+                # joins (Serum's top one left alone is Prism's 2.5 kHz: t321, the top band up 18 dB)
+                if "kParamXoverLow" in q:
+                    v[f"{n}_wlo"] = clamp(q["kParamXoverLow"], 21, 8000)
+                if "kParamXoverHi" in q:
+                    v[f"{n}_whi"] = clamp(q["kParamXoverHi"], 40, 19800)
             if name == "REVERB" and q.get("kParamType", "kPlate") == "kPlate":
                 # the plate's low cut is steep (t252: Freq 56.6 takes 25 dB off below 250 Hz): the
                 # slot's wet low cut (24 dB an octave), not the reverb's own gentle one
@@ -1880,7 +1905,8 @@ class Convert:
             knob = where.get(name)
             if knob is not None and 0 <= knob < 6:
                 # the distortion's drive is 13 dB of Prism's 36 at full; the shift swings both ways
-                scale = {("FXDistortion", "kParamDrive"): 13 / 36, ("FXBode", "kParamShift"): 0.5}.get((kind, name), 1.0)
+                scale = {("FXDistortion", "kParamDrive"): 13 / 36, ("FXBode", "kParamShift"): 0.5,
+                         ("FXChorus", "kParamFilt"): 1.87}.get((kind, name), 1.0)
                 return (f"FX {slot + 1} {'ABCDEF'[knob]}", scale)
             return self._no("to effect controls Prism can't move")
         return self._no(f"to {(kind or '?').lower()} {str(name)[6:].lower()}")
