@@ -1233,8 +1233,9 @@ REVERB, DELAY (stereo, ping-pong, mono; synced), CHORUS, FLANGER, PHASER,
 COMP, MULTIBAND (the "OTT" squeeze: three bands joined so they add back up,
 at 120 Hz and 2.5 kHz or where the slot's WET LO and HI CUT are set), EQ, DISTORTION (nine shapes),
 FILTER, DIMENSION, FREQ SHIFT, UTILITY and CONVOLVE with an impulse
-response, each with a MIX and six knobs A-F (its page says what each does
-for the effect chosen). 718 controls. A wavetable loaded with
+response, each with a MIX and seven knobs A-G (its page says what each does
+for the effect chosen; the REVERB's G is BLOOM, how long the sound keeps
+going in, so the tail holds its first level before it falls). 828 controls. A wavetable loaded with
 `audio.load_wavetable` is made ready on a thread of its own while the
 old one plays on, then swapped in. `tools/race_prism.c` runs Prism
 under ThreadSanitizer (workers, views reading while it plays, tables

@@ -47,7 +47,7 @@
 #define SEEN(x) atomic_load_explicit(&(x), memory_order_relaxed)
 
 #define FX_SLOTS 12
-#define FX_KNOBS 6
+#define FX_KNOBS 7
 #define FX_NAMES "OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|UTILITY|CONVOLVE"
 enum { FX_OFF, FX_REVERB, FX_DELAY, FX_CHORUS, FX_FLANGER, FX_PHASER, FX_COMP, FX_MULTIBAND, FX_EQ, FX_DIST,
        FX_FILTER, FX_DIMENSION, FX_SHIFT, FX_UTILITY, FX_CONVOLVE, FX_TYPES };
@@ -340,14 +340,22 @@ static void fx_conv_block(fx_conv *c, const float *inl, const float *inr, float 
 
 /* ---- the effects, each on n stereo frames in place (wet), with knobs k[0..5] ---------------- */
 static const float RV_MS[FX_RV_LINES] = {29.7f, 37.1f, 41.1f, 43.7f, 53.3f, 59.9f, 67.7f, 73.1f};
+#define RV_BLOOM 12
+static const float RV_BLOOM_AT[RV_BLOOM] = {0.06f, 0.13f, 0.21f, 0.29f, 0.36f, 0.45f, 0.53f, 0.61f, 0.70f, 0.77f, 0.86f, 0.95f};
 static void fx_reverb(pfx *f, float *x, int n, const float *k) {
     const float sr = f->sr;
-    const int line_max = (int)(73.1f * 2.6f * sr / 1000.f) + 4, pre_max = (int)(0.26f * sr);
+    const int line_max = (int)(73.1f * 2.6f * sr / 1000.f) + 4, pre_max = (int)(1.0f * sr);
     float *pre = f->mem; /* 2 x pre_max, then the lines */
     float *lines = f->mem + 2 * pre_max;
     float size = 0.3f + 2.2f * k[0], rt = fx_log(k[1], 0.3f, 20.f);
     float damp = fx_onepole_a(fx_log(1.f - k[2], 800.f, 20000.f), sr), lc = fx_onepole_a(fx_log(k[5], 10.f, 1000.f), sr);
     int pd = (int)(k[3] * 0.25f * sr);
+    /* BLOOM (G): the sound keeps going in for up to 0.7 s, as much as the room loses meanwhile, so
+     * the tail holds its first level that long before it falls (Serum's bare hall holds 0.2 to 0.4
+     * s, t399). Spread over taps a little uneven so they don't ring as one echo */
+    const float bloom = 0.7f * k[6] * sr;
+    float bw = 0.f;
+    if (bloom > 1.f) bw = sqrtf(fminf(13.8f / rt * (bloom / sr) / (float)RV_BLOOM, 1.f));
     float g[FX_RV_LINES], len[FX_RV_LINES];
     for (int i = 0; i < FX_RV_LINES; i++) {
         len[i] = RV_MS[i] * size * sr / 1000.f;
@@ -362,6 +370,12 @@ static void fx_reverb(pfx *f, float *x, int n, const float *k) {
         int r = (w - pd) % pre_max;
         if (r < 0) r += pre_max;
         float il = pre[r], ir = pre[pre_max + r];
+        if (bw > 0.f)
+            for (int j = 0; j < RV_BLOOM; j++) {
+                int rb = (w - pd - (int)(bloom * RV_BLOOM_AT[j])) % pre_max;
+                if (rb < 0) rb += pre_max;
+                il += pre[rb] * bw, ir += pre[pre_max + rb] * bw;
+            }
         float o[FX_RV_LINES];
         for (int i = 0; i < FX_RV_LINES; i++) {
             float mod = (i & 1 ? sinf(f->ph[0] * 6.2831853f) : cosf(f->ph[0] * 6.2831853f)) * 6.f * (i < 4);

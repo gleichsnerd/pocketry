@@ -758,8 +758,9 @@ class Converting(unittest.TestCase):
                                                                   "<region> lokey=63 pitch_keycenter=65 sample=Wurli Samples/W C4.wav\n"}}
         c = self.convert(doc, [lib])
         v = c.values
+        # loop points but no loop mode: it plays once, as Serum's does (t399), the points kept
         self.assertEqual((v["c_type"], v["c_loop"], v["c_loop_start"], v["c_loop_end"], v["c_smp_random"]),
-                         (1.0, 1.0, 0.2, 0.8, 0.1))
+                         (1.0, 0.0, 0.2, 0.8, 0.1))
         self.assertEqual([(z["root"], z["lo"], z["hi"]) for z in c.samples["b"]], [(36, 0, 50), (60, 51, 62), (65, 63, 127)])
         out = self.dir / "out"
         write_preset(self.dir / "s.SerumPreset", doc)

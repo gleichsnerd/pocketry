@@ -187,7 +187,7 @@ FX_SLOTS = 12
 FX_TYPES = "OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|UTILITY|CONVOLVE".split("|")
 # what each effect's six knobs do (prism_fx.h)
 FX_KNOBS = {
-    "REVERB": "size decay damp pre-dly width lo-cut", "DELAY": "time-L time-R feedback tone mode sync",
+    "REVERB": "size decay damp pre-dly width lo-cut bloom", "DELAY": "time-L time-R feedback tone mode sync",
     "CHORUS": "rate depth delay feedback tone width", "FLANGER": "rate depth feedback delay stereo -",
     "PHASER": "rate depth feedback centre stages stereo", "COMP": "thresh ratio attack release makeup knee",
     "MULTIBAND": "depth threshold low mid high upward", "EQ": "freq-1 gain-1 q-1 freq-2 gain-2 q-2",
@@ -304,10 +304,10 @@ def FxSlots(slot: str, first: int = 1, count: int = 2):
     parts = []
     for n, ty in zip(range(first, first + count), types):
         kind = FX_TYPES[ty] if ty < len(FX_TYPES) else "?"
-        help_ = "   ".join(f"{k}:{w}" for k, w in zip("ABCDEF", FX_KNOBS.get(kind, "- - - - - -").split()) if w != "-")
+        help_ = "   ".join(f"{k}:{w}" for k, w in zip("ABCDEFG", FX_KNOBS.get(kind, "- - - - - - -").split()) if w != "-")
         parts.append(Text(f"FX {n}  {kind}   {help_}" if ty else f"FX {n}  OFF", style="caption", key=f"h{n}"))
         parts.append(Grid(*[ParamKnob(f"{slot}.fx{n}_{k}", key=f"{n}{k}")
-                            for k in ("type", "place", "mix", "a", "b", "c", "d", "e", "f", "out", "lo", "hi", "wlo", "whi")], cols=7))
+                            for k in ("type", "place", "mix", "a", "b", "c", "d", "e", "f", "g", "out", "lo", "hi", "wlo", "whi")], cols=7))
     return Column(*parts, gap="sm")
 
 

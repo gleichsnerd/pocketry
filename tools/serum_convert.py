@@ -432,9 +432,13 @@ REVERB_RT = {"kVintage": 2.5, "kPlate": 7.0, "kAbyss": 14.0}
 REVERB_SIZE_DEFAULT = 35.0
 REVERB_SIZE_RT = {"kPlate": ([0, 25, 35, 50, 75, 100], [0.7, 1.45, 2.7, 7.0, 10.2, 14.0]),
                   "kVintage": ([0, 25, 35, 50, 75, 100], [0.6, 1.1, 1.6, 2.5, 5.6, 12.0]),
-                  "kAbyss": ([0, 30, 35, 50, 65, 100], [4.0, 9.6, 10.9, 14.0, 18.5, 20.0])}
+                  }
 REVERB_DELAY_RT = {"kHall": ([0, 10, 50, 100, 240], [1.2, 1.84, 4.77, 14.6, 82.0], 2.8),
-                   "kSpace": ([0, 0.5, 25, 90, 250], [0.6, 0.69, 1.07, 2.52, 8.0], 1.14)}
+                   "kSpace": ([0, 0.5, 25, 90, 250], [0.6, 0.69, 1.07, 2.52, 8.0], 1.14),
+                   # Abyss at Size 35 (t399: Delay 0 dies in 0.27 s, left alone 3.8, 90 5.6)
+                   "kAbyss": ([0, 30, 90, 250], [0.27, 3.77, 5.6, 12.0], 3.77)}
+HALL_SIZE_RT = 0.6   # Hall's decay at Size 0 against its own at 50 (t399)
+ABYSS_SIZE_RT = ([0, 20, 35, 80, 100], [0.25, 0.43, 1.0, 3.42, 4.5])   # Abyss's decay against Size 35's (t399)
 
 
 # how much louder Serum's reverb is than Prism's at the same decay, all wet, against the dry sound,
@@ -468,6 +472,14 @@ def reverb_rt(rtype: str, q: dict) -> float:
         return math.exp(math.log(ys[i]) + u * (math.log(ys[i + 1]) - math.log(ys[i])))
     if rtype == "kSpace":   # Delay's decay, at Size 50: bare it rings 0.85 s, not 1.14
         return _delay_rt(rtype, q) * (max(size, 5.0) / 50) ** 0.8
+    if rtype == "kHall":    # Delay's decay, Size shortening it below its own 50 (0.6 x at 0: t399)
+        return _delay_rt(rtype, q) * HALL_SIZE_RT ** (1 - min(q.get("kParamSize", 50.0), 50.0) / 50)
+    if rtype == "kAbyss":   # Delay's decay at Size 35, and Size's own share on top (t399)
+        xs, ys = ABYSS_SIZE_RT
+        sz = clamp(q.get("kParamSize", REVERB_SIZE_DEFAULT), xs[0], xs[-1])
+        i = max(j for j in range(len(xs) - 1) if xs[j] <= sz)
+        u = (sz - xs[i]) / (xs[i + 1] - xs[i])
+        return _delay_rt(rtype, q) * math.exp(math.log(ys[i]) + u * (math.log(ys[i + 1]) - math.log(ys[i])))
     return _delay_rt(rtype, q)
 
 
@@ -773,14 +785,17 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         rtype = q.get("kParamType", "kPlate")
         size = q.get("kParamSize", 50.0 if rtype == "kHall" else REVERB_SIZE_DEFAULT) / 100   # (Hall's: its decay here)
         # Hall's decay also hangs on its damping and low cut (frosted piano at Delay 22 rings 1.9 s,
-        # melancholy at 31 4.0, worlds apart at 61 only 2.3: t232-t234), unmapped, so Hall, Plate and
-        # Abyss keep Size as their decay, which matches the factory presets best; Space and Vintage take
-        # their measured decay
+        # melancholy at 31 4.0, worlds apart at 61 only 2.3: t232-t234), unmapped, so Hall keeps Size
+        # as its decay, which matches the factory presets best; the others take their measured decay
         rt = reverb_rt(rtype, q) if rtype in ("kSpace", "kVintage", "kAbyss") else None
         k = [size, size if rt is None else norm_log(clamp(rt, 0.3, 20), 0.3, 20),
              1 - q.get("kParamFreqB", 50.0) / 100,
              clamp(q.get("kParamPreDelay", 0.0) / 0.25, 0, 1),
              0.0 if rtype == "kSpace" else q.get("kParamWidth", 100.0) / 200, q.get("kParamFreq", 0.0) / 100]
+        # (bare, Hall holds its first level 0.2 s at Size 0 and 0.4 at 50 before it falls, and its
+        # decay is Delay's: t399. Both made the factory presets worse, whose damping and low cut
+        # cut it short, so Hall keeps Size as its decay and Prism's BLOOM stays off until those
+        # are measured)
         where = {"kParamSize": 0, "kParamFeedback": 1, "kParamFreqB": 2, "kParamPreDelay": 3, "kParamDelay": 3,
                  "kParamWidth": 4, "kParamFreq": 5}
         if rtype == "kPlate":
@@ -1247,7 +1262,10 @@ class Convert:
         v = self.values
         ls, le = p.get("kParamLoopStart"), p.get("kParamLoopEnd")
         if ls is not None or le is not None:
-            v[f"{w}_loop"] = 1.0
+            # a plain sample with loop points but no loop mode plays once (Droplet Vibes' drip ran
+            # 8 dB over Serum's at 0.7 s, looped: t399); grains keep them as where they range
+            if v.get(f"{w}_type") != 1.0 or p.get("kParamLoopMode") is not None:
+                v[f"{w}_loop"] = 1.0
             v[f"{w}_loop_start"] = clamp((ls or 0.0) / 100, 0, 1)
             v[f"{w}_loop_end"] = clamp((le if le is not None else 100.0) / 100, 0, 1)
         # the loop's direction: left alone it is ONE-SHOT (the loop points then as above); FWD/REV
@@ -1302,6 +1320,18 @@ class Convert:
         v[f"{w}_type"] = 1.0
         v[f"{w}_loop"] = 0.0
         self.samples[w] = zones
+        # the SFZ's own volume (dB, its group's or a region's), taken as the oscillator's: the
+        # loudness of its regions together, as the level and every route to it
+        vols = []
+        for r in regions:
+            try:
+                vols.append(float(r.get("volume", 0.0)))
+            except ValueError:
+                pass
+        if vols and any(abs(x) > 0.05 for x in vols):
+            g = 10 ** ((sum(vols) / len(vols)) / 20)
+            v[f"{w}_level"] = clamp(v.get(f"{w}_level", 0.0) * g, 0, 1)
+            self.level_gain[f"{w.upper()} LEVEL"] = self.level_gain.get(f"{w.upper()} LEVEL", 1.0) * g
         # the multisample's own amp envelope: its release (the SFZ's ampeg_release, or the panel's
         # when it overrides) cuts the sample off however long the amp envelope's release is
         mq = pp(ms)
@@ -1684,7 +1714,7 @@ class Convert:
                     v[f"{n}_mix"] = flange[0]
                 wet_out = flange[1] if flange else wdb if w >= 1 else 0.0   # all wet: the slot's LEVEL carries it
             for j, x in enumerate(knobs):
-                v[f"{n}_{'abcdef'[j]}"] = round(clamp(float(x), 0, 1), 4)
+                v[f"{n}_{'abcdefg'[j]}"] = round(clamp(float(x), 0, 1), 4)
             # every Serum effect's output LEVEL (0-1, half way as is: taken as +-24 dB) is the slot's
             # LEVEL; the utility's high- and low-pass are the slot's LO and HI CUT
             v[f"{n}_out"] = round(clamp(fx_level_db(q.get("kParamLevelOut", 0.5)) + (0.0 if name in (
