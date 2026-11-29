@@ -189,7 +189,9 @@ SRC_VEL, SRC_NOTE = 16, 17
 SRC_UNISON = (39, 40)
 UNISON_SRC_MEAN = 0.5
 UNISON_BLEND = 0.37
-FLANGER_MIX = 0.3
+FLANGER_MIX = 2.2   # its wet against the dry: the tangent of an eighth of a turn x WET ^ this (t389)
+PHASER_REST, PHASER_CENTRE = (37.0, 1260.0, 6.0, 100.0), 1.7   # DEPTH, FREQ, POLES, WIDTH left alone (fitted)
+FLANGER_MS, FLANGER_REST, FLANGER_HZ = (0.1, 3.6), 1.5, 0.08
 CHAOS_HZ, CHAOS_SWING = 6.3, 0.088
 # Serum sources that sit still while notes are just played: MIDI controllers. Routes from them
 # are left out: the factory references read that way (home's bipolar fine route from 20, clear
@@ -521,6 +523,14 @@ def space_mix(w: float, wet_db: float = 0.0) -> float:
     return r / 2 if r <= 1 else 1 - 1 / (2 * r)
 
 
+def flanger_mix(w: float) -> tuple:
+    """Serum's flanger WET (0-1) as Prism's MIX and the dB the slot comes down: all wet it is the
+    dry and the swept copy alike, each 3 dB down; at half the copy is a sixth of the dry (t389:
+    the comb's crests and troughs +0.5 and -1.8 dB there against +3 and under -7 all wet)."""
+    th = math.pi / 4 * clamp(w, 0, 1) ** FLANGER_MIX
+    return math.tan(th) / 2, 20 * math.log10(math.cos(th))
+
+
 PD_DEPTH = 1.25
 CONV_SIZE_POWER = 0.7
 CONV_DECAY_DB = 5.1 / 40   # dB a second, for each point DECAY sits under 50
@@ -753,15 +763,29 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
              1.0, 0.5]
         return "CHORUS", k, {"kParamRate": 0, "kParamDepth": 1, "kParamDelay": 2, "kParamFeedback": 3}
     if kind == "FXFlanger":
-        # measured: left alone it barely colours and stays near mono, and moves the spectrum hardly at
-        # all (spiralling with it and without, t374: 2.7 dB of movement over time against 2.6, where
-        # Prism's at half depth with feedback drew slow arcs right across it, 3.8 against 2.1)
-        return "FLANGER", [0.6, 0.1, 0.5, 0.6, 0.06 * q.get("kParamWidth", 50.0) / 100, 0.5], \
-            {"kParamRate": 0, "kParamDepth": 1, "kParamFeedback": 2, "kParamWidth": 4}
+        # measured on noise (t389): one copy swept in a triangle at RATE (Hz; 0.08 left alone) between
+        # 0.1 and 3.6 ms at full DEPTH (as it is left; at none it sits at 1.5 ms), the two sides WIDTH
+        # degrees apart (180 left alone), fed back by FEEDBACK as a plain share (90 rings 4 dB up;
+        # about 20 left alone). Its wet is the slot's MIX (flanger_mix)
+        d = clamp(q.get("kParamDepth", 100.0) / 100, 0, 1)
+        lo, span = FLANGER_REST - (FLANGER_REST - FLANGER_MS[0]) * d, (FLANGER_MS[1] - FLANGER_MS[0]) * d
+        width = q.get("kParamWidth", 180.0) % 360
+        rate = FLANGER_HZ if q.get("kParamBeatSync", 0.0) >= 0.5 else q.get("kParamRate", FLANGER_HZ)
+        k = [norm_log(max(rate, 0.02), 0.02, 5), clamp(span / 5, 0, 1), clamp(0.5 + q.get("kParamFeedback", 20.0) / 190, 0, 1),
+             clamp((lo - 0.1) / 9.9, 0, 1), min(width, 360 - width) / 180, 0.5]
+        return "FLANGER", k, {"kParamRate": 0, "kParamDepth": 1, "kParamFeedback": 2, "kParamWidth": 4}
     if kind == "FXPhaser":
-        # measured at its defaults: about as wide as Prism's with the sides a seventh of a cycle apart
-        return "PHASER", [0.3, 0.5, 0.4, 0.5, 0.4, 0.35], \
-            {"kParamRate": 0, "kParamDepth": 1, "kParamFeedback": 2, "kParamFreq": 3}
+        # measured on noise (t389), each against Prism's own: FEEDBACK is the share fed back (80 left
+        # alone: 2.7 dB louder than with none), DEPTH the sweep's reach (none holds it still; left
+        # alone about a third of full), FREQ its centre (Prism's sits 1.7 x higher for the same
+        # crests), POLES the stages, WIDTH the sides apart in degrees, RATE in Hz
+        width = q.get("kParamWidth", PHASER_REST[3]) % 360
+        rate = q.get("kParamRate") if q.get("kParamBeatSync", 0.0) < 0.5 else None
+        k = [0.3 if rate is None else norm_log(clamp(rate, 0.02, 10), 0.02, 10),
+             clamp(q.get("kParamDepth", PHASER_REST[0]) / 100 * 0.8, 0, 1), clamp(q.get("kParamFeedback", 80.0) / 100, 0, 1),
+             norm_log(clamp(q.get("kParamFreq", PHASER_REST[1]) * PHASER_CENTRE, 100, 8000), 100, 8000),
+             clamp((round(q.get("kParamNumPoles", PHASER_REST[2])) - 2) / 10, 0, 1), min(width, 360 - width) / 180]
+        return "PHASER", k, {"kParamRate": 0, "kParamDepth": 1, "kParamFeedback": 2, "kParamFreq": 3}
     if kind == "FXComp":
         if q.get("kParamMultiband", 0) >= 0.5:
             # measured (t317-t332): each band squeezed above THRESH (40 log10 of the setting, dB;
@@ -1546,11 +1570,10 @@ class Convert:
                     if name == "REVERB" else 0.0
                 # part wet Serum's reverb gains less on Prism's (t369 at 30%: about 0.4 of the dB)
                 v[f"{n}_mix"] = space_mix(w, wdb * w ** 0.75)
-                if name == "FLANGER":
-                    # Serum's at half wet ripples the spectrum 1.1 dB against itself without (spiralling,
-                    # t374); Prism's, held still, 2.7: a fixed comb, metallic. A third of the mix matches
-                    v[f"{n}_mix"] *= FLANGER_MIX
-                wet_out = wdb if w >= 1 else 0.0   # all wet: the slot's LEVEL carries it
+                flange = flanger_mix(w) if name in ("FLANGER", "PHASER") else None   # the phaser taken as alike (its levels all wet agree)
+                if flange:
+                    v[f"{n}_mix"] = flange[0]
+                wet_out = flange[1] if flange else wdb if w >= 1 else 0.0   # all wet: the slot's LEVEL carries it
             for j, x in enumerate(knobs):
                 v[f"{n}_{'abcdef'[j]}"] = round(clamp(float(x), 0, 1), 4)
             # every Serum effect's output LEVEL (0-1, half way as is: taken as +-24 dB) is the slot's
@@ -1744,7 +1767,8 @@ class Convert:
                 return self._no("to effects left out")
             slot, where = at
             if name == "kParamWet" or name == "kParamDimEWet":   # the dimension's own wet is its mix
-                return (f"FX {slot + 1} MIX", 1.0)
+                # a flanger or phaser all wet is the dry and the copy alike: half Prism's MIX
+                return (f"FX {slot + 1} MIX", 0.5 if kind in ("FXFlanger", "FXPhaser") else 1.0)
             slot_own = {"kParamLevelOut": "LEVEL"}
             if kind == "FXUtils":
                 slot_own.update({"kParamHPF": "LO CUT", "kParamLPF": "HI CUT"})

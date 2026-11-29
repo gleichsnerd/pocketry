@@ -484,7 +484,33 @@ class Converting(unittest.TestCase):
         self.assertEqual(name, "FREQ SHIFT")
         self.assertAlmostEqual(hz, 6.57, places=1)
         self.assertEqual(k[2], 1.0)                                                       # the sides mirrored
-        self.assertEqual(sc.fx_knobs("FXPhaser", {}, [])[1][5], 0.35)
+        self.assertAlmostEqual(sc.fx_knobs("FXPhaser", {}, [])[1][5], 100 / 180)       # the sides 100 degrees apart
+
+    def test_flanger_and_phaser_follow_their_settings(self):
+        name, k, where = sc.fx_knobs("FXFlanger", {}, [])
+        self.assertEqual(name, "FLANGER")
+        # left alone: 0.08 Hz, between 0.1 and 3.6 ms, a fifth fed back, the sides half a cycle apart
+        self.assertAlmostEqual(k[0], sc.norm_log(0.08, 0.02, 5), places=3)
+        self.assertAlmostEqual(0.1 + 9.9 * k[3], 0.1, places=2)
+        self.assertAlmostEqual(5 * k[1], 3.5, places=2)
+        self.assertAlmostEqual((k[2] - 0.5) * 1.9, 0.2, places=2)
+        self.assertEqual(k[4], 1.0)
+        still = sc.fx_knobs("FXFlanger", {"kParamDepth": 0.0, "kParamRate": 2.0, "kParamWidth": 270.0, "kParamFeedback": 90.0}, [])[1]
+        self.assertAlmostEqual(0.1 + 9.9 * still[3], 1.5, places=2)                       # no DEPTH: held at 1.5 ms
+        self.assertEqual((still[1], still[4]), (0.0, 0.5))                                # 270 degrees is 90 the other way
+        self.assertAlmostEqual(still[0], sc.norm_log(2.0, 0.02, 5), places=3)
+        self.assertAlmostEqual((still[2] - 0.5) * 1.9, 0.9, places=2)
+        # all wet is the dry and the copy alike, 3 dB down; at half the copy is a sixth of the dry
+        mix, db = sc.flanger_mix(1.0)
+        self.assertAlmostEqual(mix, 0.5), self.assertAlmostEqual(db, -3.01, places=2)
+        self.assertAlmostEqual(2 * sc.flanger_mix(0.5)[0], 0.17, delta=0.01)
+        self.assertEqual(sc.flanger_mix(0.0), (0.0, 0.0))
+        name, k, _ = sc.fx_knobs("FXPhaser", {"kParamFeedback": 90.0, "kParamNumPoles": 12.0, "kParamFreq": 200.0,
+                                              "kParamDepth": 0.0, "kParamRate": 2.0, "kParamWidth": 180.0}, [])
+        self.assertEqual((name, k[1], k[2], k[4], k[5]), ("PHASER", 0.0, 0.9, 1.0, 1.0))
+        self.assertAlmostEqual(100 * 80 ** k[3], 200 * sc.PHASER_CENTRE, delta=1)
+        self.assertAlmostEqual(k[0], sc.norm_log(2.0, 0.02, 10), places=3)
+        self.assertEqual(sc.fx_knobs("FXPhaser", {}, [])[1][2], 0.8)                      # 80 fed back, left alone
 
     def test_the_mod_wheel_where_serum_parks_it(self):
         doc = preset_doc()
