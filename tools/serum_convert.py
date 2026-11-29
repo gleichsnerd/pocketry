@@ -182,6 +182,10 @@ SRC_MODWHEEL = 1                  # measured: the mod wheel, held where Global's
 SRC_ENV = range(2, 6)             # the amp envelope (Env0), then Env1-3
 SRC_LFO = range(6, 16)            # LFO 1-10
 SRC_VEL, SRC_NOTE = 16, 17
+# Chaos 1 and 2: Serum keeps them as LFO 9 and 10 (a Lorenz and a Rossler unless set otherwise). Alone
+# in a bare preset they read 0 (t262, t263), but spiralling's own render has 40 spreading osc A's
+# detune three times as wide, wandering: they run
+SRC_CHAOS = {39: 9, 40: 10}
 # Serum sources that sit still while notes are just played: MIDI controllers. Routes from them
 # are left out: the factory references read that way (home's bipolar fine route from 20, clear
 # sky's pans from 21 and 22), though a lone test render held 20 at its bottom (-100 cents)
@@ -1341,6 +1345,10 @@ class Convert:
             v[f"{n}_rate"] = clamp(rate, 0.02, 40)
         v[f"{n}_mode"] = 0.0 if q.get("kParamMode") == "Free" else 2.0 if q.get("kParamMode") == "Envelope" else 1.0
         kind, name = str(q.get("kParamType", "")), (l.get("curveDisplayName") or "").lower()
+        if i in (8, 9) and "kParamType" not in q and not (l.get("curveData") or {}).get("xVals"):
+            kind = "Lorenz" if i == 8 else "Rossler"   # the chaos pair, as they come
+            if "kParamBeatSync" not in q:
+                v[f"{n}_sync"], v[f"{n}_rate"], v[f"{n}_mode"] = 0.0, clamp(q.get("kParamRate", 1.0), 0.02, 40), 0.0
         curve = l.get("curveData") or {}
         if kind == "RandomSH":
             s = 5
@@ -1569,6 +1577,8 @@ class Convert:
             return f"ENV {src - 1}"
         if src in SRC_LFO:
             return f"LFO {src - 5}"
+        if src in SRC_CHAOS:
+            return f"LFO {SRC_CHAOS[src]}"
         if src in SRC_MACRO:
             return f"MACRO {src - 24}"
         if src == SRC_VEL:

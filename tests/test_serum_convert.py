@@ -987,6 +987,17 @@ class Converting(unittest.TestCase):
         with wave.open(str(self.dir / "out.wav")) as w:
             self.assertEqual((w.getnframes(), w.getsampwidth()), (n, 3))
 
+    def test_the_chaos_pair_are_lfos_nine_and_ten(self):
+        doc = preset_doc()
+        doc["ModSlot9"] = {"source": [40, 0], "destModuleTypeString": "Oscillator", "destModuleID": 0,
+                           "destModuleParamName": "kParamDetune", "plainParams": {"kParamAmount": 60.0}}
+        c = self.convert(doc)
+        v = c.values
+        self.assertEqual(sc.SRC_CHAOS, {39: 9, 40: 10})
+        self.assertEqual((v["lfo10_shape"], v["lfo10_sync"], v["lfo9_shape"]), (9.0, 0.0, 8.0))   # a Rossler, running free; a Lorenz
+        dests = [v[f"mod{k}_dest"] for k in range(1, 33) if v.get(f"mod{k}_source") == float(sc.P_SOURCES.index("LFO 10"))]
+        self.assertIn(float(sc.P_DESTS.index("A DETUNE")), dests)
+
     def test_a_bare_reverb_rings_shorter(self):
         self.assertLess(sc.reverb_rt("kPlate", {}), sc.reverb_rt("kPlate", {"kParamSize": 50.0}))
         self.assertEqual(sc.reverb_rt("kHall", {}), sc.reverb_rt("kHall", {"kParamSize": 50.0}))
