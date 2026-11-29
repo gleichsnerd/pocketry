@@ -353,6 +353,24 @@ class Full(unittest.TestCase):
         self.assertTrue(loud)
         self.assertAlmostEqual(loud[-1] / SR, 0.31, delta=0.03)    # one echo, 300 ms on
 
+    def test_a_delay_takes_the_wet_cuts_inside_its_loop(self):
+        """WET LO and HI CUT are, for a delay, one gentle band every repeat goes through again: a
+        low note's second echo loses a good deal more than its first, and the band's middle nothing."""
+        def echoes(note, **k):
+            s = self.synth(f1_type=0, fx3_type=FX.index("DELAY"), fx3_mix=1.0, fx3_a=math.log(200 / 1) / math.log(2000),
+                           fx3_c=0.6, fx3_d=1.0, fx3_f=0.0, env_release=5.0, env_attack=0.5, **k)
+            s.e.note_on(note, 0.9)
+            s.left(2400)
+            s.e.note_off(note)
+            x = s.left(SR)
+            return [rms(x[int(t * SR) - 2400:int(t * SR) + 2400]) for t in (0.2, 0.4)]
+        low, low_cut = echoes(45), echoes(45, fx3_wlo=880.0, fx3_whi=3520.0)      # A2, well under the band
+        first, second = (20 * math.log10(c / o) for c, o in zip(low_cut, low))
+        self.assertLess(first, -6)
+        self.assertLess(second, first - 8)                                        # again, on the way round
+        mid, mid_cut = echoes(93), echoes(93, fx3_wlo=880.0, fx3_whi=3520.0)      # A6, 1760 Hz: its middle
+        self.assertAlmostEqual(20 * math.log10(mid_cut[1] / mid[1]), 0.0, delta=1.5)
+
     def test_convolution_with_an_impulse(self):
         s = self.synth(f1_type=0, fx2_type=FX.index("CONVOLVE"), fx2_mix=1.0, fx2_a=1.0, fx2_c=0.0, fx2_d=1.0, fx2_e=0.5)
         ir = [0.0] * 4800

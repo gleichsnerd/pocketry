@@ -191,6 +191,7 @@ UNISON_SRC_MEAN = 0.5
 UNISON_BLEND = 0.37
 FLANGER_MIX = 2.2   # its wet against the dry: the tangent of an eighth of a turn x WET ^ this (t389)
 PHASER_REST, PHASER_CENTRE = (37.0, 1260.0, 6.0, 100.0), 1.7   # DEPTH, FREQ, POLES, WIDTH left alone (fitted)
+DELAY_BW = 1.6     # the delay's band in octaves over its BW setting (t390)
 CHORUS_FILT = 1.5   # Prism's wet cut over Serum's Filt for the same fall above it (t57, harmonic by harmonic)
 FLANGER_MS, FLANGER_REST, FLANGER_HZ = (0.1, 3.6), 1.5, 0.08
 CHAOS_HZ, CHAOS_SWING = 6.3, 0.088
@@ -415,7 +416,7 @@ LEVEL_KNOBS = {"A LEVEL": "a_level", "B LEVEL": "b_level", "C LEVEL": "c_level",
 def delay_ms(t: float) -> float:
     """Serum's delay time knob, synced: an octave about every 0.05 from a quarter note at 0.083,
     landing on the nearest whole division (milliseconds at 120 BPM)."""
-    beats = 2 ** ((t - 0.083) / 0.05)
+    beats = 2 ** ((t - 0.090) / 0.05)   # (0.06 is still an eighth and 0.07 a quarter: t391, t393)
     return 500.0 * 2 ** round(math.log2(max(beats, 1e-3)))
 
 
@@ -521,6 +522,17 @@ def space_mix(w: float, wet_db: float = 0.0) -> float:
     (measured on its delay); Prism keeps the dry whole to half way and the wet full past it,
     so the same wet-to-dry balance (the wet wet_db louder than Prism's own)."""
     r = math.tan(clamp(w, 0, 1) * math.pi / 2) * 10 ** (wet_db / 20) if w < 1 else 1e9
+    return r / 2 if r <= 1 else 1 - 1 / (2 * r)
+
+
+def delay_mix(w: float) -> float:
+    """Serum's delay WET (0-1) as Prism's MIX: its dry falls as the cosine and its echoes rise as
+    the sine squared (blips at 32, 50, 53 and 100%: the first echo 12.1, 3.0, 2.0 and 0 dB under
+    the dry), so the echo against the dry is tan x sin."""
+    th = clamp(w, 0, 1) * math.pi / 2
+    if w >= 1:
+        return 1.0
+    r = math.tan(th) * math.sin(th)
     return r / 2 if r <= 1 else 1 - 1 / (2 * r)
 
 
@@ -746,13 +758,14 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
     if kind == "FXDelay":
         # measured on blips: the time knob runs to the beat, 0.04 -> 1/8, 0.083 -> 1/4, 0.141 -> 1/2
         # and 0.3 past a bar (at 120 BPM: an octave about every 0.05, landing on whole divisions).
-        # Plain mode loses exactly the feedback an echo (40% -> 8 dB); ping-pong ~3 dB an echo at
+        # Plain mode loses exactly the feedback an echo (40% -> 8 dB); ping-pong the same a round trip, its
+        # left and right echoes in equal pairs (t391; read before as ~3 dB an echo at
         # 40%. The echoes sit in a band (Freq, BW octaves wide: the slot's WET LO and HI CUT)
         tl, tr = q.get("kParamTimeL", 0.083), q.get("kParamTimeR")
         tr = tl if tr is None or q.get("kParamLink") else tr
         mode = int(q.get("kParamMode", 0))
         f = q.get("kParamFeedback", 40.0) / 100
-        fb = f if mode == 0 else f ** 0.4
+        fb = f   # (ping-pong too: Prism's takes it once a round trip, as Serum's does, t391)
         k = [norm_log(clamp(delay_ms(tl), 1, 2000), 1, 2000), norm_log(clamp(delay_ms(tr), 1, 2000), 1, 2000),
              clamp(fb / 1.1, 0, 1), 1.0, [0.1, 0.5, 0.9][min(mode, 2)], 0.0]
         return "DELAY", k, {"kParamTimeL": 0, "kParamTimeR": 1, "kParamFeedback": 2}
@@ -1570,7 +1583,7 @@ class Convert:
                 wdb = reverb_wet_db(q.get("kParamType", "kPlate"), reverb_rt(q.get("kParamType", "kPlate"), q)) \
                     if name == "REVERB" else 0.0
                 # part wet Serum's reverb gains less on Prism's (t369 at 30%: about 0.4 of the dB)
-                v[f"{n}_mix"] = space_mix(w, wdb * w ** 0.75)
+                v[f"{n}_mix"] = delay_mix(w) if name == "DELAY" else space_mix(w, wdb * w ** 0.75)
                 flange = flanger_mix(w) if name in ("FLANGER", "PHASER") else None   # the phaser taken as alike (its levels all wet agree)
                 if flange:
                     v[f"{n}_mix"] = flange[0]
@@ -1592,12 +1605,28 @@ class Convert:
                 v[f"{n}_wlo"] = clamp(20.0 * 2700 ** (clamp(q.get("kParamFreq", 10.0), 0, 100) / 100), 20, 20000)
                 v[f"{n}_f"] = 0.0
             if name == "DELAY":
-                f0, bw = q.get("kParamFreq", 1000.0), q.get("kParamBW", 2.0)
-                if "kParamFreq" not in q and "kParamBW" not in q:
-                    f0, bw = 1000.0, 20.0   # left alone: open
-                # BW octaves wide about Freq, 24 dB an octave either side
-                v[f"{n}_wlo"] = clamp(f0 / 2 ** (bw / 2), 20, 20000)
-                v[f"{n}_whi"] = clamp(f0 * 2 ** (bw / 2), 20, 20000)
+                # the echoes go round through one band-pass about Freq (t390, harmonic by harmonic):
+                # 6 dB an octave either side, every repeat again, and 1.6 x BW octaves wide between
+                # its half-power points. Prism's delay takes the slot's wet cuts as that band: its
+                # low and high corners are Freq x Q and Freq / Q. Left alone it is open
+                if "kParamFreq" in q or "kParamBW" in q:
+                    f0 = q.get("kParamFreq", 1000.0)
+                    qq = 1 / (2 * math.sinh(math.log(2) / 2 * DELAY_BW * max(q.get("kParamBW", 2.0), 0.05)))
+                    v[f"{n}_wlo"], v[f"{n}_whi"] = clamp(f0 * qq, 20, 20000), clamp(f0 / qq, 20, 20000)
+                if 0 < w < 1:
+                    # Serum turns the dry down as the wet comes up (equal power; t390: 3.4 dB at
+                    # 53%), where Prism holds it whole to half way: the slot comes down by that
+                    m = v[f"{n}_mix"]
+                    held = 1.0 if m <= 0.5 else max(2 * (1 - m), 1e-3)
+                    v[f"{n}_out"] = round(clamp(v[f"{n}_out"] + 20 * math.log10(max(math.cos(w * math.pi / 2), 1e-3) / held), -24, 24), 2)
+                if q.get("kParamMode", 0.0) >= 2:
+                    # tap -> delay gives no echo at all, only the dry turned down as the wet comes
+                    # up (t390, t391: silent all wet, and with its times set or left alone)
+                    if 0 < w < 1 and v[f"{n}_mix"] > 0.5:
+                        v[f"{n}_out"] = round(clamp(v[f"{n}_out"] + 20 * math.log10(2 * (1 - v[f"{n}_mix"])), -24, 24), 2)
+                    elif w >= 1:
+                        v[f"{n}_out"] = -24.0
+                    v[f"{n}_mix"] = 0.0
             if name == "CONVOLVE":
                 ir = self.L.find(body.get("relativePathToIR"))
                 if ir:

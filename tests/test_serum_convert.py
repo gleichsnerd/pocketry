@@ -423,7 +423,7 @@ class Converting(unittest.TestCase):
         name, k, _ = sc.fx_knobs("FXDelay", {"kParamTimeL": 0.083, "kParamFeedback": 40.0, "kParamMode": 1.0}, [])
         self.assertEqual(name, "DELAY")
         self.assertAlmostEqual(k[0], sc.norm_log(500.0, 1, 2000), places=3)
-        self.assertAlmostEqual(k[2] * 1.1, 0.4 ** 0.4, places=3)
+        self.assertAlmostEqual(k[2] * 1.1, 0.4, places=3)            # ping-pong: once a round trip, in Prism as in Serum
         # measured on blips: the time knob lands on whole divisions; plain mode loses the feedback
         self.assertEqual([sc.delay_ms(t) for t in (0.04, 0.083, 0.141)], [250.0, 500.0, 1000.0])
         k0 = sc.fx_knobs("FXDelay", {"kParamFeedback": 40.0}, [])[1]
@@ -431,6 +431,34 @@ class Converting(unittest.TestCase):
         self.assertEqual(k[4], 0.5)                                      # mode 1 bounces between the sides
         self.assertAlmostEqual(sc.space_mix(0.5), 0.5)
         self.assertLess(sc.space_mix(0.37), 0.37)
+
+    def test_delay_band_and_levels_as_serum_has_them(self):
+        """Measured on blips (t390): the echoes go round through a band-pass 1.6 x BW octaves wide,
+        the first echo sits 2.7 dB under the crossfade's wet share and the dry comes down as the
+        wet goes up; tap -> delay with its times left alone gives no echo at all."""
+        def delay(**pp):
+            doc = preset_doc()
+            doc["FXRack0"] = {"FX": [{"FXDelay": {"plainParams": pp}, "type": 4}]}
+            v = self.convert(doc).values
+            n = next(i for i in range(1, 13) if sc.FX_TYPES[int(v[f"fx{i}_type"])] == "DELAY")
+            return {k[len(f"fx{n}_"):]: x for k, x in v.items() if k.startswith(f"fx{n}_")}
+        band = delay(kParamWet=52.63, kParamFreq=6056.46, kParamBW=3.218)
+        self.assertAlmostEqual(band["wlo"], 1035, delta=15)            # Freq x Q: what a 330 Hz echo lost said
+        self.assertEqual(band["whi"], 20000.0)
+        narrow = delay(kParamWet=50.0, kParamFreq=2000.0, kParamBW=1.0)
+        self.assertAlmostEqual(narrow["wlo"] * narrow["whi"], 2000.0 ** 2, delta=2000)
+        self.assertAlmostEqual(math.log2(narrow["whi"] / narrow["wlo"]), 2 * math.log2(1 / 0.86), delta=0.05)
+        open_ = delay(kParamWet=52.63)
+        self.assertEqual((open_["wlo"], open_["whi"]), (20.0, 20000.0))
+        w = 0.5263 * math.pi / 2
+        self.assertAlmostEqual(2 * open_["mix"], math.tan(w) * math.sin(w), places=2)        # the echo against the dry
+        self.assertAlmostEqual(open_["out"], 20 * math.log10(math.cos(w)), places=1)        # and the dry turned down
+        tap = delay(kParamWet=52.63, kParamMode=2.0, kParamFreq=6056.46, kParamBW=3.218)
+        self.assertEqual(tap["mix"], 0.0)
+        self.assertAlmostEqual(tap["out"], 20 * math.log10(math.cos(w)), places=1)
+        self.assertEqual(delay(kParamWet=52.63, kParamMode=2.0, kParamTimeL=0.05, kParamTimeR=0.05)["mix"], 0.0)
+        self.assertAlmostEqual(20 * math.log10(2 * sc.delay_mix(0.316)), -12.1, delta=0.5)   # 32% wet: the first echo that far under the dry
+        self.assertEqual([sc.delay_ms(t) for t in (0.04, 0.06, 0.07, 0.083, 0.141)], [250.0, 250.0, 500.0, 500.0, 1000.0])
 
     def test_chorus_as_serum_has_it(self):
         """Measured in Serum: its chorus's wet is steeply low-passed at Filt, about 1 kHz left alone."""

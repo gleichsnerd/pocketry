@@ -287,7 +287,10 @@ static void fx_reverb(pfx *f, float *x, int n, const float *k) {
         if (f->ph[0] >= 1.f) f->ph[0] -= 1.f;
     }
 }
-static void fx_delay(pfx *f, float *x, int n, const float *k, float bpm) {
+/* DELAY. The slot's WET LO and HI CUT are, for a delay, a band inside the loop: one gentle
+ * band-pass (6 dB an octave either side, whole between the two) that every repeat goes through
+ * again, so echoes thin as they go rather than being cut once (Serum's does the same, t390). */
+static void fx_delay(pfx *f, float *x, int n, const float *k, float bpm, float wlo, float whi) {
     const float sr = f->sr;
     const int max = (int)(2.05f * sr);
     float *buf = f->mem; /* 2 x max */
@@ -297,25 +300,41 @@ static void fx_delay(pfx *f, float *x, int n, const float *k, float bpm) {
         tl = fminf(2000.f, 60000.f / (bpm > 0.f ? bpm : 120.f) * pk_division_beats[sync]);
         tr = tl * (0.5f + k[1]);
     }
-    float fb = fminf(k[2] * 1.1f, 0.98f), tone = fx_onepole_a(fx_log(k[3], 200.f, 20000.f), sr), lc = fx_onepole_a(60.f, sr);
+    /* TONE right up is open: the one-pole at 20 kHz still took 4 dB off 10 kHz every repeat */
+    float fb = fminf(k[2] * 1.1f, 0.98f), tone = k[3] > 0.995f ? 1.f : fx_onepole_a(fx_log(k[3], 200.f, 20000.f), sr), lc = fx_onepole_a(60.f, sr);
     int mode = k[4] < 0.33f ? 0 : (k[4] < 0.66f ? 1 : 2);
     float want[2] = {fminf(tl, 2000.f) * sr / 1000.f, fminf(tr, 2000.f) * sr / 1000.f};
     if (mode == 2) want[1] = want[0];
     if (f->dsm[0] == 0.f) f->dsm[0] = want[0], f->dsm[1] = want[1];
+    wlo = fmaxf(20.f, fminf(wlo, 20000.f)), whi = fmaxf(wlo, fminf(whi, 20000.f));
+    const int banded = wlo > 20.5f || whi < 19900.f;
+    const float bg = pk_svf_g(sqrtf(wlo * whi), sr), bk = sqrtf(whi / wlo); /* centre, and 1 / Q */
     for (int s = 0; s < n; s++) {
         f->dsm[0] += (want[0] - f->dsm[0]) * 0.0005f;
         f->dsm[1] += (want[1] - f->dsm[1]) * 0.0005f;
         float d[2];
         for (int c = 0; c < 2; c++) {
-            d[c] = fx_lerp_read(buf + (size_t)c * max, max, f->w, f->dsm[c]);
+            /* settled, it reads whole samples: between two, the straight line took up to 6 dB off
+             * the top every repeat. Only a moving time reads between */
+            float at = fabsf(want[c] - f->dsm[c]) < 0.02f ? roundf(f->dsm[c]) : f->dsm[c];
+            d[c] = fx_lerp_read(buf + (size_t)c * max, max, f->w, at);
+            if (mode == 1 && c == 1) continue; /* ping-pong's right is the left's echo again, untouched */
             f->st[c] += (d[c] - f->st[c]) * tone;
             f->st[2 + c] += (f->st[c] - f->st[2 + c]) * lc;
             d[c] = f->st[c] - f->st[2 + c];
+            if (banded) {
+                float band, high;
+                pk_svf_run(&f->wcut[c][0], d[c], bg, bk, &band, &high);
+                d[c] = band * bk;
+            }
         }
         float in[2] = {x[2 * s], x[2 * s + 1]};
-        if (mode == 1) { /* ping-pong: in to the left only, each side feeding the other */
+        if (mode == 1) {
+            /* ping-pong: one loop round both sides. In to the left; the right repeats the left as
+             * loud, and FEEDBACK, TONE and the band are taken once a round trip (as Serum's: its
+             * left and right echoes come in equal pairs, t391) */
             buf[f->w] = 0.5f * (in[0] + in[1]) + d[1] * fb;
-            buf[max + f->w] = d[0] * fb;
+            buf[max + f->w] = d[0];
         } else if (mode == 2) {
             float m = 0.5f * (in[0] + in[1]);
             buf[f->w] = buf[max + f->w] = m + 0.5f * (d[0] + d[1]) * fb;
@@ -615,7 +634,7 @@ static void fx_run(pfx *f, int type, float *io, float *wet, int n, const float *
     memcpy(wet, io, sizeof(float) * 2 * (size_t)n);
     switch (type) {
     case FX_REVERB: fx_reverb(f, wet, n, k); break;
-    case FX_DELAY: fx_delay(f, wet, n, k, bpm); break;
+    case FX_DELAY: fx_delay(f, wet, n, k, bpm, wlo, whi); break;
     case FX_CHORUS:
         fx_mod_delay(f, wet, n, 2, 1.f + 29.f * k[2], 8.f * k[1], fx_log(k[0], 0.05f, 5.f), k[3] * 0.9f,
                      fx_log(k[4], 500.f, 20000.f), k[5] * 2.f, 0.25f);
@@ -641,8 +660,8 @@ static void fx_run(pfx *f, int type, float *io, float *wet, int n, const float *
         break;
     default: break;
     }
-    /* WET LO and HI CUT: the wet alone, 24 dB an octave (a delay's echoes in a band, say) */
-    if (wlo > 20.5f || whi < 19900.f) {
+    /* WET LO and HI CUT: the wet alone, 24 dB an octave (a delay takes them inside its loop instead) */
+    if (type != FX_DELAY && (wlo > 20.5f || whi < 19900.f)) {
         float glo = pk_svf_g(wlo, f->sr), ghi = pk_svf_g(whi, f->sr), kq = 1.41421356f, band, high;
         for (int i = 0; i < n; i++)
             for (int c = 0; c < 2; c++) {
