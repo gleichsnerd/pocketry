@@ -272,7 +272,7 @@ enum { EP_A, EP_D, EP_S, EP_R, EP_H, EP_CA, EP_CD, EP_CR, EP_N };
 enum { LP_RATE, LP_SYNC, LP_SHAPE, LP_MODE, LP_PHASE, LP_RISE, LP_SMOOTH, LP_N };
 enum { MP_SRC, MP_DST, MP_AMT, MP_AUX, MP_CURVE, MP_BIP, MP_N };
 enum { FP_TYPE, FP_MIX, FP_K, FP_PLACE = FP_K + FX_KNOBS, FP_OUT, FP_LO, FP_HI, FP_WLO, FP_WHI, FP_N };
-enum { BS_SEND1, BS_SEND2, BS_SPLIT_LO, BS_SPLIT_HI, BS_DRIVE, BS_RETURN, BS_WHEEL, BS_SLOPE, BS_GAIN, BS_MAIN, BS_N };
+enum { BS_SEND1, BS_SEND2, BS_SPLIT_LO, BS_SPLIT_HI, BS_DRIVE, BS_RETURN, BS_WHEEL, BS_SLOPE, BS_GAIN, BS_MAIN, BS_DRIFT, BS_N };
 enum { AE_HOLD, AE_CA, AE_CD, AE_CR, AE_RISE, AE_RSYNC, AE_FALL, AE_N };
 enum { prism_A = 0, prism_SUB = NOSC * OSC_N, prism_NOISE = prism_SUB + 6, prism_F1 = prism_NOISE + 8,
        prism_F2 = prism_F1 + FL_N, prism_ROUTE = prism_F2 + FL_N, prism_ENV = prism_ROUTE + 1,
@@ -337,6 +337,7 @@ static const pk_param_info prism_params[prism_COUNT] = {
     {"split_slope", "SPLIT SLOPE", "12 dB|24 dB", 0.f, 1.f, 0.f, PK_PARAM_STEPPED},
     {"out_gain", "OUTPUT", "dB", -12.f, 24.f, 0.f, 0}, /* after the rack: makeup past LEVEL at full */
     {"main_send", "MAIN", "", 0.f, 1.f, 1.f, 0}, /* how much of the voices goes straight to the main rack */
+    {"drift", "DRIFT", "ct", 0.f, 30.f, 0.f, 0}, /* how far each unison copy wanders in pitch on its own */
     {"amp_hold", "HOLD", "ms", 0.f, 5000.f, 0.f, 0},
     {"amp_curve_a", "CURVE A", "", -1.f, 1.f, 0.f, 0},
     {"amp_curve_d", "CURVE D", "", -1.f, 1.f, 0.f, 0},
@@ -364,6 +365,8 @@ typedef struct {
 enum { E_ATTACK, E_HOLD, E_DECAY, E_SUSTAIN, E_RELEASE, E_IDLE };
 typedef struct {
     double ph[NOSC][UNI];     /* a sample's position (frames into the zone) */
+    float drift[NOSC][UNI], drift_to[NOSC][UNI]; /* DRIFT: where each copy's pitch sits (-1..1) and is heading */
+    float drift_left[NOSC][UNI];                 /* seconds until it picks somewhere new */
     uint32_t ph32[NOSC][UNI]; /* a table's phase: the whole cycle is 2^32 */
     float lut[NOSC][2][LUT_N + 1], lut_amt[NOSC][2]; /* each warp's shape, made when its amount moves */
     int lut_mode[NOSC][2];
@@ -745,9 +748,18 @@ static void osc_setup(prism *m, pvoice *v, int w, float note, const float *mod, 
         o->len = WT_N >> level;
         o->ta = mipw + (size_t)f0 * 2 * WT_N + wt_offset(level);
         o->tb = mipw + (size_t)f1 * 2 * WT_N + wt_offset(level);
+        const float drift = m->p[prism_BUS + BS_DRIFT];
         for (int u = 0; u < uni; u++) {
-            float spread = uni_spread(u, uni, q[OSC_SPREAD]);
-            o->inc[u] = hz * powf(2.f, spread * det / 1200.f + stack_iv(stack, u) / 12.f) / m->sr;
+            float spread = uni_spread(u, uni, q[OSC_SPREAD]), wander = 0.f;
+            if (drift > 0.f) { /* each copy glides toward a point of its own choosing, then picks another */
+                if ((v->drift_left[w][u] -= (float)n / m->sr) <= 0.f) {
+                    v->drift_to[w][u] = urand(&v->rng) * 2.f - 1.f;
+                    v->drift_left[w][u] = 0.08f + 0.25f * urand(&v->rng);
+                }
+                v->drift[w][u] += (v->drift_to[w][u] - v->drift[w][u]) * (1.f - expf(-(float)n / (0.06f * m->sr)));
+                wander = drift * v->drift[w][u];
+            }
+            o->inc[u] = hz * powf(2.f, (spread * det + wander) / 1200.f + stack_iv(stack, u) / 12.f) / m->sr;
             o->inc32[u] = (uint32_t)(o->inc[u] * 4294967296.0);
         }
         o->lenlog = 11 - level;

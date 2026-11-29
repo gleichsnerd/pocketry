@@ -189,6 +189,8 @@ SRC_VEL, SRC_NOTE = 16, 17
 SRC_UNISON = (39, 40)
 UNISON_SRC_MEAN = 0.5
 UNISON_BLEND = 0.37
+FLANGER_MIX = 0.3
+CHAOS_HZ, CHAOS_SWING = 6.3, 0.088
 # Serum sources that sit still while notes are just played: MIDI controllers. Routes from them
 # are left out: the factory references read that way (home's bipolar fine route from 20, clear
 # sky's pans from 21 and 22), though a lone test render held 20 at its bottom (-100 cents)
@@ -1526,6 +1528,10 @@ class Convert:
                     if name == "REVERB" else 0.0
                 # part wet Serum's reverb gains less on Prism's (t369 at 30%: about 0.4 of the dB)
                 v[f"{n}_mix"] = space_mix(w, wdb * w ** 0.75)
+                if name == "FLANGER":
+                    # Serum's at half wet ripples the spectrum 1.1 dB against itself without (spiralling,
+                    # t374); Prism's, held still, 2.7: a fixed comb, metallic. A third of the mix matches
+                    v[f"{n}_mix"] *= FLANGER_MIX
                 wet_out = wdb if w >= 1 else 0.0   # all wet: the slot's LEVEL carries it
             for j, x in enumerate(knobs):
                 v[f"{n}_{'abcdef'[j]}"] = round(clamp(float(x), 0, 1), 4)
@@ -1849,7 +1855,15 @@ class Convert:
                 i_ = int(s.get("destModuleID") or 0)
                 knob = pp(d.get(f"Oscillator{i_}")).get("kParamDetune", OSC_DEFAULT["kParamDetune"])
                 v[f"{OSCS[i_]}_detune"] = clamp(200 * clamp(knob + UNISON_SRC_MEAN * amt, 0, 1) ** 1.25, 0, 200)
-                self.drop("from a unison-voice source to detune: the detune it holds")
+                # and it trembles there: each of Serum's lines carries sidebands 6.3 Hz either side, 8 to
+                # 18 dB down (t385): the detune swung a twelfth of the route at 6.3 Hz, near enough a sine
+                # (a sine LFO there reproduces the lines one for one; Prism's own Rossler runs otherwise).
+                # They are the chaos pair after all, sitting at half: Serum's LFO 9 and 10
+                n_ = 9 if src[0] == 39 else 10
+                if not pp(d.get(f"LFO{n_ - 1}")):
+                    v[f"lfo{n_}_shape"], v[f"lfo{n_}_sync"], v[f"lfo{n_}_rate"], v[f"lfo{n_}_mode"] = 0.0, 0.0, CHAOS_HZ, 0.0
+                    out.append((f"LFO {n_}", f"{'ABC'[i_]} DETUNE", clamp(amt * CHAOS_SWING, -1, 1), "OFF", 0.0))
+                self.drop("from a chaos source to detune: held at its middle, trembling")
                 continue
             if sname is None and src[0] in SRC_REST:
                 # a source that sits still in a render: a plain route from 0 does nothing, a bipolar

@@ -230,6 +230,15 @@ class Full(unittest.TestCase):
         self.assertAlmostEqual(deep, fm, delta=0.02 * fm)                        # 0.1 x 4 cycles = 0.8 x 0.5
         self.assertGreater(bright(a_warp_mode=WARPS.index("DEEP FM"), a_warp=0.6), 2 * fm)
 
+    def test_drift_lets_each_unison_copy_wander(self):
+        def line(**k):   # how much of the sound sits right on the outer copy's own pitch
+            s = self.synth(a_level=0.8, f1_type=0, a_random=0.0, a_unison=4, a_detune=30.0, **k)
+            x = self.play(s, 57, 2 * SR)[SR // 2:]
+            return tone_at(x, 220.0 * 2 ** (30 / 1200)) / rms(x)
+        self.assertLess(line(drift=20.0), 0.7 * line())           # still: a line there; wandering: smeared about it
+        s = self.synth(a_level=0.8, f1_type=0, drift=30.0)        # one copy wanders too, and stays in tune on the whole
+        self.assertAlmostEqual(peak_hz(self.play(s, 57, SR)[2400:], 150, 300), 220.0, delta=4)
+
     def test_noise_from_a_sample(self):
         s = self.synth(a_level=0.0, noise_level=1.0, noise_type=1, f1_type=0)
         snd = sine(700.0, 0.4)

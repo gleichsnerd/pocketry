@@ -994,6 +994,8 @@ class Converting(unittest.TestCase):
         doc["ModSlot9"] = {"source": [40, 0], "destModuleTypeString": "Oscillator", "destModuleID": 0,
                            "destModuleParamName": "kParamDetune", "plainParams": {"kParamAmount": 65.8}}
         self.assertAlmostEqual(self.convert(doc).values["a_detune"], 200 * (0.117 + 0.5 * 0.658) ** 1.25, delta=0.01)
+        v = self.convert(doc).values                                          # and trembling there: LFO 10, 6.3 Hz
+        self.assertEqual((v["lfo10_rate"], v["lfo10_sync"]), (6.3, 0.0))
         self.assertGreater(self.convert(doc).values["a_detune"], 4 * plain)   # spiralling's: +-71 cents for +-13.5 (t385)
 
     def test_a_bare_reverb_rings_shorter(self):
