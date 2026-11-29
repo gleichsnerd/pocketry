@@ -1436,6 +1436,11 @@ class Convert:
             return True
         moved = {fx_address(m) for m in slots if str(m.get("destModuleTypeString", "")).startswith("FX")
                  and m.get("destModuleParamName") in ("kParamWet", "kParamDimEWet") and live(m)}
+        # and one a macro at nothing would open: silent as it stands, but the macro is the preset's own
+        # control, so it stays (dry, its route intact) while there are slots to spare
+        waiting = {fx_address(m) for m in slots if str(m.get("destModuleTypeString", "")).startswith("FX")
+                   and m.get("destModuleParamName") in ("kParamWet", "kParamDimEWet") and pp(m).get("kParamAmount")} - moved
+        spare = set()
         kept = []
         band_left = []   # after a band splitter: how many modules each band (low, mid, high) still takes
         for r, idx, kind, body in found:
@@ -1471,7 +1476,9 @@ class Convert:
             if kind == "FXHyperD" and "kParamDimEWet" in q:   # hyper and dimension: either one wet sounds
                 q = {**q, "kParamWet": max(q.get("kParamWet", 0.0), q["kParamDimEWet"])}
             if q.get("kParamWet", 1.0) == 0.0 and kind not in ("FXEQ", "FXUtils") and (r, idx) not in moved:
-                continue   # dry: as good as off
+                if (r, idx) not in waiting:
+                    continue   # dry: as good as off
+                spare.add((r, idx))
             if kind == "FXFilter" and q.get("kParamEnable", 1.0) < 0.5:
                 continue
             if kind == "FXConv" and not body.get("relativePathToIR"):
@@ -1497,6 +1504,10 @@ class Convert:
                 v[f"bus{b}_send"] = round(self.bus_send[b - 1] * vol, 4)
                 if self.bus_send[b - 1] == 0:
                     self.note(f"FX bus {b}: nothing sends to it, so its effects stay quiet (as in Serum)")
+        for k in [k for k in reversed(kept) if (k[0], k[1]) in spare]:   # those only a macro would open go first
+            if len(kept) <= FX_SLOTS:
+                break
+            kept.remove(k)
         if len(kept) > FX_SLOTS:   # too many: a bus nothing sends to is silent in Serum too, so its effects go first
             silent = [k for k in kept if k[0] in (1, 2) and self.bus_send[k[0] - 1] == 0]
             for k in silent[:len(kept) - FX_SLOTS]:

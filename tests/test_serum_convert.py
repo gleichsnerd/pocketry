@@ -890,9 +890,13 @@ class Converting(unittest.TestCase):
         self.assertEqual(v["fx1_mix"], 0.0)
         dests = [sc.P_DESTS[int(v[f"mod{k}_dest"])] for k in (1, 2)]
         self.assertEqual(dests, ["FX 1 MIX", "FX 3 MIX"])
-        doc["Macro0"] = {"plainParams": {"kParamValue": 0.0}}   # the macro down: the reverb stays dry, so out
+        doc["Macro0"] = {"plainParams": {"kParamValue": 0.0}}   # the macro down: silent now, kept for the macro to open
         v = self.convert(doc).values
-        self.assertEqual([sc.FX_TYPES[int(v[f"fx{k}_type"])] for k in (1, 2, 3)], ["DELAY", "CHORUS", "OFF"])
+        self.assertEqual([sc.FX_TYPES[int(v[f"fx{k}_type"])] for k in (1, 2, 3)], ["REVERB", "DELAY", "CHORUS"])
+        self.assertEqual(v["fx1_mix"], 0.0)
+        doc["FXRack0"]["FX"] += [{"FXDelay": {"plainParams": {"kParamWet": 30.0}}, "type": 1}] * 11   # no slots to spare: it goes first
+        v = self.convert(doc).values
+        self.assertNotIn("REVERB", [sc.FX_TYPES[int(v[f"fx{k}_type"])] for k in range(1, 13)])
 
     def test_warps_from_the_sub_the_other_oscillator_and_distortions(self):
         doc = preset_doc()
