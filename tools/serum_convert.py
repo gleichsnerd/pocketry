@@ -190,7 +190,7 @@ SRC_UNISON = (39, 40)
 UNISON_SRC_MEAN = 0.5
 UNISON_BLEND = 0.37
 FLANGER_MIX = 2.2   # its wet against the dry: the tangent of an eighth of a turn x WET ^ this (t389)
-PHASER_REST, PHASER_CENTRE = (37.0, 1260.0, 6.0, 100.0), 1.7   # DEPTH, FREQ, POLES, WIDTH left alone (fitted)
+PHASER_REST, PHASER_CENTRE = (37.0, 590.0, 4.0, 100.0), (3.75, 2.2)   # DEPTH, FREQ, POLES, WIDTH left alone; centre over FREQ at 2 poles, at more
 BUS_SEND_POWER = 3.0
 DELAY_BW = 1.6     # the delay's band in octaves over its BW setting (t390)
 CHORUS_FILT = 1.5   # Prism's wet cut over Serum's Filt for the same fall above it (t57, harmonic by harmonic)
@@ -791,16 +791,20 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
              clamp((lo - 0.1) / 9.9, 0, 1), min(width, 360 - width) / 180, 0.5]
         return "FLANGER", k, {"kParamRate": 0, "kParamDepth": 1, "kParamFeedback": 2, "kParamWidth": 4}
     if kind == "FXPhaser":
-        # measured on noise (t389), each against Prism's own: FEEDBACK is the share fed back (80 left
-        # alone: 2.7 dB louder than with none), DEPTH the sweep's reach (none holds it still; left
-        # alone about a third of full), FREQ its centre (Prism's sits 1.7 x higher for the same
-        # crests), POLES the stages, WIDTH the sides apart in degrees, RATE in Hz
+        # measured on a low saw against itself dry, DEPTH none (t396): a chain of twice POLES equal
+        # first-order allpasses beside the dry, which is what Prism's phaser is: with no feedback
+        # its notches sit at the centre x tan of the odd sixteenths of a quarter turn (2 poles: 906
+        # and 5350 Hz; 4, as left alone: 247, 824, 2060, 7000; 12: twelve from 82 Hz to 14 kHz).
+        # The centre is FREQ x 2.2 (3.75 with 2 poles; 590 Hz left alone, as fitted). FEEDBACK is
+        # the share fed back (80 left alone), DEPTH the sweep's reach (about a third left alone,
+        # t389), WIDTH the sides apart in degrees, RATE in Hz
         width = q.get("kParamWidth", PHASER_REST[3]) % 360
         rate = q.get("kParamRate") if q.get("kParamBeatSync", 0.0) < 0.5 else None
+        poles = clamp(round(q.get("kParamNumPoles", PHASER_REST[2])), 1, 16)
+        centre = q.get("kParamFreq", PHASER_REST[1]) * (PHASER_CENTRE[0] if poles <= 2 else PHASER_CENTRE[1])
         k = [0.3 if rate is None else norm_log(clamp(rate, 0.02, 10), 0.02, 10),
              clamp(q.get("kParamDepth", PHASER_REST[0]) / 100 * 0.8, 0, 1), clamp(q.get("kParamFeedback", 80.0) / 100, 0, 1),
-             norm_log(clamp(q.get("kParamFreq", PHASER_REST[1]) * PHASER_CENTRE, 100, 8000), 100, 8000),
-             clamp((round(q.get("kParamNumPoles", PHASER_REST[2])) - 2) / 10, 0, 1), min(width, 360 - width) / 180]
+             norm_log(clamp(centre, 100, 8000), 100, 8000), clamp((2 * poles - 2) / 30, 0, 1), min(width, 360 - width) / 180]
         return "PHASER", k, {"kParamRate": 0, "kParamDepth": 1, "kParamFeedback": 2, "kParamFreq": 3}
     if kind == "FXComp":
         if q.get("kParamMultiband", 0) >= 0.5:

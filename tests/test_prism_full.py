@@ -353,6 +353,22 @@ class Full(unittest.TestCase):
         self.assertTrue(loud)
         self.assertAlmostEqual(loud[-1] / SR, 0.31, delta=0.03)    # one echo, 300 ms on
 
+    def test_the_phaser_cuts_a_notch_for_every_two_stages(self):
+        """Held still with no feedback, PHASER beside the dry is a chain of equal first-order
+        allpasses: 4 stages centred on 1 kHz notch 414 Hz and 2414 Hz and leave 1 kHz whole."""
+        def level(hz, **k):
+            s = self.synth(f1_type=1, f1_cutoff=min(hz * 1.3, 20000.0), fx3_type=FX.index("PHASER"), fx3_b=0.0, fx3_c=0.0,
+                           fx3_d=math.log(1000 / 100) / math.log(80), **k)
+            note = 69 + 12 * math.log2(hz / 440)
+            s.e.note_on(int(round(note)), 0.9)
+            return rms(s.left(SR // 2)[SR // 4:])
+        for stages_knob, notches in ((1 / 15, (414.2, 2414.2)), (3 / 15, (198.9, 668.2, 1496.6, 5027.3))):
+            for hz in notches:
+                dry, wet = level(hz, fx3_mix=0.0, fx3_e=stages_knob), level(hz, fx3_mix=0.5, fx3_e=stages_knob)
+                self.assertLess(20 * math.log10(wet / dry), -6.0, (stages_knob, hz))
+            dry, wet = level(1000.0, fx3_mix=0.0, fx3_e=stages_knob), level(1000.0, fx3_mix=0.5, fx3_e=stages_knob)
+            self.assertGreater(20 * math.log10(wet / dry), 3.0)        # the dry and the copy together at the centre
+
     def test_grains_of_a_stereo_sample_keep_its_two_sides(self):
         s = self.synth(a_type=2, a_level=0.8, f1_type=0, a_width=0.0, a_detune=0.0)
         mid = sine(261.63, 0.5)

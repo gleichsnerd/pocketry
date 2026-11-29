@@ -542,8 +542,15 @@ class Converting(unittest.TestCase):
         self.assertEqual(sc.flanger_mix(0.0), (0.0, 0.0))
         name, k, _ = sc.fx_knobs("FXPhaser", {"kParamFeedback": 90.0, "kParamNumPoles": 12.0, "kParamFreq": 200.0,
                                               "kParamDepth": 0.0, "kParamRate": 2.0, "kParamWidth": 180.0}, [])
-        self.assertEqual((name, k[1], k[2], k[4], k[5]), ("PHASER", 0.0, 0.9, 1.0, 1.0))
-        self.assertAlmostEqual(100 * 80 ** k[3], 200 * sc.PHASER_CENTRE, delta=1)
+        self.assertEqual((name, k[1], k[2], k[5]), ("PHASER", 0.0, 0.9, 1.0))
+        self.assertEqual(2 + 2 * round(k[4] * 15), 24)                                    # twice POLES first-order stages
+        self.assertAlmostEqual(100 * 80 ** k[3], 200 * 2.2, delta=1)                      # the centre over FREQ
+        two = sc.fx_knobs("FXPhaser", {"kParamNumPoles": 2.0, "kParamFreq": 400.0}, [])[1]
+        self.assertEqual(2 + 2 * round(two[4] * 15), 4)
+        self.assertAlmostEqual(100 * 80 ** two[3], 400 * 3.75, delta=2)
+        rest = sc.fx_knobs("FXPhaser", {}, [])[1]                                         # left alone: 4 poles about 1.3 kHz
+        self.assertEqual(2 + 2 * round(rest[4] * 15), 8)
+        self.assertAlmostEqual(100 * 80 ** rest[3], 1298, delta=3)
         self.assertAlmostEqual(k[0], sc.norm_log(2.0, 0.02, 10), places=3)
         self.assertEqual(sc.fx_knobs("FXPhaser", {}, [])[1][2], 0.8)                      # 80 fed back, left alone
 
