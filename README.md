@@ -1259,7 +1259,9 @@ fx, path)` (host/prism_parts.py); projects keep them, and so do presets
 saved from the slot (`"wavetables"`, `"samples"`, `"noise"`, `"lfo_shapes"`,
 `"irs"`, by path, beside the preset or not). The device profile's
 `{"prism": {"max_unison": 6, "max_ir_seconds": 1.5}}` holds a handheld to
-what it can play. Six factory presets: Wide saws, Glass pad, Reese, Pluck,
+what it can play (left alone an impulse runs to 12 seconds: past its first
+sixth of a second it is convolved in long blocks, a share at a time, which
+costs a seventh of what four seconds used to). Six factory presets: Wide saws, Glass pad, Reese, Pluck,
 Wobble, Comb bell.
 
 **Drone** (`pk_drone`) makes drones. Each key held sounds up to four
@@ -1618,7 +1620,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 987 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 989 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

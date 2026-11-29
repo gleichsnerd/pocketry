@@ -2320,7 +2320,7 @@ static void *prism_create(const pk_ctx *ctx) {
     m->rng = 0x9e3779b9u;
     m->lfo_rng = 0x6a09e667u;
     m->max_uni = UNI;
-    m->max_ir = 4.f;
+    m->max_ir = 12.f; /* (long ones are taken in two stages: see CV_T) */
     m->nz_stream = -1;
     m->combs = (float *)calloc((size_t)PK_POLY_VOICES * 2 * 2 * COMB_MAX, sizeof(float));
     int ok = m->combs != NULL;

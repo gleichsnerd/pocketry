@@ -54,7 +54,16 @@ enum { FX_OFF, FX_REVERB, FX_DELAY, FX_CHORUS, FX_FLANGER, FX_PHASER, FX_COMP, F
 #define FX_RV_LINES 8
 #define CV_B 256 /* convolution block: also its latency */
 #define CV_N (2 * CV_B)
+/* A long impulse is taken in two stages: its first 2 x CV_T samples in the small blocks, at once;
+ * the rest in blocks of CV_T, each worked out a sixteenth at a time over the CV_T samples before
+ * it is due (the tail lies 2 x CV_T back, so there is that long to do it). Twelve seconds then
+ * cost a seventh of what four did in small blocks alone. */
+#define CV_T 4096
+#define CV_TN (2 * CV_T)
+#define CV_TH (CV_T + 1)             /* the half of a real signal's spectrum that is kept */
+#define CV_STEPS (CV_T / CV_B)
 
+#define FX_CV_WORK (2 * CV_TN + 4 * CV_TH + 2 * CV_T + 2 * CV_TN)
 typedef struct { float b0, b1, b2, a1, a2, z1[2], z2[2]; } fx_bq;
 typedef struct {
     int parts, ch;         /* partitions of CV_B; IR channels */
@@ -65,6 +74,11 @@ typedef struct {
     float out[2][CV_B];    /* the block being played */
     int fill;
     float re[CV_N], im[CV_N], accr[CV_N], acci[CV_N];
+    int tparts, tuse;      /* the tail: partitions of CV_T past the first 2 x CV_T samples, and how many this job takes */
+    float *th;             /* ch x tparts x (re, im) CV_TH */
+    float *tfdl;           /* 2 x tparts x (re, im) CV_TH: the input's long spectra, newest first */
+    float *twork;          /* tin 2 x CV_TN, tacc 2 x (re, im) CV_TH, tout 2 x CV_T, scratch (re, im) CV_TN */
+    int thead, tstep, tjob; /* newest long spectrum; small blocks into this long one; a job under way */
 } fx_conv;
 typedef struct {
     int type;              /* what the memory holds: a different one starts clean */
@@ -133,6 +147,11 @@ static void fx_clear(pfx *f) {
         memset(f->cv->in, 0, sizeof(f->cv->in));
         memset(f->cv->out, 0, sizeof(f->cv->out));
         f->cv->fill = 0;
+        if (f->cv->tparts) {
+            memset(f->cv->tfdl, 0, sizeof(float) * 2 * (size_t)f->cv->tparts * 2 * CV_TH);
+            memset(f->cv->twork, 0, sizeof(float) * FX_CV_WORK);
+            f->cv->thead = f->cv->tstep = f->cv->tjob = 0;
+        }
     }
     SHOW(f->pk, 0.f);
 }
@@ -147,6 +166,9 @@ static void fx_conv_free(fx_conv *c) {
     if (!c) return;
     free(c->h);
     free(c->fdl);
+    free(c->th);
+    free(c->tfdl);
+    free(c->twork);
     free(c);
 }
 static void fx_free(pfx *f) {
@@ -165,10 +187,17 @@ static fx_conv *fx_conv_make(const float *ir, int frames, int ch, float rate, fl
     fx_conv *c = (fx_conv *)calloc(1, sizeof(fx_conv));
     if (!c) return NULL;
     c->ch = ch;
-    c->parts = (n + CV_B - 1) / CV_B;
+    const int head = n < 2 * CV_T ? n : 2 * CV_T; /* what the small blocks take */
+    c->parts = (head + CV_B - 1) / CV_B;
+    c->tparts = n > head ? (n - head + CV_T - 1) / CV_T : 0;
     c->h = (float *)calloc((size_t)ch * c->parts * 2 * CV_N, sizeof(float));
     c->fdl = (float *)calloc((size_t)2 * c->parts * 2 * CV_N, sizeof(float));
-    if (!c->h || !c->fdl) {
+    if (c->tparts) {
+        c->th = (float *)calloc((size_t)ch * c->tparts * 2 * CV_TH, sizeof(float));
+        c->tfdl = (float *)calloc((size_t)2 * c->tparts * 2 * CV_TH, sizeof(float));
+        c->twork = (float *)calloc(FX_CV_WORK, sizeof(float));
+    }
+    if (!c->h || !c->fdl || (c->tparts && (!c->th || !c->tfdl || !c->twork))) {
         fx_conv_free(c);
         return NULL;
     }
@@ -195,11 +224,86 @@ static fx_conv *fx_conv_make(const float *ir, int frames, int ch, float rate, fl
             }
             wt_fft(re, im, CV_N, 0);
         }
+    if (c->tparts) { /* the tail's partitions, each CV_T of the impulse in a frame twice as long */
+        float *re = c->twork + 2 * CV_TN + 4 * CV_TH + 2 * CV_T, *im = re + CV_TN;
+        for (int k = 0; k < ch; k++)
+            for (int p = 0; p < c->tparts; p++) {
+                memset(re, 0, sizeof(float) * 2 * CV_TN);
+                for (int i = 0; i < CV_T; i++) {
+                    int at = head + p * CV_T + i;
+                    if (at >= n) break;
+                    float x = (float)at * rate / sr;
+                    int i0 = (int)x;
+                    float fr = x - (float)i0, a = ir[(size_t)i0 * ch + k], b = i0 + 1 < frames ? ir[(size_t)(i0 + 1) * ch + k] : 0.f;
+                    re[i] = (a + (b - a) * fr) * norm;
+                }
+                wt_fft(re, im, CV_TN, 0);
+                float *hr = c->th + ((size_t)k * c->tparts + p) * 2 * CV_TH;
+                memcpy(hr, re, sizeof(float) * CV_TH);
+                memcpy(hr + CV_TH, im, sizeof(float) * CV_TH);
+            }
+        memset(re, 0, sizeof(float) * 2 * CV_TN);
+    }
     return c;
+}
+/* The tail's share of one small block: take the block in, add what is due, and do a sixteenth of
+ * the long block under way. `length` (0-1 of the whole impulse) cuts the tail short too. */
+static void fx_conv_tail(fx_conv *c, const float *inl, const float *inr, float *outl, float *outr, float length) {
+    float *tin = c->twork, *tacc = tin + 2 * CV_TN, *tout = tacc + 4 * CV_TH, *sre = tout + 2 * CV_T, *sim = sre + CV_TN;
+    const int j = c->tstep;
+    for (int ch = 0; ch < 2; ch++) {
+        memcpy(tin + (size_t)ch * CV_TN + CV_T + j * CV_B, ch ? inr : inl, sizeof(float) * CV_B);
+        float *out = ch ? outr : outl;
+        const float *due = tout + (size_t)ch * CV_T + j * CV_B;
+        for (int i = 0; i < CV_B; i++) out[i] += due[i];
+    }
+    if (c->tjob) { /* this step's share of the partitions, into the sum */
+        const int a = c->tuse * j / CV_STEPS, b = c->tuse * (j + 1) / CV_STEPS;
+        for (int ch = 0; ch < 2; ch++) {
+            float *ar = tacc + (size_t)ch * 2 * CV_TH, *ai = ar + CV_TH;
+            const int hk = c->ch == 2 ? ch : 0;
+            for (int p = a; p < b; p++) {
+                const float *xr = c->tfdl + ((size_t)ch * c->tparts + (c->thead + p) % c->tparts) * 2 * CV_TH, *xi = xr + CV_TH;
+                const float *hr = c->th + ((size_t)hk * c->tparts + p) * 2 * CV_TH, *hi = hr + CV_TH;
+                for (int i = 0; i < CV_TH; i++) {
+                    ar[i] += xr[i] * hr[i] - xi[i] * hi[i];
+                    ai[i] += xr[i] * hi[i] + xi[i] * hr[i];
+                }
+            }
+        }
+    }
+    if (++c->tstep < CV_STEPS) return;
+    c->tstep = 0;
+    for (int ch = 0; ch < 2; ch++) { /* the long block is whole: what was summed comes due, and the next begins */
+        float *ar = tacc + (size_t)ch * 2 * CV_TH, *ai = ar + CV_TH, *out = tout + (size_t)ch * CV_T;
+        if (c->tjob) {
+            for (int i = 0; i < CV_TH; i++) sre[i] = ar[i], sim[i] = ai[i];
+            for (int i = 1; i < CV_T; i++) sre[CV_TN - i] = ar[i], sim[CV_TN - i] = -ai[i]; /* a real signal's other half */
+            wt_fft(sre, sim, CV_TN, 1);
+            for (int i = 0; i < CV_T; i++) out[i] = sre[CV_T + i] / (float)CV_TN;
+        } else {
+            memset(out, 0, sizeof(float) * CV_T);
+        }
+        memset(ar, 0, sizeof(float) * 2 * CV_TH);
+    }
+    c->thead = (c->thead + c->tparts - 1) % c->tparts;
+    for (int ch = 0; ch < 2; ch++) {
+        float *buf = tin + (size_t)ch * CV_TN;
+        memcpy(sre, buf, sizeof(float) * CV_TN);
+        memset(sim, 0, sizeof(float) * CV_TN);
+        wt_fft(sre, sim, CV_TN, 0);
+        float *xr = c->tfdl + ((size_t)ch * c->tparts + c->thead) * 2 * CV_TH;
+        memcpy(xr, sre, sizeof(float) * CV_TH);
+        memcpy(xr + CV_TH, sim, sizeof(float) * CV_TH);
+        memmove(buf, buf + CV_T, sizeof(float) * CV_T);
+    }
+    int use = (int)ceilf(length * (float)(c->parts * CV_B + c->tparts * CV_T) - (float)(c->parts * CV_B)) / CV_T + 1;
+    c->tuse = length >= 0.999f ? c->tparts : use < 0 ? 0 : use > c->tparts ? c->tparts : use;
+    c->tjob = c->tuse > 0;
 }
 /* One block of CV_B through the convolution: in[ch] the new block, out[ch] the result. */
 static void fx_conv_block(fx_conv *c, const float *inl, const float *inr, float *outl, float *outr, float length) {
-    int use = (int)ceilf(length * (float)c->parts);
+    int use = (int)ceilf(length * (float)(c->parts * CV_B + c->tparts * CV_T) / (float)CV_B); /* of the whole impulse */
     if (use < 1) use = 1;
     if (use > c->parts) use = c->parts;
     c->head = (c->head + c->parts - 1) % c->parts;
@@ -228,6 +332,7 @@ static void fx_conv_block(fx_conv *c, const float *inl, const float *inr, float 
         float *out = ch ? outr : outl;
         for (int i = 0; i < CV_B; i++) out[i] = c->accr[CV_B + i] / (float)CV_N; /* overlap-save: the second half */
     }
+    if (c->tparts) fx_conv_tail(c, inl, inr, outl, outr, length);
 }
 
 /* ---- the effects, each on n stereo frames in place (wet), with knobs k[0..5] ---------------- */

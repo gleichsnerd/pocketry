@@ -551,7 +551,7 @@ CONV_DECAY_DB = 5.1 / 40   # dB a second, for each point DECAY sits under 50
 CONV_LEVEL_DB = -12.0   # Serum 18 dB under the impulse as recorded; Prism 6 dB under its evened-out one
 
 
-def shape_ir(path: Path, size: float, keep: float = 4.0, sr: float = 48000.0, decay=None, predelay: float = 0.0):
+def shape_ir(path: Path, size: float, keep: float = 12.0, sr: float = 48000.0, decay=None, predelay: float = 0.0):
     """Serum's convolve, measured clean (t384, against a plain convolution of its own dry sound):
     SIZE is how fast the impulse plays, its length x (SIZE / 100) ^ 0.7 and pitched up to match
     (Cold Abyss at 18 is 0.3 of its 12 s, 1.7 octaves up: the air over spiralling); and the result

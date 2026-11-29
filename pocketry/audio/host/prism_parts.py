@@ -38,7 +38,7 @@ def limits(profile: dict) -> tuple[int, float, int]:
     """(most unison voices, longest impulse response in seconds, worker threads) for this device."""
     p = (profile or {}).get("prism", {})
     auto = max(0, min(3, (os.cpu_count() or 1) - 1))
-    return int(p.get("max_unison", 16)), float(p.get("max_ir_seconds", 4.0)), int(p.get("threads", auto))
+    return int(p.get("max_unison", 16)), float(p.get("max_ir_seconds", 12.0)), int(p.get("threads", auto))
 
 
 def side_of(path, frames: int):

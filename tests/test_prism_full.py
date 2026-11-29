@@ -415,6 +415,32 @@ class Full(unittest.TestCase):
         self.assertTrue(loud)
         self.assertGreater(loud[-1] + 240, 2400)          # the tap, late by its 50 ms (and the block)
 
+    def test_a_long_impulse_rings_to_its_end(self):
+        """Past its first sixth of a second an impulse is taken in long blocks, a share at a time:
+        taps a second, three and seven seconds in come back when they are due and as loud."""
+        s = self.synth(f1_type=0, fx2_type=FX.index("CONVOLVE"), fx2_mix=1.0, fx2_a=1.0, fx2_c=0.0, fx2_d=1.0, fx2_e=0.5,
+                       env_release=5.0, env_attack=0.5)
+        taps = {2400: 1.0, SR: 0.8, 3 * SR + 1234: 0.6, 7 * SR + 77: 0.5}
+        ir = [0.0] * (7 * SR + 4800)
+        for at in range(9600, len(ir), 9600):            # (a quiet tap every fifth of a second keeps the rack awake)
+            ir[at] = 0.05
+        for at, g in taps.items():
+            ir[at] = g
+        self.load(s, [7194.0, 1.0, 1.0, float(SR)] + ir)
+        s.e.note_on(57, 0.9)
+        s.left(480)
+        s.e.note_off(57)
+        x = s.left(8 * SR)
+        def burst(at):   # the 10 ms blip, as it comes back for the tap `at` samples in
+            return rms(x[at - 480:at + 960])
+        first = burst(2400)
+        self.assertGreater(first, 0.001)
+        for at, g in taps.items():
+            self.assertAlmostEqual(burst(at) / first, g, delta=0.03)
+        for at in (2 * SR + 9600, 5 * SR + 9600, 6 * SR + 19200):           # and the quiet ones between, as quiet
+            self.assertAlmostEqual(burst(at) / first, 0.05, delta=0.01)
+        self.assertLess(rms(x[2 * SR + 2400:2 * SR + 7200]), first * 0.005)  # with nothing where there is none
+
     def test_a_stereo_impulse_keeps_its_two_sides(self):
         s = self.synth(f1_type=0, a_unison=1, fx2_type=FX.index("CONVOLVE"), fx2_mix=1.0, fx2_a=1.0, fx2_c=0.0,
                        fx2_d=1.0, fx2_e=0.5)
@@ -941,7 +967,7 @@ class InTheApp(AppCase):
         from pocketry.audio.host import prism_parts
         self.assertEqual(prism_parts.limits({"prism": {"max_unison": 4, "max_ir_seconds": 1.5, "threads": 2}}), (4, 1.5, 2))
         uni, ir, threads = prism_parts.limits({})
-        self.assertEqual((uni, ir), (16, 4.0))
+        self.assertEqual((uni, ir), (16, 12.0))   # long impulses are taken in two stages now
         self.assertTrue(0 <= threads <= 3)                          # one less than the cores, at most three
 
     def test_streamed_voices_on_workers(self):
