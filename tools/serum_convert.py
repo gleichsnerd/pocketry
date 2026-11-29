@@ -437,6 +437,12 @@ REVERB_DELAY_RT = {"kHall": ([0, 10, 50, 100, 240], [1.2, 1.84, 4.77, 14.6, 82.0
                    "kSpace": ([0, 0.5, 25, 90, 250], [0.6, 0.69, 1.07, 2.52, 8.0], 1.14),
                    # Abyss at Size 35 (t399: Delay 0 dies in 0.27 s, left alone 3.8, 90 5.6)
                    "kAbyss": ([0, 30, 90, 250], [0.27, 3.77, 5.6, 12.0], 3.77)}
+# FreqB darkens the tail the higher it is (t400: 1.6-6.4 kHz 9, 13 and 22 dB under 100-400 Hz at
+# 0, 35 and 80), as the plate's does; Prism's DAMP that much of it; left alone it sits near 35
+REVERB_DAMP, REVERB_DAMP_REST, REVERB_DAMP_AT = 0.8, 20.0, 0.0
+HALL_BLOOM = (0.2, 0.4)   # seconds Hall holds before it falls, at Size 0 and 50 (t399)
+HALL_BLOOM_ON = False
+HALL_WET, HALL_SMALL_DB, HALL_CUT_RT = 2.5, 6.0, 0.75   # t399, t400
 HALL_SIZE_RT = 0.6   # Hall's decay at Size 0 against its own at 50 (t399)
 ABYSS_SIZE_RT = ([0, 20, 35, 80, 100], [0.25, 0.43, 1.0, 3.42, 4.5])   # Abyss's decay against Size 35's (t399)
 
@@ -460,7 +466,14 @@ def reverb_wet_db(rtype: str, rt: float) -> float:
         return ys[i] + (ys[i + 1] - ys[i]) * math.log(r / xs[i]) / math.log(xs[i + 1] / xs[i])
     if rtype in REVERB_WET_FLAT:
         return REVERB_WET_FLAT[rtype]
-    return (-12.7 if rtype == "kAbyss" else 0.0) + 4.6 * math.log10(max(rt, 0.1) / 2.8)
+    return (-12.7 if rtype == "kAbyss" else HALL_WET if rtype == "kHall" and HALL_BLOOM_ON else 0.0) \
+        + 4.6 * math.log10(max(rt, 0.1) / 2.8)
+
+
+def hall_size_db(q: dict) -> float:
+    """A small Hall (under Size 20) comes out louder in Prism than in Serum (Size 0: 6 dB, t399):
+    dB off its wet."""
+    return -HALL_SMALL_DB * max(1 - q.get("kParamSize", 50.0) / 20, 0.0) if HALL_BLOOM_ON else 0.0
 
 
 def reverb_rt(rtype: str, q: dict) -> float:
@@ -472,8 +485,10 @@ def reverb_rt(rtype: str, q: dict) -> float:
         return math.exp(math.log(ys[i]) + u * (math.log(ys[i + 1]) - math.log(ys[i])))
     if rtype == "kSpace":   # Delay's decay, at Size 50: bare it rings 0.85 s, not 1.14
         return _delay_rt(rtype, q) * (max(size, 5.0) / 50) ** 0.8
-    if rtype == "kHall":    # Delay's decay, Size shortening it below its own 50 (0.6 x at 0: t399)
-        return _delay_rt(rtype, q) * HALL_SIZE_RT ** (1 - min(q.get("kParamSize", 50.0), 50.0) / 50)
+    if rtype == "kHall" and HALL_BLOOM_ON:    # Delay's decay, Size shortening it below its own 50 (0.6 x at 0: t399), and
+        # the low cut (Freq) too, from 20 up (0.7 x at 60: t400)
+        cut = 1 - HALL_CUT_RT * max(q.get("kParamFreq", 0.0) - 20, 0) / 100
+        return _delay_rt(rtype, q) * HALL_SIZE_RT ** (1 - min(q.get("kParamSize", 50.0), 50.0) / 50) * max(cut, 0.3)
     if rtype == "kAbyss":   # Delay's decay at Size 35, and Size's own share on top (t399)
         xs, ys = ABYSS_SIZE_RT
         sz = clamp(q.get("kParamSize", REVERB_SIZE_DEFAULT), xs[0], xs[-1])
@@ -787,15 +802,16 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         # Hall's decay also hangs on its damping and low cut (frosted piano at Delay 22 rings 1.9 s,
         # melancholy at 31 4.0, worlds apart at 61 only 2.3: t232-t234), unmapped, so Hall keeps Size
         # as its decay, which matches the factory presets best; the others take their measured decay
-        rt = reverb_rt(rtype, q) if rtype in ("kSpace", "kVintage", "kAbyss") else None
+        rt = reverb_rt(rtype, q) if rtype in ("kSpace", "kVintage", "kAbyss") or (rtype == "kHall" and HALL_BLOOM_ON) else None
         k = [size, size if rt is None else norm_log(clamp(rt, 0.3, 20), 0.3, 20),
-             1 - q.get("kParamFreqB", 50.0) / 100,
+             (clamp(REVERB_DAMP_AT + q.get("kParamFreqB", REVERB_DAMP_REST) / 100 * REVERB_DAMP, 0, 1) if rtype == "kHall" and REVERB_DAMP > 0
+              else 1 - q.get("kParamFreqB", 50.0) / 100),
              clamp(q.get("kParamPreDelay", 0.0) / 0.25, 0, 1),
              0.0 if rtype == "kSpace" else q.get("kParamWidth", 100.0) / 200, q.get("kParamFreq", 0.0) / 100]
-        # (bare, Hall holds its first level 0.2 s at Size 0 and 0.4 at 50 before it falls, and its
-        # decay is Delay's: t399. Both made the factory presets worse, whose damping and low cut
-        # cut it short, so Hall keeps Size as its decay and Prism's BLOOM stays off until those
-        # are measured)
+        # Hall holds its first level a while before it falls, longer the bigger it is (0.2 s at Size
+        # 0, 0.4 at 50: t399): Prism's BLOOM
+        k.append(clamp((HALL_BLOOM[0] + (HALL_BLOOM[1] - HALL_BLOOM[0]) * min(q.get("kParamSize", 50.0), 60.0) / 50) / 0.7, 0, 1)
+                 if rtype == "kHall" and HALL_BLOOM_ON else 0.0)
         where = {"kParamSize": 0, "kParamFeedback": 1, "kParamFreqB": 2, "kParamPreDelay": 3, "kParamDelay": 3,
                  "kParamWidth": 4, "kParamFreq": 5}
         if rtype == "kPlate":
@@ -1689,7 +1705,7 @@ class Convert:
             else:
                 w = clamp(wet / 100, 0, 1) if wet is not None else FX_MIX_DEFAULT.get(name, 0.3)
                 wdb = reverb_wet_db(q.get("kParamType", "kPlate"), reverb_rt(q.get("kParamType", "kPlate"), q)) \
-                    if name == "REVERB" else 0.0
+                    + (hall_size_db(q) if q.get("kParamType") == "kHall" else 0.0) if name == "REVERB" else 0.0
                 # part wet Serum's reverb gains less on Prism's (t369 at 30%: about 0.4 of the dB)
                 v[f"{n}_mix"] = delay_mix(w) if name == "DELAY" else space_mix(w, wdb * w ** 0.75)
                 # where its wet rests with the macros as they are set (a route from a macro nothing

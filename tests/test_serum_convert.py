@@ -440,6 +440,13 @@ class Converting(unittest.TestCase):
         self.assertAlmostEqual(sc.space_mix(0.5), 0.5)
         self.assertLess(sc.space_mix(0.37), 0.37)
 
+    def test_hall_damping_darkens_as_it_rises(self):
+        # t400: Serum's Hall is darker the higher its FreqB (as its plate is); Prism's DAMP follows
+        k = lambda fb: sc.fx_knobs("FXReverb", {"kParamType": "kHall", "kParamFreqB": fb}, [])[1][2]
+        self.assertLess(k(0.0), k(35.0))
+        self.assertLess(k(35.0), k(80.0))
+        self.assertAlmostEqual(k(0.0), 0.0)
+
     def test_delay_offsets_stretch_each_side(self):
         # t397: OFFSET L 1.5 on a quarter note puts the left at 750 ms and leaves the right at 500
         k = sc.fx_knobs("FXDelay", {"kParamTimeL": 0.083, "kParamOffsetL": 1.5}, [])[1]
