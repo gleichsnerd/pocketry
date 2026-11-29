@@ -547,6 +547,7 @@ def flanger_mix(w: float) -> tuple:
 
 PD_DEPTH = 1.25
 CONV_SIZE_POWER = 0.7
+CONV_SIZE_CAP = 1.33   # past SIZE 150 it slows no further (t395: 150 and 199 ring down alike, 4.3 dB a second)
 CONV_DECAY_DB = 5.1 / 40   # dB a second, for each point DECAY sits under 50
 CONV_LEVEL_DB = -12.0   # Serum 18 dB under the impulse as recorded; Prism 6 dB under its evened-out one
 
@@ -569,7 +570,7 @@ def shape_ir(path: Path, size: float, keep: float = 12.0, sr: float = 48000.0, d
     peak = float(np.abs(x).max())
     if peak > 0:
         x = x / peak   # (Serum seems to: Cold Abyss, peaking at 0.78, came out 1.3 dB over Digital Hall's law)
-    r = clamp(size / 100, 0.01, 2) ** CONV_SIZE_POWER
+    r = min(clamp(size / 100, 0.01, 2) ** CONV_SIZE_POWER, CONV_SIZE_CAP)
     if abs(r - 1) > 0.005:   # played 1 / r times as fast: the spectrum cut (or padded) to the new rate, then resampled
         n = max(16, int(len(x) * r))
         spec = np.fft.rfft(x, axis=0)
@@ -1554,15 +1555,17 @@ class Convert:
         # delay reads closer through its main reverb than beside it); Prism's default is beside
         v["bus_return"] = 1.0
         # each source and filter sends the buses itself (Prism's A > BUS 1 and the rest): a send is
-        # the cube of its level (t394: 32% sends 30 dB under, 100% all of it), at the bus's volume
-        # against where that is left (0.7). A source or filter routed to NONE goes nowhere else
+        # the cube of its level (t394, t395: 32% sends 30 dB under, 60% 13.3, 100% all of it), by
+        # the root of the bus's volume against where that is left (0.7; half of it is 3.1 dB down).
+        # A source's send is taken before the filters, a filter's is what comes out of it (t395: a
+        # low-passed saw's echo comes back bright). A source or filter routed to NONE goes nowhere else
         v["main_send"] = 1.0
         for b in (1, 2):
             vol = clamp(pp(d.get("Global0")).get(f"kParamFXBus{b}Vol", 0.7), 0, 1)
             v[f"bus{b}_send"] = 0.0
             for (name, bb), lvl in self.src_send.items():
                 if bb == b:
-                    v[f"{name}_bus{b}"] = round(clamp(lvl ** BUS_SEND_POWER * vol / 0.7, 0, 1), 4)
+                    v[f"{name}_bus{b}"] = round(clamp(lvl ** BUS_SEND_POWER * math.sqrt(vol / 0.7), 0, 1), 4)
             if any(r == b for r, *_ in kept) and self.bus_send[b - 1] == 0:
                 self.note(f"FX bus {b}: nothing sends to it, so its effects stay quiet (as in Serum)")
         for k in [k for k in reversed(kept) if (k[0], k[1]) in spare]:   # those only a macro would open go first
