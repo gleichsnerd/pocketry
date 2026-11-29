@@ -183,10 +183,10 @@ SRC_ENV = range(2, 6)             # the amp envelope (Env0), then Env1-3
 SRC_LFO = range(6, 16)            # LFO 1-10
 SRC_VEL, SRC_NOTE = 16, 17
 # 39 and 40 read 0 on a single voice (t262, t263, t385: no pitch moved at all) yet 40 to osc A's
-# DETUNE spreads spiralling's six unison voices 4.3 times as wide, steadily (t385, with the route and
-# without): they are per-unison-voice sources. To a DETUNE that is the knob held this far up its route
+# DETUNE spreads spiralling's six unison voices from +-13.5 cents to +-71, evenly and steadily (t385,
+# with the route and without: the knob's own law, the whole route added). To a DETUNE they stand at 1
 SRC_UNISON = (39, 40)
-UNISON_SRC_MEAN = 0.4
+UNISON_SRC_MEAN = 1.0
 # Serum sources that sit still while notes are just played: MIDI controllers. Routes from them
 # are left out: the factory references read that way (home's bipolar fine route from 20, clear
 # sky's pans from 21 and 22), though a lone test render held 20 at its bottom (-100 cents)
@@ -742,8 +742,10 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
              1.0, 0.5]
         return "CHORUS", k, {"kParamRate": 0, "kParamDepth": 1, "kParamDelay": 2, "kParamFeedback": 3}
     if kind == "FXFlanger":
-        # measured: left alone it barely colours and stays near mono
-        return "FLANGER", [0.6, 0.5, 0.6, 0.2, 0.06 * q.get("kParamWidth", 50.0) / 100, 0.5], \
+        # measured: left alone it barely colours and stays near mono, and moves the spectrum hardly at
+        # all (spiralling with it and without, t374: 2.7 dB of movement over time against 2.6, where
+        # Prism's at half depth with feedback drew slow arcs right across it, 3.8 against 2.1)
+        return "FLANGER", [0.6, 0.1, 0.5, 0.6, 0.06 * q.get("kParamWidth", 50.0) / 100, 0.5], \
             {"kParamRate": 0, "kParamDepth": 1, "kParamFeedback": 2, "kParamWidth": 4}
     if kind == "FXPhaser":
         # measured at its defaults: about as wide as Prism's with the sides a seventh of a cycle apart
