@@ -1196,11 +1196,11 @@ pitch: POSITION where in the sound, SCAN moving on through it as it
 plays; a sample held in memory, not a streamed one), each with KEY
 LOW and HIGH, UNISON copies on DETUNE or STACKed on octaves, fifths or a
 chord (major, minor, sus4, maj7, min7, power), KEYTRACK (off: a table plays
-as if every key were middle C), two warps of seventeen kinds (BEND, SYNC, PWM, ASYM, MIRROR,
+as if every key were middle C), two warps of eighteen kinds (BEND, SYNC, PWM, ASYM, MIRROR,
 FLIP, QUANTIZE, PHASE DIST, SELF FM; FM, AM and RING from another
 oscillator, the sub, the noise, or a filter's output a block behind; FOLD,
 DRIVE, LOW- and HIGH-PASS; EVEN/ODD, keeping the even or the odd
-harmonics) and a ROUTE (F1, F2, both FILTERS, or DIRECT past them) with
+harmonics; DEEP FM, FM swung eight times as far, to four cycles) and a ROUTE (F1, F2, both FILTERS, or DIRECT past them) with
 a BALANCE between F1 and F2 when they run side by side. A SUB (sine, triangle,
 saw, square) and NOISE (white with a COLOR, or a sample of its own,
 following the key or not), each routed and balanced too. Two filters of sixteen kinds
@@ -1614,7 +1614,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 979 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 981 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

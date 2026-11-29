@@ -14,7 +14,8 @@
  *   A, B, C: LEVEL (0 = off), OCTAVE, SEMI, FINE, POSITION, WARP (-1..1) with
  *     WARP MODE, WARP 2 with WARP 2 MODE (OFF, BEND, SYNC, PWM, ASYM,
  *     MIRROR, FLIP, QUANTIZE, PHASE DIST, SELF FM, FM, AM, RING, FOLD,
- *     DRIVE, LOW-PASS, HIGH-PASS), WARP SOURCE (what FM, AM and RING take:
+ *     DRIVE, LOW-PASS, HIGH-PASS, EVEN/ODD, DEEP FM: FM eight times as
+ *     far, to four cycles), WARP SOURCE (what FM, AM and RING take:
  *     A, B, C, SUB or NOISE), UNISON (1-16), DETUNE, BLEND (the outer
  *     copies' share), WIDTH, PAN, PHASE and RANDOM (where each note starts;
  *     for a sample, how far its start may wander), TYPE (WAVETABLE or
@@ -114,9 +115,9 @@
 #define MAX_WORKERS 7 /* threads beside the audio thread that may take voices */
 #define SHARE_FROM 40 /* voices x (copies + 2) from which the workers are woken */
 
-#define WARPS "OFF|BEND|SYNC|PWM|ASYM|MIRROR|FLIP|QUANTIZE|PHASE DIST|SELF FM|FM|AM|RING|FOLD|DRIVE|LOW-PASS|HIGH-PASS|EVEN/ODD"
+#define WARPS "OFF|BEND|SYNC|PWM|ASYM|MIRROR|FLIP|QUANTIZE|PHASE DIST|SELF FM|FM|AM|RING|FOLD|DRIVE|LOW-PASS|HIGH-PASS|EVEN/ODD|DEEP FM"
 enum { W_OFF, W_BEND, W_SYNC, W_PWM, W_ASYM, W_MIRROR, W_FLIP, W_QUANT, W_PD, W_SELFFM, W_FM, W_AM, W_RING, W_FOLD,
-       W_DRIVE, W_LP, W_HP, W_EVENODD, W_COUNT };
+       W_DRIVE, W_LP, W_HP, W_EVENODD, W_DEEPFM, W_COUNT };
 #define ROUTES "F1|F2|FILTERS|DIRECT"
 /* UNISON's copies on DETUNE alone, or stacked on these intervals (round again an octave up) */
 #define STACKS "DETUNE|OCTAVES|FIFTHS|MAJOR|MINOR|SUS4|MAJ7|MIN7|POWER"
@@ -613,7 +614,7 @@ typedef struct { /* one oscillator, worked out for a voice's next CR samples */
 static inline double warp_phase(int mode, float a, double p, float *mask);
 static inline int lut_warp(int w) { return w == W_BEND || w == W_ASYM || w == W_MIRROR || w == W_PD; }
 static inline int out_warp(int w) {
-    return w >= W_QUANT && w != W_PD && w != W_SELFFM && w != W_FM && w != W_OFF && w != W_EVENODD;
+    return w >= W_QUANT && w != W_PD && w != W_SELFFM && w != W_FM && w != W_OFF && w != W_EVENODD && w != W_DEEPFM;
 }
 static inline int phase_warp(int w) {
     return w == W_BEND || w == W_SYNC || w == W_PWM || w == W_ASYM || w == W_MIRROR || w == W_FLIP || w == W_PD || w == W_SELFFM;
@@ -766,6 +767,7 @@ static void osc_setup(prism *m, pvoice *v, int w, float note, const float *mod, 
         float a = o->wa[k], aa = fabsf(a);
         o->lut[k] = NULL, o->sync[k] = o->pwm[k] = o->flip[k] = 0.f;
         if (md == W_FM) o->fm += a * 0.5f, o->needs_src = 1;
+        if (md == W_DEEPFM) o->fm += a * 4.f, o->needs_src = 1; /* the same, eight times as far: up to four cycles */
         else if (md == W_SELFFM) o->self_fm += a * 0.5f;
         else if (md == W_AM || md == W_RING) o->needs_src = 1;
         if (md == W_EVENODD && o->kind == 1) o->eo = clampf(o->eo + a, -1.f, 1.f);

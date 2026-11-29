@@ -253,7 +253,7 @@ class Converting(unittest.TestCase):
         v = self.convert().values
         self.assertEqual([sc.FX_TYPES[int(v[f"fx{n}_type"])] for n in range(1, 4)], ["REVERB", "DELAY", "OFF"])
         # Serum's 30% wet, at equal power, a bare plate's tail as much louder as Serum's is
-        self.assertAlmostEqual(v["fx1_mix"], sc.space_mix(0.3, sc.reverb_wet_db("kPlate", sc.reverb_rt("kPlate", {}))))
+        self.assertAlmostEqual(v["fx1_mix"], sc.space_mix(0.3, 0.3 ** 0.75 * sc.reverb_wet_db("kPlate", sc.reverb_rt("kPlate", {}))))
         doc = preset_doc()
         doc["FXRack1"] = {"FX": [{"FXReverb": {"plainParams": {"kParamWet": 100.0}}, "type": 6},
                                  {"FXEQ": {"plainParams": {"kParamGain1": 3.0}}, "type": 7}]}
@@ -543,13 +543,13 @@ class Converting(unittest.TestCase):
         # reverb types: Space is short and mono, Vintage 2.3 s; a set Delay keeps the old mapping
         space = sc.fx_knobs("FXReverb", {"kParamType": "kSpace", "kParamSize": 50.0}, [])[1]
         self.assertAlmostEqual(space[1], sc.norm_log(1.14, 0.3, 20), places=4)   # Delay left alone: 1.1 s
-        self.assertAlmostEqual(sc.reverb_rt("kSpace", {"kParamDelay": 90.0}), 2.52, places=2)
+        self.assertAlmostEqual(sc.reverb_rt("kSpace", {"kParamDelay": 90.0, "kParamSize": 50.0}), 2.52, places=2)
         self.assertAlmostEqual(sc.reverb_rt("kHall", {"kParamDelay": 100.0}), 14.6, places=1)
-        self.assertEqual(sc.reverb_rt("kVintage", {"kParamDelay": 250.0}), 2.5)   # Delay does nothing
+        self.assertAlmostEqual(sc.reverb_rt("kVintage", {"kParamDelay": 250.0, "kParamSize": 50.0}), 2.5)   # Delay does nothing
         self.assertEqual(space[4], 0.0)
         hall = sc.fx_knobs("FXReverb", {"kParamType": "kHall", "kParamSize": 40.0}, [])[1]
         self.assertAlmostEqual(hall[1], 0.4)
-        vint = sc.fx_knobs("FXReverb", {"kParamType": "kVintage", "kParamSize": 40.0, "kParamDelay": 30.0}, [])[1]
+        vint = sc.fx_knobs("FXReverb", {"kParamType": "kVintage", "kParamSize": 50.0, "kParamDelay": 30.0}, [])[1]
         self.assertAlmostEqual(vint[1], sc.norm_log(2.5, 0.3, 20), places=4)   # 2.5 s whatever Delay says
         # source 59 is a third note random
         self.assertEqual(sc.SRC_RANDOM[59], "NOTE RANDOM")
@@ -723,7 +723,9 @@ class Converting(unittest.TestCase):
 
     def test_a_plates_low_cut_damping_and_width(self):
         k = sc.fx_knobs("FXReverb", {"kParamSize": 50.0}, [])[1]
-        self.assertGreater(k[1], 0.85)                    # rings about 12 s
+        self.assertAlmostEqual(k[1], sc.norm_log(7.0, 0.3, 20), places=4)   # rings 7 s at Size 50
+        small = sc.fx_knobs("FXReverb", {"kParamSize": 25.0}, [])[1]
+        self.assertAlmostEqual(small[1], sc.norm_log(1.45, 0.3, 20), places=4)   # and 1.45 s at 25
         self.assertAlmostEqual(k[2], 0.0)                 # FreqB unset: open
         self.assertAlmostEqual(k[4], 0.12)                # Width unset: narrow
         k = sc.fx_knobs("FXReverb", {"kParamSize": 50.0, "kParamFreqB": 66.0, "kParamWidth": 39.0}, [])[1]
@@ -905,7 +907,16 @@ class Converting(unittest.TestCase):
         self.assertEqual((v["a_warp_mode"], v["a_warp_src"]), (float(sc.WARPS.index("RING")), 2.0))   # A's other: C
         doc["Oscillator0"]["WTOsc0"]["plainParams"] = {"kParamWarp": 0.5, "kParamWarpMenu": "kPD_OSC"}
         v = self.convert(doc).values
-        self.assertEqual((v["a_warp_mode"], v["a_warp_src"]), (float(sc.WARPS.index("FM")), 1.0))     # PD by B
+        self.assertEqual((v["a_warp_mode"], v["a_warp_src"]), (float(sc.WARPS.index("DEEP FM")), 1.0))   # PD by B
+        self.assertAlmostEqual(v["a_warp"], 1.25 * 0.5 ** 3)                    # deepening as the knob's cube
+        doc["Oscillator0"]["WTOsc0"]["plainParams"] = {"kParamWarp": 0.8, "kParamWarpMenu": "kPD_SUB",
+                                                       "kParamWarpMenu2": "kPD_OSC"}
+        v = self.convert(doc).values
+        self.assertEqual(v["a_warp_src"], 3.0)                                  # the warp at work keeps the source
+        doc = preset_doc()
+        doc["Oscillator4"] = {"plainParams": {"kParamEnable": 1.0, "kParamVolume": 0.5}}
+        self.assertEqual(self.convert(doc).values["sub_route"], self.convert(doc).route_of(4))
+        self.assertEqual(sc.ROUTE_DEFAULT[4], "kRoutingDestDirect")             # the sub goes straight out (t381)
         doc["Oscillator0"]["WTOsc0"]["plainParams"] = {"kParamWarp": 0.5, "kParamWarpMenu": "kRM_FILT2"}
         v = self.convert(doc).values
         self.assertEqual((v["a_warp_mode"], v["a_warp_src"]), (float(sc.WARPS.index("RING")), 6.0))   # by filter 2
@@ -954,6 +965,21 @@ class Converting(unittest.TestCase):
         slow = sc.fx_knobs("FXComp", {"kParamRatio": 1e6, "kParamAttack": 343.0}, [])[1]
         self.assertAlmostEqual(slow[2], 0.0)                         # ATTACK goes for nothing at the top of RATIO
         self.assertGreater(sc.fx_knobs("FXComp", {"kParamRatio": 4.0, "kParamAttack": 343.0}, [])[1][2], 0.9)
+
+    def test_convolve_size_fades_the_impulse(self):
+        import wave
+        path = self.dir / "ir.wav"
+        with wave.open(str(path), "wb") as w:             # two seconds, level throughout
+            w.setnchannels(1), w.setsampwidth(2), w.setframerate(48000)
+            w.writeframes(struct.pack("<96000h", *([8000, -8000] * 48000)))
+        rate, chans, db = sc.shape_ir(path, 25.0)
+        n = len(chans[0])
+        self.assertAlmostEqual(n / 96000, 0.25 ** 0.7, delta=0.01)        # length x (SIZE / 100) ^ 0.7
+        self.assertAlmostEqual(abs(chans[0][n // 2]) / abs(chans[0][0]), 0.25, delta=0.01)   # (1 - t / L) squared
+        self.assertLess(db, -8)                                         # and no gain made up for what it lost
+        sc.write_ir(self.dir / "out.wav", rate, chans)
+        with wave.open(str(self.dir / "out.wav")) as w:
+            self.assertEqual((w.getnframes(), w.getsampwidth()), (n, 3))
 
     def test_a_bare_reverb_rings_shorter(self):
         self.assertLess(sc.reverb_rt("kPlate", {}), sc.reverb_rt("kPlate", {"kParamSize": 50.0}))

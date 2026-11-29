@@ -175,7 +175,7 @@ FILTER_DEFAULT = {"kParamType": "L12", "kParamFreq": 0.5, "kParamReso": 10.0, "k
                   "kParamWet": 100.0, "kParamVar": 50.0}
 # the routing slots: A and the sub go through the filter unless told otherwise, B and C and the noise straight out
 ROUTE_DEFAULT = {0: "kRoutingDestFilter", 1: "kRoutingDestDirect", 2: "kRoutingDestDirect", 3: "kRoutingDestDirect",
-                 4: "kRoutingDestFilter"}
+                 4: "kRoutingDestDirect"}
 
 # mod sources: Serum's numbers
 SRC_MODWHEEL = 1                  # measured: the mod wheel, held where Global's ModWheel (0-100) parks it
@@ -222,7 +222,7 @@ P_DESTS = ("OFF|A LEVEL|A PITCH|A FINE|A POSITION|A WARP|A DETUNE|A PAN|B LEVEL|
 FILTER_TYPES = ("OFF|LOW 12|LOW 24|HIGH 12|HIGH 24|BAND|NOTCH|COMB|LOW 6|LOW 18|BAND 24|PEAK|ALLPASS|FORMANT|"
                 "LADDER|COMB-|DIFFUSE|RING").split("|")
 WARPS = ("OFF|BEND|SYNC|PWM|ASYM|MIRROR|FLIP|QUANTIZE|PHASE DIST|SELF FM|FM|AM|RING|FOLD|DRIVE|LOW-PASS|"
-         "HIGH-PASS|EVEN/ODD").split("|")
+         "HIGH-PASS|EVEN/ODD|DEEP FM").split("|")
 FX_TYPES = ("OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|"
             "UTILITY|CONVOLVE").split("|")
 DIVISION_BEATS = [0, 0.125, 1 / 6, 0.25, 1 / 3, 0.375, 0.5, 2 / 3, 0.75, 1, 4 / 3, 1.5, 2, 4, 8, 16]
@@ -411,30 +411,51 @@ def delay_ms(t: float) -> float:
 # Space's Delay is their decay (log-spaced points between; Hall at 240 barely falls: Prism's 20 s);
 # Vintage, Plate and Abyss ring the same whatever Delay says. Left out, Delay sits at Hall 2.8, Space 1.1
 REVERB_RT = {"kVintage": 2.5, "kPlate": 7.0, "kAbyss": 14.0}
-# with Size left out too every type but Hall rings shorter than at Size 50 (t369: Serum's own default
-# Size is a smaller room): the decay measured there
-REVERB_RT_BARE = {"kVintage": 1.6, "kPlate": 2.7, "kAbyss": 10.9, "kSpace": 0.85}
+# every type but Hall rings longer the bigger its Size (t369, t379: RT60 at each Size, log between),
+# and left out Size sits near 35 (the bare reverbs ring as these do there)
+REVERB_SIZE_DEFAULT = 35.0
+REVERB_SIZE_RT = {"kPlate": ([0, 25, 35, 50, 75, 100], [0.7, 1.45, 2.7, 7.0, 10.2, 14.0]),
+                  "kVintage": ([0, 25, 35, 50, 75, 100], [0.6, 1.1, 1.6, 2.5, 5.6, 12.0]),
+                  "kAbyss": ([0, 30, 35, 50, 65, 100], [4.0, 9.6, 10.9, 14.0, 18.5, 20.0])}
 REVERB_DELAY_RT = {"kHall": ([0, 10, 50, 100, 240], [1.2, 1.84, 4.77, 14.6, 82.0], 2.8),
                    "kSpace": ([0, 0.5, 25, 90, 250], [0.6, 0.69, 1.07, 2.52, 8.0], 1.14)}
 
 
-# how much louder Serum's reverb tail is than Prism's at the same decay, all wet, against the dry
-# sound (t210-t228): by type at 2.8 s, rising 4.6 dB a decade of decay (Hall's points), less Hall's
-# own (the mapping was always fitted with Hall)
-REVERB_WET_DB = {"kHall": 3.9, "kVintage": 8.8, "kPlate": 7.9, "kAbyss": -5.8, "kSpace": 5.0}
-REVERB_WET_REF = 3.9
+# how much louder Serum's reverb is than Prism's at the same decay, all wet, against the dry sound,
+# dB (held level of a 0.6 s note, t210-t228, t369, t379). Hall's rises 4.6 dB a decade of decay;
+# Prism's plate swells with its decay where Serum's doesn't, so the plate's falls; Vintage and Space
+# sit level; Abyss, whose tail in Serum drops 10 dB before it rings on, is set between its two parts
+REVERB_WET_PLATE = ([1.45, 2.7, 7.0, 10.2], [5.2, 7.9, 2.5, -3.9])
+REVERB_WET_FLAT = {"kVintage": -1.0, "kSpace": 5.0}
 REVERB_WET_ON = True
 
 
 def reverb_wet_db(rtype: str, rt: float) -> float:
-    if not REVERB_WET_ON:   # louder wet lost on every set of factory presets: kept as measured, not applied
+    if not REVERB_WET_ON:
         return 0.0
-    return REVERB_WET_DB.get(rtype, 3.9) + 4.6 * math.log10(max(rt, 0.1) / 2.8) - REVERB_WET_REF
+    if rtype == "kPlate":
+        xs, ys = REVERB_WET_PLATE
+        r = clamp(rt, xs[0], xs[-1])
+        i = max(j for j in range(len(xs) - 1) if xs[j] <= r)
+        return ys[i] + (ys[i + 1] - ys[i]) * math.log(r / xs[i]) / math.log(xs[i + 1] / xs[i])
+    if rtype in REVERB_WET_FLAT:
+        return REVERB_WET_FLAT[rtype]
+    return (-12.7 if rtype == "kAbyss" else 0.0) + 4.6 * math.log10(max(rt, 0.1) / 2.8)
 
 
 def reverb_rt(rtype: str, q: dict) -> float:
-    if "kParamSize" not in q and "kParamDelay" not in q and rtype in REVERB_RT_BARE:
-        return REVERB_RT_BARE[rtype]
+    size = clamp(q.get("kParamSize", REVERB_SIZE_DEFAULT), 0, 100)
+    if rtype in REVERB_SIZE_RT:
+        xs, ys = REVERB_SIZE_RT[rtype]
+        i = max(j for j in range(len(xs) - 1) if xs[j] <= size)
+        u = (size - xs[i]) / (xs[i + 1] - xs[i])
+        return math.exp(math.log(ys[i]) + u * (math.log(ys[i + 1]) - math.log(ys[i])))
+    if rtype == "kSpace":   # Delay's decay, at Size 50: bare it rings 0.85 s, not 1.14
+        return _delay_rt(rtype, q) * (max(size, 5.0) / 50) ** 0.8
+    return _delay_rt(rtype, q)
+
+
+def _delay_rt(rtype: str, q: dict) -> float:
     if rtype in REVERB_DELAY_RT:
         xs, ys, left = REVERB_DELAY_RT[rtype]
         if "kParamDelay" not in q:
@@ -489,6 +510,44 @@ def space_mix(w: float, wet_db: float = 0.0) -> float:
     so the same wet-to-dry balance (the wet wet_db louder than Prism's own)."""
     r = math.tan(clamp(w, 0, 1) * math.pi / 2) * 10 ** (wet_db / 20) if w < 1 else 1e9
     return r / 2 if r <= 1 else 1 - 1 / (2 * r)
+
+
+PD_DEPTH = 1.25
+CONV_SIZE_POWER = 0.7
+
+
+def shape_ir(path: Path, size: float, keep: float = 4.0):
+    """Serum's convolve SIZE, measured (t378, Cold Abyss at 18, 50, 100): the impulse fades out
+    early, as (1 - t / L) squared, over L = its length x (SIZE / 100) ^ 0.7, at the same pitch and
+    with no gain made up. Prism's LENGTH cuts square, so the impulse itself is written faded:
+    (rate, [left, right] or [mono], dB the fade costs within the `keep` seconds Prism holds), or
+    None where the file can't be read here."""
+    try:
+        import numpy as np
+        from pocketry.audio.host.samples import load_sample
+        st = load_sample(path, 60.0, stereo=True)
+        ch = 2 if st.channels == 2 else 1
+        x = np.frombuffer(st.data, np.float32, st.frames * ch).reshape(st.frames, ch).astype(np.float64)
+    except Exception:  # noqa: BLE001 -- no decoder or no numpy: LENGTH's square cut stands in
+        return None
+    n = max(16, int(st.frames * clamp(size / 100, 0.01, 1) ** CONV_SIZE_POWER))
+    y = x[:n] * ((1 - np.arange(min(n, len(x))) / n) ** 2)[:, None]
+    held = int(keep * st.sample_rate)
+    e0, e1 = float((x[:held] ** 2).sum()), float((y[:held] ** 2).sum())
+    db = 10 * math.log10(e1 / e0) if e0 > 0 and e1 > 0 else 0.0
+    return st.sample_rate, [y[:, c] for c in range(ch)], db
+
+
+def write_ir(path: Path, rate: int, chans: list) -> None:
+    import wave
+    import numpy as np
+    x = np.stack(chans, axis=1)
+    x = x / max(1e-9, float(np.abs(x).max()))
+    pcm = np.clip(np.round(x * 8388607), -8388608, 8388607).astype("<i4")
+    raw = pcm.reshape(-1, 1).view(np.uint8).reshape(-1, 4)[:, :3].tobytes()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(x.shape[1]), w.setsampwidth(3), w.setframerate(rate), w.writeframes(raw)
 
 
 def table_frames(data, flen: int) -> int:
@@ -623,8 +682,8 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
     if kind == "FXReverb":
         # measured (t190-t228): Size and Feedback hardly move the decay; the type and, for Hall and
         # Space, Delay do (reverb_rt). Space is mono
-        size = q.get("kParamSize", 50.0) / 100
         rtype = q.get("kParamType", "kPlate")
+        size = q.get("kParamSize", 50.0 if rtype == "kHall" else REVERB_SIZE_DEFAULT) / 100   # (Hall's: its decay here)
         # Hall's decay also hangs on its damping and low cut (frosted piano at Delay 22 rings 1.9 s,
         # melancholy at 31 4.0, worlds apart at 61 only 2.3: t232-t234), unmapped, so Hall, Plate and
         # Abyss keep Size as their decay, which matches the factory presets best; Space and Vintage take
@@ -640,8 +699,7 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
             # measured (t194, t252-t257): Serum's plate rings about 12 s, builds over its first 50 ms,
             # sits narrow (the side 15 dB under at Width 0, its default; 39 makes it 10 under), and
             # FreqB 20 or below is open
-            k[1] = norm_log(clamp(12.0 * (size / 0.5) ** 2 if "kParamSize" in q else reverb_rt(rtype, q),
-                                  0.3, 20), 0.3, 20)   # (size: fitted on dark room)
+            k[1] = norm_log(clamp(reverb_rt(rtype, q), 0.3, 20), 0.3, 20)
             k[2] = clamp((q.get("kParamFreqB", 20.0) - 20) / 80, 0, 1)
             k[3] = max(k[3], 0.12)
             k[4] = clamp(0.12 + 0.004 * q.get("kParamWidth", 0.0), 0, 1)
@@ -929,9 +987,9 @@ class Convert:
                   "kPWM": "PWM", "kAsymPos": "ASYM", "kASYMPos": "ASYM", "kAsymNeg": "ASYM-", "kASYMNeg": "ASYM-",
                   "kAsym": "ASYM", "kFlip": "FLIP", "kMirror": "MIRROR", "kQuantize": "QUANTIZE",
                   "kSelfPD": "SELF FM",
-                  "kPD_OSC": "FM:OSC", "kFM_OSC": "FM:OSC", "kFMX_OSC": "FM:OSC", "kFMP_OSC": "FM:OSC",
-                  "kPD_OSC2": "FM:OSC2", "kFM_OSC2": "FM:OSC2", "kFMX_OSC2": "FM:OSC2", "kFMP_OSC2": "FM:OSC2",
-                  "kPD_SUB": "FM:SUB", "kFM_SUB": "FM:SUB", "kFMX_SUB": "FM:SUB", "kFMP_SUB": "FM:SUB",
+                  "kPD_OSC": "DEEP FM:OSC", "kFM_OSC": "FM:OSC", "kFMX_OSC": "FM:OSC", "kFMP_OSC": "FM:OSC",
+                  "kPD_OSC2": "DEEP FM:OSC2", "kFM_OSC2": "FM:OSC2", "kFMX_OSC2": "FM:OSC2", "kFMP_OSC2": "FM:OSC2",
+                  "kPD_SUB": "DEEP FM:SUB", "kFM_SUB": "FM:SUB", "kFMX_SUB": "FM:SUB", "kFMP_SUB": "FM:SUB",
                   "kPD_NOISE": "FM:NOISE", "kFM_NOISE": "FM:NOISE", "kFMX_NOISE": "FM:NOISE", "kFMP_NOISE": "FM:NOISE",
                   "kAM_OSC": "AM:OSC", "kAM_OSC2": "AM:OSC2", "kAM_SUB": "AM:SUB", "kAM_NOISE": "AM:NOISE",
                   "kRM_OSC": "RING:OSC", "kRM_OSC2": "RING:OSC2", "kRM_SUB": "RING:SUB", "kRM_NOISE": "RING:NOISE",
@@ -958,7 +1016,17 @@ class Convert:
         if ":" in name:
             name, src = name.split(":")
             s = self.WARP_SOURCES[src]
-            self.values[f"{OSCS[i]}_warp_src"] = float(s[i] if isinstance(s, tuple) else s)
+            # one WARP SOURCE serves both warps: the one doing more gets it (a second left at nothing
+            # used to take it: dx bright keys' B, bent by the sub, was left listening to A)
+            held = getattr(self, "_warp_src_amt", {})
+            if abs(amt) >= held.get(i, 0.0):
+                self.values[f"{OSCS[i]}_warp_src"] = float(s[i] if isinstance(s, tuple) else s)
+                held[i] = abs(amt)
+                self._warp_src_amt = held
+            if name == "DEEP FM":
+                # Serum's phase distortion from another source deepens as the cube of its knob: about
+                # 2.5 cycles of swing at 0.81 (t377, from the sub) and a quarter cycle at 0.36 (dual)
+                amt = PD_DEPTH * amt ** 3
             if src == "NOISE":
                 # Serum's noise warps nudge the phase gently (its factory plucks use 30-70% on
                 # clean tones) with hiss ~60 dB under the tone; Prism's FM from white noise gets
@@ -1430,7 +1498,8 @@ class Convert:
                 w = clamp(wet / 100, 0, 1) if wet is not None else FX_MIX_DEFAULT.get(name, 0.3)
                 wdb = reverb_wet_db(q.get("kParamType", "kPlate"), reverb_rt(q.get("kParamType", "kPlate"), q)) \
                     if name == "REVERB" else 0.0
-                v[f"{n}_mix"] = space_mix(w, wdb)
+                # part wet Serum's reverb gains less on Prism's (t369 at 30%: about 0.4 of the dB)
+                v[f"{n}_mix"] = space_mix(w, wdb * w ** 0.75)
                 wet_out = wdb if w >= 1 else 0.0   # all wet: the slot's LEVEL carries it
             for j, x in enumerate(knobs):
                 v[f"{n}_{'abcdef'[j]}"] = round(clamp(float(x), 0, 1), 4)
@@ -1462,6 +1531,18 @@ class Convert:
                 ir = self.L.find(body.get("relativePathToIR"))
                 if ir:
                     self.irs[s + 1] = ir
+                    size = q.get("kParamSize", 100.0)
+                    shaped = shape_ir(ir, size) if size < 99.5 else None
+                    if shaped:
+                        # SIZE fades the impulse rather than cutting it: written so, LENGTH left whole
+                        rate, chans, db = shaped
+                        self.irs[s + 1] = (f"{ir.stem} size {round(size)}.wav", rate, chans)
+                        v[f"{n}_a"] = 1.0
+                        w = clamp(wet / 100, 0, 1) if wet is not None else FX_MIX_DEFAULT.get(name, 0.3)
+                        if w >= 1:
+                            v[f"{n}_out"] = round(clamp(v[f"{n}_out"] + db, -24, 24), 2)
+                        else:
+                            v[f"{n}_mix"] = space_mix(w, db)
                     # (all wet, t251, Serum came out 11 dB over Prism's evened-out IR; but the
                     # factory presets, part wet, sit better as they are: left, an open question)
                 else:
@@ -2107,7 +2188,14 @@ def convert_all(paths, out, serum_dirs=(), defaults=None, log=print, balance: bo
         if c.lfo_shapes:
             extras["lfo_shapes"] = {str(k): pts for k, pts in sorted(c.lfo_shapes.items())}
         if c.irs:
-            extras["irs"] = {str(k): copy(p, "irs") for k, p in sorted(c.irs.items())}
+            extras["irs"] = {}
+            for k, p in sorted(c.irs.items()):
+                if isinstance(p, tuple):   # an impulse SIZE has faded (shape_ir)
+                    dest = out / "irs" / safe(p[0])
+                    write_ir(dest, p[1], p[2])
+                    extras["irs"][str(k)] = f"irs/{dest.name}"
+                else:
+                    extras["irs"][str(k)] = copy(p, "irs")
         if balance:
             got = loudness(c.values, extras, out)
             if got > 1e-5:
