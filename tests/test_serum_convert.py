@@ -438,7 +438,7 @@ class Converting(unittest.TestCase):
         doc["FXRack0"] = {"FX": [{"FXChorus": {"plainParams": {"kParamWet": 50.0}}, "type": 3}]}
         v = self.convert(doc).values
         n = next(i for i in range(1, 13) if sc.FX_TYPES[int(v[f"fx{i}_type"])] == "CHORUS")
-        self.assertAlmostEqual(v[f"fx{n}_whi"], 1800.0)
+        self.assertAlmostEqual(v[f"fx{n}_whi"], 1000.0 * sc.CHORUS_FILT)   # 1.5 x: the same fall above it
         self.assertEqual(v[f"fx{n}_e"], 1.0)                             # its own tone left open
 
     def test_sfz_paths_with_double_slashes_and_route_spans(self):

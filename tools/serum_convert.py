@@ -191,6 +191,7 @@ UNISON_SRC_MEAN = 0.5
 UNISON_BLEND = 0.37
 FLANGER_MIX = 2.2   # its wet against the dry: the tangent of an eighth of a turn x WET ^ this (t389)
 PHASER_REST, PHASER_CENTRE = (37.0, 1260.0, 6.0, 100.0), 1.7   # DEPTH, FREQ, POLES, WIDTH left alone (fitted)
+CHORUS_FILT = 1.5   # Prism's wet cut over Serum's Filt for the same fall above it (t57, harmonic by harmonic)
 FLANGER_MS, FLANGER_REST, FLANGER_HZ = (0.1, 3.6), 1.5, 0.08
 CHAOS_HZ, CHAOS_SWING = 6.3, 0.088
 # Serum sources that sit still while notes are just played: MIDI controllers. Routes from them
@@ -1584,7 +1585,7 @@ class Convert:
             v[f"{n}_hi"] = clamp(q.get("kParamLPF", 20000.0), 20, 20000) if name == "UTILITY" else 20000.0
             v[f"{n}_wlo"], v[f"{n}_whi"] = 20.0, 20000.0
             if name == "CHORUS":
-                v[f"{n}_whi"] = clamp(q.get("kParamFilt", 1000.0) * 1.8, 20, 20000)
+                v[f"{n}_whi"] = clamp(q.get("kParamFilt", 1000.0) * CHORUS_FILT, 20, 20000)
             if name == "REVERB" and q.get("kParamType", "kPlate") == "kPlate":
                 # the plate's low cut is steep (t252: Freq 56.6 takes 25 dB off below 250 Hz): the
                 # slot's wet low cut (24 dB an octave), not the reverb's own gentle one
