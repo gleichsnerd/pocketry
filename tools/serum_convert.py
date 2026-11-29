@@ -514,28 +514,40 @@ def space_mix(w: float, wet_db: float = 0.0) -> float:
 
 PD_DEPTH = 1.25
 CONV_SIZE_POWER = 0.7
+CONV_LEVEL_DB = -12.0   # Serum 18 dB under the impulse as recorded; Prism 6 dB under its evened-out one
 
 
-def shape_ir(path: Path, size: float, keep: float = 4.0):
-    """Serum's convolve SIZE, measured (t378, Cold Abyss at 18, 50, 100): the impulse fades out
-    early, as (1 - t / L) squared, over L = its length x (SIZE / 100) ^ 0.7, at the same pitch and
-    with no gain made up. Prism's LENGTH cuts square, so the impulse itself is written faded:
-    (rate, [left, right] or [mono], dB the fade costs within the `keep` seconds Prism holds), or
-    None where the file can't be read here."""
+def shape_ir(path: Path, size: float, keep: float = 4.0, sr: float = 48000.0):
+    """Serum's convolve, measured clean (t384, against a plain convolution of its own dry sound):
+    SIZE is how fast the impulse plays, its length x (SIZE / 100) ^ 0.7 and pitched up to match
+    (Cold Abyss at 18 is 0.3 of its 12 s, 1.7 octaves up: the air over spiralling); and the result
+    is the impulse as recorded, 18 dB down, where Prism evens every impulse out to the same energy.
+    (rate, [left, right] or [mono], dB Serum's comes out over Prism's for the `keep` seconds Prism
+    holds, at Prism's rate `sr`), or None where the file can't be read here."""
     try:
         import numpy as np
         from pocketry.audio.host.samples import load_sample
         st = load_sample(path, 60.0, stereo=True)
         ch = 2 if st.channels == 2 else 1
         x = np.frombuffer(st.data, np.float32, st.frames * ch).reshape(st.frames, ch).astype(np.float64)
-    except Exception:  # noqa: BLE001 -- no decoder or no numpy: LENGTH's square cut stands in
+    except Exception:  # noqa: BLE001 -- no decoder or no numpy: the impulse as it is
         return None
-    n = max(16, int(st.frames * clamp(size / 100, 0.01, 1) ** CONV_SIZE_POWER))
-    y = x[:n] * ((1 - np.arange(min(n, len(x))) / n) ** 2)[:, None]
-    held = int(keep * st.sample_rate)
-    e0, e1 = float((x[:held] ** 2).sum()), float((y[:held] ** 2).sum())
-    db = 10 * math.log10(e1 / e0) if e0 > 0 and e1 > 0 else 0.0
-    return st.sample_rate, [y[:, c] for c in range(ch)], db
+    peak = float(np.abs(x).max())
+    if peak > 0:
+        x = x / peak   # (Serum seems to: Cold Abyss, peaking at 0.78, came out 1.3 dB over Digital Hall's law)
+    r = clamp(size / 100, 0.01, 2) ** CONV_SIZE_POWER
+    if abs(r - 1) > 0.005:   # played 1 / r times as fast: the spectrum cut (or padded) to the new rate, then resampled
+        n = max(16, int(len(x) * r))
+        spec = np.fft.rfft(x, axis=0)
+        if n // 2 + 1 <= len(spec):
+            spec = spec[: n // 2 + 1]
+        else:
+            spec = np.concatenate([spec, np.zeros((n // 2 + 1 - len(spec), ch), spec.dtype)])
+        x = np.fft.irfft(spec, n, axis=0) * (n / st.frames)
+    held = x[: int(keep * st.sample_rate)]
+    energy = float((held ** 2).sum()) / ch * sr / st.sample_rate   # a channel's, counted at Prism's rate
+    db = 10 * math.log10(energy) + CONV_LEVEL_DB if energy > 0 else 0.0
+    return st.sample_rate, [x[:, c] for c in range(ch)], db
 
 
 def write_ir(path: Path, rate: int, chans: list) -> None:
@@ -1507,9 +1519,6 @@ class Convert:
             # LEVEL; the utility's high- and low-pass are the slot's LO and HI CUT
             v[f"{n}_out"] = round(clamp(fx_level_db(q.get("kParamLevelOut", 0.5)) + (0.0 if name in (
                 "COMP", "MULTIBAND", "EQ", "DISTORTION", "FILTER", "UTILITY") else wet_out), -24, 24), 2)
-            if name == "CONVOLVE" and q.get("kParamWet", 100.0) >= 100 and "kParamIpTrim" in q:
-                # its input trim, dB, all wet (fitted on sublime spark; part wet it sits better left be)
-                v[f"{n}_out"] = round(clamp(v[f"{n}_out"] + q["kParamIpTrim"], -24, 24), 2)
             v[f"{n}_lo"] = clamp(q.get("kParamHPF", 20.0), 20, 20000) if name == "UTILITY" else 20.0
             v[f"{n}_hi"] = clamp(q.get("kParamLPF", 20000.0), 20, 20000) if name == "UTILITY" else 20000.0
             v[f"{n}_wlo"], v[f"{n}_whi"] = 20.0, 20000.0
@@ -1532,19 +1541,24 @@ class Convert:
                 if ir:
                     self.irs[s + 1] = ir
                     size = q.get("kParamSize", 100.0)
-                    shaped = shape_ir(ir, size) if size < 99.5 else None
-                    if shaped:
-                        # SIZE fades the impulse rather than cutting it: written so, LENGTH left whole
+                    shaped = shape_ir(ir, size)
+                    if shaped and "kParamDecay" in q:
+                        # DECAY shortens the impulse by a law not measured yet: these keep the old
+                        # way (the impulse evened out, the input trim only when all wet)
+                        if q.get("kParamWet", 100.0) >= 100 and "kParamIpTrim" in q:
+                            v[f"{n}_out"] = round(clamp(v[f"{n}_out"] + q["kParamIpTrim"], -24, 24), 2)
+                    elif shaped:
                         rate, chans, db = shaped
-                        self.irs[s + 1] = (f"{ir.stem} size {round(size)}.wav", rate, chans)
-                        v[f"{n}_a"] = 1.0
+                        if abs(size - 100) > 0.5:   # SIZE: the impulse played faster, written so; LENGTH left whole
+                            self.irs[s + 1] = (f"{ir.stem} size {round(size)}.wav", rate, chans)
+                            v[f"{n}_a"] = 1.0
+                        # as loud as Serum's, which evens nothing out, with its input trim (dB)
+                        db += q.get("kParamIpTrim", 0.0)
                         w = clamp(wet / 100, 0, 1) if wet is not None else FX_MIX_DEFAULT.get(name, 0.3)
                         if w >= 1:
-                            v[f"{n}_out"] = round(clamp(v[f"{n}_out"] + db, -24, 24), 2)
+                            v[f"{n}_out"] = round(clamp(fx_level_db(q.get("kParamLevelOut", 0.5)) + db, -24, 24), 2)
                         else:
                             v[f"{n}_mix"] = space_mix(w, db)
-                    # (all wet, t251, Serum came out 11 dB over Prism's evened-out IR; but the
-                    # factory presets, part wet, sit better as they are: left, an open question)
                 else:
                     self.note(f"impulse '{Path(str(body.get('relativePathToIR') or '?')).stem}' not found: a reverb instead")
             self.fx_at[(r, idx)] = (s, where)

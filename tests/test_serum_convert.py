@@ -966,17 +966,23 @@ class Converting(unittest.TestCase):
         self.assertAlmostEqual(slow[2], 0.0)                         # ATTACK goes for nothing at the top of RATIO
         self.assertGreater(sc.fx_knobs("FXComp", {"kParamRatio": 4.0, "kParamAttack": 343.0}, [])[1][2], 0.9)
 
-    def test_convolve_size_fades_the_impulse(self):
+    def test_convolve_size_plays_the_impulse_faster(self):
         import wave
         path = self.dir / "ir.wav"
-        with wave.open(str(path), "wb") as w:             # two seconds, level throughout
+        tone = [int(8000 * math.sin(2 * math.pi * 1000 * i / 48000)) for i in range(96000)]   # two seconds at 1 kHz
+        with wave.open(str(path), "wb") as w:
             w.setnchannels(1), w.setsampwidth(2), w.setframerate(48000)
-            w.writeframes(struct.pack("<96000h", *([8000, -8000] * 48000)))
+            w.writeframes(struct.pack("<96000h", *tone))
         rate, chans, db = sc.shape_ir(path, 25.0)
         n = len(chans[0])
         self.assertAlmostEqual(n / 96000, 0.25 ** 0.7, delta=0.01)        # length x (SIZE / 100) ^ 0.7
-        self.assertAlmostEqual(abs(chans[0][n // 2]) / abs(chans[0][0]), 0.25, delta=0.01)   # (1 - t / L) squared
-        self.assertLess(db, -8)                                         # and no gain made up for what it lost
+        ups = sum(1 for a, b in zip(chans[0][100:-100], chans[0][101:-99]) if a < 0 <= b)
+        self.assertAlmostEqual(ups / (n / 48000), 1000 / 0.25 ** 0.7, delta=40)   # and pitched up to match
+        whole = sc.shape_ir(path, 100.0)
+        self.assertEqual(len(whole[1][0]), 96000)
+        # as loud as Serum's: the impulse at full scale, 18 dB down, against Prism's evened out (6 dB down)
+        self.assertAlmostEqual(whole[2], 10 * math.log10(96000 / 2) - 12, delta=0.1)
+        self.assertAlmostEqual(db, whole[2] + 10 * math.log10(0.25 ** 0.7), delta=0.2)   # shorter: that much less
         sc.write_ir(self.dir / "out.wav", rate, chans)
         with wave.open(str(self.dir / "out.wav")) as w:
             self.assertEqual((w.getnframes(), w.getsampwidth()), (n, 3))
