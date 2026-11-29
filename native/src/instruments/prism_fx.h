@@ -433,6 +433,7 @@ static void fx_multiband(pfx *f, float *x, int n, const float *k) {
     float gains[3] = {fx_db((k[2] - 0.5f) * 48.f), fx_db((k[3] - 0.5f) * 48.f), fx_db((k[4] - 0.5f) * 48.f)};
     /* it clamps within a couple of ms, as Serum's does (t367: a 30 ms attack let 15 dB by) */
     float at = expf(-1.f / (0.002f * time * sr)), rl = expf(-1.f / (0.09f * time * sr)); /* about Serum's 90 ms */
+    const float ms = 1.f - expf(-1.f / (0.001f * sr));
     for (int s = 0; s < n; s++) {
         float band[3][2];
         for (int c = 0; c < 2; c++) {
@@ -444,7 +445,12 @@ static void fx_multiband(pfx *f, float *x, int n, const float *k) {
         }
         float out[2] = {0.f, 0.f};
         for (int b = 0; b < 3; b++) {
-            float lv = fmaxf(fabsf(band[b][0]), fabsf(band[b][1])), e = f->st[b];
+            /* how loud the band is: its power averaged over a millisecond (a peak reader squeezed a saw
+             * 10 dB harder than Serum does, t388), which the gain then follows up within 2 ms and
+             * down over 90 */
+            float pw = 0.5f * (band[b][0] * band[b][0] + band[b][1] * band[b][1]);
+            f->st[3 + b] += (pw - f->st[3 + b]) * ms;
+            float lv = sqrtf(f->st[3 + b] * 2.f), e = f->st[b];
             e = lv > e ? at * e + (1.f - at) * lv : rl * e + (1.f - rl) * lv;
             f->st[b] = e;
             float db = 20.f * log10f(e + 1e-9f), red = 0.f;

@@ -523,10 +523,11 @@ def space_mix(w: float, wet_db: float = 0.0) -> float:
 
 PD_DEPTH = 1.25
 CONV_SIZE_POWER = 0.7
+CONV_DECAY_DB = 5.1 / 40   # dB a second, for each point DECAY sits under 50
 CONV_LEVEL_DB = -12.0   # Serum 18 dB under the impulse as recorded; Prism 6 dB under its evened-out one
 
 
-def shape_ir(path: Path, size: float, keep: float = 4.0, sr: float = 48000.0):
+def shape_ir(path: Path, size: float, keep: float = 4.0, sr: float = 48000.0, decay=None, predelay: float = 0.0):
     """Serum's convolve, measured clean (t384, against a plain convolution of its own dry sound):
     SIZE is how fast the impulse plays, its length x (SIZE / 100) ^ 0.7 and pitched up to match
     (Cold Abyss at 18 is 0.3 of its 12 s, 1.7 octaves up: the air over spiralling); and the result
@@ -553,6 +554,12 @@ def shape_ir(path: Path, size: float, keep: float = 4.0, sr: float = 48000.0):
         else:
             spec = np.concatenate([spec, np.zeros((n // 2 + 1 - len(spec), ch), spec.dtype)])
         x = np.fft.irfft(spec, n, axis=0) * (n / st.frames)
+    if decay is not None and decay < 50:
+        # DECAY under half fades the impulse as it goes (t387: at 10 the tail falls 5.1 dB a second
+        # faster, at 50 not at all; taken as straight between)
+        x = x * (10 ** (-CONV_DECAY_DB * (50 - max(decay, 0.0)) * np.arange(len(x)) / st.sample_rate / 20))[:, None]
+    if predelay > 0:   # PREDELAY, seconds (t387: 0.1 starts 100 ms late): silence ahead of it
+        x = np.concatenate([np.zeros((int(min(predelay, 1.0) * st.sample_rate), ch)), x])
     held = x[: int(keep * st.sample_rate)]
     energy = float((held ** 2).sum()) / ch * sr / st.sample_rate   # a channel's, counted at Prism's rate
     db = 10 * math.log10(energy) + CONV_LEVEL_DB if energy > 0 else 0.0
@@ -1572,19 +1579,21 @@ class Convert:
                 if ir:
                     self.irs[s + 1] = ir
                     size = q.get("kParamSize", 100.0)
-                    shaped = shape_ir(ir, size)
-                    if shaped and "kParamDecay" in q:
-                        # DECAY shortens the impulse by a law not measured yet: these keep the old
-                        # way (the impulse evened out, the input trim only when all wet)
-                        if q.get("kParamWet", 100.0) >= 100 and "kParamIpTrim" in q:
-                            v[f"{n}_out"] = round(clamp(v[f"{n}_out"] + q["kParamIpTrim"], -24, 24), 2)
-                    elif shaped:
+                    decay, pre = q.get("kParamDecay"), q.get("kParamPredelay", 0.0)
+                    shaped = shape_ir(ir, size, decay=decay, predelay=pre)
+                    if shaped:
                         rate, chans, db = shaped
-                        if abs(size - 100) > 0.5:   # SIZE: the impulse played faster, written so; LENGTH left whole
-                            self.irs[s + 1] = (f"{ir.stem} size {round(size)}.wav", rate, chans)
+                        if abs(size - 100) > 0.5 or (decay is not None and decay < 50) or pre > 0:
+                            # SIZE, DECAY and PREDELAY are written into the impulse; LENGTH left whole
+                            self.irs[s + 1] = (f"{ir.stem} size {round(size)}" + (f" decay {round(decay)}" if decay is not None and decay < 50 else "")
+                                               + (f" pre {round(pre * 1000)}" if pre > 0 else "") + ".wav", rate, chans)
                             v[f"{n}_a"] = 1.0
                         # as loud as Serum's, which evens nothing out, with its input trim (dB)
                         db += q.get("kParamIpTrim", 0.0)
+                        if decay is not None:
+                            # (with a DECAY set the level law overshoots badly: sublime spark's impulse
+                            # comes out 20 dB hot. Unmeasured: these keep Prism's evened level)
+                            db = q.get("kParamIpTrim", 0.0) if wet is None or wet >= 100 else 0.0
                         w = clamp(wet / 100, 0, 1) if wet is not None else FX_MIX_DEFAULT.get(name, 0.3)
                         if w >= 1:
                             v[f"{n}_out"] = round(clamp(fx_level_db(q.get("kParamLevelOut", 0.5)) + db, -24, 24), 2)

@@ -990,6 +990,13 @@ class Converting(unittest.TestCase):
         sc.write_ir(self.dir / "out.wav", rate, chans)
         with wave.open(str(self.dir / "out.wav")) as w:
             self.assertEqual((w.getnframes(), w.getsampwidth()), (n, 3))
+        # DECAY under half fades it (5.1 dB a second at 10), and PREDELAY puts silence ahead
+        faded = sc.shape_ir(path, 100.0, decay=10.0)[1][0]
+        peak = lambda v, a: max(abs(x) for x in v[a:a + 480])
+        self.assertAlmostEqual(20 * math.log10(peak(faded, 48000) / peak(faded, 0)), -5.1, delta=0.3)
+        self.assertEqual(list(sc.shape_ir(path, 100.0, decay=50.0)[1][0][:2000]), list(whole[1][0][:2000]))
+        late = sc.shape_ir(path, 100.0, predelay=0.1)[1][0]
+        self.assertEqual((len(late), max(abs(x) for x in late[:4800])), (96000 + 4800, 0.0))
 
     def test_a_unison_voice_source_holds_detune_wider(self):
         doc = preset_doc()
