@@ -191,6 +191,7 @@ UNISON_SRC_MEAN = 0.5
 UNISON_BLEND = 0.37
 FLANGER_MIX = 2.2   # its wet against the dry: the tangent of an eighth of a turn x WET ^ this (t389)
 PHASER_REST, PHASER_CENTRE = (37.0, 1260.0, 6.0, 100.0), 1.7   # DEPTH, FREQ, POLES, WIDTH left alone (fitted)
+BUS_SEND_POWER = 3.0
 DELAY_BW = 1.6     # the delay's band in octaves over its BW setting (t390)
 CHORUS_FILT = 1.5   # Prism's wet cut over Serum's Filt for the same fall above it (t57, harmonic by harmonic)
 FLANGER_MS, FLANGER_REST, FLANGER_HZ = (0.1, 3.6), 1.5, 0.08
@@ -1546,7 +1547,9 @@ class Convert:
         for b in (1, 2):   # a bus: what the sources send it, at the bus's own volume
             if any(r == b for r, *_ in kept):
                 vol = clamp(pp(d.get("Global0")).get(f"kParamFXBus{b}Vol", 0.7), 0, 1)
-                v[f"bus{b}_send"] = round(self.bus_send[b - 1] * vol, 4)
+                # a send is the cube of its level (t394: 32% sends 30 dB under, 100% all of it), at
+                # the bus's volume against where that is left (0.7)
+                v[f"bus{b}_send"] = round(clamp(self.bus_send[b - 1] ** BUS_SEND_POWER * vol / 0.7, 0, 1), 4)
                 if self.bus_send[b - 1] == 0:
                     self.note(f"FX bus {b}: nothing sends to it, so its effects stay quiet (as in Serum)")
         for k in [k for k in reversed(kept) if (k[0], k[1]) in spare]:   # those only a macro would open go first

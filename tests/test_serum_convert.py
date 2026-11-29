@@ -268,7 +268,7 @@ class Converting(unittest.TestCase):
         self.assertIn("nothing sends to it", " | ".join(c.notes))
         doc["RoutingSlot0"] = {"plainParams": {"kParamFXBus1Level": 80.0}}
         c = self.convert(doc)
-        self.assertAlmostEqual(c.values["bus1_send"], 0.4)              # A sends 80%, the bus at half
+        self.assertAlmostEqual(c.values["bus1_send"], 0.8 ** 3 * 0.5 / 0.7, places=3)   # A sends 80% (its cube), the bus at half against 0.7
 
     def test_pp12_is_a_bell_and_lh12_a_harder_low_pass(self):
         doc = preset_doc()   # measured (t303-t305, t309)
