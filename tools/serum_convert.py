@@ -408,6 +408,8 @@ Tables = Library  # the old name
 
 
 LFO_DEFAULT_RATE = 8.0   # a synced LFO left alone: a quarter note (t337b)
+SPECTRAL_GAIN = 2.24   # Prism's grains' LEVEL over Serum's spectral volume (held to full)
+MB_UD_REST, MB_UD_DB = 100.0, 0.21   # a band's own threshold left alone, and dB a step
 MB_OFFSET, MB_UP, MB_TOP = -3.0, 1.0, 0.0   # Serum's threshold against Prism's (dB), and how its BELOW lifts (fitted)
 
 LEVEL_KNOBS = {"A LEVEL": "a_level", "B LEVEL": "b_level", "C LEVEL": "c_level", "SUB LEVEL": "sub_level",
@@ -796,13 +798,14 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         # Plain mode loses exactly the feedback an echo (40% -> 8 dB); ping-pong the same a round trip, its
         # left and right echoes in equal pairs (t391; read before as ~3 dB an echo at
         # 40%. The echoes sit in a band (Freq, BW octaves wide: the slot's WET LO and HI CUT)
-        tl, tr = q.get("kParamTimeL", 0.083), q.get("kParamTimeR")
-        tr = tl if tr is None or q.get("kParamLink") else tr
+        # the right time is its own unless LINK is on (left alone off: a preset that sets only the
+        # left keeps the right at its quarter note)
+        tl, tr = q.get("kParamTimeL", 0.083), q.get("kParamTimeR", 0.083)
+        tr = tl if q.get("kParamLink") else tr
         # OFFSET L and R stretch each side's time (1.5: half as long again; t397)
         ol, orr = q.get("kParamOffsetL", 1.0), q.get("kParamOffsetR", 1.0)
         mode = int(q.get("kParamMode", 0))
-        if mode == 1:
-            ol = orr = 1.0   # (ping-pong with an offset isn't measured: left as it was)
+        # (ping-pong too: the left echo at its stretched time, the right that much later again, t398)
         f = q.get("kParamFeedback", 40.0) / 100
         fb = f   # (ping-pong too: Prism's takes it once a round trip, as Serum's does, t391)
         k = [norm_log(clamp(delay_ms(tl) * ol, 1, 2000), 1, 2000), norm_log(clamp(delay_ms(tr) * orr, 1, 2000), 1, 2000),
@@ -855,6 +858,12 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
             depth = 1.0 if ratio > 100 else clamp(1 - 1 / max(ratio, 1.0), 0, 1)
             mk = min(20 * math.log10(max(q.get("kParamMakeup", 1.0), 1e-3)), 18.0)
             g = [q.get(f"kParamGain{i}", 0.0) + mk for i in range(3)]
+            # each band's own threshold (THRESH UD 0-2; 100 as left alone) moves where it is held
+            # by 0.21 dB a step (t398 on the middle band: 30, 80 and 127 gave -11, -3 and +4 dB):
+            # a band held above it comes out that much times the depth louder, as a gain here
+            for i in range(3):
+                if f"kParamThreshUD{i}" in q:
+                    g[i] += clamp((q[f"kParamThreshUD{i}"] - MB_UD_REST) * MB_UD_DB, -24, 24) * depth
             # BELOW set band by band: Prism lifts every band alike, by their middle
             own = [q[f"kParamRatioBelow{i}"] for i in range(3) if f"kParamRatioBelow{i}" in q]
             below = sum(own) / len(own) if own else q.get("kParamRatioBelow", 0.0)
@@ -955,6 +964,7 @@ class Convert:
         self.name = str(doc.get("presetName") or "Serum preset").replace("_", " ")
         self._dropped = {}
         self.fx_at = {}   # (rack, index in it) -> (our slot 0-7, Serum control -> knob)
+        self.level_gain = {}   # a LEVEL whose routes come out louder with it (a spectral oscillator's, 7 dB)
         self.wet_chord = {}   # (rack, index) -> Prism MIX a unit of a route to its wet moves (delay, flanger, phaser)
         self.pitch_push = {}   # osc -> semitones past its knobs, pushed through its PITCH
         self.run()
@@ -1224,7 +1234,12 @@ class Convert:
             v[f"{w}_warp"], v[f"{w}_warp2"] = 0.4, 0.8     # grains about 150 ms, 125 a second
             v[f"{w}_blend"] = v[f"{w}_width"] = 0.0
             v[f"{w}_warp_mode"] = v[f"{w}_warp2_mode"] = 0.0
-            v[f"{w}_level"] = clamp(v.get(f"{w}_level", 0.0) * 2.24, 0, 1)
+            # its volume barely matters past a quarter: the flute at 0.75 and a pluck at 0.25 both
+            # came out 5 dB over the sample played plainly at full (t313, t314, t398), so Prism's
+            # grains at four times it (held to full, 5 dB short), and routes to it likewise
+            v[f"{w}_level"] = clamp(v.get(f"{w}_level", 0.0) * SPECTRAL_GAIN, 0, 1)
+            self.level_gain[f"{w.upper()} LEVEL"] = SPECTRAL_GAIN
+            v[f"{w}_phase"] = 1.0   # whole from the first sample, as Serum's is (t396: no fade-in on a pluck)
             if q.get("kParamWarpMenu") or q.get("kParamWarpMenu2"):
                 self.note(f"osc {'ABC'[i]}: the spectral warps left out")
 
@@ -2157,7 +2172,7 @@ class Convert:
         # Serum adds every route to a volume under the knob's square root, so routes from macros (which
         # stand still while it plays) add up before squaring: each gets its share of the gain they make
         # together, straight, and the routes that do move swing from the knob and macros together
-        base_of, macro_amt = {}, {}
+        base_of, macro_amt, deficit = {}, {}, {}
         for k in range(min(len(out), ROUTES)):
             s, dname, amt, aux, bip = out[k]
             lvl = LEVEL_KNOBS.get(dname)
@@ -2166,13 +2181,15 @@ class Convert:
                 macro_amt.setdefault(dname, []).append((k, mv, amt))
         for dname, rs in macro_amt.items():
             lvl = LEVEL_KNOBS[dname]
-            root = math.sqrt(max(v.get(lvl, 0.0), 0.0))
+            root = math.sqrt(max(v.get(lvl, 0.0), 0.0) / self.level_gain.get(dname, 1.0))
             pushes = [mv * a for _k, mv, a in rs]
             total = clamp(root + sum(pushes), -1, 1)
             # pushed below nothing, the deficit stays (squared, as a negative): the routes that move
             # have to climb out of it before they're heard, as under Serum's square
             gain = math.copysign(total * total, total) - root * root
             base_of[dname] = max(total, 0.0)
+            if total < 0:
+                deficit[dname] = -total
             for (k, mv, a), push in zip(rs, pushes):
                 s, dn, _amt, aux, bip = out[k]
                 share = gain * push / sum(pushes) if sum(pushes) else 0.0
@@ -2187,13 +2204,25 @@ class Convert:
                 # measured (t11, t20, t125): a volume knob is linear, but routes add under its square
                 # root: gain = (sqrt(knob) + route)^2. From a knob at nothing that is the route
                 # squared (Prism's route CURVE at -0.5); from a knob set, the change at full swing
-                base = base_of.get(dname, math.sqrt(max(v.get(lvl, 0.0), 0.0)))
+                base = base_of.get(dname, math.sqrt(max(v.get(lvl, 0.0), 0.0) / self.level_gain.get(dname, 1.0)))
                 if base == 0.0:
+                    d_, a_ = deficit.get(dname, 0.0), amt
                     amt, curve = math.copysign(amt * amt, amt), -0.5
                     if s.startswith("ENV"):
                         # measured (t229, t230): an envelope's swing comes out as it to the power 2.8,
                         # not 2 (Prism's CURVE -0.74), on Serum's own envelope shape
                         curve = ENV_LEVEL_CURVE
+                    if d_ > 0 and a_ > 0 and aux == "OFF":
+                        # the macros hold the volume under nothing by d: Serum's is (a x - d)^2 once
+                        # the route climbs past d / a, where Prism's macro routes leave -d^2 standing.
+                        # So the route reaches (a - d)^2 + d^2 at full, bent to cross nothing where
+                        # Serum's does (plucked bottle's C, silent in Serum, came out 15 dB up: t396)
+                        if a_ <= d_:
+                            amt, curve = 0.0, 0.0
+                        else:
+                            top = (a_ - d_) ** 2 + d_ * d_
+                            pw = (4 ** -curve) / 2 * math.log(d_ * d_ / top) / math.log(d_ / a_)
+                            amt, curve = top, clamp(-math.log(max(pw, 1e-3), 4), -2, 2)
                 else:
                     # scaled by a macro that stands still (its AUX), the route only pushes that far
                     # under the root (t371: rainy mood's sub came out 8 dB hot without this)
@@ -2202,6 +2231,8 @@ class Convert:
                         amt = clamp((clamp(base + amt * m, 0, 1) ** 2 - base * base) / m, -1, 1)
                     else:
                         amt = clamp(clamp(base + amt, 0, 1) ** 2 - base * base, -1, 1)
+            if lvl and dname in self.level_gain and not s.startswith("LFO"):
+                amt = clamp(amt * self.level_gain[dname], -1, 1)
             if k < len(out) and id(out[k]) in curved:
                 # the curve's power on top of whatever bend the route already takes (Prism's CURVE
                 # c raises the source to 4^-c)

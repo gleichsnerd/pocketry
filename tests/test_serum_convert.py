@@ -446,6 +446,21 @@ class Converting(unittest.TestCase):
         self.assertAlmostEqual(2000 ** k[0], 750, delta=2)
         self.assertAlmostEqual(2000 ** k[1], 500, delta=2)
 
+    def test_delay_right_time_is_its_own_and_ping_pong_offsets(self):
+        # LINK left off: a preset that sets only the left keeps the right at a quarter note; in
+        # ping-pong OFFSET L 0.5 brings the left echo to 250 ms (t398)
+        k = sc.fx_knobs("FXDelay", {"kParamTimeL": 0.141, "kParamMode": 1.0, "kParamOffsetL": 0.5}, [])[1]
+        self.assertAlmostEqual(2000 ** k[0], 500, delta=2)
+        self.assertAlmostEqual(2000 ** k[1], 500, delta=2)
+        k = sc.fx_knobs("FXDelay", {"kParamTimeL": 0.141, "kParamLink": 1.0}, [])[1]
+        self.assertAlmostEqual(2000 ** k[1], 1000, delta=2)
+
+    def test_multiband_band_thresholds(self):
+        # THRESH UD on the middle band, 100 as left alone: 30 holds it about 11 dB down (t398)
+        k0 = sc.fx_knobs("FXComp", {"kParamMultiband": 1.0}, [])[1]
+        k = sc.fx_knobs("FXComp", {"kParamMultiband": 1.0, "kParamThreshUD1": 30.0}, [])[1]
+        self.assertAlmostEqual((k[3] - k0[3]) * 48, -11.0, delta=0.5)
+
     def test_delay_band_and_levels_as_serum_has_them(self):
         """Measured on blips (t390): the echoes go round through a band-pass 1.6 x BW octaves wide,
         the first echo sits 2.7 dB under the crossfade's wet share and the dry comes down as the

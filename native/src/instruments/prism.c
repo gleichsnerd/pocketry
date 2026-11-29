@@ -65,7 +65,8 @@
  * made). Without threads (the web) it's made at once, as 7178.
  *
  * TYPE: WAVETABLE; SAMPLE; GRANULAR (grains of the sample: POSITION where, WARP the size,
- * WARP 2 the density, BLEND the spray, DETUNE and WIDTH the spread); SPECTRAL (a table made of
+ * WARP 2 the density, BLEND the spray, DETUNE and WIDTH the spread, PHASE how far under way the
+ * grains are when a note starts: 0 fading in from nothing, 1 whole at once); SPECTRAL (a table made of
  * the sample's spectrum at the harmonics of its root, scanned by POSITION; readouts 26-28 its
  * frames, 0 when the sample is streamed).
  *
@@ -636,6 +637,7 @@ typedef struct { /* one oscillator, worked out for a voice's next CR samples */
     /* GRANULAR */
     double g_pos, g_spray, g_ratio; /* where grains start (frames into the zone), how far they wander, pitch */
     float g_len, g_every, g_detune, g_width; /* grain length and spacing in samples, cents of spread, pan */
+    float g_under;            /* PHASE: how far under way the grains are when a note starts (0-1) */
 } osc_now;
 
 static inline double warp_phase(int mode, float a, double p, float *mask);
@@ -734,6 +736,7 @@ static void osc_setup(prism *m, pvoice *v, int w, float note, const float *mod, 
             o->g_len = fmaxf(16.f, 0.010f * powf(50.f, size) * m->sr);        /* 10-500 ms */
             o->g_every = fmaxf(8.f, m->sr / (2.f * powf(100.f, dens)));      /* 2-200 grains a second */
             o->g_detune = det * (uni > 1 ? 1.f : 0.f), o->g_width = width;
+            o->g_under = clampf(q[OSC_PHASE], 0.f, 1.f);
             o->wm[0] = o->wm[1] = W_OFF; /* the warps are the grains' controls here */
             o->kind = 3;
             o->n = 1;
@@ -923,6 +926,26 @@ static void grain_block(prism *m, pvoice *v, int w, const osc_now *o, int n, flo
     const float la = o->l_amp[0], ra = o->r_amp[0];
     const int wide = sm->side || sm->side_stream >= 0; /* a stereo recording: each grain keeps its side */
     for (int i = 0; i < n; i++) {
+        if (v->gr_due[w] < -0.5e9f) {
+            /* a note's first sample: grains as they would stand had they been coming all along (each
+             * part-way through its window and that far on into the sample), as far as PHASE says: at
+             * 1 the sound is whole at once, at 0 they all start from nothing and take a grain's
+             * length to fade in (150 ms on a pluck, t396) */
+            v->gr_due[w] = 0.f;
+            const float every = fmaxf(o->g_every, 8.f);
+            int k = 1;
+            for (int g = 1; g < GR_MAX && (float)k * every < o->g_len * o->g_under; g++, k++) {
+                struct grain *gr = &v->gr[w][g];
+                gr->age = (float)k * every * (0.9f + 0.2f * urand(&v->rng));
+                if (gr->age >= o->g_len - 1.f) break;
+                gr->len = o->g_len;
+                gr->inc = o->g_ratio * pow(2.0, o->g_detune * (2.0 * urand(&v->rng) - 1.0) / 1200.0);
+                double at = o->g_pos + o->g_spray * (2.0 * urand(&v->rng) - 1.0) + gr->age * gr->inc;
+                gr->pos = at < o->ls ? o->ls : (at > o->le - 2 ? o->le - 2 : at);
+                float a = (clampf(o->g_width * (2.f * urand(&v->rng) - 1.f), -1.f, 1.f) + 1.f) * 0.25f * (float)M_PI;
+                gr->pl = cosf(a) * 1.4142f, gr->pr = sinf(a) * 1.4142f;
+            }
+        }
         if ((v->gr_due[w] -= 1.f) <= 0.f) { /* a new grain, in the first free place */
             v->gr_due[w] += o->g_every * (0.75f + 0.5f * urand(&v->rng));
             for (int g = 0; g < GR_MAX; g++) {
@@ -1321,7 +1344,7 @@ static void prism_start(prism *m, int i, int fresh) {
         const int type = (int)(q[OSC_TYPE] + 0.5f);
         if (type == T_GRAIN && pv->stage == PK_ENV_ATTACK) { /* grains start afresh, the first at once */
             for (int g = 0; g < GR_MAX; g++) v->gr[w][g].len = 0.f;
-            v->gr_due[w] = 0.f;
+            v->gr_due[w] = -1e9f; /* (grain_block fills in the grains already under way) */
         }
         if (type == T_SAMPLE && v->zone[w] >= 0) { /* a sample starts over, even legato */
             const pzone *z = &m->smp[w].z[v->zone[w]];
