@@ -182,10 +182,11 @@ SRC_MODWHEEL = 1                  # measured: the mod wheel, held where Global's
 SRC_ENV = range(2, 6)             # the amp envelope (Env0), then Env1-3
 SRC_LFO = range(6, 16)            # LFO 1-10
 SRC_VEL, SRC_NOTE = 16, 17
-# Chaos 1 and 2: Serum keeps them as LFO 9 and 10 (a Lorenz and a Rossler unless set otherwise). Alone
-# in a bare preset they read 0 (t262, t263), but spiralling's own render has 40 spreading osc A's
-# detune three times as wide, wandering: they run
-SRC_CHAOS = {39: 9, 40: 10}
+# 39 and 40 read 0 on a single voice (t262, t263, t385: no pitch moved at all) yet 40 to osc A's
+# DETUNE spreads spiralling's six unison voices 4.3 times as wide, steadily (t385, with the route and
+# without): they are per-unison-voice sources. To a DETUNE that is the knob held this far up its route
+SRC_UNISON = (39, 40)
+UNISON_SRC_MEAN = 0.4
 # Serum sources that sit still while notes are just played: MIDI controllers. Routes from them
 # are left out: the factory references read that way (home's bipolar fine route from 20, clear
 # sky's pans from 21 and 22), though a lone test render held 20 at its bottom (-100 cents)
@@ -1345,10 +1346,6 @@ class Convert:
             v[f"{n}_rate"] = clamp(rate, 0.02, 40)
         v[f"{n}_mode"] = 0.0 if q.get("kParamMode") == "Free" else 2.0 if q.get("kParamMode") == "Envelope" else 1.0
         kind, name = str(q.get("kParamType", "")), (l.get("curveDisplayName") or "").lower()
-        if i in (8, 9) and "kParamType" not in q and not (l.get("curveData") or {}).get("xVals"):
-            kind = "Lorenz" if i == 8 else "Rossler"   # the chaos pair, as they come
-            if "kParamBeatSync" not in q:
-                v[f"{n}_sync"], v[f"{n}_rate"], v[f"{n}_mode"] = 0.0, clamp(q.get("kParamRate", 1.0), 0.02, 40), 0.0
         curve = l.get("curveData") or {}
         if kind == "RandomSH":
             s = 5
@@ -1566,7 +1563,15 @@ class Convert:
                         if w >= 1:
                             v[f"{n}_out"] = round(clamp(fx_level_db(q.get("kParamLevelOut", 0.5)) + db, -24, 24), 2)
                         else:
-                            v[f"{n}_mix"] = space_mix(w, db)
+                            # MIX sets wet against dry but never lifts the wet over what went in, and
+                            # Serum's often is, far over (spiralling's 13 dB): LEVEL brings the pair up
+                            # to where Serum has them, so what follows (a compressor) is driven as hard
+                            m = space_mix(w, db)
+                            v[f"{n}_mix"] = m
+                            dry = math.cos(w * math.pi / 2)
+                            held = 1.0 if m <= 0.5 else max(2 * (1 - m), 1e-4)
+                            v[f"{n}_out"] = round(clamp(fx_level_db(q.get("kParamLevelOut", 0.5)) +
+                                                        20 * math.log10(max(dry, 1e-4) / held), -24, 24), 2)
                 else:
                     self.note(f"impulse '{Path(str(body.get('relativePathToIR') or '?')).stem}' not found: a reverb instead")
             self.fx_at[(r, idx)] = (s, where)
@@ -1577,8 +1582,6 @@ class Convert:
             return f"ENV {src - 1}"
         if src in SRC_LFO:
             return f"LFO {src - 5}"
-        if src in SRC_CHAOS:
-            return f"LFO {SRC_CHAOS[src]}"
         if src in SRC_MACRO:
             return f"MACRO {src - 24}"
         if src == SRC_VEL:
@@ -1832,6 +1835,13 @@ class Convert:
                 self.drop("from MIDI controllers (still unless played)")
                 continue
             bip = 1.0 if q.get("kParamBipolar", 0) >= 0.5 else 0.0
+            if src[0] in SRC_UNISON and s.get("destModuleTypeString") == "Oscillator" and \
+                    s.get("destModuleParamName") == "kParamDetune" and int(s.get("destModuleID") or 0) < 3:
+                i_ = int(s.get("destModuleID") or 0)
+                knob = pp(d.get(f"Oscillator{i_}")).get("kParamDetune", OSC_DEFAULT["kParamDetune"])
+                v[f"{OSCS[i_]}_detune"] = clamp(200 * clamp(knob + UNISON_SRC_MEAN * amt, 0, 1) ** 1.25, 0, 200)
+                self.drop("from a unison-voice source to detune: the detune it holds")
+                continue
             if sname is None and src[0] in SRC_REST:
                 # a source that sits still in a render: a plain route from 0 does nothing, a bipolar
                 # one sits a whole swing down (a macro parked where the source rests)
