@@ -921,6 +921,7 @@ static inline float smp_read(const prism *m, const psample *s, pk_reader *r, con
 static void grain_block(prism *m, pvoice *v, int w, const osc_now *o, int n, float *L, float *R, float *mono) {
     const psample *sm = &m->smp[w];
     const float la = o->l_amp[0], ra = o->r_amp[0];
+    const int wide = sm->side || sm->side_stream >= 0; /* a stereo recording: each grain keeps its side */
     for (int i = 0; i < n; i++) {
         if ((v->gr_due[w] -= 1.f) <= 0.f) { /* a new grain, in the first free place */
             v->gr_due[w] += o->g_every * (0.75f + 0.5f * urand(&v->rng));
@@ -945,6 +946,10 @@ static void grain_block(prism *m, pvoice *v, int w, const osc_now *o, int n, flo
             float win = sn * sn;
             float s = smp_read(m, sm, &v->rd[w][g], o->z, gr->pos) * win;
             sl += s * gr->pl, sr += s * gr->pr;
+            if (wide) {
+                float d = side_read(m, sm, &v->rs[w][g], o->z, gr->pos) * win;
+                sl += d, sr -= d;
+            }
             gr->pos += gr->inc;
             if ((gr->age += 1.f) >= gr->len || gr->pos >= o->z->len - 2) gr->len = 0.f;
         }

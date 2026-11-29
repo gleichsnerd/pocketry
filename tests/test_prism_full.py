@@ -353,6 +353,20 @@ class Full(unittest.TestCase):
         self.assertTrue(loud)
         self.assertAlmostEqual(loud[-1] / SR, 0.31, delta=0.03)    # one echo, 300 ms on
 
+    def test_grains_of_a_stereo_sample_keep_its_two_sides(self):
+        s = self.synth(a_type=2, a_level=0.8, f1_type=0, a_width=0.0, a_detune=0.0)
+        mid = sine(261.63, 0.5)
+        self.load(s, [7191.0, 0.0, 1.0, 60, 0, 127, 0.0, 1.0, 0, len(mid), SR] + mid)
+        s.e.note_on(60, 0.9)
+        x = s.render(SR // 2)
+        self.assertAlmostEqual(rms(x[9600::2]) / rms(x[9601::2]), 1.0, delta=0.02)   # mixed down: the same both sides
+        s.e.all_notes_off()
+        s.left(SR // 2)
+        self.load(s, [7200.0, 0.0] + [0.5 * v for v in mid])                         # its side: left 1.5, right 0.5
+        s.e.note_on(60, 0.9)
+        x = s.render(SR // 2)
+        self.assertAlmostEqual(rms(x[9600::2]) / rms(x[9601::2]), 3.0, delta=0.15)
+
     def test_a_delay_takes_the_wet_cuts_inside_its_loop(self):
         """WET LO and HI CUT are, for a delay, one gentle band every repeat goes through again: a
         low note's second echo loses a good deal more than its first, and the band's middle nothing."""
