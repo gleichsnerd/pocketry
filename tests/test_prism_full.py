@@ -18,7 +18,7 @@ from test_screens import AppCase
 from test_string import peak_hz, rms
 
 SRC = "OFF|ENV 1|ENV 2|ENV 3|LFO 1|LFO 2|LFO 3|LFO 4|VELOCITY|KEY|MACRO 1|MACRO 2|MACRO 3|MACRO 4|NOTE RANDOM|ENV 4|LFO 5|LFO 6|LFO 7|LFO 8|LFO 9|LFO 10|MACRO 5|MACRO 6|MACRO 7|MACRO 8|PRESSURE|PITCH BEND|NOTE RANDOM 2|SLIDE".split("|")
-FX = "OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|UTILITY|CONVOLVE".split("|")
+FX = "OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|UTILITY|CONVOLVE|HALL".split("|")
 WARPS = "OFF|BEND|SYNC|PWM|ASYM|MIRROR|FLIP|QUANTIZE|PHASE DIST|SELF FM|FM|AM|RING|FOLD|DRIVE|LOW-PASS|HIGH-PASS|EVEN/ODD|DEEP FM".split("|")
 FILTERS = "OFF|LOW 12|LOW 24|HIGH 12|HIGH 24|BAND|NOTCH|COMB|LOW 6|LOW 18|BAND 24|PEAK|ALLPASS|FORMANT|LADDER|COMB-|DIFFUSE|RING".split("|")
 
@@ -352,6 +352,23 @@ class Full(unittest.TestCase):
         loud = [i for i, v in enumerate(x) if abs(v) > 0.02]
         self.assertTrue(loud)
         self.assertAlmostEqual(loud[-1] / SR, 0.31, delta=0.03)    # one echo, 300 ms on
+
+    def test_the_hall_starts_at_once_rings_on_and_damps(self):
+        """HALL lets the sound through at once (Serum's does for its first 30-40 ms), rings on
+        after it, and DAMP takes the highs out of the tail."""
+        def tail(damp):
+            s = self.synth(f1_type=0, fx1_type=FX.index("HALL"), fx1_mix=1.0, fx1_b=0.6, fx1_c=damp, fx1_d=0.0,
+                           env_release=0.01)
+            head = self.play(s, 69, SR // 20)
+            s.e.note_off(69)
+            s.left(SR // 10)
+            return head, s.left(SR // 4)
+        head, t0 = tail(0.0)
+        self.assertGreater(rms(head), 0.01)
+        self.assertGreater(rms(t0), 0.002)
+        hi = lambda x: rms([b - a for a, b in zip(x, x[1:])])
+        _, t1 = tail(1.0)
+        self.assertLess(hi(t1) / rms(t1), hi(t0) / rms(t0))
 
     def test_the_phaser_cuts_a_notch_for_every_two_stages(self):
         """Held still with no feedback, PHASER beside the dry is a chain of equal first-order

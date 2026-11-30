@@ -1232,8 +1232,9 @@ exactly, at the next MAIN slot or the end):
 REVERB, DELAY (stereo, ping-pong, mono; synced), CHORUS, FLANGER, PHASER,
 COMP, MULTIBAND (the "OTT" squeeze: three bands joined so they add back up,
 at 120 Hz and 2.5 kHz or where the slot's WET LO and HI CUT are set), EQ, DISTORTION (nine shapes),
-FILTER, DIMENSION, FREQ SHIFT, UTILITY and CONVOLVE with an impulse
-response, each with a MIX and seven knobs A-G (its page says what each does
+FILTER, DIMENSION, FREQ SHIFT, UTILITY, CONVOLVE with an impulse
+response and HALL (a room that lets the sound through at once, then rings on;
+its highs fade sooner as DAMP rises), each with a MIX and seven knobs A-G (its page says what each does
 for the effect chosen; the REVERB's G is BLOOM, how long the sound keeps
 going in, so the tail holds its first level before it falls). 828 controls. A wavetable loaded with
 `audio.load_wavetable` is made ready on a thread of its own while the
@@ -1622,7 +1623,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 996 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 997 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

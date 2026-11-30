@@ -184,10 +184,10 @@ OSC = ["level", "octave", "semi", "fine", "position", "warp", "warp_mode", "warp
        "keytrack", "key_lo", "key_hi", "smp_random", "scan", "balance", "stack"]
 ROUTES = 64
 FX_SLOTS = 12
-FX_TYPES = "OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|UTILITY|CONVOLVE".split("|")
+FX_TYPES = "OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|UTILITY|CONVOLVE|HALL".split("|")
 # what each effect's six knobs do (prism_fx.h)
 FX_KNOBS = {
-    "REVERB": "size decay damp pre-dly width lo-cut bloom", "DELAY": "time-L time-R feedback tone mode sync",
+    "REVERB": "size decay damp pre-dly width lo-cut bloom", "HALL": "size decay damp pre-dly width lo-cut bloom", "DELAY": "time-L time-R feedback tone mode sync",
     "CHORUS": "rate depth delay feedback tone width", "FLANGER": "rate depth feedback delay stereo -",
     "PHASER": "rate depth feedback centre stages stereo", "COMP": "thresh ratio attack release makeup knee",
     "MULTIBAND": "depth threshold low mid high upward", "EQ": "freq-1 gain-1 q-1 freq-2 gain-2 q-2",
