@@ -430,8 +430,8 @@ static const float HL_AP_MS[2][4] = {{4.71f, 3.59f, 12.73f, 9.31f}, {5.03f, 3.37
 #endif
 #define HL_DAMP 0.64f   /* DAMP at full: the highs lose 60 dB this much sooner per second (Serum: t400) */
 #define HL_AP_G 0.7f
-#define HL_TAIL 0.52f
-#define HL_EARLY 0.9f
+#define HL_TAIL 0.35f
+#define HL_EARLY 0.6f
 #define HL_DIRECT 0.0f  /* the sound itself, undiffused (Serum's held chords say none) */
 #define HL_SHELF_HZ 800.f
 #define HL_EARLY_SIDE 0.3f

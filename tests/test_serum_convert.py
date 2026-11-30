@@ -789,6 +789,18 @@ class Converting(unittest.TestCase):
         self.assertEqual(d["samples"]["c"][0]["path"], "samples/Strings.wav")
         self.assertEqual(d["samples"]["c"][0]["root"], 60)              # Serum: middle C without a baseNote (t128)
         self.assertTrue((out / d["samples"]["b"][1]["path"]).is_file())
+        # a multisample plays as if its loudest region peaked at full (t400): these peak at half
+        from pocketry.audio.host.samples import load_sample
+        s = load_sample(out / d["samples"]["b"][0]["path"])
+        self.assertAlmostEqual(max(abs(s.data[i]) for i in range(s.frames)), 1.0, places=2)
+        self.assertEqual(d["samples"]["c"][0]["path"], "samples/Strings.wav")   # a plain sample as it is
+
+    def test_the_halls_dry_falls_as_serums(self):
+        # t404: Prism keeps the dry whole to the middle of its MIX; Serum's falls as the cosine
+        for w in (0.1, 0.25, 0.5):
+            self.assertAlmostEqual(sc.hall_out(w), 20 * math.log10(math.cos(w * math.pi / 2)), places=6)
+        self.assertEqual(sc.hall_out(1.0, -2.0), -2.0)
+        self.assertAlmostEqual(sc.hall_out(0.8), 20 * math.log10(math.sin(0.4 * math.pi) ** 2), places=6)
 
     def test_a_multisamples_own_release_cuts_it_off_through_fall(self):
         lib = self.dir / "Serum 2"

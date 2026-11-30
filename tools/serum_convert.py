@@ -446,6 +446,9 @@ HALL_ENGINE = True   # Serum's Hall to Prism's HALL (else its REVERB)
 HL_DAMP_K, HL_WIDTH, HL_LC, HL_BLOOM_ON = 1.0, 0.35, (15.8, 316.0), False
 HALL_MEASURED = True   # Hall's decay from Delay and its wet as the delay's (t399, t404)
 HL_SMALL_DAMP = 0.3
+MS_NORMALISE = True
+SFZ_INTO_SAMPLES = True   # a multisample's SFZ volume past unity goes into its samples
+HL_OUT = True     # hall_out: the dry falls as Serum's does (t404)
 HL_WET_SHORT, HL_WET_LONG = 10.0, 3.0   # dB per decade of decay, under and over 2.8 s
 HL_LC_SIZE = 4.0      # LO-DAMP's corner at Size 0, against its own at 50 (t399, t404)
 HALL_WET, HALL_SMALL_DB, HALL_CUT_RT = 0.0, 6.0, 0.75   # t399, t400
@@ -579,6 +582,17 @@ def hall_mix(w: float, wet_db: float = 0.0) -> float:
     return r / 2 if r <= 1 else 1 - 1 / (2 * r)
 
 
+def hall_out(w: float, wet_db: float = 0.0) -> float:
+    """What hall_mix leaves out, as the slot's LEVEL (dB): Prism keeps the dry whole up to the
+    middle of its MIX (and the wet whole past it), where Serum's dry falls as the cosine (held
+    chords at 25 and 50% wet: 1 and 4 dB too loud without it, t404)."""
+    th = clamp(w, 0, 1) * math.pi / 2
+    if w >= 1:
+        return wet_db
+    r = math.tan(th) * math.sin(th) * 10 ** (wet_db / 20)
+    return 20 * math.log10(max(math.cos(th), 1e-6)) if r <= 1 else 20 * math.log10(max(math.sin(th) ** 2, 1e-6)) + wet_db
+
+
 def delay_mix(w: float) -> float:
     """Serum's delay WET (0-1) as Prism's MIX: its dry falls as the cosine and its echoes rise as
     the sine squared (blips at 32, 50, 53 and 100%: the first echo 12.1, 3.0, 2.0 and 0 dB under
@@ -675,6 +689,21 @@ def shape_ir(path: Path, size: float, keep: float = 12.0, sr: float = 48000.0, d
     energy = float((held ** 2).sum()) / ch * sr / st.sample_rate   # a channel's, counted at Prism's rate
     db = 10 * math.log10(energy) + CONV_LEVEL_DB if energy > 0 else 0.0
     return st.sample_rate, [x[:, c] for c in range(ch)], db
+
+
+def write_pcm(path: Path, rate: int, chans: list) -> None:
+    """24-bit WAV, as given (clipped at full scale, not normalised)."""
+    import wave
+    import numpy as np
+    x = np.stack(chans, axis=1)
+    pcm = np.clip(np.round(x * 8388607), -8388608, 8388607).astype("<i4")
+    raw = pcm.reshape(-1, 1).view(np.uint8).reshape(-1, 4)[:, :3].tobytes()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(x.shape[1])
+        w.setsampwidth(3)
+        w.setframerate(int(rate))
+        w.writeframes(raw)
 
 
 def write_ir(path: Path, rate: int, chans: list) -> None:
@@ -1026,6 +1055,7 @@ class Convert:
         self.values = dict(defaults or {})
         self.tables, self.samples, self.noise, self.lfo_shapes, self.irs = {}, {}, None, {}, {}
         self.sample_release = {}
+        self.sample_scale = {}   # an oscillator's samples written this much louder (a multisample's SFZ volume)
         self.notes, self.macro_names = [], [""] * 8
         self.bus_send = [0.0, 0.0]   # the most any playing source sends to FX bus 1 and 2
         self.src_send = {}           # (source or filter, bus) -> its own send level, 0-1
@@ -1381,8 +1411,27 @@ class Convert:
                 vols.append(float(r.get("volume", 0.0)))
             except ValueError:
                 pass
-        if vols and any(abs(x) > 0.05 for x in vols):
-            g = 10 ** ((sum(vols) / len(vols)) / 20)
+        if (vols and any(abs(x) > 0.05 for x in vols)) or MS_NORMALISE:
+            g = 10 ** ((sum(vols) / len(vols)) / 20) if vols else 1.0
+            if SFZ_INTO_SAMPLES:
+                # a gain past unity can't ride on LEVEL (it and every route to it stop at full: rainy
+                # mood's piano 15 dB short, t400): the samples, together, carry what fits under their peak
+                import numpy as np
+                from pocketry.audio.host.samples import load_sample
+                pk = 0.0
+                for z in zones:
+                    try:
+                        sm = load_sample(z["src"], stereo=True)
+                        x = np.frombuffer(sm.data, dtype=np.float32, count=sm.frames * sm.channels)
+                        pk = max(pk, float(np.abs(x).max()) if len(x) else 0.0)
+                    except ValueError:
+                        pass
+                if pk > 1e-6:
+                    # Serum plays a multisample as if its loudest region peaked at full (t400: the
+                    # baby grand, recorded 12-22 dB down, comes out that much up)
+                    h = 1.0 / pk if MS_NORMALISE else min(g, 1.0 / pk)
+                    self.sample_scale[w] = h
+                    g = g if MS_NORMALISE else g / h
             v[f"{w}_level"] = clamp(v.get(f"{w}_level", 0.0) * g, 0, 1)
             self.level_gain[f"{w.upper()} LEVEL"] = self.level_gain.get(f"{w.upper()} LEVEL", 1.0) * g
         # the multisample's own amp envelope: its release (the SFZ's ampeg_release, or the panel's
@@ -1766,7 +1815,7 @@ class Convert:
                 flange = flanger_mix(w) if name in ("FLANGER", "PHASER") else chorus_mix(w) if name == "CHORUS" else None   # the phaser taken as alike (its levels all wet agree)
                 if flange:
                     v[f"{n}_mix"] = flange[0]
-                wet_out = flange[1] if flange else wdb if w >= 1 else 0.0   # all wet: the slot's LEVEL carries it
+                wet_out = flange[1] if flange else hall_out(w, wdb) if hall and HALL_ENGINE and HL_OUT else wdb if w >= 1 else 0.0   # the slot's LEVEL carries it
             for j, x in enumerate(knobs):
                 v[f"{n}_{'abcdefg'[j]}"] = round(clamp(float(x), 0, 1), 4)
             # every Serum effect's output LEVEL (0-1, half way as is: taken as +-24 dB) is the slot's
@@ -2496,6 +2545,20 @@ def convert_all(paths, out, serum_dirs=(), defaults=None, log=print, balance: bo
             copied[src] = f"{folder}/{dest.name}"
         return copied[src]
 
+    def scaled(src: Path, h: float) -> str:
+        """A sample of the user's made h times louder, beside the presets (once): its path."""
+        key = (src, round(h, 4))
+        if key not in copied:
+            import numpy as np
+            from pocketry.audio.host.samples import load_sample
+            sm = load_sample(src, stereo=True)
+            x = np.frombuffer(sm.data, dtype=np.float32, count=sm.frames * sm.channels).reshape(-1, sm.channels) * h
+            dest = out / "samples" / safe(f"{src.stem} x{h:.3f}.wav")
+            if not dest.exists():
+                write_pcm(dest, sm.sample_rate, [x[:, j] for j in range(sm.channels)])
+            copied[key] = f"samples/{dest.name}"
+        return copied[key]
+
     for _p, doc in docs:
         c = Convert(doc, lib, defaults)
         extras = {}
@@ -2514,8 +2577,9 @@ def convert_all(paths, out, serum_dirs=(), defaults=None, log=print, balance: bo
                 write_table(dest, src, flen)
             extras.setdefault("wavetables", {})[w] = f"tables/{dest.name}"
         for w, zones in c.samples.items():
+            h = c.sample_scale.get(w, 1.0)
             extras.setdefault("samples", {})[w] = [
-                {"path": copy(z["src"], "samples"), "root": z["root"] if z["root"] >= 0 else _root(z["src"]),
+                {"path": copy(z["src"], "samples") if abs(h - 1) < 1e-3 else scaled(z["src"], h), "root": z["root"] if z["root"] >= 0 else _root(z["src"]),
                  "lo": z["lo"], "hi": z["hi"], "vlo": z["vlo"], "vhi": z["vhi"]} for z in zones]
         if isinstance(c.noise, Path):
             extras["noise"] = copy(c.noise, "samples")
