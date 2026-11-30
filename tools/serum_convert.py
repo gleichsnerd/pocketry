@@ -443,10 +443,13 @@ REVERB_DAMP, REVERB_DAMP_REST, REVERB_DAMP_AT = 0.8, 20.0, 0.0
 HALL_BLOOM = (0.2, 0.4)   # seconds Hall holds before it falls, at Size 0 and 50 (t399)
 HALL_BLOOM_ON = False
 HALL_ENGINE = True   # Serum's Hall to Prism's HALL (else its REVERB)
-HL_DAMP_K, HL_WIDTH, HL_LC, HL_BLOOM_ON = 1.0, 0.35, (20.0, 1000.0), False
+HL_DAMP_K, HL_WIDTH, HL_LC, HL_BLOOM_ON = 1.0, 0.35, (15.8, 316.0), False
 HALL_MEASURED = True   # Hall's decay from Delay and its wet as the delay's (t399, t404)
+HL_SMALL_DAMP = 0.3
+HL_WET_SHORT, HL_WET_LONG = 10.0, 3.0   # dB per decade of decay, under and over 2.8 s
+HL_LC_SIZE = 4.0      # LO-DAMP's corner at Size 0, against its own at 50 (t399, t404)
 HALL_WET, HALL_SMALL_DB, HALL_CUT_RT = 0.0, 6.0, 0.75   # t399, t400
-HALL_SIZE_RT = 0.6   # Hall's decay at Size 0 against its own at 50 (t399)
+HALL_SIZE_RT = 0.85   # Hall's decay at Size 0 against its own at 50 (t399)
 ABYSS_SIZE_RT = ([0, 20, 35, 80, 100], [0.25, 0.43, 1.0, 3.42, 4.5])   # Abyss's decay against Size 35's (t399)
 
 
@@ -469,6 +472,8 @@ def reverb_wet_db(rtype: str, rt: float) -> float:
         return ys[i] + (ys[i + 1] - ys[i]) * math.log(r / xs[i]) / math.log(xs[i + 1] / xs[i])
     if rtype in REVERB_WET_FLAT:
         return REVERB_WET_FLAT[rtype]
+    if rtype == "kHall" and HALL_ENGINE:   # Prism's HALL is louder the longer it rings; Serum's barely (t399 Delay 0, 100)
+        return -(HL_WET_SHORT if rt < 2.8 else HL_WET_LONG) * math.log10(max(rt, 0.1) / 2.8)
     return (-12.7 if rtype == "kAbyss" else HALL_WET if rtype == "kHall" and (HALL_BLOOM_ON or HALL_MEASURED) else 0.0) \
         + 4.6 * math.log10(max(rt, 0.1) / 2.8)
 
@@ -490,8 +495,13 @@ def reverb_rt(rtype: str, q: dict) -> float:
         return _delay_rt(rtype, q) * (max(size, 5.0) / 50) ** 0.8
     if rtype == "kHall" and (HALL_BLOOM_ON or HALL_MEASURED):    # Delay's decay, Size shortening it below its own 50 (0.6 x at 0: t399), and
         # the low cut (Freq) too, from 20 up (0.7 x at 60: t400)
-        cut = 1 - HALL_CUT_RT * max(q.get("kParamFreq", 0.0) - 20, 0) / 100
-        return _delay_rt(rtype, q) * HALL_SIZE_RT ** (1 - min(q.get("kParamSize", 50.0), 50.0) / 50) * max(cut, 0.3)
+        cut = 1 - (0.0 if HALL_ENGINE else HALL_CUT_RT) * max(q.get("kParamFreq", 0.0) - 20, 0) / 100  # HALL: its LO-DAMP
+        rt = _delay_rt(rtype, q)
+        if HALL_ENGINE and rt > 2.8:   # Delay 100 rings 11.6 s, not 15 (t399)
+            rt = 2.8 * (rt / 2.8) ** 0.85
+        if HALL_ENGINE:   # and left alone 3.0 s, not 2.8
+            rt *= 1.08
+        return rt * HALL_SIZE_RT ** (1 - min(q.get("kParamSize", 50.0), 50.0) / 50) * max(cut, 0.3)
     if rtype == "kAbyss":   # Delay's decay at Size 35, and Size's own share on top (t399)
         xs, ys = ABYSS_SIZE_RT
         sz = clamp(q.get("kParamSize", REVERB_SIZE_DEFAULT), xs[0], xs[-1])
@@ -820,9 +830,11 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
             # Prism's own HALL (prism_fx.h), fitted to Serum's: decay from Delay (reverb_rt), DAMP
             # from FreqB, the low cut from Freq, BLOOM from Size (t399, t400, t404)
             sz = q.get("kParamSize", 50.0)
-            hz = HL_LC[0] * HL_LC[1] ** (clamp(q.get("kParamFreq", 0.0), 0, 100) / 100)
+            # Freq sets where the room's lows start dying sooner (LO-DAMP), and a small room thins
+            # out higher up (t399 Size 0, t404 Size 26.5: the chord's root gone from the tail)
+            hz = HL_LC[0] * HL_LC[1] ** (clamp(q.get("kParamFreq", 20.0), 0, 100) / 100) * HL_LC_SIZE ** max(0.0, 1 - sz / 50)
             k = [clamp(sz / 100, 0, 1), norm_log(clamp(reverb_rt(rtype, q), 0.3, 20), 0.3, 20),
-                 clamp(q.get("kParamFreqB", REVERB_DAMP_REST) / 100 * HL_DAMP_K, 0, 1),
+                 clamp(q.get("kParamFreqB", REVERB_DAMP_REST) / 100 * HL_DAMP_K + HL_SMALL_DAMP * max(0.0, 1 - sz / 50), 0, 1),
                  clamp(q.get("kParamPreDelay", 0.0) / 0.25, 0, 1), HL_WIDTH, norm_log(clamp(hz, 10, 20000), 10, 20000),
                  clamp((HALL_BLOOM[0] + (HALL_BLOOM[1] - HALL_BLOOM[0]) * min(sz, 60.0) / 50) / 0.7, 0, 1) if HL_BLOOM_ON else 0.0]
             where = {"kParamSize": 0, "kParamDelay": 1, "kParamFreqB": 2, "kParamPreDelay": 3, "kParamWidth": 4, "kParamFreq": 5}

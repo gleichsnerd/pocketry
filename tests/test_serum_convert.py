@@ -657,12 +657,12 @@ class Converting(unittest.TestCase):
         space = sc.fx_knobs("FXReverb", {"kParamType": "kSpace", "kParamSize": 50.0}, [])[1]
         self.assertAlmostEqual(space[1], sc.norm_log(1.14, 0.3, 20), places=4)   # Delay left alone: 1.1 s
         self.assertAlmostEqual(sc.reverb_rt("kSpace", {"kParamDelay": 90.0, "kParamSize": 50.0}), 2.52, places=2)
-        self.assertAlmostEqual(sc.reverb_rt("kHall", {"kParamDelay": 100.0}), 14.6, places=1)
+        self.assertAlmostEqual(sc.reverb_rt("kHall", {"kParamDelay": 100.0}), 12.3, places=1)   # t399: 11.6 s heard
         self.assertAlmostEqual(sc.reverb_rt("kVintage", {"kParamDelay": 250.0, "kParamSize": 50.0}), 2.5)   # Delay does nothing
         self.assertEqual(space[4], 0.0)
         hall = sc.fx_knobs("FXReverb", {"kParamType": "kHall", "kParamSize": 40.0}, [])[1]
-        # Hall's decay is Delay's (left alone 2.8 s), Size 40 shortening it a little (t399, t404)
-        self.assertAlmostEqual(hall[1], sc.norm_log(2.8 * 0.6 ** 0.2, 0.3, 20), places=3)
+        # Hall's decay is Delay's (left alone 3.0 s), Size 40 shortening it a little (t399, t404)
+        self.assertAlmostEqual(hall[1], sc.norm_log(2.8 * 1.08 * sc.HALL_SIZE_RT ** 0.2, 0.3, 20), places=3)
         vint = sc.fx_knobs("FXReverb", {"kParamType": "kVintage", "kParamSize": 50.0, "kParamDelay": 30.0}, [])[1]
         self.assertAlmostEqual(vint[1], sc.norm_log(2.5, 0.3, 20), places=4)   # 2.5 s whatever Delay says
         # source 59 is a third note random

@@ -410,31 +410,32 @@ static void fx_reverb(pfx *f, float *x, int n, const float *k) {
     }
 }
 /* HALL: a big room, built to start with the sound and hold before it falls.
- *  - The sound itself is heard at once, and again smeared through four short allpasses (flat,
- *    only spread in time): the room begins with the note, not one line's length after it.
- *  - The smear also feeds an eight-line network (Hadamard mixed), through BLOOM's taps if set,
- *    so its tail can hold its first level for a while before it falls.
- *  - Each line loses what is above 2.5 kHz on a decay of its own (DAMP shortens it, from the
- *    whole decay down to a sixth of it) rather than a fixed low-pass every pass, so even long
- *    tails stay open.
+ *  - The sound is smeared through four short allpasses (flat, only spread in time) and heard
+ *    at once: the room begins with the note, not one line's length after it.
+ *  - The smear also feeds an eight-line network (Hadamard mixed), through BLOOM's taps if set.
+ *  - Each line's highs (above 800 Hz) fade at a pace of their own, DAMP adding to it however
+ *    long the room rings, and its lows (under LO-DAMP) die in a third of the decay; no fixed
+ *    low-pass every pass, so long tails stay open.
  * Knobs: A size (onset 30-60 ms, line lengths), B decay (0.3-20 s), C damp, D pre-delay
- * (0-250 ms), E width (half as is), F low cut (10-1000 Hz), G bloom (0-0.7 s).
- * Fitted to Serum's hall (t399, t400, t404): there the source runs straight through for the
- * first 30-40 ms, the tail arrives at about its level and stays nearly as bright. */
+ * (0-250 ms), E width (half as is), F lo-damp (10 Hz-20 kHz), G bloom (0-0.7 s).
+ * Fitted to Serum's hall (t399, t400, t404, against its dry blip t390): its wet starts at about
+ * the source's level, holds for a few hundred ms, thins under its Freq and darkens with FreqB. */
 static const float HL_MS[FX_RV_LINES] = {31.3f, 36.7f, 41.9f, 46.1f, 52.7f, 58.3f, 64.9f, 71.3f};
 static const float HL_AP_MS[2][4] = {{4.71f, 3.59f, 12.73f, 9.31f}, {5.03f, 3.37f, 11.89f, 9.77f}};
 #define HL_AP_N 1024
 #ifndef HL_MOD_N
-#define HL_MOD_N 8
+#define HL_MOD_N 2
 #define HL_MOD_D 8.f
 #define HL_MOD_HZ 0.5f
 #endif
-#define HL_DAMP 0.83f   /* DAMP at full: the highs' decay a sixth of the whole */
+#define HL_DAMP 0.64f   /* DAMP at full: the highs lose 60 dB this much sooner per second (Serum: t400) */
 #define HL_AP_G 0.7f
-#define HL_TAIL 0.25f
-#define HL_EARLY 0.3f
-#define HL_DIRECT 0.85f  /* the sound itself, at once (Serum's runs straight through its first 30-40 ms) */
-#define HL_SHELF_HZ 2500.f
+#define HL_TAIL 0.52f
+#define HL_EARLY 0.9f
+#define HL_DIRECT 0.0f  /* the sound itself, undiffused (Serum's held chords say none) */
+#define HL_SHELF_HZ 800.f
+#define HL_EARLY_SIDE 0.3f
+#define HL_LOW_RT 0.3f   /* below LO-DAMP the room dies in this much of its decay (Serum's Hall is thin under its Freq) */
 static void fx_hall(pfx *f, float *x, int n, const float *k) {
     const float sr = f->sr;
     const int line_max = (int)(71.3f * 1.9f * sr / 1000.f) + 16, pre_max = (int)(1.0f * sr);
@@ -442,18 +443,19 @@ static void fx_hall(pfx *f, float *x, int n, const float *k) {
     float *lines = f->mem + 2 * pre_max;                   /* 8 x line_max */
     float *ap = lines + (size_t)FX_RV_LINES * line_max;    /* 2 x 4 x HL_AP_N */
     const float size = 0.95f + 0.9f * k[0], rt = fx_log(k[1], 0.3f, 20.f);
-    const float rt_hi = rt * (1.f - HL_DAMP * k[2]);
-    const float lc = fx_onepole_a(fx_log(k[5], 10.f, 20000.f), sr);
+    const float rt_hi = 1.f / (1.f / rt + HL_DAMP * k[2]); /* the highs fade at a pace of their own, however long the room */
+    const float lc = fx_onepole_a(20.f, sr), lo = fx_onepole_a(fx_log(k[5], 10.f, 20000.f), sr);
     const int pd = (int)(k[3] * 0.25f * sr);
     const float bloom = 0.7f * k[6] * sr;
     float bw = 0.f;
     if (bloom > 1.f) bw = sqrtf(fminf(13.8f / rt * (bloom / sr) / (float)RV_BLOOM, 1.f));
-    float g[FX_RV_LINES], hr[FX_RV_LINES], len[FX_RV_LINES];
+    float g[FX_RV_LINES], hr[FX_RV_LINES], lr[FX_RV_LINES], len[FX_RV_LINES];
     const float shelf = fx_onepole_a(HL_SHELF_HZ, sr);
     for (int i = 0; i < FX_RV_LINES; i++) {
         len[i] = HL_MS[i] * size * sr / 1000.f;
         float glo = powf(10.f, -3.f * len[i] / (rt * sr)), ghi = powf(10.f, -3.f * len[i] / (rt_hi * sr));
-        g[i] = glo, hr[i] = ghi / glo; /* a high shelf: whole below it, hr of it above */
+        float glw = powf(10.f, -3.f * len[i] / (rt * HL_LOW_RT * sr));
+        g[i] = glo, hr[i] = ghi / glo, lr[i] = glw / glo; /* shelves: hr of it above 800 Hz, lr below LO-DAMP */
     }
     int apd[2][4], li[FX_RV_LINES];
     for (int i = 0; i < FX_RV_LINES; i++) li[i] = (int)(len[i] + 0.5f);
@@ -496,7 +498,8 @@ static void fx_hall(pfx *f, float *x, int n, const float *k) {
                 v = lines[(size_t)i * line_max + r];
             }
             f->st[i] += (v - f->st[i]) * shelf;
-            o[i] = (f->st[i] + hr[i] * (v - f->st[i])) * g[i];
+            f->st[10 + i] += (v - f->st[10 + i]) * lo;
+            o[i] = (hr[i] * (v - f->st[i]) + (f->st[i] - f->st[10 + i]) + lr[i] * f->st[10 + i]) * g[i];
         }
         for (int h = 1; h < FX_RV_LINES; h <<= 1)
             for (int i = 0; i < FX_RV_LINES; i += 2 * h)
@@ -510,7 +513,8 @@ static void fx_hall(pfx *f, float *x, int n, const float *k) {
             if (i & 1) outr += o[i];
             else outl += o[i];
         }
-        outl = outl * HL_TAIL + dir[0] * HL_DIRECT + dif[0] * HL_EARLY, outr = outr * HL_TAIL + dir[1] * HL_DIRECT + dif[1] * HL_EARLY;
+        float em = 0.5f * (dif[0] + dif[1]), es = 0.5f * (dif[0] - dif[1]) * HL_EARLY_SIDE; /* the start mostly in the middle */
+        outl = outl * HL_TAIL + dir[0] * HL_DIRECT + (em + es) * HL_EARLY, outr = outr * HL_TAIL + dir[1] * HL_DIRECT + (em - es) * HL_EARLY;
         float mid = 0.5f * (outl + outr), side = 0.5f * (outl - outr) * wid * 2.f;
         outl = mid + side, outr = mid - side;
         f->st[8] += (outl - f->st[8]) * lc;
