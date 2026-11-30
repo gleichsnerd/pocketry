@@ -442,7 +442,8 @@ REVERB_DELAY_RT = {"kHall": ([0, 10, 50, 100, 240], [1.2, 1.84, 4.77, 14.6, 82.0
 REVERB_DAMP, REVERB_DAMP_REST, REVERB_DAMP_AT = 0.8, 20.0, 0.0
 HALL_BLOOM = (0.2, 0.4)   # seconds Hall holds before it falls, at Size 0 and 50 (t399)
 HALL_BLOOM_ON = False
-HALL_WET, HALL_SMALL_DB, HALL_CUT_RT = 2.5, 6.0, 0.75   # t399, t400
+HALL_MEASURED = True   # Hall's decay from Delay and its wet as the delay's (t399, t404)
+HALL_WET, HALL_SMALL_DB, HALL_CUT_RT = 0.0, 6.0, 0.75   # t399, t400
 HALL_SIZE_RT = 0.6   # Hall's decay at Size 0 against its own at 50 (t399)
 ABYSS_SIZE_RT = ([0, 20, 35, 80, 100], [0.25, 0.43, 1.0, 3.42, 4.5])   # Abyss's decay against Size 35's (t399)
 
@@ -466,7 +467,7 @@ def reverb_wet_db(rtype: str, rt: float) -> float:
         return ys[i] + (ys[i + 1] - ys[i]) * math.log(r / xs[i]) / math.log(xs[i + 1] / xs[i])
     if rtype in REVERB_WET_FLAT:
         return REVERB_WET_FLAT[rtype]
-    return (-12.7 if rtype == "kAbyss" else HALL_WET if rtype == "kHall" and HALL_BLOOM_ON else 0.0) \
+    return (-12.7 if rtype == "kAbyss" else HALL_WET if rtype == "kHall" and (HALL_BLOOM_ON or HALL_MEASURED) else 0.0) \
         + 4.6 * math.log10(max(rt, 0.1) / 2.8)
 
 
@@ -485,7 +486,7 @@ def reverb_rt(rtype: str, q: dict) -> float:
         return math.exp(math.log(ys[i]) + u * (math.log(ys[i + 1]) - math.log(ys[i])))
     if rtype == "kSpace":   # Delay's decay, at Size 50: bare it rings 0.85 s, not 1.14
         return _delay_rt(rtype, q) * (max(size, 5.0) / 50) ** 0.8
-    if rtype == "kHall" and HALL_BLOOM_ON:    # Delay's decay, Size shortening it below its own 50 (0.6 x at 0: t399), and
+    if rtype == "kHall" and (HALL_BLOOM_ON or HALL_MEASURED):    # Delay's decay, Size shortening it below its own 50 (0.6 x at 0: t399), and
         # the low cut (Freq) too, from 20 up (0.7 x at 60: t400)
         cut = 1 - HALL_CUT_RT * max(q.get("kParamFreq", 0.0) - 20, 0) / 100
         return _delay_rt(rtype, q) * HALL_SIZE_RT ** (1 - min(q.get("kParamSize", 50.0), 50.0) / 50) * max(cut, 0.3)
@@ -552,6 +553,17 @@ def space_mix(w: float, wet_db: float = 0.0) -> float:
     (measured on its delay); Prism keeps the dry whole to half way and the wet full past it,
     so the same wet-to-dry balance (the wet wet_db louder than Prism's own)."""
     r = math.tan(clamp(w, 0, 1) * math.pi / 2) * 10 ** (wet_db / 20) if w < 1 else 1e9
+    return r / 2 if r <= 1 else 1 - 1 / (2 * r)
+
+
+def hall_mix(w: float, wet_db: float = 0.0) -> float:
+    """Serum's Hall WET (0-1) as Prism's MIX: as its delay, the dry falls as the cosine and the
+    tail rises as the sine squared (held chords at 10, 25, 50 and 100%: the tail 31, 16, 6 and 0
+    dB under its full, t404), the tail wet_db louder than Prism's own."""
+    th = clamp(w, 0, 1) * math.pi / 2
+    if w >= 1:
+        return 1.0
+    r = math.tan(th) * math.sin(th) * 10 ** (wet_db / 20)
     return r / 2 if r <= 1 else 1 - 1 / (2 * r)
 
 
@@ -802,7 +814,7 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         # Hall's decay also hangs on its damping and low cut (frosted piano at Delay 22 rings 1.9 s,
         # melancholy at 31 4.0, worlds apart at 61 only 2.3: t232-t234), unmapped, so Hall keeps Size
         # as its decay, which matches the factory presets best; the others take their measured decay
-        rt = reverb_rt(rtype, q) if rtype in ("kSpace", "kVintage", "kAbyss") or (rtype == "kHall" and HALL_BLOOM_ON) else None
+        rt = reverb_rt(rtype, q) if rtype in ("kSpace", "kVintage", "kAbyss") or (rtype == "kHall" and (HALL_BLOOM_ON or HALL_MEASURED)) else None
         k = [size, size if rt is None else norm_log(clamp(rt, 0.3, 20), 0.3, 20),
              (clamp(REVERB_DAMP_AT + q.get("kParamFreqB", REVERB_DAMP_REST) / 100 * REVERB_DAMP, 0, 1) if rtype == "kHall" and REVERB_DAMP > 0
               else 1 - q.get("kParamFreqB", 50.0) / 100),
@@ -1707,7 +1719,8 @@ class Convert:
                 wdb = reverb_wet_db(q.get("kParamType", "kPlate"), reverb_rt(q.get("kParamType", "kPlate"), q)) \
                     + (hall_size_db(q) if q.get("kParamType") == "kHall" else 0.0) if name == "REVERB" else 0.0
                 # part wet Serum's reverb gains less on Prism's (t369 at 30%: about 0.4 of the dB)
-                v[f"{n}_mix"] = delay_mix(w) if name == "DELAY" else space_mix(w, wdb * w ** 0.75)
+                hall = name == "REVERB" and q.get("kParamType") == "kHall" and HALL_MEASURED
+                v[f"{n}_mix"] = delay_mix(w) if name == "DELAY" else hall_mix(w, wdb) if hall else space_mix(w, wdb * w ** 0.75)
                 # where its wet rests with the macros as they are set (a route from a macro nothing
                 # moves): these three's MIX bends against WET, so a route to it takes the chord
                 # from the wet as written to there (or over the route's whole swing, from another)
@@ -1720,7 +1733,7 @@ class Convert:
                             w_rest += amt * pp(d.get(f"Macro{src - SRC_MACRO.start}")).get("kParamValue", 0.0) / 100
                 w_rest, w_far = clamp(w_rest, 0, 1), clamp(w_far, 0, 1)
                 bend = delay_mix if name == "DELAY" else (lambda x: flanger_mix(x)[0]) if name in ("FLANGER", "PHASER") else \
-                    (lambda x: chorus_mix(x)[0]) if name == "CHORUS" else None
+                    (lambda x: chorus_mix(x)[0]) if name == "CHORUS" else (lambda x: hall_mix(x, wdb)) if hall else None
                 if bend:
                     to = w_rest if abs(w_rest - w) > 1e-3 else w_far
                     if abs(to - w) > 1e-3:

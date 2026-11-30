@@ -440,6 +440,17 @@ class Converting(unittest.TestCase):
         self.assertAlmostEqual(sc.space_mix(0.5), 0.5)
         self.assertLess(sc.space_mix(0.37), 0.37)
 
+    def test_hall_wet_crossfades_as_the_delay(self):
+        # t404: held chords through Hall at 10, 25, 50 and 100% wet: the tail 31, 16, 6 and 0 dB
+        # under its full, the dry falling as the cosine (tail against dry: tan x sin)
+        for w, db in ((0.1, -31.0), (0.25, -16.0), (0.5, -6.0)):
+            th = w * math.pi / 2
+            self.assertAlmostEqual(20 * math.log10(math.sin(th) ** 2), db, delta=1.5)
+            m = sc.hall_mix(w)
+            r = 2 * m if m <= 0.5 else 1 / (2 * (1 - m))
+            self.assertAlmostEqual(r, math.tan(th) * math.sin(th), places=6)
+        self.assertEqual(sc.hall_mix(1.0), 1.0)
+
     def test_hall_damping_darkens_as_it_rises(self):
         # t400: Serum's Hall is darker the higher its FreqB (as its plate is); Prism's DAMP follows
         k = lambda fb: sc.fx_knobs("FXReverb", {"kParamType": "kHall", "kParamFreqB": fb}, [])[1][2]
@@ -650,7 +661,8 @@ class Converting(unittest.TestCase):
         self.assertAlmostEqual(sc.reverb_rt("kVintage", {"kParamDelay": 250.0, "kParamSize": 50.0}), 2.5)   # Delay does nothing
         self.assertEqual(space[4], 0.0)
         hall = sc.fx_knobs("FXReverb", {"kParamType": "kHall", "kParamSize": 40.0}, [])[1]
-        self.assertAlmostEqual(hall[1], 0.4)
+        # Hall's decay is Delay's (left alone 2.8 s), Size 40 shortening it a little (t399, t404)
+        self.assertAlmostEqual(hall[1], sc.norm_log(2.8 * 0.6 ** 0.2, 0.3, 20), places=3)
         vint = sc.fx_knobs("FXReverb", {"kParamType": "kVintage", "kParamSize": 50.0, "kParamDelay": 30.0}, [])[1]
         self.assertAlmostEqual(vint[1], sc.norm_log(2.5, 0.3, 20), places=4)   # 2.5 s whatever Delay says
         # source 59 is a third note random
