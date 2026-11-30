@@ -97,6 +97,22 @@ typedef struct {
     _Atomic float pk;      /* the loudest wet sample of the last call (read by the views) */
 } pfx;
 
+/* the same read through a four-point Hermite curve: no dulling of the highs on every pass */
+static inline float fx_cubic_read(const float *buf, int n, int w, float d) {
+    float r = (float)w - d;
+    while (r < 0.f) r += (float)n;
+    int i1 = (int)r;
+    float t = r - (float)i1;
+    int i0 = i1 - 1, i2 = i1 + 1, i3 = i1 + 2;
+    if (i0 < 0) i0 += n;
+    if (i1 >= n) i1 -= n;
+    if (i2 >= n) i2 -= n;
+    if (i3 >= n) i3 -= n;
+    if (i2 >= n) i2 -= n;
+    float y0 = buf[i0], y1 = buf[i1], y2 = buf[i2], y3 = buf[i3];
+    float c1 = 0.5f * (y2 - y0), c2 = y0 - 2.5f * y1 + 2.f * y2 - 0.5f * y3, c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+    return ((c3 * t + c2) * t + c1) * t + y1;
+}
 static inline float fx_lerp_read(const float *buf, int n, int w, float d) { /* d samples behind w */
     float r = (float)w - d;
     while (r < 0.f) r += (float)n;
@@ -416,6 +432,8 @@ static void fx_reverb(pfx *f, float *x, int n, const float *k) {
  *  - Each line's highs (above 800 Hz) fade at a pace of their own, DAMP adding to it however
  *    long the room rings, and its lows (under LO-DAMP) die in a third of the decay; no fixed
  *    low-pass every pass, so long tails stay open.
+ *  - Every line drifts on a slow wobble of its own (as Serum's SPIN), read through a cubic so
+ *    the drift doesn't dull it: the tail turns to a wash rather than ringing on fixed notes.
  * Knobs: A size (onset 30-60 ms, line lengths), B decay (0.3-20 s), C damp, D pre-delay
  * (0-250 ms), E width (half as is), F lo-damp (10 Hz-20 kHz), G bloom (0-0.7 s).
  * Fitted to Serum's hall (t399, t400, t404, against its dry blip t390): its wet starts at about
@@ -424,9 +442,9 @@ static const float HL_MS[FX_RV_LINES] = {31.3f, 36.7f, 41.9f, 46.1f, 52.7f, 58.3
 static const float HL_AP_MS[2][4] = {{4.71f, 3.59f, 12.73f, 9.31f}, {5.03f, 3.37f, 11.89f, 9.77f}};
 #define HL_AP_N 1024
 #ifndef HL_MOD_N
-#define HL_MOD_N 2
-#define HL_MOD_D 8.f
-#define HL_MOD_HZ 0.5f
+#define HL_MOD_N 8      /* lines that drift */
+#define HL_MOD_D 32.f   /* by this many samples at 48 kHz (0.7 ms) */
+#define HL_MOD_HZ 0.5f  /* the slowest line's wobble; the others up to 1.3 Hz */
 #endif
 #define HL_DAMP 0.64f   /* DAMP at full: the highs lose 60 dB this much sooner per second (Serum: t400) */
 #define HL_AP_G 0.7f
@@ -491,7 +509,12 @@ static void fx_hall(pfx *f, float *x, int n, const float *k) {
         float o[FX_RV_LINES];
         for (int i = 0; i < FX_RV_LINES; i++) {
             float v; /* only two lines drift: a fractional read dulls the highs a little every pass */
-            if (i < HL_MOD_N) v = fx_lerp_read(lines + (size_t)i * line_max, line_max, w % line_max, len[i] + sinf((f->ph[0] * (float)(1 + i) + 0.13f * i) * 6.2831853f) * HL_MOD_D * sr / 48000.f);
+            if (i < HL_MOD_N) { /* each line drifts on a slow wobble of its own (Serum's SPIN) */
+                float *ph = &f->st[20 + i];
+                *ph += HL_MOD_HZ * (1.f + 0.23f * i) / sr;
+                if (*ph >= 1.f) *ph -= 1.f;
+                v = fx_cubic_read(lines + (size_t)i * line_max, line_max, w % line_max, len[i] + sinf((*ph + 0.13f * i) * 6.2831853f) * HL_MOD_D * sr / 48000.f);
+            }
             else {
                 int r = (w - li[i]) % line_max;
                 if (r < 0) r += line_max;
