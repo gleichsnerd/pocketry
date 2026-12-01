@@ -13,7 +13,7 @@ is measured the same way and the presets are listed worst first, each with what'
   bright    spectral centroid, in octaves (+: Prism brighter)
   bands     third-octave spectrum, levels evened, mean difference in dB
   envelope  loudness over time, levels evened, mean difference in dB
-  attack    time to 90% of the first peak, ms (+: Prism slower)
+  attack    rise time, averaged over the levels 0.25-12 dB under the first half second's top, ms (+: Prism slower)
   decay     time for the tail to fall 20 dB after the notes end, ms (+: Prism longer)
   noise     spectral flatness 200 Hz-8 kHz, floored 60 dB under the loudest bin, as a ratio in
             dB (+: Prism noisier)
@@ -143,9 +143,13 @@ def features(x: np.ndarray, name: str = "") -> dict:
     env = _db((x[:, : n * FRAME].reshape(x.shape[0], n, FRAME) ** 2).mean(axis=(0, 2)))   # dB per 20 ms
     top = env.max() if n else -90.0
     first = env[: min(n, 25)]                                                     # the first half second
-    peak_at = int(np.argmax(first)) if len(first) else 0
-    lin = 10 ** (first[: peak_at + 1] / 10)
-    attack = (int(np.argmax(lin >= 0.9 * lin.max())) * FRAME / SR * 1000) if len(lin) else 0.0
+    # the rise, averaged over every level from 12 dB under the top to just under it, so a
+    # transient within a hair of a later swell doesn't flip the answer between the two
+    if len(first):
+        mx = first.max()
+        attack = float(np.mean([np.argmax(first >= mx - d) for d in np.linspace(0.25, 12, 24)])) * FRAME / SR * 1000
+    else:
+        attack = 0.0
     off = int(notes_end * SR / FRAME)
     tail = env[off:] if off < n else env[-1:]
     ref = env[max(0, off - 3):off].mean() if off > 0 else top
