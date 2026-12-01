@@ -841,6 +841,18 @@ class Converting(unittest.TestCase):
         doc["ModSlot0"] = {**base, "source": [6, 38]}      # (t261) one at full leaves it whole
         self.assertEqual([(r[0], r[3]) for r in self.routes(self.convert(doc).values)], [("LFO 1", "OFF")])
 
+    def test_a_route_to_an_octave_switch_lands_on_whole_octaves(self):
+        # warped legato chord: an LFO 55% on B's octave is 2 octaves in Serum (a switch), not 2.2
+        doc = preset_doc()
+        for k_ in range(7):
+            doc.pop(f"ModSlot{k_}", None)
+        doc["ModSlot0"] = {"destModuleTypeString": "Oscillator", "destModuleID": 1, "destModuleParamName": "kParamOctave",
+                           "destModuleParamID": 3, "source": [6, 0],
+                           "plainParams": {"kParamAmount": 55.47, "kParamBipolar": 1.0}}
+        r = [x for x in self.routes(self.convert(doc).values) if x[1] == "B PITCH"]
+        self.assertEqual(len(r), 1)
+        self.assertAlmostEqual((r[0][2] * 48) % 12, 0.0, places=3)
+
     def test_a_routes_drawn_curve_bends_it_as_serum_does(self):
         self.assertAlmostEqual(sc.route_bend(0.5, 0.5), 0.5)
         k = 5 * math.log(0.604 / 0.396)                     # measured: k 2.2 at 0.604, slow first

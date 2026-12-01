@@ -410,7 +410,7 @@ Tables = Library  # the old name
 LFO_DEFAULT_RATE = 8.0   # a synced LFO left alone: a quarter note (t337b)
 SPECTRAL_GAIN = 2.24   # Prism's grains' LEVEL over Serum's spectral volume (held to full)
 MB_UD_REST, MB_UD_DB = 100.0, 0.21   # a band's own threshold left alone, and dB a step
-MB_OFFSET, MB_UP, MB_TOP = -3.0, 1.0, 0.0   # Serum's threshold against Prism's (dB), and how its BELOW lifts (fitted)
+MB_OFFSET, MB_UP, MB_TOP = -3.0, 0.8, 0.0   # Serum's threshold against Prism's (dB), and how its BELOW lifts (fitted)
 
 LEVEL_KNOBS = {"A LEVEL": "a_level", "B LEVEL": "b_level", "C LEVEL": "c_level", "SUB LEVEL": "sub_level",
                "NOISE LEVEL": "noise_level"}
@@ -439,21 +439,12 @@ REVERB_DELAY_RT = {"kHall": ([0, 10, 50, 100, 240], [1.2, 1.84, 4.77, 14.6, 82.0
                    "kAbyss": ([0, 30, 90, 250], [0.27, 3.77, 5.6, 12.0], 3.77)}
 # FreqB darkens the tail the higher it is (t400: 1.6-6.4 kHz 9, 13 and 22 dB under 100-400 Hz at
 # 0, 35 and 80), as the plate's does; Prism's DAMP that much of it; left alone it sits near 35
-REVERB_DAMP, REVERB_DAMP_REST, REVERB_DAMP_AT = 0.8, 20.0, 0.0
-HALL_BLOOM = (0.2, 0.4)   # seconds Hall holds before it falls, at Size 0 and 50 (t399)
-HALL_BLOOM_ON = False
-HALL_ENGINE = True   # Serum's Hall to Prism's HALL (else its REVERB)
-HL_DAMP_K, HL_WIDTH, HL_LC, HL_BLOOM_ON = 1.0, 0.35, (15.8, 316.0), False
-HALL_MEASURED = True   # Hall's decay from Delay and its wet as the delay's (t399, t404)
+REVERB_DAMP_REST = 20.0   # Hall's FreqB left alone
+HL_WIDTH, HL_LC = 0.35, (15.8, 316.0)   # HALL's width; LO-DAMP's corner (Hz) at Freq 0, times this at 100
 HL_SMALL_DAMP = 0.3
-MS_NORMALISE = True
-SFZ_INTO_SAMPLES = True   # a multisample's SFZ volume past unity goes into its samples
 NOISE_ROUTED = False   # a routed noise's sample: right for atmospheric boom, worse for rainy mood and dark room (unsure)
-MB_BANDS_UP = True   # the multiband's BELOW band by band (G, H), not their mean
-HL_OUT = True     # hall_out: the dry falls as Serum's does (t404)
 HL_WET_SHORT, HL_WET_LONG = 10.0, 3.0   # dB per decade of decay, under and over 2.8 s
 HL_LC_SIZE = 4.0      # LO-DAMP's corner at Size 0, against its own at 50 (t399, t404)
-HALL_WET, HALL_SMALL_DB, HALL_CUT_RT = 0.0, 6.0, 0.75   # t399, t400
 HALL_SIZE_RT = 0.85   # Hall's decay at Size 0 against its own at 50 (t399)
 ABYSS_SIZE_RT = ([0, 20, 35, 80, 100], [0.25, 0.43, 1.0, 3.42, 4.5])   # Abyss's decay against Size 35's (t399)
 
@@ -477,16 +468,9 @@ def reverb_wet_db(rtype: str, rt: float) -> float:
         return ys[i] + (ys[i + 1] - ys[i]) * math.log(r / xs[i]) / math.log(xs[i + 1] / xs[i])
     if rtype in REVERB_WET_FLAT:
         return REVERB_WET_FLAT[rtype]
-    if rtype == "kHall" and HALL_ENGINE:   # Prism's HALL is louder the longer it rings; Serum's barely (t399 Delay 0, 100)
+    if rtype == "kHall":   # Prism's HALL is louder the longer it rings; Serum's barely (t399 Delay 0, 100)
         return -(HL_WET_SHORT if rt < 2.8 else HL_WET_LONG) * math.log10(max(rt, 0.1) / 2.8)
-    return (-12.7 if rtype == "kAbyss" else HALL_WET if rtype == "kHall" and (HALL_BLOOM_ON or HALL_MEASURED) else 0.0) \
-        + 4.6 * math.log10(max(rt, 0.1) / 2.8)
-
-
-def hall_size_db(q: dict) -> float:
-    """A small Hall (under Size 20) comes out louder in Prism than in Serum (Size 0: 6 dB, t399):
-    dB off its wet."""
-    return -HALL_SMALL_DB * max(1 - q.get("kParamSize", 50.0) / 20, 0.0) if HALL_BLOOM_ON else 0.0
+    return (-12.7 if rtype == "kAbyss" else 0.0) + 4.6 * math.log10(max(rt, 0.1) / 2.8)
 
 
 def reverb_rt(rtype: str, q: dict) -> float:
@@ -498,15 +482,12 @@ def reverb_rt(rtype: str, q: dict) -> float:
         return math.exp(math.log(ys[i]) + u * (math.log(ys[i + 1]) - math.log(ys[i])))
     if rtype == "kSpace":   # Delay's decay, at Size 50: bare it rings 0.85 s, not 1.14
         return _delay_rt(rtype, q) * (max(size, 5.0) / 50) ** 0.8
-    if rtype == "kHall" and (HALL_BLOOM_ON or HALL_MEASURED):    # Delay's decay, Size shortening it below its own 50 (0.6 x at 0: t399), and
-        # the low cut (Freq) too, from 20 up (0.7 x at 60: t400)
-        cut = 1 - (0.0 if HALL_ENGINE else HALL_CUT_RT) * max(q.get("kParamFreq", 0.0) - 20, 0) / 100  # HALL: its LO-DAMP
+    if rtype == "kHall":   # Delay's decay, Size shortening it below its own 50 (t399; Freq's share is HALL's LO-DAMP)
         rt = _delay_rt(rtype, q)
-        if HALL_ENGINE and rt > 2.8:   # Delay 100 rings 11.6 s, not 15 (t399)
+        if rt > 2.8:   # Delay 100 rings 11.6 s, not 15 (t399)
             rt = 2.8 * (rt / 2.8) ** 0.85
-        if HALL_ENGINE:   # and left alone 3.0 s, not 2.8
-            rt *= 1.08
-        return rt * HALL_SIZE_RT ** (1 - min(q.get("kParamSize", 50.0), 50.0) / 50) * max(cut, 0.3)
+        rt *= 1.08     # and left alone 3.0 s, not 2.8
+        return rt * HALL_SIZE_RT ** (1 - min(q.get("kParamSize", 50.0), 50.0) / 50)
     if rtype == "kAbyss":   # Delay's decay at Size 35, and Size's own share on top (t399)
         xs, ys = ABYSS_SIZE_RT
         sz = clamp(q.get("kParamSize", REVERB_SIZE_DEFAULT), xs[0], xs[-1])
@@ -857,29 +838,24 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         # Hall's decay also hangs on its damping and low cut (frosted piano at Delay 22 rings 1.9 s,
         # melancholy at 31 4.0, worlds apart at 61 only 2.3: t232-t234), unmapped, so Hall keeps Size
         # as its decay, which matches the factory presets best; the others take their measured decay
-        if rtype == "kHall" and HALL_ENGINE:
+        if rtype == "kHall":
             # Prism's own HALL (prism_fx.h), fitted to Serum's: decay from Delay (reverb_rt), DAMP
-            # from FreqB, the low cut from Freq, BLOOM from Size (t399, t400, t404)
+            # from FreqB, LO-DAMP from Freq and Size, no BLOOM (t399, t400, t404)
             sz = q.get("kParamSize", 50.0)
             # Freq sets where the room's lows start dying sooner (LO-DAMP), and a small room thins
             # out higher up (t399 Size 0, t404 Size 26.5: the chord's root gone from the tail)
             hz = HL_LC[0] * HL_LC[1] ** (clamp(q.get("kParamFreq", 20.0), 0, 100) / 100) * HL_LC_SIZE ** max(0.0, 1 - sz / 50)
             k = [clamp(sz / 100, 0, 1), norm_log(clamp(reverb_rt(rtype, q), 0.3, 20), 0.3, 20),
-                 clamp(q.get("kParamFreqB", REVERB_DAMP_REST) / 100 * HL_DAMP_K + HL_SMALL_DAMP * max(0.0, 1 - sz / 50), 0, 1),
+                 clamp(q.get("kParamFreqB", REVERB_DAMP_REST) / 100 + HL_SMALL_DAMP * max(0.0, 1 - sz / 50), 0, 1),
                  clamp(q.get("kParamPreDelay", 0.0) / 0.25, 0, 1), HL_WIDTH, norm_log(clamp(hz, 10, 20000), 10, 20000),
-                 clamp((HALL_BLOOM[0] + (HALL_BLOOM[1] - HALL_BLOOM[0]) * min(sz, 60.0) / 50) / 0.7, 0, 1) if HL_BLOOM_ON else 0.0]
+                 0.0]
             where = {"kParamSize": 0, "kParamDelay": 1, "kParamFreqB": 2, "kParamPreDelay": 3, "kParamWidth": 4, "kParamFreq": 5}
             return "HALL", k, where
-        rt = reverb_rt(rtype, q) if rtype in ("kSpace", "kVintage", "kAbyss") or (rtype == "kHall" and (HALL_BLOOM_ON or HALL_MEASURED)) else None
-        k = [size, size if rt is None else norm_log(clamp(rt, 0.3, 20), 0.3, 20),
-             (clamp(REVERB_DAMP_AT + q.get("kParamFreqB", REVERB_DAMP_REST) / 100 * REVERB_DAMP, 0, 1) if rtype == "kHall" and REVERB_DAMP > 0
-              else 1 - q.get("kParamFreqB", 50.0) / 100),
+        rt = reverb_rt(rtype, q) if rtype in ("kSpace", "kVintage", "kAbyss") else None
+        k = [size, size if rt is None else norm_log(clamp(rt, 0.3, 20), 0.3, 20), 1 - q.get("kParamFreqB", 50.0) / 100,
              clamp(q.get("kParamPreDelay", 0.0) / 0.25, 0, 1),
              0.0 if rtype == "kSpace" else q.get("kParamWidth", 100.0) / 200, q.get("kParamFreq", 0.0) / 100]
-        # Hall holds its first level a while before it falls, longer the bigger it is (0.2 s at Size
-        # 0, 0.4 at 50: t399): Prism's BLOOM
-        k.append(clamp((HALL_BLOOM[0] + (HALL_BLOOM[1] - HALL_BLOOM[0]) * min(q.get("kParamSize", 50.0), 60.0) / 50) / 0.7, 0, 1)
-                 if rtype == "kHall" and HALL_BLOOM_ON else 0.0)
+        k.append(0.0)
         where = {"kParamSize": 0, "kParamFeedback": 1, "kParamFreqB": 2, "kParamPreDelay": 3, "kParamDelay": 3,
                  "kParamWidth": 4, "kParamFreq": 5}
         if rtype == "kPlate":
@@ -970,7 +946,7 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
             g[2] += MB_TOP   # Serum's lets the top through more than Prism's (fitted)
             up = [clamp(b * MB_UP, 0, 1) for b in below]
             k = [depth, clamp(-(t_db + MB_OFFSET) / 48, 0, 1)] + [clamp(0.5 + x / 48, 0, 1) for x in g] + \
-                [up[1]] + ([clamp(up[0] + 1 / 256, 0, 1), clamp(up[2] + 1 / 256, 0, 1)] if MB_BANDS_UP else [])
+                [up[1], clamp(up[0] + 1 / 256, 0, 1), clamp(up[2] + 1 / 256, 0, 1)]
             return "MULTIBAND", k, {"kParamGain0": 2, "kParamGain1": 3, "kParamGain2": 4}
         th = q.get("kParamThresh", 0.5)
         # measured (ratio 4 on a falling note): 0.1 does nothing, 0.5 about -10 dB, 0.8 about -33
@@ -1415,29 +1391,23 @@ class Convert:
                 vols.append(float(r.get("volume", 0.0)))
             except ValueError:
                 pass
-        if (vols and any(abs(x) > 0.05 for x in vols)) or MS_NORMALISE:
-            g = 10 ** ((sum(vols) / len(vols)) / 20) if vols else 1.0
-            if SFZ_INTO_SAMPLES:
-                # a gain past unity can't ride on LEVEL (it and every route to it stop at full: rainy
-                # mood's piano 15 dB short, t400): the samples, together, carry what fits under their peak
-                import numpy as np
-                from pocketry.audio.host.samples import load_sample
-                pk = 0.0
-                for z in zones:
-                    try:
-                        sm = load_sample(z["src"], stereo=True)
-                        x = np.frombuffer(sm.data, dtype=np.float32, count=sm.frames * sm.channels)
-                        pk = max(pk, float(np.abs(x).max()) if len(x) else 0.0)
-                    except ValueError:
-                        pass
-                if pk > 1e-6:
-                    # Serum plays a multisample as if its loudest region peaked at full (t400: the
-                    # baby grand, recorded 12-22 dB down, comes out that much up)
-                    h = 1.0 / pk if MS_NORMALISE else min(g, 1.0 / pk)
-                    self.sample_scale[w] = h
-                    g = g if MS_NORMALISE else g / h
-            v[f"{w}_level"] = clamp(v.get(f"{w}_level", 0.0) * g, 0, 1)
-            self.level_gain[f"{w.upper()} LEVEL"] = self.level_gain.get(f"{w.upper()} LEVEL", 1.0) * g
+        g = 10 ** ((sum(vols) / len(vols)) / 20) if vols else 1.0
+        # Serum plays a multisample as if its loudest region peaked at full (t400: the baby grand,
+        # recorded 12-22 dB down, comes out that much up); its SFZ volume rides on LEVEL
+        import numpy as np
+        from pocketry.audio.host.samples import load_sample
+        pk = 0.0
+        for z in zones:
+            try:
+                sm = load_sample(z["src"], stereo=True)
+                x = np.frombuffer(sm.data, dtype=np.float32, count=sm.frames * sm.channels)
+                pk = max(pk, float(np.abs(x).max()) if len(x) else 0.0)
+            except ValueError:
+                pass
+        if pk > 1e-6:
+            self.sample_scale[w] = 1.0 / pk
+        v[f"{w}_level"] = clamp(v.get(f"{w}_level", 0.0) * g, 0, 1)
+        self.level_gain[f"{w.upper()} LEVEL"] = self.level_gain.get(f"{w.upper()} LEVEL", 1.0) * g
         # the multisample's own amp envelope: its release (the SFZ's ampeg_release, or the panel's
         # when it overrides) cuts the sample off however long the amp envelope's release is
         mq = pp(ms)
@@ -1801,9 +1771,9 @@ class Convert:
             else:
                 w = clamp(wet / 100, 0, 1) if wet is not None else FX_MIX_DEFAULT.get(name, 0.3)
                 wdb = reverb_wet_db(q.get("kParamType", "kPlate"), reverb_rt(q.get("kParamType", "kPlate"), q)) \
-                    + (hall_size_db(q) if q.get("kParamType") == "kHall" else 0.0) if name in ("REVERB", "HALL") else 0.0
+                    if name in ("REVERB", "HALL") else 0.0
                 # part wet Serum's reverb gains less on Prism's (t369 at 30%: about 0.4 of the dB)
-                hall = name == "HALL" or (name == "REVERB" and q.get("kParamType") == "kHall" and HALL_MEASURED)
+                hall = name == "HALL"
                 v[f"{n}_mix"] = delay_mix(w) if name == "DELAY" else hall_mix(w, wdb) if hall else space_mix(w, wdb * w ** 0.75)
                 # where its wet rests with the macros as they are set (a route from a macro nothing
                 # moves): these three's MIX bends against WET, so a route to it takes the chord
@@ -1825,7 +1795,7 @@ class Convert:
                 flange = flanger_mix(w) if name in ("FLANGER", "PHASER") else chorus_mix(w) if name == "CHORUS" else None   # the phaser taken as alike (its levels all wet agree)
                 if flange:
                     v[f"{n}_mix"] = flange[0]
-                wet_out = flange[1] if flange else hall_out(w_rest, wdb) if hall and HALL_ENGINE and HL_OUT else wdb if w >= 1 else 0.0   # the slot's LEVEL carries it
+                wet_out = flange[1] if flange else hall_out(w_rest, wdb) if hall else wdb if w >= 1 else 0.0   # the slot's LEVEL carries it
             for j, x in enumerate(knobs):
                 v[f"{n}_{'abcdefgh'[j]}"] = round(clamp(float(x), 0, 1), 4)
             # every Serum effect's output LEVEL (0-1, half way as is: taken as +-24 dB) is the slot's
@@ -2259,6 +2229,14 @@ class Convert:
             a = clamp(amt * scale, -1, 1)
             if self.stepped(s, sname, aname, dname, a, bip):
                 continue
+            if (s.get("destModuleTypeString") == "Oscillator" and dname.endswith(" PITCH")
+                    and s.get("destModuleParamName") in ("kParamOctave", "kParamSemi")):
+                # Serum's octave and semitone are switches: whatever moves them moves them in whole
+                # steps, so its widest swing lands on one (warped legato chord's B: 2.2 octaves by
+                # an LFO is 2 in Serum, 2.6 semitones sharp in Prism)
+                st = 12 if s.get("destModuleParamName") == "kParamOctave" else 1
+                span = a * 48   # semitones at the swing's far end
+                a = clamp(round(span / st) * st / 48, -1, 1)
             if sname.startswith("MACRO@"):
                 self.drop("through a curve, with no macro free to hold where it puts it")
                 continue
