@@ -448,6 +448,8 @@ HALL_MEASURED = True   # Hall's decay from Delay and its wet as the delay's (t39
 HL_SMALL_DAMP = 0.3
 MS_NORMALISE = True
 SFZ_INTO_SAMPLES = True   # a multisample's SFZ volume past unity goes into its samples
+NOISE_ROUTED = False   # a routed noise's sample: right for atmospheric boom, worse for rainy mood and dark room (unsure)
+MB_BANDS_UP = True   # the multiband's BELOW band by band (G, H), not their mean
 HL_OUT = True     # hall_out: the dry falls as Serum's does (t404)
 HL_WET_SHORT, HL_WET_LONG = 10.0, 3.0   # dB per decade of decay, under and over 2.8 s
 HL_LC_SIZE = 4.0      # LO-DAMP's corner at Size 0, against its own at 50 (t399, t404)
@@ -962,11 +964,13 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
                 if f"kParamThreshUD{i}" in q:
                     g[i] += clamp((q[f"kParamThreshUD{i}"] - MB_UD_REST) * MB_UD_DB, -24, 24) * depth
             # BELOW set band by band: Prism lifts every band alike, by their middle
-            own = [q[f"kParamRatioBelow{i}"] for i in range(3) if f"kParamRatioBelow{i}" in q]
-            below = sum(own) / len(own) if own else q.get("kParamRatioBelow", 0.0)
+            # (RatioBelow0 the low's, RatioBelow the middle's, RatioBelow2 the high's; 0 left alone):
+            # F the middle's, G and H the low's and high's (past 1/256: 0 there takes F's)
+            below = [q.get(f"kParamRatioBelow{i}", 0.0) for i in ("0", "", "2")]
             g[2] += MB_TOP   # Serum's lets the top through more than Prism's (fitted)
+            up = [clamp(b * MB_UP, 0, 1) for b in below]
             k = [depth, clamp(-(t_db + MB_OFFSET) / 48, 0, 1)] + [clamp(0.5 + x / 48, 0, 1) for x in g] + \
-                [clamp(below * MB_UP, 0, 1)]
+                [up[1]] + ([clamp(up[0] + 1 / 256, 0, 1), clamp(up[2] + 1 / 256, 0, 1)] if MB_BANDS_UP else [])
             return "MULTIBAND", k, {"kParamGain0": 2, "kParamGain1": 3, "kParamGain2": 4}
         th = q.get("kParamThresh", 0.5)
         # measured (ratio 4 on a falling note): 0.1 does nothing, 0.5 about -10 dB, 0.8 about -33
@@ -1456,7 +1460,10 @@ class Convert:
         # noises as white darkened, and its COLOR knob (half way: as is) on top
         base = {"pink": -0.6, "brown": -0.85}.get(str(q.get("kParamNoiseType", "")).lower(), 0.0)
         v["noise_color"] = clamp(base + 2 * (q.get("kParamColor", 0.5) - 0.5), -1, 1)
-        if on and p["kParamVolume"] > 0:
+        routed = any(m.get("destModuleTypeString") == "Oscillator" and m.get("destModuleID") == 3 and
+                     m.get("destModuleParamName") == "kParamVolume" and pp(m) for k, m in self.doc.items()
+                     if k.startswith("ModSlot") and isinstance(m, dict))
+        if on and (p["kParamVolume"] > 0 or (routed and NOISE_ROUTED)):   # even at no level: a route may bring it up (atmospheric boom's, with its tom sample)
             v["noise_level"] = clamp(p["kParamVolume"], 0, 1)
             v["noise_route"] = self.route_of(3)
             if "kParamInitialPhase" in q:
@@ -1486,6 +1493,9 @@ class Convert:
             # its semitone leave it be): Prism's FOLLOW at KEY
             v["sub_follow"] = 1.0
             v["sub_octave"] = clamp(round(p["kParamOctave"]) + 2, 0, 4)
+            past = round(p["kParamOctave"]) + 2 - v["sub_octave"]
+            if past:   # Serum's runs -4 to +4, Prism's -2 to +2: a steady push on SUB PITCH the rest
+                self.pitch_push["sub"] = 12.0 * past   # (atmospheric boom's at -3: an octave high)
             v["sub_route"] = self.route_of(4)
         else:
             v["sub_level"] = 0.0
@@ -1815,9 +1825,9 @@ class Convert:
                 flange = flanger_mix(w) if name in ("FLANGER", "PHASER") else chorus_mix(w) if name == "CHORUS" else None   # the phaser taken as alike (its levels all wet agree)
                 if flange:
                     v[f"{n}_mix"] = flange[0]
-                wet_out = flange[1] if flange else hall_out(w, wdb) if hall and HALL_ENGINE and HL_OUT else wdb if w >= 1 else 0.0   # the slot's LEVEL carries it
+                wet_out = flange[1] if flange else hall_out(w_rest, wdb) if hall and HALL_ENGINE and HL_OUT else wdb if w >= 1 else 0.0   # the slot's LEVEL carries it
             for j, x in enumerate(knobs):
-                v[f"{n}_{'abcdefg'[j]}"] = round(clamp(float(x), 0, 1), 4)
+                v[f"{n}_{'abcdefgh'[j]}"] = round(clamp(float(x), 0, 1), 4)
             # every Serum effect's output LEVEL (0-1, half way as is: taken as +-24 dB) is the slot's
             # LEVEL; the utility's high- and low-pass are the slot's LO and HI CUT
             v[f"{n}_out"] = round(clamp(fx_level_db(q.get("kParamLevelOut", 0.5)) + (0.0 if name in (

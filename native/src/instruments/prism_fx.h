@@ -47,7 +47,7 @@
 #define SEEN(x) atomic_load_explicit(&(x), memory_order_relaxed)
 
 #define FX_SLOTS 12
-#define FX_KNOBS 7
+#define FX_KNOBS 8
 #define FX_NAMES "OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|UTILITY|CONVOLVE|HALL"
 enum { FX_OFF, FX_REVERB, FX_DELAY, FX_CHORUS, FX_FLANGER, FX_PHASER, FX_COMP, FX_MULTIBAND, FX_EQ, FX_DIST,
        FX_FILTER, FX_DIMENSION, FX_SHIFT, FX_UTILITY, FX_CONVOLVE, FX_HALL, FX_TYPES };
@@ -729,7 +729,9 @@ static void fx_multiband(pfx *f, float *x, int n, const float *k, float wlo, flo
     float f1 = wlo > 20.5f ? fminf(wlo, 8000.f) : MB_F1, f2 = whi < 19900.f ? fmaxf(whi, 40.f) : MB_F2;
     if (f2 < f1 * 1.5f) f2 = f1 * 1.5f;
     float g1 = pk_svf_g(f1, sr), g2 = pk_svf_g(fminf(f2, 0.45f * sr), sr), kk = 1.41421356f;
-    float depth = k[0], thr = -48.f * k[1], time = 1.f, up = k[5];
+    /* BELOW band by band: F the middle's (and all three's, G and H left at 0), G the low's, H the high's */
+    const float depth = k[0], thr = -48.f * k[1], time = 1.f, up = k[5];
+    const float ups[3] = {k[6] > 0.f ? k[6] - 1.f / 256.f : up, up, k[7] > 0.f ? k[7] - 1.f / 256.f : up};
     float gains[3] = {fx_db((k[2] - 0.5f) * 48.f), fx_db((k[3] - 0.5f) * 48.f), fx_db((k[4] - 0.5f) * 48.f)};
     /* it clamps within a few ms, as Serum's does (t367: a 30 ms attack let 15 dB by) */
     float at = expf(-1.f / (0.003f * time * sr)), rl = expf(-1.f / (0.09f * time * sr)); /* about Serum's 90 ms */
@@ -756,8 +758,8 @@ static void fx_multiband(pfx *f, float *x, int n, const float *k, float wlo, flo
             f->st[b] = e;
             float raw = 20.f * log10f(e + 1e-9f), db = raw + MB_SOONER[b], red = 0.f;
             if (db > thr) red = -(db - thr) * depth;                                       /* down, above it */
-            /* up: from 11 dB under it, every band alike (t352-t357) */
-            else if (raw > -75.f) red = fminf(fmaxf(thr - MB_UNDER - raw, 0.f), 40.f) * up * 0.87f;
+            /* up: from 11 dB under it (t352-t357), each band by its own BELOW */
+            else if (raw > -75.f) red = fminf(fmaxf(thr - MB_UNDER - raw, 0.f), 40.f) * ups[b] * 0.87f;
             if (red > 24.f) red = 24.f;
             float g = fx_db(red) * gains[b];
             out[0] += band[b][0] * g, out[1] += band[b][1] * g;

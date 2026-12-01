@@ -767,6 +767,14 @@ class Full(unittest.TestCase):
         up = rms(self.play(self.synth(**dict(base, fx1_b=0.0, fx1_d=0.75)), 57, SR // 2)[SR // 4:])   # the mid +12 dB
         self.assertGreater(up, top * 2.0)
 
+    def test_the_multiband_lifts_each_band_by_its_own(self):
+        # a quiet note lifted from below: G and H hold the low and high bands to their own BELOW
+        base = dict(f1_type=0, a_level=0.05, fx1_type=7, fx1_mix=1.0, fx1_a=1.0, fx1_b=0.4, fx1_c=0.5,
+                    fx1_d=0.5, fx1_e=0.5, fx1_f=1.0)
+        all_up = rms(self.play(self.synth(**base), 45, SR // 2)[SR // 4:])
+        low_held = rms(self.play(self.synth(**base, fx1_g=1 / 256), 45, SR // 2)[SR // 4:])   # the low band: none
+        self.assertLess(low_held, all_up * 0.7)
+
     def test_the_multiband_bands_join_without_a_bump(self):
         # threshold at 0 dB, nothing squeezed: equal gains give the sound back at every pitch, and
         # the top band alone up 12 dB lifts what is well above its join (2.5 kHz), not what is below

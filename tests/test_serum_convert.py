@@ -479,6 +479,15 @@ class Converting(unittest.TestCase):
         k = sc.fx_knobs("FXComp", {"kParamMultiband": 1.0, "kParamThreshUD1": 30.0}, [])[1]
         self.assertAlmostEqual((k[3] - k0[3]) * 48, -11.0, delta=0.5)
 
+    def test_multiband_lifts_each_band_by_its_own(self):
+        # BELOW band by band (astral projection: the low 0.86, the middle 0.07, the high none)
+        k = sc.fx_knobs("FXComp", {"kParamMultiband": 1.0, "kParamRatioBelow0": 0.86, "kParamRatioBelow": 0.07,
+                                   "kParamRatioBelow2": 0.0}, [])[1]
+        self.assertEqual(len(k), 8)
+        self.assertAlmostEqual(k[5], min(0.07 * sc.MB_UP, 1), places=4)
+        self.assertAlmostEqual(k[6], min(0.86 * sc.MB_UP, 1) + 1 / 256, places=4)
+        self.assertAlmostEqual(k[7], 1 / 256, places=4)   # past 0: the high band held to none, not F's
+
     def test_delay_band_and_levels_as_serum_has_them(self):
         """Measured on blips (t390): the echoes go round through a band-pass 1.6 x BW octaves wide,
         the first echo sits 2.7 dB under the crossfade's wet share and the dry comes down as the

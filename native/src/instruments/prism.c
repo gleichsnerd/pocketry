@@ -253,6 +253,7 @@ static inline int d_lfo(int l) { return l < 4 ? 25 + l : 44 + (l - 4); }
     {"fx" #n "_e", "FX " #n " E", "", 0.f, 1.f, 0.5f, 0},                                         \
     {"fx" #n "_f", "FX " #n " F", "", 0.f, 1.f, 0.5f, 0},                                         \
     {"fx" #n "_g", "FX " #n " G", "", 0.f, 1.f, 0.f, 0},                                          \
+    {"fx" #n "_h", "FX " #n " H", "", 0.f, 1.f, 0.f, 0},                                          \
     {"fx" #n "_place", "FX " #n " PLACE", PLACES, 0.f, 7.f, 0.f, PK_PARAM_STEPPED},              \
     {"fx" #n "_out", "FX " #n " LEVEL", "dB", -24.f, 24.f, 0.f, 0},                                \
     {"fx" #n "_lo", "FX " #n " LO CUT", "Hz", 20.f, 20000.f, 20.f, PK_PARAM_LOG},                  \
