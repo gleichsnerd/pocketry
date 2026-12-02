@@ -8,7 +8,6 @@ python3 -m unittest discover -s tests -v
 """
 import array
 import ctypes as C
-import math
 import os
 import sys
 import unittest

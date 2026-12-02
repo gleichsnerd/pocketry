@@ -857,7 +857,7 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
              0.0 if rtype == "kSpace" else q.get("kParamWidth", 100.0) / 200, q.get("kParamFreq", 0.0) / 100]
         k.append(0.0)
         where = {"kParamSize": 0, "kParamFeedback": 1, "kParamFreqB": 2, "kParamPreDelay": 3, "kParamDelay": 3,
-                 "kParamWidth": 4, "kParamFreq": 5}
+                 "kParamWidth": 4, "kParamFreq": 5, "kParamVintageScale": 0}   # (Vintage's scale is its size)
         if rtype == "kPlate":
             # measured (t194, t252-t257): Serum's plate rings about 12 s, builds over its first 50 ms,
             # sits narrow (the side 15 dB under at Width 0, its default; 39 makes it 10 under), and
@@ -885,7 +885,7 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         fb = f   # (ping-pong too: Prism's takes it once a round trip, as Serum's does, t391)
         k = [norm_log(clamp(delay_ms(tl) * ol, 1, 2000), 1, 2000), norm_log(clamp(delay_ms(tr) * orr, 1, 2000), 1, 2000),
              clamp(fb / 1.1, 0, 1), 1.0, [0.1, 0.5, 0.9][min(mode, 2)], 0.0]
-        return "DELAY", k, {"kParamTimeL": 0, "kParamTimeR": 1, "kParamFeedback": 2}
+        return "DELAY", k, {"kParamTimeL": 0, "kParamTimeR": 1, "kParamFeedback": 2, "kParamOffsetL": 0, "kParamOffsetR": 1}
     if kind == "FXChorus":
         # measured: its wet is steeply low-passed at Filt (left alone about 1 kHz; the slot's WET
         # HI CUT), so the tone stays open
@@ -947,7 +947,8 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
             up = [clamp(b * MB_UP, 0, 1) for b in below]
             k = [depth, clamp(-(t_db + MB_OFFSET) / 48, 0, 1)] + [clamp(0.5 + x / 48, 0, 1) for x in g] + \
                 [up[1], clamp(up[0] + 1 / 256, 0, 1), clamp(up[2] + 1 / 256, 0, 1)]
-            return "MULTIBAND", k, {"kParamGain0": 2, "kParamGain1": 3, "kParamGain2": 4}
+            return "MULTIBAND", k, {"kParamGain0": 2, "kParamGain1": 3, "kParamGain2": 4, "kParamRatioBelow": 5,
+                                    "kParamRatioBelow1": 5}
         th = q.get("kParamThresh", 0.5)
         # measured (ratio 4 on a falling note): 0.1 does nothing, 0.5 about -10 dB, 0.8 about -33
         db = 48 * th * th if th <= 1.0 else th
@@ -987,6 +988,15 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
             # allpass and its nearest rings at the cutoff: left out
             notes.append(f"FX filter {q.get('kParamType')} left out (an allpass: about flat in Serum)")
             return "", [0.5] * 6, {}
+        if q.get("kParamType") == "DJMixer":
+            # a DJ mixer's one knob: a low-pass closing below the middle, a high-pass opening above it
+            # (both open at 0.5); where it sits, Prism's low- or high-pass
+            f = clamp(q.get("kParamFreq", 0.5), 0, 1)
+            hp = f > 0.5
+            hz = 20 * 1000 ** (2 * (f - 0.5) if hp else 2 * f)
+            k = [(2 if hp else 0) / 3, norm_log(clamp(hz, 20, 20000), 20, 20000), clamp(q.get("kParamReso", 10.0) / 100, 0, 1),
+                 clamp(q.get("kParamDrive", 0.0) / 100, 0, 1), 0.5, 0.5]
+            return "FILTER", k, {"kParamReso": 2, "kParamDrive": 3}
         if t == 0:
             notes.append(f"FX filter {q.get('kParamType')} left out (Prism's FX filter has no such type)")
             return "", [], {}
@@ -1010,12 +1020,12 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         hz = 73.0 * sh * abs(sh)
         k = [clamp(0.5 + math.copysign(math.sqrt(abs(hz) / 2000) / 2, hz), 0, 1),
              clamp(q.get("kParamFeedback", 0.0) / 100, 0, 1), 1.0, 0.5, 0.5, 0.5]
-        return "FREQ SHIFT", k, {"kParamShift": 0}
+        return "FREQ SHIFT", k, {"kParamShift": 0, "kParamFeedback": 1}
     if kind == "FXUtils":
         mono = q.get("kParamLFMono", 0) >= 0.5
         k = [0.5, clamp(q.get("kParamWidth", 100.0) / 200, 0, 1), 0.5,
              norm_log(q.get("kParamLFXover", 120.0), 20, 500) if mono else 0.0, 0.0, 0.5]
-        return "UTILITY", k, {"kParamWidth": 1, "kParamBalance": 2}
+        return "UTILITY", k, {"kParamWidth": 1, "kParamBalance": 2, **({"kParamLFXover": 3} if mono else {})}
     if kind == "FXConv":
         k = [clamp(q.get("kParamSize", 100.0) / 100, 0.05, 1), 0.5, 0.0, 1.0, 0.5, 0.5]
         return "CONVOLVE", k, {"kParamSize": 0, "kParamLowCut": 2, "kParamHighCut": 3}
@@ -2033,7 +2043,9 @@ class Convert:
             knob = where.get(name)
             if knob is not None and 0 <= knob < 6:
                 # the distortion's drive is 13 dB of Prism's 36 at full; the shift swings both ways
+                # a delay's OFFSET stretches its time (x0.5-x2: two octaves of Prism's 11 on the knob)
                 scale = {("FXDistortion", "kParamDrive"): 13 / 36, ("FXBode", "kParamShift"): 0.5,
+                         ("FXDelay", "kParamOffsetL"): 2 / math.log2(2000), ("FXDelay", "kParamOffsetR"): 2 / math.log2(2000),
                          ("FXChorus", "kParamFilt"): 1.87}.get((kind, name), 1.0)
                 return (f"FX {slot + 1} {'ABCDEF'[knob]}", scale)
             return self._no("to effect controls Prism can't move")
@@ -2060,7 +2072,7 @@ class Convert:
         total = 12 * self.values.get(f"{w}_octave", 0.0) + self.values.get(f"{w}_semi", 0.0) + semis
         octave = clamp(round(total / 12), -4, 4)
         self.values[f"{w}_octave"], self.values[f"{w}_semi"] = float(octave), float(clamp(total - 12 * octave, -12, 12))
-        self.drop(f"from a macro to an oscillator's octave or semitone switch: set at the macro's step")
+        self.drop("from a macro to an oscillator's octave or semitone switch: set at the macro's step")
         return True
 
     def main_share(self) -> float:

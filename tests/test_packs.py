@@ -18,7 +18,6 @@ from pocketry.audio.host.packs import Pack, key_fits, parse_bpm, parse_key
 from pocketry.audio.sequencing import smf
 from pocketry.audio.ui.packs import (PackBrowser, set_song_from, use_in_drone, use_loop, use_midi, use_oneshot,
                                      use_starter)
-from pocketry.core.input import InputEvent
 
 SR = 48000
 

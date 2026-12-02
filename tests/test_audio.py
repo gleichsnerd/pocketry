@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 
 from pocketry.audio.host import blemidi  # noqa: E402
 from pocketry.audio.host.device import AlsaBackend, NativeBackend, NullBackend, open_backend, render_wav  # noqa: E402
-from pocketry.audio.host.midi import FdPort, MidiHub, MidiMessage, MidiParser, PmPort  # noqa: E402
+from pocketry.audio.host.midi import FdPort, MidiHub, MidiMessage, MidiParser  # noqa: E402
 from pocketry.audio.host.native import Engine, NativeError, lib_ext  # noqa: E402
 from pocketry.audio.host.params import ParamStore  # noqa: E402
 from pocketry.audio.host.samples import load_wav  # noqa: E402
@@ -237,7 +237,6 @@ class NativeBackendTests(unittest.TestCase):
         b.start()
         deadline = time.time() + 0.5
         n = 0
-        data = (C.c_float * 4800)()
         while time.time() < deadline:                    # hammer the lock from the control side
             e.set_param(0, 0, 100.0 + n % 500)
             e.reset()

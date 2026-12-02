@@ -4,7 +4,6 @@ values, an unknown preset plays as the knobs are, saved with the step,
 undone; and the step screen choosing one by buttons.
 python3 -m unittest discover -s tests -v
 """
-import array
 import ctypes as C
 import os
 import sys

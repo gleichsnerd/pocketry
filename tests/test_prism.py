@@ -1,5 +1,4 @@
 """Prism: the deep wavetable synth (pk_prism)."""
-import array
 import ctypes as C
 import math
 import unittest
@@ -95,7 +94,6 @@ class Prism(unittest.TestCase):
         self.assertGreater(diff, 1e-3)                      # the copies spread out
 
     def test_wavetable_into_b(self):
-        from pocketry.audio.host import wavetables as wt
         n = 2048
         frames = []
         for f in range(4):

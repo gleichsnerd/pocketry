@@ -249,10 +249,10 @@ class Service(AppCase):
         self.app.push(Screen(ChainRow(self.lead)))
         self.draw()
         top = self.app.top
-        top.focus(f"chain:lead:+")
+        top.focus("chain:lead:+")
         top.dispatch(InputEvent("A", "press"), lambda b: False)
         self.draw()
-        top.focus(f"chain:lead:+")
+        top.focus("chain:lead:+")
         top.dispatch(InputEvent("A", "press"), lambda b: False)
         self.draw()
         self.assertEqual(self.lead.chain, [0, 0])

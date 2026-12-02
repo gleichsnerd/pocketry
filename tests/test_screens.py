@@ -20,8 +20,8 @@ from pocketry.audio import Audio, ParamPages, SampleView  # noqa: E402
 from pocketry.audio.ui import views as audio_ui  # noqa: E402
 from pocketry.core import App, paint, theme as themes  # noqa: E402
 from pocketry.core.input import BUTTONS, InputEvent  # noqa: E402
-from pocketry.core.ui import (ButtonMapper, Button, Column, FileBrowser, Menu, Screen, Text, TextEntry,  # noqa: E402
-                              component, components, runtime, screens, use_app, use_state)
+from pocketry.core.ui import (ButtonMapper, Button, Column, FileBrowser, Menu, Screen, Text,  # noqa: E402
+                              component, runtime, screens, use_app, use_state)
 
 PAGES = [("GRAIN", ["grain.position", "grain.size", "grain.pitch"]),
          ("SPACE", ["delay.time", "delay.feedback", "delay.tone", "delay.mix", "reverb.size"], "knobs")]

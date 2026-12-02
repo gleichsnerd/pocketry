@@ -6,7 +6,6 @@ piece at a time into the cache, choosing to stream by length, the project."""
 import array
 import ctypes as C
 import math
-import os
 import tempfile
 import unittest
 import wave

@@ -16,13 +16,12 @@ an app to add pages of its own to.
 """
 from __future__ import annotations
 
-import math
 from pathlib import Path
 
 import pygame
 
 from ...core import paint
-from ...core.ui import Box, Column, Draw, Grid, Row, Text, component, use_app, use_theme, use_watch
+from ...core.ui import Box, Column, Draw, Grid, Text, component, use_app, use_theme, use_watch
 from .views import ParamPages, use_audio
 
 DRONE_TYPES = ["OFF", "CHOIR", "ORGAN", "REED", "BOWED", "GLASS", "AIR", "SMP 1", "SMP 2", "SMP 3", "SMP 4"]

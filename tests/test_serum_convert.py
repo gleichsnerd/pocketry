@@ -479,6 +479,18 @@ class Converting(unittest.TestCase):
         k = sc.fx_knobs("FXComp", {"kParamMultiband": 1.0, "kParamThreshUD1": 30.0}, [])[1]
         self.assertAlmostEqual((k[3] - k0[3]) * 48, -11.0, delta=0.5)
 
+    def test_a_dj_mixer_filter_is_a_low_or_high_pass_by_its_knob(self):
+        name, k, _ = sc.fx_knobs("FXFilter", {"kParamType": "DJMixer", "kParamFreq": 0.25}, [])
+        self.assertEqual((name, k[0]), ("FILTER", 0.0))                       # under the middle: low-pass
+        self.assertAlmostEqual(k[1], sc.norm_log(20 * 1000 ** 0.5, 20, 20000))
+        name, k, _ = sc.fx_knobs("FXFilter", {"kParamType": "DJMixer", "kParamFreq": 0.75}, [])
+        self.assertAlmostEqual(k[0], 2 / 3)                                   # over it: high-pass
+        self.assertAlmostEqual(k[1], sc.norm_log(20 * 1000 ** 0.5, 20, 20000))
+
+    def test_routes_to_a_delays_offsets_move_its_times(self):
+        _, _, where = sc.fx_knobs("FXDelay", {}, [])
+        self.assertEqual((where["kParamOffsetL"], where["kParamOffsetR"]), (0, 1))
+
     def test_multiband_lifts_each_band_by_its_own(self):
         # BELOW band by band (astral projection: the low 0.86, the middle 0.07, the high none)
         k = sc.fx_knobs("FXComp", {"kParamMultiband": 1.0, "kParamRatioBelow0": 0.86, "kParamRatioBelow": 0.07,

@@ -4,7 +4,6 @@ later channel keyed by an earlier one and the other way round; the key's own
 fader not mattering; refusals; undo.
 python3 -m unittest discover -s tests -v
 """
-import array
 import ctypes as C
 import math
 import os

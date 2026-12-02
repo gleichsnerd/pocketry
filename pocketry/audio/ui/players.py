@@ -15,7 +15,6 @@ is active. Built only from public pieces.
 """
 from __future__ import annotations
 
-import math
 
 import pygame
 

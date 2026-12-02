@@ -22,9 +22,8 @@ The `use_*` functions work without the screen.
 """
 from __future__ import annotations
 
-from pathlib import Path
 
-from ...core.ui import Column, List, Menu, Screen, Tabs, Text, component, use_app, use_effect, use_ref, use_state
+from ...core.ui import List, Menu, Screen, Tabs, Text, component, use_app, use_effect, use_ref, use_state
 from ..host.packs import SHARP_NAMES, Pack
 from .views import use_audio
 
