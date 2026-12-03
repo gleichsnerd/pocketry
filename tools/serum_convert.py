@@ -164,11 +164,10 @@ def read(path) -> dict:
 # Where a preset leaves a control at its default Serum 2 doesn't write it;
 # these are those defaults, as far as the presets themselves show them.
 # Serum's voices reach its effects about 17 dB hotter than Prism's at LEVEL 0.7 (measured on a
-# saw); the factory presets match best with Prism's rack driven 8 dB of that, and MASTER VOLUME's
-# dB from 0.5 on top: Serum's master volume comes before its effects (cosmic aura's multiband,
-# t410/t411, squeezes as Serum's only with it there; across the factory set, 2.1 points better)
+# saw); the factory presets match best with Prism's rack driven 8 dB of that. MASTER VOLUME comes
+# after Serum's effects (t412: an overdrive's output moves by it exactly, its shape not at all), so
+# it plays no part here; left alone it is 0.25
 RACK_DRIVE = 8.0
-MV_REF, MV_DEFAULT = 0.5, 0.5   # MASTER VOLUME where RACK_DRIVE holds; and as left alone (assumed)
 # Serum's sub sine sits 3.2 dB under a wavetable sine at the same VOLUME (measured)
 SUB_GAIN = 0.69
 OSC_DEFAULT = {"kParamVolume": 0.75, "kParamOctave": 0.0, "kParamSemi": 0.0, "kParamFine": 0.0,
@@ -995,11 +994,12 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
             for i in range(3):
                 if f"kParamThreshUD{i}" in q:
                     g[i] += clamp((q[f"kParamThreshUD{i}"] - MB_UD_REST) * MB_UD_DB, -24, 24) * depth
-            # BELOW: RatioBelow lifts every band (t410/t411: cosmic aura's, set alone, lifts its low
-            # band as Serum's does only when all three take it); RatioBelow0-2 set a band its own.
+            # BELOW: RatioBelow lifts every band, RatioBelow0-2 set a band its own, and only while
+            # RatioBelow is up (t412: it alone lifts all three, a band's 0 holds that band, a band's
+            # own without it lifts nothing; astral projection's low 0.86 under 0.07 reads as its own)
             # F the middle's, G and H the low's and high's (past 1/256: 0 there takes F's)
             every = q.get("kParamRatioBelow", 0.0)
-            below = [q.get(f"kParamRatioBelow{i}", every) for i in ("0", "1", "2")]
+            below = [q.get(f"kParamRatioBelow{i}", every) if every > 0 else 0.0 for i in ("0", "1", "2")]
             g[2] += MB_TOP   # Serum's lets the top through more than Prism's (fitted)
             up = [clamp(b * MB_UP, 0, 1) for b in below]
             k = [depth, clamp(-(t_db + MB_OFFSET) / 48, 0, 1)] + [clamp(0.5 + x / 48, 0, 1) for x in g] + \
@@ -1123,7 +1123,6 @@ class Convert:
         self.values = dict(defaults or {})
         self.tables, self.samples, self.noise, self.lfo_shapes, self.irs = {}, {}, None, {}, {}
         self.flevel_scale = [FLEVEL_ROUTE, FLEVEL_ROUTE]
-        self.mv_db = 0.0   # MASTER VOLUME's dB from MV_REF: Serum's voices meet its effects through it
         self.sample_release = {}
         self.sample_scale = {}   # an oscillator's samples written this much louder (a multisample's SFZ volume)
         self.boost = {}          # an oscillator wanted this much over the LEVEL it got (make_room)
@@ -1794,8 +1793,7 @@ class Convert:
         if g.get("kParamPortamentoTime"):
             v["glide"] = clamp(g["kParamPortamentoTime"] * 1000, 0, 2000)
         v["route"] = 1.0  # Serum's filters run side by side, each source shared out by its BALANCE
-        self.mv_db = 20 * math.log10(max(g.get("kParamMasterVolume", MV_DEFAULT), 1e-3) / MV_REF)
-        v["rack_drive"] = clamp(RACK_DRIVE + self.mv_db, 0, 36)   # set again after LEVEL is evened out
+        v["rack_drive"] = RACK_DRIVE   # set again after LEVEL is evened out
 
     # -- effects ------------------------------------------------------------------------------
     def set_fx(self):
@@ -2777,7 +2775,7 @@ def convert_all(paths, out, serum_dirs=(), defaults=None, log=print, balance: bo
                     c.note("quiet: LEVEL and OUTPUT at full and still under the others")
                 c.values["level"] = clamp(lvl, 0.05, 1.0)
                 # the rack meets the voices as loud as Serum's effects meet them, whatever LEVEL is
-                c.values["rack_drive"] = clamp(RACK_DRIVE + c.mv_db + 20 * math.log10(0.7 / c.values["level"]), 0, 36)
+                c.values["rack_drive"] = clamp(RACK_DRIVE + 20 * math.log10(0.7 / c.values["level"]), 0, 36)
             else:
                 c.note("silent when played: check it")
         jp = out / f"{safe(c.name)}.json"

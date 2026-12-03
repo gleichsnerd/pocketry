@@ -311,17 +311,14 @@ class Converting(unittest.TestCase):
         v = self.convert(doc).values
         self.assertEqual(sc.FX_TYPES[int(v["fx1_type"])], "REVERB")
 
-    def test_master_volume_meets_the_rack(self):
-        doc = preset_doc()   # cosmic aura's multiband (t410/t411) and the factory set: Serum's master
-        doc["Global0"] = {"plainParams": {"kParamMasterVolume": 0.25}}   # volume comes before its effects
-        self.assertAlmostEqual(self.convert(doc).mv_db, -6.02, places=2)
-
-    def test_a_multibands_below_lifts_every_band_unless_set_band_by_band(self):
+    def test_a_multibands_below_lifts_every_band_each_scaled_by_its_own(self):
         k = sc.fx_knobs("FXComp", {"kParamMultiband": 1.0, "kParamRatioBelow": 0.75}, [])[1]
         self.assertAlmostEqual(k[6], k[5] + 1 / 256)
         self.assertAlmostEqual(k[7], k[5] + 1 / 256)
         k = sc.fx_knobs("FXComp", {"kParamMultiband": 1.0, "kParamRatioBelow": 0.75, "kParamRatioBelow0": 0.0}, [])[1]
-        self.assertAlmostEqual(k[6], 1 / 256)
+        self.assertAlmostEqual(k[6], 1 / 256)       # t412: a band's 0 holds that band
+        k = sc.fx_knobs("FXComp", {"kParamMultiband": 1.0, "kParamRatioBelow1": 0.75}, [])[1]
+        self.assertAlmostEqual(k[5], 0.0)           # and a band's own without BELOW lifts nothing
 
     def test_allpasses_dont_ring_and_a_slots_output_scales_it(self):
         doc = preset_doc()   # measured (t310, t311): RESO 100 is still flat
