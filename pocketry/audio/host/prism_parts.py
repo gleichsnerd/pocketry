@@ -29,6 +29,7 @@ from pathlib import Path
 
 MAGIC_TABLE = {"a": 7178.0, "b": 7179.0, "c": 7190.0}
 MAGIC_SAMPLE, MAGIC_NOISE, MAGIC_LFO, MAGIC_IR, MAGIC_LIMITS = 7191.0, 7192.0, 7193.0, 7194.0, 7195.0
+MAGIC_NOISE_SIDE = 7201.0
 MAGIC_SIDE = 7200.0
 OSCS = ("a", "b", "c")
 PIN_SECONDS = 0.5
@@ -240,6 +241,7 @@ class PrismParts:
         slot = self._slot(slot_key)
         key = f"{slot_key}:noise"
         old = a._sample_streams.pop(key, None)
+        old_side = a._sample_streams.pop(key + ":side", None)
         if path is None:
             buf = (C.c_float * 2)(MAGIC_NOISE, 0.0)
             a.engine.load_sample(slot.index, buf, 2, float(a.engine.sample_rate))
@@ -255,16 +257,59 @@ class PrismParts:
                 a.engine.load_sample(slot.index, buf, 4, float(a.engine.sample_rate))
                 a._sample_streams[key] = sid
                 frames = s.frames
+                self._load_noise_side(slot, key, path, frames, s.raw_path)
             else:
                 buf = (C.c_float * (2 + head.frames))()
                 buf[0], buf[1] = MAGIC_NOISE, float(head.sample_rate)
                 C.memmove(C.addressof(buf) + 8, head.data, 4 * head.frames)
                 a.engine.load_sample(slot.index, buf, 2 + head.frames, float(a.engine.sample_rate))
                 frames = head.frames
+                self._load_noise_side(slot, key, path, frames, None)
             self._part(slot_key)["noise"] = path
-        if old is not None:
-            a.streams.close(old)
+        for sid in (old, old_side):
+            if sid is not None:
+                a.streams.close(sid)
         return frames
+
+    def _load_noise_side(self, slot, key: str, path, frames: int, raw_path) -> None:
+        """A stereo noise keeps its width as a stereo oscillator sample does: what mixing it down
+        lost goes in beside it (load_sample 7201), held, or streamed with the sample (Serum plays
+        a noise's two channels: t406). Off with the profile's "stereo_samples": false."""
+        a = self.audio
+        try:
+            if not (a.profile or {}).get("prism", {}).get("stereo_samples", True):
+                return
+            if raw_path is None:
+                side = side_of(path, frames)
+                if side is None:
+                    return
+                buf = (C.c_float * (2 + frames))()
+                buf[0], buf[1] = MAGIC_NOISE_SIDE, 0.0
+                C.memmove(C.addressof(buf) + 8, side, 4 * frames)
+                a.engine.load_sample(slot.index, buf, 2 + frames, float(a.engine.sample_rate))
+                return
+            tag = hashlib.sha1(f"{raw_path}:{frames}".encode()).hexdigest()[:20]
+            out = a.streams.cache_dir / f"side-{tag}.f32"
+            if out.with_suffix(".mono").exists():
+                return
+            if not (out.exists() and out.stat().st_size == 4 * frames):
+                side = side_of(path, frames)
+                if side is None:
+                    out.with_suffix(".mono").write_text("")
+                    return
+                tmp = out.with_suffix(".part")
+                tmp.write_bytes(bytes(side))
+                os.replace(tmp, out)
+            sid = a.streams.add_raw(out, frames, int(a.engine.sample_rate))
+            try:
+                a.engine.load_sample(slot.index, (C.c_float * 4)(MAGIC_NOISE_SIDE, 0.0, -7301.0, float(sid)), 4,
+                                     float(a.engine.sample_rate))
+            except Exception:
+                a.streams.close(sid)
+                raise
+            a._sample_streams[key + ":side"] = sid
+        except Exception:  # noqa: BLE001 -- the noise still plays, in the middle
+            pass
 
     # -- drawn LFOs -----------------------------------------------------------------------
     def set_lfo_shape(self, slot_key: str, lfo: int, points) -> None:

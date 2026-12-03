@@ -459,6 +459,16 @@ class Converting(unittest.TestCase):
         self.assertLess(k(35.0), k(80.0))
         self.assertAlmostEqual(k(0.0), 0.0)
 
+    def test_loudness_hears_through_k_weighting(self):
+        # BS.1770's filters: 1 kHz comes through about whole (+0.7 dB), 30 Hz well down, 4 kHz up
+        def gain(hz):
+            x = [math.sin(2 * math.pi * hz * i / 48000) for i in range(48000)]
+            y = sc._k_weight(x)[24000:]
+            return 10 * math.log10(sum(v * v for v in y) / sum(v * v for v in x[24000:]))
+        self.assertAlmostEqual(gain(1000), 0.7, delta=0.3)
+        self.assertLess(gain(30), -5)
+        self.assertGreater(gain(4000), 2)
+
     def test_detune_wid_is_the_detuned_copies_level(self):
         # t406, seven copies at DETUNE 25: the copies 25, 13 and 2 dB under the middle one at 0,
         # 33 and 66, and 4 over at 100; the whole 6.5 dB quieter at 0 than at 66

@@ -101,6 +101,7 @@
 #define MAGIC_COMMIT 7196.f
 #define MAGIC_LATER_A 7197.f /* B 7198, C 7199 */
 #define MAGIC_SIDE 7200.f
+#define MAGIC_NOISE_SIDE 7201.f /* the side of the noise's sample: the same frames */
 #define NOSC 3
 #define UNI 16
 #define NLFO 10
@@ -404,7 +405,7 @@ typedef struct {
     float wst[NOSC][UNI][5];  /* per copy: the warp filter's state [0, 2..4], its last sample [1] (SELF FM) */
     float sub_ph;
     double nz_pos;
-    pk_reader nz_rd;
+    pk_reader nz_rd, nz_srd;
     float noise_lp[2];
     pk_svf sv[2][2][4];       /* filter, channel, stage */
     float st[2][2][8];
@@ -448,8 +449,8 @@ typedef struct prism {
     int spec_frames[NOSC];
     float spec_secs[NOSC];    /* how long the sample its frames came from is */
     psample smp[NOSC];
-    float *nz_audio;
-    int nz_stream, nz_frames;
+    float *nz_audio, *nz_side; /* the noise's sample mixed down, and what that lost (a stereo one) */
+    int nz_stream, nz_frames, nz_side_stream;
     float nz_rate;
     float lfo_tab[NLFO][LFO_TAB];
     pvoice v[PK_POLY_VOICES];
@@ -1680,10 +1681,18 @@ static void render_voice(prism *m, int vi, float *io, float *sx, int frames, con
                         a = pk_reader_at(&v->nz_rd, m->ctx, k);
                         b = pk_reader_at(&v->nz_rd, m->ctx, k + 1 < m->nz_frames ? k + 1 : 0);
                     }
-                    float x = a + (b - a) * t;
+                    float x = a + (b - a) * t, d = 0.f;
+                    long k1 = k + 1 < m->nz_frames ? k + 1 : 0;
+                    if (m->nz_side) {
+                        d = m->nz_side[k] + (m->nz_side[k1] - m->nz_side[k]) * t;
+                    } else if (m->nz_side_stream >= 0) {
+                        v->nz_srd.stream = m->nz_side_stream;
+                        float sa = pk_reader_at(&v->nz_srd, m->ctx, k);
+                        d = sa + (pk_reader_at(&v->nz_srd, m->ctx, k1) - sa) * t;
+                    }
                     v->nz_pos += nz_inc;
                     if (v->nz_pos >= m->nz_frames - 1) v->nz_pos -= m->nz_frames - 1;
-                    om[4][i] = x, nz[0][i] = nz[1][i] = x;
+                    om[4][i] = x, nz[0][i] = x + d, nz[1][i] = x - d;
                 }
             } else if (noise > 0.f || src_nz) {
                 for (int i = 0; i < n; i++) {
@@ -1900,6 +1909,7 @@ static void prism_process(void *self, float *io, int frames) {
         for (int w = 0; w < NOSC; w++)
             for (int u = 0; u < UNI; u++) pk_reader_begin(&v->rd[w][u]), pk_reader_begin(&v->rs[w][u]);
         pk_reader_begin(&v->nz_rd);
+        pk_reader_begin(&v->nz_srd);
     }
     route_t routes[NMOD];
     int nr = 0;
@@ -2259,12 +2269,29 @@ static int prism_load(void *self, const float *data, int frames, float sr) {
             if (!copy) return -1;
             memcpy(copy, data + 2, sizeof(float) * (size_t)n);
         }
-        free(m->nz_audio);
-        m->nz_audio = copy;
+        free(m->nz_audio), free(m->nz_side);
+        m->nz_audio = copy, m->nz_side = NULL, m->nz_side_stream = -1;
         m->nz_stream = stream;
         m->nz_frames = n >= 2 ? n : 0;
         m->nz_rate = rate;
         pk_poly_reset(&m->poly);
+        return 0;
+    }
+    if (magic == MAGIC_NOISE_SIDE) { /* the same frames as the noise's sample, or it's refused */
+        float *copy = NULL;
+        int stream = -1;
+        if (frames == 4 && data[2] == PK_STREAM_MARK) {
+            stream = (int)data[3];
+            if (!m->ctx->host || stream < 0 || m->ctx->host->frames(m->ctx->host->self, stream) != m->nz_frames) return -1;
+        } else if (m->nz_frames >= 2 && frames - 2 == m->nz_frames) {
+            copy = (float *)malloc(sizeof(float) * (size_t)m->nz_frames);
+            if (!copy) return -1;
+            memcpy(copy, data + 2, sizeof(float) * (size_t)m->nz_frames);
+        } else if (frames != 2) {
+            return -1;
+        }
+        free(m->nz_side);
+        m->nz_side = copy, m->nz_side_stream = stream;
         return 0;
     }
     if (magic == MAGIC_LFO) {
@@ -2329,7 +2356,7 @@ static void prism_destroy(void *self) {
     pk_cond_free(&m->go);
     pk_mutex_free(&m->mu);
     for (int w = 0; w < NOSC; w++) free_table(m->mip[w]), free(m->smp[w].audio), free(m->smp[w].side);
-    free(m->nz_audio);
+    free(m->nz_audio), free(m->nz_side);
     free(m->combs);
     for (int s = 0; s < FX_SLOTS; s++) fx_free(&m->fx[s]);
     free(m);
@@ -2346,7 +2373,7 @@ static void *prism_create(const pk_ctx *ctx) {
     m->lfo_rng = 0x6a09e667u;
     m->max_uni = UNI;
     m->max_ir = 12.f; /* (long ones are taken in two stages: see CV_T) */
-    m->nz_stream = -1;
+    m->nz_stream = -1, m->nz_side_stream = -1;
     m->combs = (float *)calloc((size_t)PK_POLY_VOICES * 2 * 2 * COMB_MAX, sizeof(float));
     int ok = m->combs != NULL;
     int bf = -1;

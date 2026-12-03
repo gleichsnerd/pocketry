@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import shutil
 import struct
@@ -2520,6 +2521,13 @@ def send_extras(engine, index: int, doc: dict, base: Path) -> None:
         buf[0], buf[1] = 7192.0, float(s.sample_rate)
         C.memmove(C.addressof(buf) + 8, s.data, 4 * s.frames)
         engine.load_sample(index, buf, 2 + s.frames, sr)
+        from pocketry.audio.host.prism_parts import side_of
+        side = side_of(base / doc["noise"], s.frames) if s.channels == 2 else None
+        if side is not None:   # a stereo noise keeps its width (7201)
+            sb = (C.c_float * (2 + s.frames))()
+            sb[0], sb[1] = 7201.0, 0.0
+            C.memmove(C.addressof(sb) + 8, side, 4 * s.frames)
+            engine.load_sample(index, sb, 2 + s.frames, sr)
     for n, pts in (doc.get("lfo_shapes") or {}).items():
         buf = (C.c_float * (2 + len(pts)))(7193.0, float(int(n) - 1), *pts)
         engine.load_sample(index, buf, 2 + len(pts), sr)
@@ -2532,9 +2540,24 @@ def send_extras(engine, index: int, doc: dict, base: Path) -> None:
         engine.load_sample(index, buf, 4 + k, sr)
 
 
-def loudness(values: dict, doc: dict | None = None, base: Path | None = None, seconds: float = 1.5) -> float:
-    """How loud Prism plays this: the loudest 0.1 s of a held C major chord
-    (so a pluck counts by its strike, not its tail)."""
+def _k_weight(xs: list, sr: int = 48000) -> list:
+    """The two filters loudness meters hear through (BS.1770's K-weighting, at 48 kHz)."""
+    out = xs
+    for b, a in (((1.53512485958697, -2.69169618940638, 1.19839281085285), (-1.69065929318241, 0.73248077421585)),
+                 ((1.0, -2.0, 1.0), (-1.99004745483398, 0.99007225036621))):
+        y, x1, x2, y1, y2 = [], 0.0, 0.0, 0.0, 0.0
+        for x in out:
+            v = b[0] * x + b[1] * x1 + b[2] * x2 - a[0] * y1 - a[1] * y2
+            x2, x1, y2, y1 = x1, x, y1, v
+            y.append(v)
+        out = y
+    return out
+
+
+def loudness(values: dict, doc: dict | None = None, base: Path | None = None, seconds: float = 2.0) -> float:
+    """How loud Prism plays this, as a loudness meter hears it: a held C major chord, K-weighted,
+    0.4 s blocks gated as BS.1770 gates them (so a pluck counts by what's heard of it, not by its
+    strike alone, nor by its silent tail). An RMS-like amplitude."""
     import array
     import ctypes as C
     e, p, slot, _params = _engine()
@@ -2547,22 +2570,28 @@ def loudness(values: dict, doc: dict | None = None, base: Path | None = None, se
         for note in (48, 55, 60, 64):
             e.note_on(note, 0.8)
         sr, block = 48000, 512
-        win, acc, count, best = int(0.1 * sr), 0.0, 0, 0.0
+        left, right = [], []
         for _ in range(int(seconds * sr / block)):
             buf = (C.c_float * (2 * block))()
             e.render_multi(buf, block, 2)
             xs = array.array("f", bytes(buf))
-            acc += sum(x * x for x in xs)
-            count += len(xs) // 2
-            if count >= win:
-                best, acc, count = max(best, math.sqrt(acc / (2 * count))), 0.0, 0
-        return best
+            left.extend(xs[0::2]), right.extend(xs[1::2])
+        kl, kr = _k_weight(left, sr), _k_weight(right, sr)
+        win, hop = int(0.4 * sr), int(0.1 * sr)
+        ms = [sum(v * v for v in kl[i:i + win]) / win + sum(v * v for v in kr[i:i + win]) / win
+              for i in range(0, len(kl) - win + 1, hop)]
+        ms = [m for m in ms if m > 1e-7]   # -70 LUFS
+        if not ms:
+            return 0.0
+        rel = sum(ms) / len(ms) / 10.0      # 10 dB under
+        ms = [m for m in ms if m > rel] or ms
+        return math.sqrt(sum(ms) / len(ms) / 2)
     finally:
         e.close()
 
 
-LOUDNESS = 0.18  # the loudest 0.1 s of a converted preset's chord, set by its LEVEL (and OUTPUT past it);
-# measured against 58 Serum renders, this puts the median within 1 dB of Serum's
+LOUDNESS = 0.108  # how loud (loudness()) a converted preset's chord plays, set by its LEVEL (and OUTPUT past it)
+LOUDNESS_KEEP, LOUDNESS_REF = 0.2, 0.044  # how much of the preset's own level (as converted) is kept around REF
 
 
 def _root(path: Path) -> int:
@@ -2665,7 +2694,12 @@ def convert_all(paths, out, serum_dirs=(), defaults=None, log=print, balance: bo
         if balance:
             got = loudness(c.values, extras, out)
             if got > 1e-5:
-                lvl = c.values.get("level", 0.7) * LOUDNESS / got
+                # evened out, mostly: a fifth of how far the preset sat from the rest is kept (Serum's
+                # own presets spread 3 dB; the converted level tracks that loosely)
+                lvl = c.values.get("level", 0.7) * LOUDNESS / got * (got / LOUDNESS_REF) ** LOUDNESS_KEEP
+                if os.environ.get("PK_LOUDNESS_LOG"):
+                    with open(os.environ["PK_LOUDNESS_LOG"], "a") as f:
+                        f.write(f"{c.name}\t{got}\n")
                 # past LEVEL at full, OUTPUT (after the rack) makes up the rest
                 c.values["out_gain"] = round(clamp(20 * math.log10(max(lvl, 1e-9)), 0, 24), 2) if lvl > 1.0 else 0.0
                 if lvl > 1.0 and 20 * math.log10(lvl) > 24:
