@@ -447,6 +447,10 @@ static const float HL_AP_MS[2][4] = {{4.71f, 3.59f, 12.73f, 9.31f}, {5.03f, 3.37
 #define HL_MOD_D 32.f   /* by this many samples at 48 kHz (0.7 ms) */
 #define HL_MOD_HZ 0.5f  /* the slowest line's wobble; the others up to 1.3 Hz */
 #endif
+#ifndef HL_MOD_SMALL
+#define HL_MOD_SMALL 4.f  /* a small room drifts this much further at Size 0 (Serum's small hall is a wash: t406) */
+#define HL_MOD_SMALL_HZ 8.f /* and this much faster; fading out by SIZE 20 */
+#endif
 #define HL_DAMP 0.64f   /* DAMP at full: the highs lose 60 dB this much sooner per second (Serum: t400) */
 #define HL_AP_G 0.7f
 #define HL_TAIL 0.35f
@@ -480,7 +484,8 @@ static void fx_hall(pfx *f, float *x, int n, const float *k) {
     for (int i = 0; i < FX_RV_LINES; i++) li[i] = (int)(len[i] + 0.5f);
     for (int c = 0; c < 2; c++)
         for (int j = 0; j < 4; j++) apd[c][j] = (int)(HL_AP_MS[c][j] * sr / 1000.f);
-    const float wid = k[4];
+    const float wid = k[4], small = fmaxf(0.f, 1.f - 5.f * k[0]);
+    const float mdep = HL_MOD_D * (1.f + HL_MOD_SMALL * small) * sr / 48000.f, mhz = HL_MOD_HZ * (1.f + (HL_MOD_SMALL_HZ - 1.f) * small);
     for (int s = 0; s < n; s++) {
         int w = f->w;
         pre[w % pre_max] = x[2 * s];
@@ -512,9 +517,9 @@ static void fx_hall(pfx *f, float *x, int n, const float *k) {
             float v; /* only two lines drift: a fractional read dulls the highs a little every pass */
             if (i < HL_MOD_N) { /* each line drifts on a slow wobble of its own (Serum's SPIN) */
                 float *ph = &f->st[20 + i];
-                *ph += HL_MOD_HZ * (1.f + 0.23f * i) / sr;
+                *ph += mhz * (1.f + 0.23f * i) / sr;
                 if (*ph >= 1.f) *ph -= 1.f;
-                v = fx_cubic_read(lines + (size_t)i * line_max, line_max, w % line_max, len[i] + sinf((*ph + 0.13f * i) * 6.2831853f) * HL_MOD_D * sr / 48000.f);
+                v = fx_cubic_read(lines + (size_t)i * line_max, line_max, w % line_max, len[i] + sinf((*ph + 0.13f * i) * 6.2831853f) * mdep);
             }
             else {
                 int r = (w - li[i]) % line_max;

@@ -370,6 +370,25 @@ class Full(unittest.TestCase):
         _, t1 = tail(1.0)
         self.assertLess(hi(t1) / rms(t1), hi(t0) / rms(t0))
 
+    def test_a_small_hall_smears_the_notes_it_rings(self):
+        """At SIZE 0 the lines drift far and fast, so the tail is a wash rather than the notes
+        played (Serum's small hall: t406); at half its notes still stand out."""
+        import numpy as np
+        def peaks(size):
+            s = self.synth(f1_type=0, fx1_type=FX.index("HALL"), fx1_mix=1.0, fx1_a=size, fx1_b=0.4, fx1_d=0.0,
+                           env_release=0.01)
+            self.play(s, 64, SR // 20)
+            s.e.note_off(64)
+            s.left(SR // 10)
+            x = np.array(s.left(SR // 2))
+            S = np.abs(np.fft.rfft(x * np.hanning(len(x)))) ** 2
+            f = np.fft.rfftfreq(len(x), 1 / SR)
+            f0 = 329.63
+            on = sum(S[(f > f0 * (h - 0.06)) & (f < f0 * (h + 0.06))].sum() for h in range(1, 7))
+            off = sum(S[(f > f0 * (h + 0.25)) & (f < f0 * (h + 0.75))].sum() for h in range(1, 7))
+            return 10 * np.log10(on / off)
+        self.assertLess(peaks(0.0), peaks(0.5) - 6)
+
     def test_the_distortions_low_pass_cuts_the_top(self):
         hi = lambda x: rms([b - a for a, b in zip(x, x[1:])])
         def top(g):

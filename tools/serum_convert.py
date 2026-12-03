@@ -189,6 +189,24 @@ SRC_VEL, SRC_NOTE = 16, 17
 SRC_UNISON = (39, 40)
 UNISON_SRC_MEAN = 0.5
 UNISON_BLEND = 0.37
+BODE_RANGE_REST = 22.0
+# DETUNE WID, measured on seven voices at 25 (t406): the detuned copies against the middle one,
+# dB, at 0, 33, 66 and 100 (66 is about what it is left alone: BLEND 0.37); past 66 the middle
+# one gives way instead (at 100 it sits 3.6 dB down and the copies 0.4 up)
+DETUNE_WID = ((0, 33, 66, 100), (-25.0, -13.0, -2.0, 4.0))
+
+
+def detune_wid(x: float, n: int):
+    """Serum's DETUNE WID (0-100) on n unison copies: Prism's BLEND and the level change, dB, against
+    it left alone (Serum doesn't keep the sum level; Prism's BLEND does)."""
+    xs, ys = DETUNE_WID
+    x = clamp(x, 0, 100)
+    i = min(max(j for j in range(3) if xs[j] <= x), 2)
+    rel = ys[i] + (ys[i + 1] - ys[i]) * (x - xs[i]) / (xs[i + 1] - xs[i])
+    c = 1.0 if x <= 66 else 10 ** (-3.6 * (x - 66) / 34 / 20)   # the middle copy
+    g = c * 10 ** (rel / 20)                                          # each detuned one
+    ref = 1 + (n - 1) * 10 ** (-2.0 / 10)
+    return clamp(0.5 * g / c, 0, 1), 10 * math.log10((c * c + (n - 1) * g * g) / ref)
 FLANGER_MIX = 2.2   # its wet against the dry: the tangent of an eighth of a turn x WET ^ this (t389)
 PHASER_REST, PHASER_CENTRE = (37.0, 590.0, 4.0, 100.0), (3.75, 2.2)   # DEPTH, FREQ, POLES, WIDTH left alone; centre over FREQ at 2 poles, at more
 BUS_SEND_POWER = 3.0
@@ -262,6 +280,20 @@ OSCS = "abc"
 
 def cutoff_hz(x: float) -> float:
     return min(20000.0, max(20.0, CUT_LO * (CUT_HI / CUT_LO) ** max(0.0, min(1.0, x))))
+
+
+# a comb FX filter (Prism's nearest: a gentle low-pass) gets louder with VAR, its shape the same
+# (t406, Comb+ at Freq 0.5, Reso 50: VAR 0, 50 and 100 5.6, 11.6 and 15.1 dB over Prism's)
+COMB_VAR_DB = ((0, 50, 100), (5.6, 11.6, 15.1))
+
+
+def comb_gain_db(kind: str, q: dict) -> float:
+    if kind != "FXFilter" or not str(q.get("kParamType", "")).startswith("Comb"):
+        return 0.0
+    xs, ys = COMB_VAR_DB
+    x = clamp(q.get("kParamVar", 0.0), 0, 100)
+    i = 0 if x <= 50 else 1
+    return ys[i] + (ys[i + 1] - ys[i]) * (x - xs[i]) / (xs[i + 1] - xs[i])
 
 
 def filter_type(name: str) -> tuple[int, bool]:
@@ -409,6 +441,8 @@ Tables = Library  # the old name
 
 LFO_DEFAULT_RATE = 8.0   # a synced LFO left alone: a quarter note (t337b)
 GR_BASE_DB, GR_RANDOM_DB = 4.3, 11.3   # granular level against Prism's (t405)
+GR_RANDOM_W = {"kParamRandomGrainLength": 0.063, "kParamRandomOffset": 0.088, "kParamRandomDir": 0.117,
+               "kParamRandomPan": 0.023}   # dB a step of each random (11.3 at sitar in the mist's)
 SPECTRAL_GAIN = 2.24   # Prism's grains' LEVEL over Serum's spectral volume (held to full)
 MB_UD_REST, MB_UD_DB = 100.0, 0.21   # a band's own threshold left alone, and dB a step
 MB_OFFSET, MB_UP, MB_TOP = -3.0, 0.8, 0.0   # Serum's threshold against Prism's (dB), and how its BELOW lifts (fitted)
@@ -440,6 +474,9 @@ REVERB_DELAY_RT = {"kHall": ([0, 10, 50, 100, 240], [1.2, 1.84, 4.77, 14.6, 82.0
                    "kAbyss": ([0, 30, 90, 250], [0.27, 3.77, 5.6, 12.0], 3.77)}
 # FreqB darkens the tail the higher it is (t400: 1.6-6.4 kHz 9, 13 and 22 dB under 100-400 Hz at
 # 0, 35 and 80), as the plate's does; Prism's DAMP that much of it; left alone it sits near 35
+# Space and Vintage mix their wet as Hall does (held chords at 25, 50 and 100%: t406)
+HALL_MIXED = ("kSpace", "kVintage")
+REVERB_FREQB_REST = {"kSpace": 90.0, "kVintage": 80.0}
 REVERB_DAMP_REST = 20.0   # Hall's FreqB left alone
 HL_WIDTH, HL_LC = 0.35, (15.8, 316.0)   # HALL's width; LO-DAMP's corner (Hz) at Freq 0, times this at 100
 HL_SMALL_DAMP = 0.3
@@ -613,6 +650,7 @@ CONV_SIZE_POWER = 0.7
 CONV_TONE, CONV_DAMP_DB = (2200.0, 270.0), 5.0   # TONE's corners at -50 and +50; DAMPING 100's fall above 3 kHz, dB a second
 CONV_SIZE_OVER = 0.32   # past SIZE 100 it slows less (t395, t396: ring-down 4.6, 4.4, 4.0, 3.7, 4.0 dB a second at 100, 125, 150, 175, 199)
 CONV_DECAY_DB = 5.1 / 40   # dB a second, for each point DECAY sits under 50
+CONV_FULL_DB = 18.0
 CONV_LEVEL_DB = -12.0   # Serum 18 dB under the impulse as recorded; Prism 6 dB under its evened-out one
 
 
@@ -853,7 +891,7 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
             where = {"kParamSize": 0, "kParamDelay": 1, "kParamFreqB": 2, "kParamPreDelay": 3, "kParamWidth": 4, "kParamFreq": 5}
             return "HALL", k, where
         rt = reverb_rt(rtype, q) if rtype in ("kSpace", "kVintage", "kAbyss") else None
-        k = [size, size if rt is None else norm_log(clamp(rt, 0.3, 20), 0.3, 20), 1 - q.get("kParamFreqB", 50.0) / 100,
+        k = [size, size if rt is None else norm_log(clamp(rt, 0.3, 20), 0.3, 20), 1 - q.get("kParamFreqB", REVERB_FREQB_REST.get(rtype, 50.0)) / 100,
              clamp(q.get("kParamPreDelay", 0.0) / 0.25, 0, 1),
              0.0 if rtype == "kSpace" else q.get("kParamWidth", 100.0) / 200, q.get("kParamFreq", 0.0) / 100]
         k.append(0.0)
@@ -1012,7 +1050,7 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         # measured: left at its default type, Serum's FX filter falls a gentle 6 dB an octave from
         # its cutoff (Prism's SLOPE low); a type named keeps 12 dB
         k = [kind_ / 3, norm_log(cutoff_hz(q.get("kParamFreq", 0.5)), 20, 20000), clamp(q.get("kParamReso", 10.0) / 100, 0, 1),
-             clamp(q.get("kParamDrive", 0.0) / 100, 0, 1), 0.0 if "kParamType" not in q else 0.5, 0.5]
+             clamp(q.get("kParamDrive", 0.0) / 100, 0, 1), 0.0 if "kParamType" not in q or t in (7, 15) else 0.5, 0.5]
         return "FILTER", k, {"kParamFreq": 1, "kParamReso": 2, "kParamDrive": 3}
     if kind == "FXHyperD":
         k = [clamp(q.get("kParamDimESize", 50.0) / 100, 0, 1), norm_log(q.get("kParamRate", 0.5), 0.05, 2),
@@ -1022,10 +1060,10 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
              clamp(0.45 + 0.0007 * q.get("kParamDimESize", 50.0), 0, 1), 0.5]
         return "DIMENSION", k, {"kParamDimESize": 0, "kParamRate": 1, "kParamDetune": 2}
     if kind == "FXBode":
-        # measured: Shift 30 moves the left side 6.6 Hz down and the right 6.6 Hz up, nothing dry
-        # (one point: taken as square-law, 73 Hz at full); Prism's knob is square-law to 2 kHz
-        sh = q.get("kParamShift", 0.0) / 100
-        hz = 73.0 * sh * abs(sh)
+        # measured: Shift 30 moves the left side 6.6 Hz down and the right 6.6 Hz up, nothing dry;
+        # RANGE scales it (t406: at 50 15 Hz, at 100 30, at 0 none: Shift in Hz times RANGE, which
+        # left alone sits at 22); Prism's knob is square-law to 2 kHz
+        hz = q.get("kParamShift", 0.0) * clamp(q.get("kParamRange", BODE_RANGE_REST), 0, 100) / 100
         k = [clamp(0.5 + math.copysign(math.sqrt(abs(hz) / 2000) / 2, hz), 0, 1),
              clamp(q.get("kParamFeedback", 0.0) / 100, 0, 1), 1.0, 0.5, 0.5, 0.5]
         return "FREQ SHIFT", k, {"kParamShift": 0, "kParamFeedback": 1}
@@ -1157,6 +1195,9 @@ class Convert:
             # outer voices 3 to 5 dB under the middle pair, the next 1 to 2 under; Prism's BLEND at
             # half holds them all level, which sounds further out of tune at a wide detune
             v[f"{w}_blend"] = UNISON_BLEND
+            if "kParamDetuneWid" in p:   # DETUNE WID is how loud the detuned copies sit (t406)
+                v[f"{w}_blend"], dw_db = detune_wid(p["kParamDetuneWid"], v[f"{w}_unison"])
+                v[f"{w}_level"] = clamp(v.get(f"{w}_level", 0.0) * 10 ** (dw_db / 20), 0, 1)
         stack = str(p.get("kParamUnisonStack", ""))   # Serum's unison stacked on octaves (and fifths)
         if stack:
             v[f"{w}_stack"] = 2.0 if "Fifth" in stack else 1.0 if stack.startswith(("kOctave", "kCenter")) else 0.0
@@ -1331,10 +1372,10 @@ class Convert:
             # length, offset, direction and pan cost 11 dB at sitar in the mist's settings
             # (t405: Shankar at length 2.36 / 25 / 100 s, density 13.6 / 50, randoms on and off)
             if ln is not None:
-                rnd = (q.get("kParamRandomGrainLength", 0.0) + q.get("kParamRandomOffset", 0.0) +
-                       q.get("kParamRandomDir", 0.0) + q.get("kParamRandomPan", 0.0)) / 169.1
+                # (t406, one at a time: direction costs most, pan least)
+                rnd = sum(GR_RANDOM_W[k] * clamp(q.get(k, 0.0), 0, 100) for k in GR_RANDOM_W)
                 db = (GR_BASE_DB + 8.5 * math.log10(clamp(ln, 0.5, 40) / 2.36)
-                      - 10 * math.log10(clamp(dens or 13.6, 1, 800) / 13.6) - GR_RANDOM_DB * clamp(rnd, 0, 1))
+                      - 10 * math.log10(clamp(dens or 13.6, 1, 800) / 13.6) - min(rnd, 2 * GR_RANDOM_DB))
                 g = 10 ** (db / 20)
                 v[f"{w}_level"] = clamp(v.get(f"{w}_level", 0.0) * g, 0, 1)
                 self.level_gain[f"{w.upper()} LEVEL"] = self.level_gain.get(f"{w.upper()} LEVEL", 1.0) * g
@@ -1805,7 +1846,7 @@ class Convert:
                 wdb = reverb_wet_db(q.get("kParamType", "kPlate"), reverb_rt(q.get("kParamType", "kPlate"), q)) \
                     if name in ("REVERB", "HALL") else 0.0
                 # part wet Serum's reverb gains less on Prism's (t369 at 30%: about 0.4 of the dB)
-                hall = name == "HALL"
+                hall = name == "HALL" or (name == "REVERB" and q.get("kParamType") in HALL_MIXED)
                 v[f"{n}_mix"] = delay_mix(w) if name == "DELAY" else hall_mix(w, wdb) if hall else space_mix(w, wdb * w ** 0.75)
                 # where its wet rests with the macros as they are set (a route from a macro nothing
                 # moves): these three's MIX bends against WET, so a route to it takes the chord
@@ -1833,7 +1874,7 @@ class Convert:
             # every Serum effect's output LEVEL (0-1, half way as is: taken as +-24 dB) is the slot's
             # LEVEL; the utility's high- and low-pass are the slot's LO and HI CUT
             v[f"{n}_out"] = round(clamp(fx_level_db(q.get("kParamLevelOut", 0.5)) + (0.0 if name in (
-                "COMP", "MULTIBAND", "EQ", "DISTORTION", "FILTER", "UTILITY") else wet_out), -24, 24), 2)
+                "COMP", "MULTIBAND", "EQ", "DISTORTION", "FILTER", "UTILITY") else wet_out) + comb_gain_db(kind, q), -24, 24), 2)
             v[f"{n}_lo"] = clamp(q.get("kParamHPF", 20.0), 20, 20000) if name == "UTILITY" else 20.0
             v[f"{n}_hi"] = clamp(q.get("kParamLPF", 20000.0), 20, 20000) if name == "UTILITY" else 20000.0
             v[f"{n}_wlo"], v[f"{n}_whi"] = 20.0, 20000.0
@@ -1897,8 +1938,8 @@ class Convert:
                             # comes out 20 dB hot. Unmeasured: these keep Prism's evened level)
                             db = q.get("kParamIpTrim", 0.0) if wet is None or wet >= 100 else 0.0
                         w = clamp(wet / 100, 0, 1) if wet is not None else FX_MIX_DEFAULT.get(name, 0.3)
-                        if w >= 1:
-                            v[f"{n}_out"] = round(clamp(fx_level_db(q.get("kParamLevelOut", 0.5)) + db, -24, 24), 2)
+                        if w >= 1:   # all wet and stretched past SIZE 100 it comes out louder (t406, cathedral at 199: 18 dB; maze at 100 not)
+                            v[f"{n}_out"] = round(clamp(fx_level_db(q.get("kParamLevelOut", 0.5)) + db + (CONV_FULL_DB * clamp((size - 100) / 99, 0, 1) if decay is None else 0.0), -24, 24), 2)
                         else:
                             # MIX sets wet against dry but never lifts the wet over what went in, and
                             # Serum's often is, far over (spiralling's 13 dB): LEVEL brings the pair up

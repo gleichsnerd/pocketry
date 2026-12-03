@@ -459,6 +459,48 @@ class Converting(unittest.TestCase):
         self.assertLess(k(35.0), k(80.0))
         self.assertAlmostEqual(k(0.0), 0.0)
 
+    def test_detune_wid_is_the_detuned_copies_level(self):
+        # t406, seven copies at DETUNE 25: the copies 25, 13 and 2 dB under the middle one at 0,
+        # 33 and 66, and 4 over at 100; the whole 6.5 dB quieter at 0 than at 66
+        for x, db in ((0, -25.0), (33, -13.0), (66, -2.0)):
+            blend, _ = sc.detune_wid(x, 7)
+            self.assertAlmostEqual(20 * math.log10(2 * blend), db, delta=0.1)
+        self.assertAlmostEqual(20 * math.log10(2 * sc.detune_wid(100, 7)[0]), 4.0, delta=0.1)
+        self.assertAlmostEqual(sc.detune_wid(0, 7)[1], -6.5, delta=0.5)
+        self.assertAlmostEqual(sc.detune_wid(66, 7)[1], 0.0, delta=0.1)
+
+    def test_bode_range_scales_its_shift(self):
+        # t406: Shift 30 moves 30 Hz at RANGE 100, 15 at 50, none at 0, 6.6 left alone
+        hz = lambda q: 2000 * (2 * (sc.fx_knobs("FXBode", q, [])[1][0] - 0.5)) ** 2
+        self.assertAlmostEqual(hz({"kParamShift": 30.0, "kParamRange": 100.0}), 30.0, delta=0.1)
+        self.assertAlmostEqual(hz({"kParamShift": 30.0, "kParamRange": 50.0}), 15.0, delta=0.1)
+        self.assertAlmostEqual(hz({"kParamShift": 30.0, "kParamRange": 0.0}), 0.0, delta=0.1)
+        self.assertAlmostEqual(hz({"kParamShift": 30.0}), 6.6, delta=0.1)
+
+    def test_a_comb_filter_gets_louder_with_var(self):
+        # t406: Comb+ keeps its shape and gains 6 dB from VAR 0 to 50, 3.5 more to 100
+        g = lambda v: sc.comb_gain_db("FXFilter", {"kParamType": "Comb+", "kParamVar": v})
+        self.assertAlmostEqual(g(50.0) - g(0.0), 6.0, delta=0.1)
+        self.assertAlmostEqual(g(100.0) - g(50.0), 3.5, delta=0.1)
+        self.assertEqual(sc.comb_gain_db("FXFilter", {"kParamType": "L12", "kParamVar": 50.0}), 0.0)
+
+    def test_space_and_vintage_open_up_and_mix_as_hall(self):
+        # t406, held chords: Space and Vintage left alone ring brighter than FreqB 50 would have them
+        k = lambda t: sc.fx_knobs("FXReverb", {"kParamType": t}, [])[1][2]
+        self.assertAlmostEqual(k("kSpace"), 0.1)
+        self.assertAlmostEqual(k("kVintage"), 0.2)
+        self.assertIn("kSpace", sc.HALL_MIXED)
+        self.assertIn("kVintage", sc.HALL_MIXED)
+
+    def test_granular_randoms_cost_level_each_its_own(self):
+        # t406, one at a time on sitar in the mist's osc C: direction costs most, pan least
+        w = sc.GR_RANDOM_W
+        self.assertGreater(w["kParamRandomDir"], w["kParamRandomOffset"])
+        self.assertGreater(w["kParamRandomOffset"], w["kParamRandomPan"])
+        sitar = 20.9375 * w["kParamRandomGrainLength"] + 29.6656 * w["kParamRandomOffset"] + \
+            49.4408 * w["kParamRandomDir"] + 69.0789 * w["kParamRandomPan"]
+        self.assertAlmostEqual(sitar, sc.GR_RANDOM_DB, delta=0.2)
+
     def test_delay_offsets_stretch_each_side(self):
         # t397: OFFSET L 1.5 on a quarter note puts the left at 750 ms and leaves the right at 500
         k = sc.fx_knobs("FXDelay", {"kParamTimeL": 0.083, "kParamOffsetL": 1.5}, [])[1]
