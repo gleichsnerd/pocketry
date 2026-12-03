@@ -2619,8 +2619,8 @@ def loudness(values: dict, doc: dict | None = None, base: Path | None = None, se
         e.close()
 
 
-LOUDNESS = 0.115  # how loud (loudness()) a converted preset's chord plays, set by its LEVEL (and OUTPUT past it)
-LOUDNESS_KEEP, LOUDNESS_REF = 0.2, 0.044  # how much of the preset's own level (as converted) is kept around REF
+LOUDNESS = 0.112  # how loud (loudness()) a converted preset's chord plays, set by its LEVEL (and OUTPUT past it)
+LOUDNESS_KEEP, LOUDNESS_REF = 0.2, 0.045  # how much of the preset's own level (as converted) is kept around REF
 
 
 def _root(path: Path) -> int:
@@ -2729,7 +2729,9 @@ def convert_all(paths, out, serum_dirs=(), defaults=None, log=print, balance: bo
                 if os.environ.get("PK_LOUDNESS_LOG"):
                     with open(os.environ["PK_LOUDNESS_LOG"], "a") as f:
                         f.write(f"{c.name}\t{got}\n")
-                # past LEVEL at full, OUTPUT (after the rack) makes up the rest
+                # past LEVEL at full, OUTPUT (after the rack) makes up the rest; OUTPUT the preset
+                # already has (make_room's) stays in, as it was in what got heard
+                lvl *= 10 ** (c.values.get("out_gain", 0.0) / 20)
                 c.values["out_gain"] = round(clamp(20 * math.log10(max(lvl, 1e-9)), 0, 24), 2) if lvl > 1.0 else 0.0
                 if lvl > 1.0 and 20 * math.log10(lvl) > 24:
                     c.note("quiet: LEVEL and OUTPUT at full and still under the others")
