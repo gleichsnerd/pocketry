@@ -459,6 +459,22 @@ class Converting(unittest.TestCase):
         self.assertLess(k(35.0), k(80.0))
         self.assertAlmostEqual(k(0.0), 0.0)
 
+    def test_a_multisample_is_lifted_by_the_rest_coming_down(self):
+        # t408: Serum plays a multisample 8.7 dB louder against a wavetable than Prism's samples at
+        # the same LEVEL; LEVEL can't go past full, so the other sources come down and OUTPUT rises
+        class C(sc.Convert):
+            def __init__(self):
+                self.values = {"a_level": 0.5, "b_level": 0.6, "c_level": 0.0, "sub_level": 0.4, "noise_level": 0.2}
+                self.boost, self.level_gain = {"a": 10 ** (sc.MS_GAIN_DB / 20)}, {}
+        c = C()
+        c.make_room()
+        v = c.values
+        self.assertAlmostEqual(v["a_level"], 0.5)
+        self.assertAlmostEqual(20 * math.log10(0.6 / v["b_level"]), sc.MS_GAIN_DB, places=3)
+        self.assertAlmostEqual(20 * math.log10(0.4 / v["sub_level"]), sc.MS_GAIN_DB, places=3)
+        self.assertAlmostEqual(v["out_gain"], sc.MS_GAIN_DB, places=1)
+        self.assertAlmostEqual(c.level_gain["A LEVEL"], 1.0)
+
     def test_loudness_hears_through_k_weighting(self):
         # BS.1770's filters: 1 kHz comes through about whole (+0.7 dB), 30 Hz well down, 4 kHz up
         def gain(hz):

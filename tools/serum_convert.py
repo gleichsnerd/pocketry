@@ -190,6 +190,9 @@ SRC_VEL, SRC_NOTE = 16, 17
 SRC_UNISON = (39, 40)
 UNISON_SRC_MEAN = 0.5
 UNISON_BLEND = 0.37
+# a multisample plays this much louder against a wavetable than Prism's samples at the same LEVEL
+# (t408: the baby grand 8.7 dB, the pianet 7.2, frosted piano's Wurli 10.2; shape and VOLUME alike)
+MS_GAIN_DB = 8.7
 BODE_RANGE_REST = 22.0
 # DETUNE WID, measured on seven voices at 25 (t406): the detuned copies against the middle one,
 # dB, at 0, 33, 66 and 100 (66 is about what it is left alone: BLEND 0.37); past 66 the middle
@@ -1093,6 +1096,7 @@ class Convert:
         self.tables, self.samples, self.noise, self.lfo_shapes, self.irs = {}, {}, None, {}, {}
         self.sample_release = {}
         self.sample_scale = {}   # an oscillator's samples written this much louder (a multisample's SFZ volume)
+        self.boost = {}          # an oscillator wanted this much over the LEVEL it got (make_room)
         self.notes, self.macro_names = [], [""] * 8
         self.bus_send = [0.0, 0.0]   # the most any playing source sends to FX bus 1 and 2
         self.src_send = {}           # (source or filter, bus) -> its own send level, 0-1
@@ -1117,6 +1121,25 @@ class Convert:
         on = i == 0 if "kParamEnable" not in pp(o) else pp(o)["kParamEnable"] >= 0.5
         return o, p, on
 
+    def make_room(self):
+        """Oscillators wanting more than their LEVEL (a multisample: MS_GAIN_DB) get it by the rest of
+        the voice coming down instead, sub and noise too, and OUTPUT making that up: their LEVEL
+        and its routes may already be at full (routes driving it from 0, say)."""
+        v = self.values
+        if not self.boost:
+            return
+        k = max([1.0] + list(self.boost.values()))
+        for w in OSCS:
+            b = self.boost.get(w, 1.0)
+            v[f"{w}_level"] = clamp(v.get(f"{w}_level", 0.0) * b / k, 0, 1)
+            self.level_gain[f"{w.upper()} LEVEL"] = self.level_gain.get(f"{w.upper()} LEVEL", 1.0) * b / k
+        for key, name in (("sub_level", "SUB LEVEL"), ("noise_level", "NOISE LEVEL")):
+            if key in v:
+                v[key] = clamp(v[key] / k, 0, 1)
+            self.level_gain[name] = self.level_gain.get(name, 1.0) / k
+        if k > 1:
+            v["out_gain"] = round(clamp(v.get("out_gain", 0.0) + 20 * math.log10(k), 0, 24), 2)
+
     def source_on(self, i) -> bool:
         return self.osc(i)[2]
 
@@ -1124,6 +1147,7 @@ class Convert:
         for i in range(3):
             self.set_osc(i)
         self.set_noise_sub()
+        self.make_room()
         for k in (0, 1):
             self.set_filter(k)
         self.set_envs()
@@ -1480,6 +1504,7 @@ class Convert:
                 pass
         if pk > 1e-6:
             self.sample_scale[w] = 1.0 / pk
+        self.boost[w] = 10 ** (MS_GAIN_DB / 20)
         v[f"{w}_level"] = clamp(v.get(f"{w}_level", 0.0) * g, 0, 1)
         self.level_gain[f"{w.upper()} LEVEL"] = self.level_gain.get(f"{w.upper()} LEVEL", 1.0) * g
         # the multisample's own amp envelope: its release (the SFZ's ampeg_release, or the panel's
