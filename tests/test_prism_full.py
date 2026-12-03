@@ -251,6 +251,18 @@ class Full(unittest.TestCase):
         x = self.play(s, 72, SR // 2)                   # NOISE PITCH: up an octave with the key
         self.assertAlmostEqual(peak_hz(x[2400:], 200, 2000), 1400.0, delta=20)
 
+    def test_a_velocity_between_layers_takes_the_nearer(self):
+        """A velocity in no layer's range (0.8 between a layer to 101 and one from 102, say) plays
+        the layer nearest in velocity on that key, not whichever zone happens to come first."""
+        lo, hi = sine(220.0, 0.5), sine(440.0, 0.5)
+        n = len(lo)
+        s = self.synth(a_type=1, a_level=0.8, f1_type=0, a_loop=1, a_random=0.0)
+        self.load(s, [7191.0, 0.0, 2.0, 57, 0, 127, 0.0, 0.4, 0, n, SR, 57, 0, 127, 0.6, 1.0, n, n, SR] + lo + hi)
+        self.assertAlmostEqual(peak_hz(self.play(s, 57, SR // 2, vel=0.55)[2400:], 100, 1000), 440.0, delta=8)
+        s.e.all_notes_off()
+        s.left(SR // 2)
+        self.assertAlmostEqual(peak_hz(self.play(s, 57, SR // 2, vel=0.45)[2400:], 100, 1000), 220.0, delta=8)
+
     def test_a_stereo_noise_keeps_its_width(self):
         """A noise sample goes in mixed down; its side (7201) beside it puts the width back, as
         Serum plays a noise's two channels (t406). A new noise drops it; another length is refused."""

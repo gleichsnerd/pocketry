@@ -1319,6 +1319,8 @@ class Convert:
         return 1.0
 
     def zone(self, src, root, lo=0, hi=127, vlo=0.0, vhi=1.0, rel=""):
+        # velocity layers meet halfway between their MIDI steps: a velocity of 0.8 (101.6) is
+        # layer 102's, as Serum plays it, not a gap between 101 and 102
         return {"src": src, "root": int(root), "lo": int(lo), "hi": int(hi), "vlo": float(vlo), "vhi": float(vhi), "rel": rel}
 
     def set_sample(self, i, o, p, mode: str = "Sample"):
@@ -1441,7 +1443,7 @@ class Convert:
             lo = sfz_note(r.get("lokey", key or "0"))
             hi = sfz_note(r.get("hikey", key or "127"))
             root = sfz_note(r.get("pitch_keycenter", key or "60"))  # SFZ default keycenter is 60
-            zones.append(self.zone(found, root, lo, hi, int(r.get("lovel", 1)) / 127, int(r.get("hivel", 127)) / 127, rel))
+            zones.append(self.zone(found, root, lo, hi, (int(r.get("lovel", 1)) - 0.5) / 127, (int(r.get("hivel", 127)) + 0.5) / 127, rel))
         if not zones:
             v[f"{w}_level"] = 0.0
             self.note(f"osc {'ABC'[i]}'s multisample ({', '.join(sorted(missing)) or 'no regions'}) not found: "

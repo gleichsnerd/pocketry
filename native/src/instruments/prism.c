@@ -652,15 +652,22 @@ static inline int phase_warp(int w) {
     return w == W_BEND || w == W_SYNC || w == W_PWM || w == W_ASYM || w == W_MIRROR || w == W_FLIP || w == W_PD || w == W_SELFFM;
 }
 static int pick_zone(const psample *s, int note, float vel) {
-    int best = -1;
-    float dist = 1e9f;
+    /* the zone holding the key and velocity; else, of those holding the key, the one nearest in
+     * velocity (a velocity between two layers takes the nearer, not the first); else the nearest
+     * root, nearest in velocity among equals */
+    int best = -1, in_key = -1;
+    float dist = 1e9f, vdist = 1e9f, kvd = 1e9f;
     for (int k = 0; k < s->nz; k++) {
         const pzone *z = &s->z[k];
-        if (note >= (int)z->lo && note <= (int)z->hi && vel >= z->vlo && vel <= z->vhi) return k; /* velocities 0..1 */
+        const float vd = vel < z->vlo ? z->vlo - vel : (vel > z->vhi ? vel - z->vhi : 0.f);
+        if (note >= (int)z->lo && note <= (int)z->hi) {
+            if (vd == 0.f) return k; /* velocities 0..1 */
+            if (vd < kvd) kvd = vd, in_key = k;
+        }
         float d = fabsf((float)note - z->root);
-        if (d < dist) dist = d, best = k;
+        if (d < dist || (d == dist && vd < vdist)) dist = d, vdist = vd, best = k;
     }
-    return best;
+    return in_key >= 0 ? in_key : best;
 }
 /* where copy u of n sits across DETUNE, -1..1: evenly, or bent toward the middle by SPREAD
  * (Serum's exponential detune is about 2, its super about 1.4) */
