@@ -408,6 +408,7 @@ Tables = Library  # the old name
 
 
 LFO_DEFAULT_RATE = 8.0   # a synced LFO left alone: a quarter note (t337b)
+GR_BASE_DB, GR_RANDOM_DB = 4.3, 11.3   # granular level against Prism's (t405)
 SPECTRAL_GAIN = 2.24   # Prism's grains' LEVEL over Serum's spectral volume (held to full)
 MB_UD_REST, MB_UD_DB = 100.0, 0.21   # a band's own threshold left alone, and dB a step
 MB_OFFSET, MB_UP, MB_TOP = -3.0, 0.8, 0.0   # Serum's threshold against Prism's (dB), and how its BELOW lifts (fitted)
@@ -980,7 +981,14 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         # shaper, 100% about 13, and the output isn't evened out for it
         dd = 13.0 * clamp(q.get("kParamDrive", 25.0) / 100, 0, 1) ** 1.5
         k = [dd / 36, mode / 8, 0.0, 1.0, 0.5, clamp(0.667 + (1.07 * dd - 6.3) / 36, 0, 1)]
-        return "DISTORTION", k, {"kParamFreq": 3, "kParamDrive": 0}
+        pre_post = int(q.get("kParamPrePost", 0))
+        if pre_post in (1, 2):
+            # its filter (PrePost 1 before the shaper, 2 after): a 12 dB low-pass at 400 x 5600^(Freq - 0.5)
+            # Hz (50 at 0.25, 4.1 k at 0.77) with a little lift at the corner (t405, a saw through it)
+            hz = 400 * 5600 ** (clamp(q.get("kParamFreq", 0.5), 0, 1) - 0.5)
+            k += [max(norm_log(clamp(hz, 20, 20000), 20, 20000), 1e-3), 0.25 if pre_post == 1 else 0.75]
+            return "DISTORTION", k, {"kParamDrive": 0, "kParamFreq": 6}
+        return "DISTORTION", k, {"kParamDrive": 0}
     if kind == "FXFilter":
         t, _ = filter_type(q.get("kParamType", "L12"))
         if q.get("kParamType") == "Allpasses":
@@ -1318,6 +1326,18 @@ class Convert:
             if "kParamRandomPan" in q:
                 v[f"{w}_width"] = clamp(q["kParamRandomPan"] / 100, 0, 1)
             v[f"{w}_warp_mode"] = v[f"{w}_warp2_mode"] = 0.0
+            # Serum's grains come out louder the longer they are (up to tens of seconds, where
+            # Prism's stop at half of one) and no louder the denser (Prism's are), and its random
+            # length, offset, direction and pan cost 11 dB at sitar in the mist's settings
+            # (t405: Shankar at length 2.36 / 25 / 100 s, density 13.6 / 50, randoms on and off)
+            if ln is not None:
+                rnd = (q.get("kParamRandomGrainLength", 0.0) + q.get("kParamRandomOffset", 0.0) +
+                       q.get("kParamRandomDir", 0.0) + q.get("kParamRandomPan", 0.0)) / 169.1
+                db = (GR_BASE_DB + 8.5 * math.log10(clamp(ln, 0.5, 40) / 2.36)
+                      - 10 * math.log10(clamp(dens or 13.6, 1, 800) / 13.6) - GR_RANDOM_DB * clamp(rnd, 0, 1))
+                g = 10 ** (db / 20)
+                v[f"{w}_level"] = clamp(v.get(f"{w}_level", 0.0) * g, 0, 1)
+                self.level_gain[f"{w.upper()} LEVEL"] = self.level_gain.get(f"{w.upper()} LEVEL", 1.0) * g
         else:
             v[f"{w}_warp"], v[f"{w}_warp2"] = 0.4, 0.8     # grains about 150 ms, 125 a second
             v[f"{w}_blend"] = v[f"{w}_width"] = 0.0
@@ -1536,9 +1556,11 @@ class Convert:
         return math.copysign(0.548 * (math.exp(abs(d) / 10.48) - 1.0), d)
 
     def rise_curve(self, v: float) -> float:
-        """A Serum attack curve as Prism's: Prism bends a rise by k = +-(67^|c| - 1)."""
-        k = self.bend(v)
-        return clamp(math.copysign(math.log1p(abs(k)) / math.log(67.0), k), -1, 1)
+        """A Serum attack curve as Prism's, fitted on 1 s attacks at curves 25-85 (t405: within
+        about 1 dB over the whole rise): 0.65 tanh((v - 50) / 28); at 0 Serum stays silent until the end, at 100 it's there at once."""
+        if v <= 0.5 or v >= 99.5:   # (100: there at once)
+            return -1.0 if v <= 0.5 else 1.0
+        return clamp(0.65 * math.tanh((v - 50.0) / 28.0), -1, 1)
 
     @classmethod
     def fall_curve(cls, v: float) -> float:

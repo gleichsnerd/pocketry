@@ -17,7 +17,8 @@
  *   EQ         two bands: A/B/C freq, gain (-24..24 dB), Q of the first, D/E/F of the
  *              second; a Q at 0 makes the first a low shelf and the second a high shelf
  *   DISTORTION A drive (0-36 dB), B mode (tube, soft, hard, diode, fold, sine fold,
- *              asym, crush, bits), C low cut before, D tone after, E bias, F output
+ *              asym, crush, bits), C low cut before, D tone after, E bias, F output, G a
+ *              resonant 12 dB low-pass (0 off, else 20 Hz-20 kHz), H before (under 0.5) or after
  *   FILTER     A type (low, band, high, notch), B cutoff, C reso, D drive
  *   DIMENSION  the middle kept, two short delays' swing added to one side and taken from the
  *              other: A size, B rate, C depth, E width
@@ -791,6 +792,7 @@ static inline float fx_shape(int mode, float v, float bias) {
     default: return v;                                                   /* bits: below */
     }
 }
+#define DIST_LP_K 0.65f   /* the SVF's damping: about 4 dB up at the corner */
 static void fx_dist(pfx *f, float *x, int n, const float *k) {
     const float sr = f->sr;
     float drive = fx_db(36.f * k[0]);
@@ -799,14 +801,19 @@ static void fx_dist(pfx *f, float *x, int n, const float *k) {
     float tone = k[3] > 0.99f ? 1.f : fx_onepole_a(fx_log(k[3], 500.f, 20000.f), sr);
     float bias = (k[4] - 0.5f) * 0.8f, outg = fx_db((k[5] - 0.667f) * 36.f) / sqrtf(drive);
     int hold = mode == 7 ? 1 + (int)(k[0] * 40.f) : 1;
+    /* G, H: Serum's distortion filter, a low-pass of 12 dB an octave with a small lift at its
+     * corner (t405: 4 dB), before the shaper or after it */
+    const int lp = k[6] > 0.f, post = k[7] >= 0.5f;
+    const float lg = lp ? pk_svf_g(fx_log(k[6], 20.f, 20000.f), sr) : 0.f;
     float steps = powf(2.f, 2.f + (1.f - k[0]) * 12.f);
     for (int s = 0; s < n; s++)
         for (int c = 0; c < 2; c++) {
-            float v = x[2 * s + c];
+            float v = x[2 * s + c], band, high;
             if (lc > 0.f) {
                 f->st[c] += (v - f->st[c]) * lc;
                 v -= f->st[c];
             }
+            if (lp && !post) v = pk_svf_run(&f->svf[c], v, lg, DIST_LP_K, &band, &high);
             float y;
             if (mode == 7) { /* crush: hold every `hold` samples */
                 if (((int)f->st[10]) % hold == 0) f->st[4 + c] = v;
@@ -817,7 +824,9 @@ static void fx_dist(pfx *f, float *x, int n, const float *k) {
                 y = fx_shape(mode, v * drive, bias);
             }
             f->st[2 + c] += (y - f->st[2 + c]) * tone;
-            x[2 * s + c] = f->st[2 + c] * outg;
+            y = f->st[2 + c];
+            if (lp && post) y = pk_svf_run(&f->svf[c], y, lg, DIST_LP_K, &band, &high);
+            x[2 * s + c] = y * outg;
             if (c == 1) f->st[10] += 1.f;
         }
     if (f->st[10] > 1e6f) f->st[10] = 0.f;

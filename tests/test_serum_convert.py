@@ -416,14 +416,15 @@ class Converting(unittest.TestCase):
         bend = lambda x, k: x if abs(k) < 1e-6 else (1 - math.exp(-k * x)) / (1 - math.exp(-k))   # noqa: E731
         for v, k in ((50.0, 0.0), (66.6, 2.12), (75.0, 5.4), (25.0, -5.4)):
             self.assertAlmostEqual(sc.Convert.bend(v), k, delta=0.15)
-            c = sc.Convert.rise_curve(sc.Convert, v)
-            kp = 0.0 if c == 0 else math.copysign(67 ** abs(c) - 1, c)
             c = sc.Convert.fall_curve(v)
             g = 2.0677 + c * 6.2724
             kd = 6.9078 * 4 ** c if c >= 0 else math.copysign(math.exp(abs(g)) - 1, g)
             for x in (0.1, 0.3, 0.6):
-                self.assertAlmostEqual(bend(x, kp), bend(x, k), delta=0.02)
                 self.assertAlmostEqual(bend(x, kd), bend(x, k), delta=0.02)
+        # an attack as Prism's rise fitted on 1 s attacks (t405): the best of a sweep at each curve
+        for v, best in ((25.0, -0.45), (40.7, -0.25), (50.0, -0.05), (66.6, 0.35), (85.0, 0.5)):
+            self.assertAlmostEqual(sc.Convert.rise_curve(sc.Convert, v), best, delta=0.07)
+        self.assertEqual((sc.Convert.rise_curve(sc.Convert, 0.0), sc.Convert.rise_curve(sc.Convert, 100.0)), (-1.0, 1.0))
 
     def test_delay_as_serum_has_it(self):
         """Measured in Serum: 0.083 echoes after 500 ms, 40% feedback loses ~3 dB an echo, the
@@ -486,6 +487,13 @@ class Converting(unittest.TestCase):
         name, k, _ = sc.fx_knobs("FXFilter", {"kParamType": "DJMixer", "kParamFreq": 0.75}, [])
         self.assertAlmostEqual(k[0], 2 / 3)                                   # over it: high-pass
         self.assertAlmostEqual(k[1], sc.norm_log(20 * 1000 ** 0.5, 20, 20000))
+
+    def test_a_distortions_filter_is_a_low_pass_before_or_after(self):
+        # t405: PrePost 2 at Freq 0.5 cuts from about 400 Hz, 12 dB an octave, after the shaper
+        _, k, where = sc.fx_knobs("FXDistortion", {"kParamDrive": 50.0, "kParamPrePost": 2.0, "kParamFreq": 0.5}, [])
+        self.assertAlmostEqual(k[6], sc.norm_log(400.0, 20, 20000), places=4)
+        self.assertEqual(k[7], 0.75)
+        self.assertEqual(len(sc.fx_knobs("FXDistortion", {"kParamDrive": 50.0}, [])[1]), 6)   # off: no filter
 
     def test_routes_to_a_delays_offsets_move_its_times(self):
         _, _, where = sc.fx_knobs("FXDelay", {}, [])

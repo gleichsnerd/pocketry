@@ -370,6 +370,14 @@ class Full(unittest.TestCase):
         _, t1 = tail(1.0)
         self.assertLess(hi(t1) / rms(t1), hi(t0) / rms(t0))
 
+    def test_the_distortions_low_pass_cuts_the_top(self):
+        hi = lambda x: rms([b - a for a, b in zip(x, x[1:])])
+        def top(g):
+            s = self.synth(f1_type=0, fx1_type=FX.index("DISTORTION"), fx1_mix=1.0, fx1_a=0.9, fx1_g=g, fx1_h=0.75)
+            x = self.play(s, 57, SR // 4)[SR // 8:]
+            return hi(x) / rms(x)
+        self.assertLess(top(0.3), top(0.0) * 0.5)   # a 400 Hz low-pass after the shaper
+
     def test_the_phaser_cuts_a_notch_for_every_two_stages(self):
         """Held still with no feedback, PHASER beside the dry is a chain of equal first-order
         allpasses: 4 stages centred on 1 kHz notch 414 Hz and 2414 Hz and leave 1 kHz whole."""
