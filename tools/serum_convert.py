@@ -164,8 +164,11 @@ def read(path) -> dict:
 # Where a preset leaves a control at its default Serum 2 doesn't write it;
 # these are those defaults, as far as the presets themselves show them.
 # Serum's voices reach its effects about 17 dB hotter than Prism's at LEVEL 0.7 (measured on a
-# saw); the factory presets match best with Prism's rack driven 8 dB of that
+# saw); the factory presets match best with Prism's rack driven 8 dB of that, and MASTER VOLUME's
+# dB from 0.5 on top: Serum's master volume comes before its effects (cosmic aura's multiband,
+# t410/t411, squeezes as Serum's only with it there; across the factory set, 2.1 points better)
 RACK_DRIVE = 8.0
+MV_REF, MV_DEFAULT = 0.5, 0.5   # MASTER VOLUME where RACK_DRIVE holds; and as left alone (assumed)
 # Serum's sub sine sits 3.2 dB under a wavetable sine at the same VOLUME (measured)
 SUB_GAIN = 0.69
 OSC_DEFAULT = {"kParamVolume": 0.75, "kParamOctave": 0.0, "kParamSemi": 0.0, "kParamFine": 0.0,
@@ -448,6 +451,7 @@ GR_BASE_DB, GR_RANDOM_DB = 4.3, 11.3   # granular level against Prism's (t405)
 GR_RANDOM_W = {"kParamRandomGrainLength": 0.063, "kParamRandomOffset": 0.088, "kParamRandomDir": 0.117,
                "kParamRandomPan": 0.023}   # dB a step of each random (11.3 at sitar in the mist's)
 SPECTRAL_GAIN = 2.24   # Prism's grains' LEVEL over Serum's spectral volume (held to full)
+FLEVEL_ROUTE, FLEVEL_VEL = 0.72, 0.8   # a filter LEVEL route's share at 0.5 (the dB slope there: 35 of 48); a render's velocity
 MB_UD_REST, MB_UD_DB = 100.0, 0.21   # a band's own threshold left alone, and dB a step
 MB_OFFSET, MB_UP, MB_TOP = -3.0, 0.8, 0.0   # Serum's threshold against Prism's (dB), and how its BELOW lifts (fitted)
 
@@ -865,12 +869,15 @@ def sfz_note(v: str) -> int:
 SPACE_FX = {"REVERB", "HALL", "DELAY", "CHORUS", "FLANGER", "PHASER", "DIMENSION", "FREQ SHIFT", "CONVOLVE"}
 FX_MIX_DEFAULT = {"REVERB": 0.25, "HALL": 0.25, "DELAY": 0.25, "CHORUS": 0.5, "FLANGER": 0.5, "PHASER": 0.5, "DIMENSION": 0.5,
                   "FREQ SHIFT": 0.5, "CONVOLVE": 0.25}
-# Serum's distortion modes as Prism's shapers (t409): shape (0 tube, 1 soft, 2 hard, 3 diode,
-# 4 fold, 5 sine fold, 6 asym), then (dB into it, dB out) at DRIVE 50 and at 100
-DIST_FIT = {"kTube": (6, (0, -0.9), (30, 8.8)), "kTapeSat": (0, (0, 1.9), (14, -0.7)),
-            "kOverdrive": (3, (0, 13.2), (36, 14.6)), "kStompBox": (6, (10, 2.3), (20, 3.3)),
-            "kSineShaper": (5, (24, 4.4), (36, 8.0)), "kSoftClip": (0, (0, -3.2), (10, 0.9)),
-            "kAsym": (3, (20, 4.9), (32, 10.0))}
+# Serum's distortion modes as Prism's shapers (t409, t410): shape (0 tube, 1 soft, 2 hard, 3 diode,
+# 4 fold, 5 sine fold, 6 asym), then {DRIVE: (dB into it, dB out)}; 0 is (0, 0), joined straight
+DIST_FIT = {"kTube": (6, {50: (0, -0.9), 75: (18, -3.2), 100: (30, 8.8)}),
+            "kTapeSat": (0, {50: (0, 1.9), 100: (14, -0.7)}),
+            "kOverdrive": (3, {50: (0, 13.2), 75: (28, 11.3), 100: (36, 14.6)}),
+            "kStompBox": (6, {50: (10, 2.3), 100: (20, 3.3)}),
+            "kSineShaper": (5, {25: (14, -1.1), 50: (24, 4.4), 75: (24, 3.9), 100: (36, 8.0)}),
+            "kSoftClip": (0, {50: (0, -3.2), 100: (10, 0.9)}),
+            "kAsym": (3, {50: (20, 4.9), 100: (32, 10.0)})}
 DIST_MODES = {"kTube": 0, "kSoftClip": 1, "kHardClip": 2, "kDiode1": 3, "kDiode2": 3, "kDiode": 3, "kLinFold": 4,
               "kSinFold": 5, "kZeroSquare": 6, "kAsym": 6, "kDownsample": 7, "kQuant": 8, "kRectify": 6}
 
@@ -988,10 +995,11 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
             for i in range(3):
                 if f"kParamThreshUD{i}" in q:
                     g[i] += clamp((q[f"kParamThreshUD{i}"] - MB_UD_REST) * MB_UD_DB, -24, 24) * depth
-            # BELOW set band by band: Prism lifts every band alike, by their middle
-            # (RatioBelow0 the low's, RatioBelow the middle's, RatioBelow2 the high's; 0 left alone):
+            # BELOW: RatioBelow lifts every band (t410/t411: cosmic aura's, set alone, lifts its low
+            # band as Serum's does only when all three take it); RatioBelow0-2 set a band its own.
             # F the middle's, G and H the low's and high's (past 1/256: 0 there takes F's)
-            below = [q.get(f"kParamRatioBelow{i}", 0.0) for i in ("0", "", "2")]
+            every = q.get("kParamRatioBelow", 0.0)
+            below = [q.get(f"kParamRatioBelow{i}", every) for i in ("0", "1", "2")]
             g[2] += MB_TOP   # Serum's lets the top through more than Prism's (fitted)
             up = [clamp(b * MB_UP, 0, 1) for b in below]
             k = [depth, clamp(-(t_db + MB_OFFSET) / 48, 0, 1)] + [clamp(0.5 + x / 48, 0, 1) for x in g] + \
@@ -1028,11 +1036,14 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         x = clamp(q.get("kParamDrive", 25.0), 0, 100)
         if mname in DIST_FIT:
             # t409: a saw dying away through each mode at DRIVE 50 and 100, Prism's nearest shaper
-            # with its drive and output fitted to the gain at every level and the brightness; in
-            # between and below, the two points and 0 joined straight
-            shape, (d50, o50), (d100, o100) = DIST_FIT[mname]
-            dd, out = (d50 * x / 50, o50 * x / 50) if x <= 50 else \
-                (d50 + (d100 - d50) * (x - 50) / 50, o50 + (o100 - o50) * (x - 50) / 50)
+            # with its drive and output fitted to the gain at every level and the brightness (t410 the
+            # in-between points); between them, joined straight
+            shape, knots = DIST_FIT[mname]
+            xs = [0] + sorted(knots)
+            pts = [(0, 0)] + [knots[d] for d in xs[1:]]
+            j = max(i for i in range(len(xs) - 1) if xs[i] <= x) if x < 100 else len(xs) - 2
+            t = (x - xs[j]) / (xs[j + 1] - xs[j])
+            dd, out = (pts[j][0] + (pts[j + 1][0] - pts[j][0]) * t, pts[j][1] + (pts[j + 1][1] - pts[j][1]) * t)
             k = [dd / 36, shape / 8, 0.0, 1.0, 0.5, clamp(0.667 + out / 36, 0, 1)]
         else:
             mode = DIST_MODES.get(mname, 0)
@@ -1111,6 +1122,8 @@ class Convert:
         self.doc, self.L = doc, lib
         self.values = dict(defaults or {})
         self.tables, self.samples, self.noise, self.lfo_shapes, self.irs = {}, {}, None, {}, {}
+        self.flevel_scale = [FLEVEL_ROUTE, FLEVEL_ROUTE]
+        self.mv_db = 0.0   # MASTER VOLUME's dB from MV_REF: Serum's voices meet its effects through it
         self.sample_release = {}
         self.sample_scale = {}   # an oscillator's samples written this much louder (a multisample's SFZ volume)
         self.boost = {}          # an oscillator wanted this much over the LEVEL it got (make_room)
@@ -1626,12 +1639,41 @@ class Convert:
         if q["kParamType"] == "RM":
             v[f"{n}_var"] = 0.0   # measured (t141, t158, t160): VAR and RESO do nothing to Serum's ring mod
         v[f"{n}_spread"] = clamp(q.get("kParamStereo", 0.0) / 100, 0, 1)
+        self.set_filter_level(k, q.get("kParamLevelOut"))
         # Serum's key tracking turns about a lower note than Prism's middle C: at 100% its
         # cutoff sits 5 times the knob's around middle C (measured on chords from G3 to G4)
         kt = q.get("kParamKeyTrack", 0.0)
         kt = clamp(kt / 100 if kt > 1 else kt, 0, 1)
         v[f"{n}_key"] = kt
         v[f"{n}_cutoff"] = clamp(v[f"{n}_cutoff"] * 5.0 ** kt, 20, 20000)
+
+    def set_filter_level(self, k, lo):
+        """Serum's filter LEVEL (0-1, 0.5 left alone) is a square law: twice the setting, squared
+        (t410/t411: 0 silent, 0.5 as it was, 1 +12 dB). Prism's F > MAIN carries it, as it stands
+        with the macros where they sit and velocity at a render's 0.8; a route keeps its slope there
+        (Prism's F LEVEL route moves the level by a share of it)."""
+        n = f"f{k + 1}"
+        self.flevel_scale[k] = FLEVEL_ROUTE
+        if lo is None:
+            return
+        here, slope = lo, 0.0
+        for m in self.doc.values():
+            if not (isinstance(m, dict) and m.get("destModuleTypeString") == "VoiceFilter" and
+                    int(m.get("destModuleID", -1)) == k and m.get("destModuleParamName") == "kParamLevelOut"):
+                continue
+            amt = pp(m).get("kParamAmount", 0.0) / 100
+            src = (m.get("source") or [0])[0]
+            if src in SRC_MACRO:
+                here += amt * pp(self.doc.get(f"Macro{src - SRC_MACRO.start}")).get("kParamValue", 0.0) / 100
+            elif src == SRC_VEL:
+                here += amt * FLEVEL_VEL
+        here = clamp(here, 0, 1)
+        g = (here / 0.5) ** 2
+        self.values[f"{n}_out"] = round(clamp(g, 0, 4), 4) if g < 1 - 1e-3 or g > 1 + 1e-3 else 1.0
+        # a route's share of the level, a whole knob's worth, as the square law moves it from here
+        self.flevel_scale[k] = clamp(FLEVEL_ROUTE * 0.5 / max(here, 0.05), 0, 8)
+        if g < 1e-3:
+            self.note(f"filter {k + 1} LEVEL at nothing: heard only through its sends")
 
     @staticmethod
     def bend(v: float) -> float:
@@ -1752,7 +1794,8 @@ class Convert:
         if g.get("kParamPortamentoTime"):
             v["glide"] = clamp(g["kParamPortamentoTime"] * 1000, 0, 2000)
         v["route"] = 1.0  # Serum's filters run side by side, each source shared out by its BALANCE
-        v["rack_drive"] = RACK_DRIVE   # set again after LEVEL is evened out
+        self.mv_db = 20 * math.log10(max(g.get("kParamMasterVolume", MV_DEFAULT), 1e-3) / MV_REF)
+        v["rack_drive"] = clamp(RACK_DRIVE + self.mv_db, 0, 36)   # set again after LEVEL is evened out
 
     # -- effects ------------------------------------------------------------------------------
     def set_fx(self):
@@ -1820,8 +1863,8 @@ class Convert:
                 if (r, idx) not in waiting:
                     continue   # dry: as good as off
                 spare.add((r, idx))
-            if kind == "FXFilter" and q.get("kParamEnable", 1.0) < 0.5:
-                continue
+            if q.get("kParamEnable", 1.0) < 0.5:
+                continue   # switched off: Serum passes the sound by (t411, any kind)
             if kind == "FXConv" and not body.get("relativePathToIR"):
                 continue   # no impulse loaded: Serum passes the sound through untouched (t302)
             notes = []
@@ -2108,7 +2151,7 @@ class Convert:
             if name == "kParamReso" and pp(self.doc.get(f"VoiceFilter{i}")).get("kParamType") == "PP12":
                 return (f"F{i + 1} VAR", 0.5)   # the bell's RESO is its gain: Prism's VAR (set_filter)
             table = {"kParamFreq": ("CUTOFF", CUT_MOD), "kParamReso": ("RESO", 1.0), "kParamDrive": ("DRIVE", 1.0),
-                     "kParamWet": ("MIX", 1.0), "kParamVar": ("VAR", 1.0), "kParamLevelOut": ("LEVEL", 0.72)}  # the dB slope at 0.5: 35 of 48
+                     "kParamWet": ("MIX", 1.0), "kParamVar": ("VAR", 1.0), "kParamLevelOut": ("LEVEL", self.flevel_scale[i])}
             if name in table:
                 return (f"F{i + 1} {table[name][0]}", table[name][1])
             return self._no(f"to filter {str(name)[6:].lower()}")
@@ -2734,7 +2777,7 @@ def convert_all(paths, out, serum_dirs=(), defaults=None, log=print, balance: bo
                     c.note("quiet: LEVEL and OUTPUT at full and still under the others")
                 c.values["level"] = clamp(lvl, 0.05, 1.0)
                 # the rack meets the voices as loud as Serum's effects meet them, whatever LEVEL is
-                c.values["rack_drive"] = clamp(RACK_DRIVE + 20 * math.log10(0.7 / c.values["level"]), 0, 36)
+                c.values["rack_drive"] = clamp(RACK_DRIVE + c.mv_db + 20 * math.log10(0.7 / c.values["level"]), 0, 36)
             else:
                 c.note("silent when played: check it")
         jp = out / f"{safe(c.name)}.json"

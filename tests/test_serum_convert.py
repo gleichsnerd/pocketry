@@ -288,6 +288,41 @@ class Converting(unittest.TestCase):
         self.assertAlmostEqual(v["f2_reso"], 0.75)
         self.assertIn("F1 VAR", [x[1] for x in self.routes(v)])   # the bell's RESO is its gain
 
+    def test_filter_level_is_a_square_law_and_its_routes_follow_it(self):
+        doc = preset_doc()   # measured (t410, t411): 0 silent, 0.5 as it was, 1 +12 dB
+        doc["VoiceFilter0"] = {"plainParams": {"kParamEnable": 1.0, "kParamType": "MgL24", "kParamLevelOut": 0.25}}
+        doc["VoiceFilter1"] = {"plainParams": {"kParamEnable": 1.0, "kParamType": "MgL24", "kParamLevelOut": 1.0}}
+        v = self.convert(doc).values
+        self.assertAlmostEqual(v["f1_out"], 0.25)
+        self.assertAlmostEqual(v["f2_out"], 4.0)
+        # a macro moving it counts where the macro sits
+        doc["VoiceFilter1"] = {"plainParams": {"kParamEnable": 1.0, "kParamType": "MgL24", "kParamLevelOut": 0.0}}
+        doc["Macro3"] = {"plainParams": {"kParamValue": 50.0}}
+        doc["ModSlot9"] = {"source": [sc.SRC_MACRO.start + 3, 0], "destModuleTypeString": "VoiceFilter", "destModuleID": 1,
+                           "destModuleParamName": "kParamLevelOut", "plainParams": {"kParamAmount": 100.0}}
+        v = self.convert(doc).values
+        self.assertAlmostEqual(v["f2_out"], 1.0)
+        self.assertIn("F2 LEVEL", [x[1] for x in self.routes(v)])
+
+    def test_effects_switched_off_are_left_out(self):
+        doc = preset_doc()   # t411: an effect with ENABLE off passes the sound by, whatever kind
+        doc["FXRack0"] = {"FX": [{"FXDistortion": {"plainParams": {"kParamEnable": 0.0, "kParamDrive": 80.0}}, "type": 0},
+                                 {"FXReverb": {"plainParams": {"kParamWet": 30.0}}, "type": 6}]}
+        v = self.convert(doc).values
+        self.assertEqual(sc.FX_TYPES[int(v["fx1_type"])], "REVERB")
+
+    def test_master_volume_meets_the_rack(self):
+        doc = preset_doc()   # cosmic aura's multiband (t410/t411) and the factory set: Serum's master
+        doc["Global0"] = {"plainParams": {"kParamMasterVolume": 0.25}}   # volume comes before its effects
+        self.assertAlmostEqual(self.convert(doc).mv_db, -6.02, places=2)
+
+    def test_a_multibands_below_lifts_every_band_unless_set_band_by_band(self):
+        k = sc.fx_knobs("FXComp", {"kParamMultiband": 1.0, "kParamRatioBelow": 0.75}, [])[1]
+        self.assertAlmostEqual(k[6], k[5] + 1 / 256)
+        self.assertAlmostEqual(k[7], k[5] + 1 / 256)
+        k = sc.fx_knobs("FXComp", {"kParamMultiband": 1.0, "kParamRatioBelow": 0.75, "kParamRatioBelow0": 0.0}, [])[1]
+        self.assertAlmostEqual(k[6], 1 / 256)
+
     def test_allpasses_dont_ring_and_a_slots_output_scales_it(self):
         doc = preset_doc()   # measured (t310, t311): RESO 100 is still flat
         doc["VoiceFilter0"] = {"plainParams": {"kParamEnable": 1.0, "kParamType": "Allpasses", "kParamReso": 72.0}}
@@ -460,14 +495,16 @@ class Converting(unittest.TestCase):
         self.assertAlmostEqual(k(0.0), 0.0)
 
     def test_each_distortion_mode_has_its_own_shaper_and_drive(self):
-        # t409: Serum's modes fitted to Prism's shapers at DRIVE 50 and 100, straight between
+        # t409/t410: Serum's modes fitted to Prism's shapers at fitted DRIVEs, straight between
         def k(mode, drive):
             return sc.fx_knobs("FXDistortion", {"kParamMode": mode, "kParamDrive": drive}, [])[1]
-        for mode, (shape, (d50, o50), (d100, o100)) in sc.DIST_FIT.items():
+        for mode, (shape, knots) in sc.DIST_FIT.items():
             self.assertAlmostEqual(k(mode, 50.0)[1], shape / 8)
-            self.assertAlmostEqual(k(mode, 100.0)[0], d100 / 36)
-            self.assertAlmostEqual(k(mode, 100.0)[5], sc.clamp(0.667 + o100 / 36, 0, 1))
-            self.assertAlmostEqual(k(mode, 75.0)[0], (d50 + d100) / 72)
+            for x, (dd, out) in knots.items():
+                self.assertAlmostEqual(k(mode, float(x))[0], dd / 36)
+                self.assertAlmostEqual(k(mode, float(x))[5], sc.clamp(0.667 + out / 36, 0, 1))
+            (a, (da, _)), (b, (db, _)) = sorted(knots.items())[:2]
+            self.assertAlmostEqual(k(mode, (a + b) / 2)[0], (da + db) / 72)
             self.assertAlmostEqual(k(mode, 0.0)[0], 0.0)
         # Overdrive at 50 is mostly a lift (13 dB), at 100 a hard squeeze; StompBox drives before both
         self.assertGreater(k("kOverdrive", 50.0)[5], k("kTube", 50.0)[5])

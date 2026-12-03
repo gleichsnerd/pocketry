@@ -361,8 +361,8 @@ static const pk_param_info prism_params[prism_COUNT] = {
     {"f1_bus2", "F1 > BUS 2", "", 0.f, 1.f, 0.f, 0},
     {"f2_bus1", "F2 > BUS 1", "", 0.f, 1.f, 0.f, 0},
     {"f2_bus2", "F2 > BUS 2", "", 0.f, 1.f, 0.f, 0},
-    {"f1_out", "F1 > MAIN", "", 0.f, 1.f, 1.f, 0}, /* at nothing a filter is heard only through its sends */
-    {"f2_out", "F2 > MAIN", "", 0.f, 1.f, 1.f, 0},
+    {"f1_out", "F1 > MAIN", "", 0.f, 4.f, 1.f, 0}, /* at nothing a filter is heard only through its sends; past 1 louder */
+    {"f2_out", "F2 > MAIN", "", 0.f, 4.f, 1.f, 0},
     {"amp_hold", "HOLD", "ms", 0.f, 5000.f, 0.f, 0},
     {"amp_curve_a", "CURVE A", "", -1.f, 1.f, 0.f, 0},
     {"amp_curve_d", "CURVE D", "", -1.f, 1.f, 0.f, 0},
