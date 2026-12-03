@@ -2567,26 +2567,11 @@ def send_extras(engine, index: int, doc: dict, base: Path) -> None:
         engine.load_sample(index, buf, 4 + k, sr)
 
 
-def _k_weight(xs: list, sr: int = 48000) -> list:
-    """The two filters loudness meters hear through (BS.1770's K-weighting, at 48 kHz)."""
-    out = xs
-    for b, a in (((1.53512485958697, -2.69169618940638, 1.19839281085285), (-1.69065929318241, 0.73248077421585)),
-                 ((1.0, -2.0, 1.0), (-1.99004745483398, 0.99007225036621))):
-        y, x1, x2, y1, y2 = [], 0.0, 0.0, 0.0, 0.0
-        for x in out:
-            v = b[0] * x + b[1] * x1 + b[2] * x2 - a[0] * y1 - a[1] * y2
-            x2, x1, y2, y1 = x1, x, y1, v
-            y.append(v)
-        out = y
-    return out
-
-
-def loudness(values: dict, doc: dict | None = None, base: Path | None = None, seconds: float = 2.0,
+def loudness(values: dict, doc: dict | None = None, base: Path | None = None, seconds: float = 1.5,
              notes=(48, 55, 60, 64)) -> float:
-    """How loud Prism plays this, as a loudness meter hears it: a held C major chord (or one note,
-    for a preset Serum tags Mono), K-weighted,
-    0.4 s blocks gated as BS.1770 gates them (so a pluck counts by what's heard of it, not by its
-    strike alone, nor by its silent tail). An RMS-like amplitude."""
+    """How loud Prism plays this: the loudest 0.1 s of a held C major chord (one note, for a preset
+    Serum tags Mono), so a pluck counts by its strike, not its tail. (A loudness meter's reading,
+    K-weighted and gated, matched Serum's renders worse: 3.3 dB spread against 2.9.)"""
     import array
     import ctypes as C
     e, p, slot, _params = _engine()
@@ -2599,28 +2584,23 @@ def loudness(values: dict, doc: dict | None = None, base: Path | None = None, se
         for note in notes:
             e.note_on(note, 0.8)
         sr, block = 48000, 512
-        left, right = [], []
+        win, acc, count, best = int(0.1 * sr), 0.0, 0, 0.0
         for _ in range(int(seconds * sr / block)):
             buf = (C.c_float * (2 * block))()
             e.render_multi(buf, block, 2)
             xs = array.array("f", bytes(buf))
-            left.extend(xs[0::2]), right.extend(xs[1::2])
-        kl, kr = _k_weight(left, sr), _k_weight(right, sr)
-        win, hop = int(0.4 * sr), int(0.1 * sr)
-        ms = [sum(v * v for v in kl[i:i + win]) / win + sum(v * v for v in kr[i:i + win]) / win
-              for i in range(0, len(kl) - win + 1, hop)]
-        ms = [m for m in ms if m > 1e-7]   # -70 LUFS
-        if not ms:
-            return 0.0
-        rel = sum(ms) / len(ms) / 10.0      # 10 dB under
-        ms = [m for m in ms if m > rel] or ms
-        return math.sqrt(sum(ms) / len(ms) / 2)
+            acc += sum(x * x for x in xs)
+            count += len(xs) // 2
+            if count >= win:
+                best, acc, count = max(best, math.sqrt(acc / (2 * count))), 0.0, 0
+        return best
     finally:
         e.close()
 
 
-LOUDNESS = 0.112  # how loud (loudness()) a converted preset's chord plays, set by its LEVEL (and OUTPUT past it)
-LOUDNESS_KEEP, LOUDNESS_REF = 0.2, 0.045  # how much of the preset's own level (as converted) is kept around REF
+LOUDNESS = 0.170  # the loudest 0.1 s of a converted preset's chord, set by its LEVEL (and OUTPUT past it)
+LOUDNESS_KEEP, LOUDNESS_REF = 0.1, 0.077  # how much of the preset's own level (as converted) is kept around REF
+# (against 58 Serum renders: 2.9 dB spread, the median within 0.3 dB)
 
 
 def _root(path: Path) -> int:
@@ -2723,7 +2703,7 @@ def convert_all(paths, out, serum_dirs=(), defaults=None, log=print, balance: bo
         if balance:
             got = loudness(c.values, extras, out, notes=(64,) if "Mono" in (doc.get("tags") or []) else (48, 55, 60, 64))
             if got > 1e-5:
-                # evened out, mostly: a fifth of how far the preset sat from the rest is kept (Serum's
+                # evened out, mostly: a tenth of how far the preset sat from the rest is kept (Serum's
                 # own presets spread 3 dB; the converted level tracks that loosely)
                 lvl = c.values.get("level", 0.7) * LOUDNESS / got * (got / LOUDNESS_REF) ** LOUDNESS_KEEP
                 if os.environ.get("PK_LOUDNESS_LOG"):
