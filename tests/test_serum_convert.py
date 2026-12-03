@@ -459,6 +459,20 @@ class Converting(unittest.TestCase):
         self.assertLess(k(35.0), k(80.0))
         self.assertAlmostEqual(k(0.0), 0.0)
 
+    def test_each_distortion_mode_has_its_own_shaper_and_drive(self):
+        # t409: Serum's modes fitted to Prism's shapers at DRIVE 50 and 100, straight between
+        def k(mode, drive):
+            return sc.fx_knobs("FXDistortion", {"kParamMode": mode, "kParamDrive": drive}, [])[1]
+        for mode, (shape, (d50, o50), (d100, o100)) in sc.DIST_FIT.items():
+            self.assertAlmostEqual(k(mode, 50.0)[1], shape / 8)
+            self.assertAlmostEqual(k(mode, 100.0)[0], d100 / 36)
+            self.assertAlmostEqual(k(mode, 100.0)[5], sc.clamp(0.667 + o100 / 36, 0, 1))
+            self.assertAlmostEqual(k(mode, 75.0)[0], (d50 + d100) / 72)
+            self.assertAlmostEqual(k(mode, 0.0)[0], 0.0)
+        # Overdrive at 50 is mostly a lift (13 dB), at 100 a hard squeeze; StompBox drives before both
+        self.assertGreater(k("kOverdrive", 50.0)[5], k("kTube", 50.0)[5])
+        self.assertGreater(k("kStompBox", 50.0)[0], k("kOverdrive", 50.0)[0])
+
     def test_a_multisample_is_lifted_by_the_rest_coming_down(self):
         # t408: Serum plays a multisample 8.7 dB louder against a wavetable than Prism's samples at
         # the same LEVEL; LEVEL can't go past full, so the other sources come down and OUTPUT rises

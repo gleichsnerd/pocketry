@@ -865,6 +865,12 @@ def sfz_note(v: str) -> int:
 SPACE_FX = {"REVERB", "HALL", "DELAY", "CHORUS", "FLANGER", "PHASER", "DIMENSION", "FREQ SHIFT", "CONVOLVE"}
 FX_MIX_DEFAULT = {"REVERB": 0.25, "HALL": 0.25, "DELAY": 0.25, "CHORUS": 0.5, "FLANGER": 0.5, "PHASER": 0.5, "DIMENSION": 0.5,
                   "FREQ SHIFT": 0.5, "CONVOLVE": 0.25}
+# Serum's distortion modes as Prism's shapers (t409): shape (0 tube, 1 soft, 2 hard, 3 diode,
+# 4 fold, 5 sine fold, 6 asym), then (dB into it, dB out) at DRIVE 50 and at 100
+DIST_FIT = {"kTube": (6, (0, -0.9), (30, 8.8)), "kTapeSat": (0, (0, 1.9), (14, -0.7)),
+            "kOverdrive": (3, (0, 13.2), (36, 14.6)), "kStompBox": (6, (10, 2.3), (20, 3.3)),
+            "kSineShaper": (5, (24, 4.4), (36, 8.0)), "kSoftClip": (0, (0, -3.2), (10, 0.9)),
+            "kAsym": (3, (20, 4.9), (32, 10.0))}
 DIST_MODES = {"kTube": 0, "kSoftClip": 1, "kHardClip": 2, "kDiode1": 3, "kDiode2": 3, "kDiode": 3, "kLinFold": 4,
               "kSinFold": 5, "kZeroSquare": 6, "kAsym": 6, "kDownsample": 7, "kQuant": 8, "kRectify": 6}
 
@@ -1018,11 +1024,22 @@ def fx_knobs(kind: str, q: dict, notes: list) -> tuple[str, list, dict]:
         return "EQ", k, {"kParamFreq1": 0, "kParamGain1": 1, "kParamReso1": 2, "kParamFreq2": 3, "kParamGain2": 4,
                          "kParamReso2": 5}
     if kind == "FXDistortion":
-        mode = DIST_MODES.get(str(q.get("kParamMode", "kTube")), 0)
-        # measured (tube, with the rack driven as Serum's insides): 50% drive is about 5 dB into the
-        # shaper, 100% about 13, and the output isn't evened out for it
-        dd = 13.0 * clamp(q.get("kParamDrive", 25.0) / 100, 0, 1) ** 1.5
-        k = [dd / 36, mode / 8, 0.0, 1.0, 0.5, clamp(0.667 + (1.07 * dd - 6.3) / 36, 0, 1)]
+        mname = str(q.get("kParamMode", "kTube"))
+        x = clamp(q.get("kParamDrive", 25.0), 0, 100)
+        if mname in DIST_FIT:
+            # t409: a saw dying away through each mode at DRIVE 50 and 100, Prism's nearest shaper
+            # with its drive and output fitted to the gain at every level and the brightness; in
+            # between and below, the two points and 0 joined straight
+            shape, (d50, o50), (d100, o100) = DIST_FIT[mname]
+            dd, out = (d50 * x / 50, o50 * x / 50) if x <= 50 else \
+                (d50 + (d100 - d50) * (x - 50) / 50, o50 + (o100 - o50) * (x - 50) / 50)
+            k = [dd / 36, shape / 8, 0.0, 1.0, 0.5, clamp(0.667 + out / 36, 0, 1)]
+        else:
+            mode = DIST_MODES.get(mname, 0)
+            # measured (tube, with the rack driven as Serum's insides): 50% drive is about 5 dB into the
+            # shaper, 100% about 13, and the output isn't evened out for it
+            dd = 13.0 * (x / 100) ** 1.5
+            k = [dd / 36, mode / 8, 0.0, 1.0, 0.5, clamp(0.667 + (1.07 * dd - 6.3) / 36, 0, 1)]
         pre_post = int(q.get("kParamPrePost", 0))
         if pre_post in (1, 2):
             # its filter (PrePost 1 before the shaper, 2 after): a 12 dB low-pass at 400 x 5600^(Freq - 0.5)
