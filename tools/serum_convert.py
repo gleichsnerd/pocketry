@@ -2554,8 +2554,10 @@ def _k_weight(xs: list, sr: int = 48000) -> list:
     return out
 
 
-def loudness(values: dict, doc: dict | None = None, base: Path | None = None, seconds: float = 2.0) -> float:
-    """How loud Prism plays this, as a loudness meter hears it: a held C major chord, K-weighted,
+def loudness(values: dict, doc: dict | None = None, base: Path | None = None, seconds: float = 2.0,
+             notes=(48, 55, 60, 64)) -> float:
+    """How loud Prism plays this, as a loudness meter hears it: a held C major chord (or one note,
+    for a preset Serum tags Mono), K-weighted,
     0.4 s blocks gated as BS.1770 gates them (so a pluck counts by what's heard of it, not by its
     strike alone, nor by its silent tail). An RMS-like amplitude."""
     import array
@@ -2567,7 +2569,7 @@ def loudness(values: dict, doc: dict | None = None, base: Path | None = None, se
         if doc:
             send_extras(e, slot.index, doc, base or Path("."))
         e.reset()
-        for note in (48, 55, 60, 64):
+        for note in notes:
             e.note_on(note, 0.8)
         sr, block = 48000, 512
         left, right = [], []
@@ -2590,7 +2592,7 @@ def loudness(values: dict, doc: dict | None = None, base: Path | None = None, se
         e.close()
 
 
-LOUDNESS = 0.108  # how loud (loudness()) a converted preset's chord plays, set by its LEVEL (and OUTPUT past it)
+LOUDNESS = 0.115  # how loud (loudness()) a converted preset's chord plays, set by its LEVEL (and OUTPUT past it)
 LOUDNESS_KEEP, LOUDNESS_REF = 0.2, 0.044  # how much of the preset's own level (as converted) is kept around REF
 
 
@@ -2692,7 +2694,7 @@ def convert_all(paths, out, serum_dirs=(), defaults=None, log=print, balance: bo
                 else:
                     extras["irs"][str(k)] = copy(p, "irs")
         if balance:
-            got = loudness(c.values, extras, out)
+            got = loudness(c.values, extras, out, notes=(64,) if "Mono" in (doc.get("tags") or []) else (48, 55, 60, 64))
             if got > 1e-5:
                 # evened out, mostly: a fifth of how far the preset sat from the rest is kept (Serum's
                 # own presets spread 3 dB; the converted level tracks that loosely)
