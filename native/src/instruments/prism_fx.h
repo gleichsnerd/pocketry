@@ -727,7 +727,8 @@ static void fx_comp(pfx *f, float *x, int n, const float *k) {
  * bump an octave wide at each join whenever the gains differed (t397: +6 dB at 1.4-2.8 kHz). */
 #define MB_F1 120.f
 #define MB_F2 2500.f
-#define MB_UNDER 11.f
+#define MB_OVER 8.f   /* dB over THRESH the lift starts from (t412) */
+#define MB_LIFT 12.f
 static const float MB_SOONER[3] = {7.f, 0.f, 5.5f}; /* dB the low and top bands clamp ahead of the middle (t325, t397) */
 static void fx_multiband(pfx *f, float *x, int n, const float *k, float wlo, float whi) {
     const float sr = f->sr;
@@ -764,9 +765,10 @@ static void fx_multiband(pfx *f, float *x, int n, const float *k, float wlo, flo
             f->st[b] = e;
             float raw = 20.f * log10f(e + 1e-9f), db = raw + MB_SOONER[b], red = 0.f;
             if (db > thr) red = -(db - thr) * depth;                                       /* down, above it */
-            /* up: from 11 dB under it (t352-t357), each band by its own BELOW */
-            else if (raw > -75.f) red = fminf(fmaxf(thr - MB_UNDER - raw, 0.f), 40.f) * ups[b] * 0.87f;
-            if (red > 24.f) red = 24.f;
+            /* up: from 8 dB over it, each band by its own BELOW, 12 dB at most (t412: a quiet saw
+             * lifted toward one level in every band; the factory presets hold the lift to 12) */
+            else if (raw > -75.f) red = fminf(fmaxf(thr + MB_OVER - raw, 0.f), 40.f) * ups[b] * 1.25f;
+            if (red > MB_LIFT) red = MB_LIFT;
             float g = fx_db(red) * gains[b];
             out[0] += band[b][0] * g, out[1] += band[b][1] * g;
         }
