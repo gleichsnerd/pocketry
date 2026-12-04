@@ -491,7 +491,27 @@ NOISE_ROUTED = False   # a routed noise's sample: right for atmospheric boom, wo
 HL_WET_SHORT, HL_WET_LONG = 10.0, 3.0   # dB per decade of decay, under and over 2.8 s
 HL_LC_SIZE = 4.0      # LO-DAMP's corner at Size 0, against its own at 50 (t399, t404)
 HALL_SIZE_RT = 0.85   # Hall's decay at Size 0 against its own at 50 (t399)
-ABYSS_SIZE_RT = ([0, 20, 35, 80, 100], [0.25, 0.43, 1.0, 3.42, 4.5])   # Abyss's decay against Size 35's (t399)
+# Abyss rings in two parts (t406, t410: a blip all wet at Size 0, 35, 70, 100): a burst near the
+# dry's level gone in about a second, then a tail some 40 dB under it that rings on 8-24 s. Prism
+# takes the burst in the slot and the tail in a REVERB after it, mixed in that little. Each fitted
+# (within ~2 dB over 4.5 s) at Delay left alone; Delay stretches both by its decay against 3.77 s
+ABYSS_SIZES = [0, 35, 70, 100]
+ABYSS_EARLY_RT = [0.81, 0.92, 1.19, 1.08]   # s
+ABYSS_EARLY_DB = [-10.8, 3.3, 1.7, 5.3]     # the slot's level, all wet
+ABYSS_LATE_RT = [7.6, 10.6, 20.5, 23.8]     # s
+ABYSS_LATE_MIX = [0.0002, 0.0017, 0.0037, 0.0071]   # the tail slot's MIX, all wet
+
+
+def abyss(q: dict) -> tuple:
+    """Abyss's burst decay (s) and level (dB), its tail's decay (s) and MIX, for its Size and Delay."""
+    sz = clamp(q.get("kParamSize", REVERB_SIZE_DEFAULT), 0, 100)
+    xs = ABYSS_SIZES
+    i = max(j for j in range(len(xs) - 1) if xs[j] <= sz)
+    u = (sz - xs[i]) / (xs[i + 1] - xs[i])
+    lin = lambda ys: ys[i] + u * (ys[i + 1] - ys[i])
+    geo = lambda ys: math.exp(math.log(ys[i]) + u * (math.log(ys[i + 1]) - math.log(ys[i])))
+    stretch = _delay_rt("kAbyss", q) / REVERB_DELAY_RT["kAbyss"][2]
+    return geo(ABYSS_EARLY_RT) * stretch, lin(ABYSS_EARLY_DB), geo(ABYSS_LATE_RT) * stretch, geo(ABYSS_LATE_MIX)
 
 
 # how much louder Serum's reverb is than Prism's at the same decay, all wet, against the dry sound,
@@ -503,9 +523,11 @@ REVERB_WET_FLAT = {"kVintage": -1.0, "kSpace": 5.0}
 REVERB_WET_ON = True
 
 
-def reverb_wet_db(rtype: str, rt: float) -> float:
+def reverb_wet_db(rtype: str, rt: float, q: dict | None = None) -> float:
     if not REVERB_WET_ON:
         return 0.0
+    if rtype == "kAbyss":
+        return abyss(q or {})[1]
     if rtype == "kPlate":
         xs, ys = REVERB_WET_PLATE
         r = clamp(rt, xs[0], xs[-1])
@@ -515,7 +537,7 @@ def reverb_wet_db(rtype: str, rt: float) -> float:
         return REVERB_WET_FLAT[rtype]
     if rtype == "kHall":   # Prism's HALL is louder the longer it rings; Serum's barely (t399 Delay 0, 100)
         return -(HL_WET_SHORT if rt < 2.8 else HL_WET_LONG) * math.log10(max(rt, 0.1) / 2.8)
-    return (-12.7 if rtype == "kAbyss" else 0.0) + 4.6 * math.log10(max(rt, 0.1) / 2.8)
+    return 4.6 * math.log10(max(rt, 0.1) / 2.8)
 
 
 def reverb_rt(rtype: str, q: dict) -> float:
@@ -533,12 +555,8 @@ def reverb_rt(rtype: str, q: dict) -> float:
             rt = 2.8 * (rt / 2.8) ** 0.85
         rt *= 1.08     # and left alone 3.0 s, not 2.8
         return rt * HALL_SIZE_RT ** (1 - min(q.get("kParamSize", 50.0), 50.0) / 50)
-    if rtype == "kAbyss":   # Delay's decay at Size 35, and Size's own share on top (t399)
-        xs, ys = ABYSS_SIZE_RT
-        sz = clamp(q.get("kParamSize", REVERB_SIZE_DEFAULT), xs[0], xs[-1])
-        i = max(j for j in range(len(xs) - 1) if xs[j] <= sz)
-        u = (sz - xs[i]) / (xs[i + 1] - xs[i])
-        return _delay_rt(rtype, q) * math.exp(math.log(ys[i]) + u * (math.log(ys[i + 1]) - math.log(ys[i])))
+    if rtype == "kAbyss":   # its burst (the tail is a slot of its own)
+        return abyss(q)[0]
     return _delay_rt(rtype, q)
 
 
@@ -1872,6 +1890,13 @@ class Convert:
             if not name:
                 continue
             kept.append((r, idx, name, knobs, where, q, body, place))
+            if kind == "FXReverb" and q.get("kParamType") == "kAbyss":
+                # Abyss's long tail: a REVERB of its own after the burst, ringing on that (see abyss)
+                _, _, lrt, lmix = abyss(q)
+                tail = list(knobs)
+                tail[1] = norm_log(clamp(lrt, 0.3, 20), 0.3, 20)
+                kept.append((r, idx, "REVERB", tail, {}, {"kParamType": "kAbyssTail", "kParamWet": 100 * clamp(
+                    q.get("kParamWet", 100.0) / 100, 0, 1) * lmix}, body, place))
         for i in range(5, 8):   # the routing slots past the sources (the filters'): their sends count too
             q = pp(d.get(f"RoutingSlot{i}"))
             for b in (1, 2):
@@ -1925,11 +1950,14 @@ class Convert:
                 knobs = list(knobs)
                 knobs[1] = clamp(((1 - w) + w * q.get("kParamWidth", 100.0) / 100) / 2, 0, 1)
                 wet = 100.0
-            if name in ("COMP", "MULTIBAND", "EQ", "DISTORTION", "FILTER", "UTILITY"):
+            if q.get("kParamType") == "kAbyssTail":
+                v[f"{n}_mix"] = clamp(wet / 100, 0, 1)   # the tail's share, as fitted: nothing to bend
+                wet_out = 0.0
+            elif name in ("COMP", "MULTIBAND", "EQ", "DISTORTION", "FILTER", "UTILITY"):
                 v[f"{n}_mix"] = clamp((wet if wet is not None else 100.0) / 100, 0, 1)
             else:
                 w = clamp(wet / 100, 0, 1) if wet is not None else FX_MIX_DEFAULT.get(name, 0.3)
-                wdb = reverb_wet_db(q.get("kParamType", "kPlate"), reverb_rt(q.get("kParamType", "kPlate"), q)) \
+                wdb = reverb_wet_db(q.get("kParamType", "kPlate"), reverb_rt(q.get("kParamType", "kPlate"), q), q) \
                     if name in ("REVERB", "HALL") else 0.0
                 # part wet Serum's reverb gains less on Prism's (t369 at 30%: about 0.4 of the dB)
                 hall = name == "HALL" or (name == "REVERB" and q.get("kParamType") in HALL_MIXED)
@@ -2038,7 +2066,8 @@ class Convert:
                                                         20 * math.log10(max(dry, 1e-4) / held), -24, 24), 2)
                 else:
                     self.note(f"impulse '{Path(str(body.get('relativePathToIR') or '?')).stem}' not found: a reverb instead")
-            self.fx_at[(r, idx)] = (s, where)
+            if q.get("kParamType") != "kAbyssTail":   # routes go to the burst's slot
+                self.fx_at[(r, idx)] = (s, where)
 
     # -- modulation ------------------------------------------------------------------------------
     def src_name(self, src: int, which: int) -> str | None:
