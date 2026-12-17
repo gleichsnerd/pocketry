@@ -7,7 +7,7 @@
  *
  * Prints "clean" and exits 0 when ThreadSanitizer found nothing (it prints its own report and
  * exits 66 otherwise). Not part of the test run: a sanitizer build of its own. */
-#include "../prism/src/prism_engine.c"
+#include "../prismo-engine/src/engine.c"
 
 #include <stdio.h>
 #include <time.h>

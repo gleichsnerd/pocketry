@@ -1,4 +1,4 @@
-# How Prism is put together
+# How Prismo Engine is put together
 
 ```
  per voice (up to 8, spread over worker threads if allowed)                     once, after the voices
@@ -54,7 +54,7 @@ randoms, pressure, slide, pitch bend, the mod wheel, rise and fall, alternate
 
 **LFOs** run FREE (one for all notes), per NOTE, or ONCE (one cycle a note,
 then held); shapes are sine, triangle, saws, square, stepped and smooth
-random, a drawn shape (`prism_draw_lfo`), and the Lorenz and Rössler
+random, a drawn shape (`prismo_draw_lfo`), and the Lorenz and Rössler
 attractors for slow, never-repeating motion. Any LFO can sync to the tempo.
 
 **The matrix** has 64 routes. Each has a SOURCE, a DEST (any of 266 targets:
@@ -68,7 +68,7 @@ per voice and smoothed. Routes into the effects follow the newest note.
 
 After the voices are summed, **twelve effect slots** run in order. Each slot
 has a TYPE, a MIX, up to eight knobs (A-H, whose meaning depends on the
-effect: see the top of `src/prism_fx.h`), an output level, a low and high cut
+effect: see the top of `src/engine_fx.h`), an output level, a low and high cut
 on its input and on its wet signal alone, and a PLACE:
 
 - **MAIN**: in the main chain.
@@ -87,20 +87,20 @@ thread.
 ## Real-time rules
 
 - Nothing on the render path allocates, locks or makes a system call. The
-  loaders (`prism_load_*`) do allocate: call them between renders.
+  loaders (`prismo_load_*`) do allocate: call them between renders.
 - A wavetable can also be built on a background thread and swapped in at a
   block boundary (the engine's "later" messages; see
   [sound-data.md](sound-data.md)).
-- With `prism_set_limits(p, …, worker_threads)`, voices are spread over that
+- With `prismo_set_limits(p, …, worker_threads)`, voices are spread over that
   many worker threads beside the rendering thread; the rack always runs on
   the rendering thread.
 
 ## The engine and its host
 
-`src/prism_engine.c` is written as a module in a small plugin ABI
+`src/engine.c` is written as a module in a small plugin ABI
 (`src/pocketry/pocketry.h`, from the Pocketry framework it was born in): a
 parameter table, `create`, `set_param`, `process`, `event`, `load_sample`
-and `readout`. `src/prism.c` is a minimal host for that one module: it keeps
+and `readout`. `src/prismo_engine.c` is a minimal host for that one module: it keeps
 parameter targets and glides them every 64 frames as a full host would,
 queues note events for the next render, and packs sound data into the
 engine's messages. Hosts that already speak the ABI (Pocketry does) load the

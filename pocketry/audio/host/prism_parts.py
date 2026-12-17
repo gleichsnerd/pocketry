@@ -1,6 +1,6 @@
 """What a Prism slot holds besides its controls: a sample for any of its
 three oscillators, the noise's sample, drawn LFO shapes and the impulse
-responses of its CONVOLVE effects (see prism/src/prism_engine.c).
+responses of its CONVOLVE effects (see prismo-engine/src/engine.c).
 
     audio.load_prism_sample("pad", "b", "~/Wurli")        # a folder: a multisample
     audio.load_prism_sample("pad", "c", "choir.wav")      # one file: all the keys

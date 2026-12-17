@@ -1,7 +1,7 @@
-/* prism_protocol.h -- the messages Prism's engine takes through load_sample.
+/* engine_protocol.h -- the messages the engine takes through load_sample.
  *
  * Sound data reaches the engine as one float buffer whose first value names
- * what it is. The public API (prism.c) builds these; a host speaking the
+ * what it is. The public API (prismo_engine.c) builds these; a host speaking the
  * module ABI directly (as Pocketry does) sends them itself.
  *
  *   [MAGIC_A | MAGIC_B | MAGIC_C, frame length, frames...]   a wavetable
@@ -18,8 +18,8 @@
  *
  * In place of the audio, [PK_STREAM_MARK, stream] names a stream the host
  * reads from disk (pocketry.h). */
-#ifndef PRISM_PROTOCOL_H
-#define PRISM_PROTOCOL_H
+#ifndef PRISMO_PROTOCOL_H
+#define PRISMO_PROTOCOL_H
 
 #define MAGIC_A 7178.f
 #define MAGIC_B 7179.f
@@ -34,9 +34,9 @@
 #define MAGIC_SIDE 7200.f
 #define MAGIC_NOISE_SIDE 7201.f
 
-#define PRISM_OSCS 3
-#define PRISM_LFOS 10
-#define PRISM_FX_SLOTS 12
-#define PRISM_MAX_ZONES 128 /* a factory piano: 128 (velocity layers over the keys) */
+#define PRISMO_OSCS 3
+#define PRISMO_LFOS 10
+#define PRISMO_FX_SLOTS 12
+#define PRISMO_MAX_ZONES 128 /* a factory piano: 128 (velocity layers over the keys) */
 
 #endif

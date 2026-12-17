@@ -5,7 +5,7 @@
 import sys
 from pathlib import Path
 
-from prism_synth import Synth, factory_patches
+from prismo_engine import Synth, factory_patches
 
 PHRASE = [(57, 0.0, 0.9), (60, 0.0, 0.9), (64, 0.0, 0.9), (69, 1.0, 0.6), (67, 1.5, 0.6)]  # note, start, length (s)
 

@@ -7,12 +7,12 @@ floats and copies it. All loaders allocate, so call them between renders.
 ## Wavetables
 
 ```c
-prism_load_wavetable(p, PRISM_OSC_A, frames, 2048, 64);   /* 64 cycles of 2048 samples */
+prismo_load_wavetable(p, PRISMO_OSC_A, frames, 2048, 64);   /* 64 cycles of 2048 samples */
 ```
 
 A table is single cycles back to back. The cycle length is a power of two
 from 64 to 4096 (each cycle is resampled to 2048 internally); up to 256
-cycles are used. Prism keeps every cycle at ten octave levels, each band-
+cycles are used. The engine keeps every cycle at ten octave levels, each band-
 limited to what it can carry, so a table needs no preparation. DC is removed.
 
 In Python, `load_wavetable_file(osc, path)` reads a WAV and takes the cycle
@@ -24,12 +24,12 @@ write), else 2048.
 An oscillator plays a sample when its TYPE is SAMPLE, GRANULAR or SPECTRAL.
 
 ```c
-prism_zone zones[2] = {
+prismo_zone zones[2] = {
     /* root, keys lo-hi, velocities lo-hi, start, length, rate */
     {48.f, 0.f, 54.f, 0.f, 1.f, 0,     96000, 48000.f},
     {60.f, 55.f, 127.f, 0.f, 1.f, 96000, 96000, 48000.f},
 };
-prism_load_sample(p, PRISM_OSC_B, zones, 2, audio, 192000);
+prismo_load_sample(p, PRISMO_OSC_B, zones, 2, audio, 192000);
 ```
 
 All zones share one mono buffer; each names its stretch of it, the note it
@@ -38,30 +38,30 @@ Where zones overlap, the one nearest in velocity, then in pitch, plays. Up to
 128 zones (a sampled piano with velocity layers fits).
 
 For a stereo recording, pass the mid as `audio` and the side,
-`(left - right) / 2`, to `prism_load_sample_side`: Prism plays them back as
-stereo. `prism_load_sample_simple` does all of this for one sample across
+`(left - right) / 2`, to `prismo_load_sample_side`: the engine plays them back as
+stereo. `prismo_load_sample_simple` does all of this for one sample across
 the keyboard, mono or stereo.
 
-The noise source takes a sample of its own (`prism_load_noise`, and
-`prism_load_noise_side`), played when NOISE TYPE is SAMPLE.
+The noise source takes a sample of its own (`prismo_load_noise`, and
+`prismo_load_noise_side`), played when NOISE TYPE is SAMPLE.
 
 ## Drawn LFOs and impulse responses
 
 ```c
 float shape[] = {0.f, 1.f, 0.2f, -1.f};
-prism_draw_lfo(p, 3, shape, 4);                  /* LFO 4, when its SHAPE is DRAWN */
-prism_load_impulse(p, 0, ir, frames, 2, 48000.f); /* FX 1, when its TYPE is CONVOLVE */
+prismo_draw_lfo(p, 3, shape, 4);                  /* LFO 4, when its SHAPE is DRAWN */
+prismo_load_impulse(p, 0, ir, frames, 2, 48000.f); /* FX 1, when its TYPE is CONVOLVE */
 ```
 
 A drawn shape is any number of points from -1 to 1, spread evenly across a
 cycle and joined with straight lines. An impulse response is mono or stereo;
 it's resampled to the synth's rate and cut to the longest the limits allow
-(`prism_set_limits`). Without one, CONVOLVE plays as REVERB.
+(`prismo_set_limits`). Without one, CONVOLVE plays as REVERB.
 
 ## The engine's messages
 
 Underneath, every loader sends the engine one float buffer whose first value
-says what it is (`src/prism_protocol.h`):
+says what it is (`src/engine_protocol.h`):
 
 | message | layout |
 |---|---|

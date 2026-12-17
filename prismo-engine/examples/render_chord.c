@@ -1,11 +1,11 @@
-/* render_chord.c -- play a chord through Prism and write it to a WAV file.
+/* render_chord.c -- play a chord through Prismo Engine and write it to a WAV file.
  *
  *     make examples && build/render_chord chord.wav
  *
  * A detuned seven-voice saw pad through the ladder filter, a slow LFO on
  * the cutoff, and a hall: about the shortest path from nothing to a sound.
  */
-#include "prism.h"
+#include "prismo_engine.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -14,11 +14,11 @@
 #define RATE 48000
 #define SECONDS 6
 
-static void set(prism *p, const char *id, float v) {
-    if (prism_set_by_id(p, id, v) != 0) fprintf(stderr, "no parameter called %s\n", id);
+static void set(prismo *p, const char *id, float v) {
+    if (prismo_set_by_id(p, id, v) != 0) fprintf(stderr, "no parameter called %s\n", id);
 }
-static void choose(prism *p, const char *id, const char *choice) {
-    if (prism_set_choice(p, id, choice) != 0) fprintf(stderr, "%s has no choice called %s\n", id, choice);
+static void choose(prismo *p, const char *id, const char *choice) {
+    if (prismo_set_choice(p, id, choice) != 0) fprintf(stderr, "%s has no choice called %s\n", id, choice);
 }
 
 /* a 32-bit float stereo WAV */
@@ -38,7 +38,7 @@ static int write_wav(const char *path, const float *audio, int frames) {
 
 int main(int argc, char **argv) {
     const char *path = argc > 1 ? argv[1] : "chord.wav";
-    prism *p = prism_new(RATE, 512);
+    prismo *p = prismo_new(RATE, 512);
     if (!p) return 1;
 
     /* oscillator A: the built-in table at its saw end, seven detuned copies */
@@ -63,18 +63,18 @@ int main(int argc, char **argv) {
     float *out = (float *)calloc((size_t)RATE * SECONDS * 2, sizeof(float));
     if (!out) return 1;
     const int chord[] = {48, 55, 60, 64, 67};
-    for (int i = 0; i < 5; i++) prism_note_on(p, chord[i], 0.8f);
+    for (int i = 0; i < 5; i++) prismo_note_on(p, chord[i], 0.8f);
     const int held = RATE * 4, block = 512;
     for (int at = 0; at < RATE * SECONDS; at += block) {
         if (at == held)
-            for (int i = 0; i < 5; i++) prism_note_off(p, chord[i]);
+            for (int i = 0; i < 5; i++) prismo_note_off(p, chord[i]);
         int n = RATE * SECONDS - at < block ? RATE * SECONDS - at : block;
-        prism_render(p, out + 2 * at, n);
+        prismo_render(p, out + 2 * at, n);
     }
     int ok = write_wav(path, out, RATE * SECONDS) == 0;
-    printf("%s %s (Prism %s, %d parameters)\n", ok ? "wrote" : "could not write", path, prism_version(),
-           prism_param_count());
+    printf("%s %s (Prismo Engine %s, %d parameters)\n", ok ? "wrote" : "could not write", path, prismo_version(),
+           prismo_param_count());
     free(out);
-    prism_free(p);
+    prismo_free(p);
     return ok ? 0 : 1;
 }

@@ -1,4 +1,4 @@
-/* prism_engine.c -- the Prism synth engine (public API: include/prism.h, src/prism.c)
+/* engine.c -- the Prismo synth engine (public API: include/prismo_engine.h, src/prismo_engine.c)
  *
  * Three oscillators (A, B, C), each a wavetable or a sample (one sample,
  * or a multisample: zones across the keys, played from memory or streamed
@@ -7,7 +7,7 @@
  * filters of sixteen kinds; four envelopes (ENV 1 is the amp); ten LFOs
  * (drawn shapes and two chaotic ones among them); eight macros; a matrix of
  * sixty-four routes, each scaled by an AUX source and bent by a curve; and,
- * after the voices, a rack of twelve effects (prism_fx.h). The kind of patch
+ * after the voices, a rack of twelve effects (engine_fx.h). The kind of patch
  * a big software synth makes: on a desktop as it is, on a handheld within
  * the limits its device profile sets (load_sample 7195, below).
  *
@@ -45,7 +45,7 @@
  *     (logarithmically where it is LOG); pitch, 48 semitones; FINE, 100
  *     cents; AMP and PAN, their whole swing; an effect's knob, its range.
  *     Routes to the effects follow the newest note's sources.
- *   FX 1-12: TYPE, MIX, A-F (prism_fx.h says what each does).
+ *   FX 1-12: TYPE, MIX, A-F (engine_fx.h says what each does).
  *   then LEVEL, the amp envelope, GLIDE and PLAY MODE.
  *
  * load_sample: a table for A ([0] = 7178), B (7179) or C (7190), as the
@@ -85,15 +85,15 @@
 #include "pk_dsp.h"
 #include "pk_poly.h"
 #include "pk_table.h"
-#include "prism_protocol.h"
-#include "prism_fx.h"
+#include "engine_protocol.h"
+#include "engine_fx.h"
 #include "pk_threads.h"
 #include "pk_simd.h"
 #include <stdatomic.h>
 
-#define NOSC PRISM_OSCS
+#define NOSC PRISMO_OSCS
 #define UNI 16
-#define NLFO PRISM_LFOS
+#define NLFO PRISMO_LFOS
 #define NENV 3 /* ENV 2-4 */
 #define NMAC 8
 #define NMOD 64
@@ -101,7 +101,7 @@
 #define COMB_MAX 4096 /* the comb's longest delay: below 12 Hz at 48 kHz */
 #define LFO_TAB 256
 #define LUT_N 256    /* a phase warp, as a curve this many steps long */
-#define MAX_ZONES PRISM_MAX_ZONES
+#define MAX_ZONES PRISMO_MAX_ZONES
 #define CHUNK 512     /* the rack runs on this many frames at a time */
 #define MAX_WORKERS 7 /* threads beside the audio thread that may take voices */
 #define SHARE_FROM 40 /* voices x (copies + 2) from which the workers are woken */

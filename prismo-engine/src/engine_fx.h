@@ -1,4 +1,4 @@
-/* prism_fx.h -- Prism's effects rack: twelve slots after the voices, in order,
+/* engine_fx.h -- Prism's effects rack: twelve slots after the voices, in order,
  * each any of fifteen effects with a MIX and up to eight knobs (A-H, 0..1),
  * whose meaning depends on the effect:
  *
@@ -37,8 +37,8 @@
  * Each slot owns its memory from the start (a few seconds of audio), so
  * changing an effect allocates nothing on the audio thread; a slot clears
  * when its effect changes. */
-#ifndef PRISM_FX_H
-#define PRISM_FX_H
+#ifndef PRISMO_FX_H
+#define PRISMO_FX_H
 
 #include <math.h>
 #include <stdatomic.h>
@@ -50,7 +50,7 @@
 #define SEEN(x) atomic_load_explicit(&(x), memory_order_relaxed)
 
 #define FX_SLOTS 12
-_Static_assert(FX_SLOTS == PRISM_FX_SLOTS, "prism_protocol.h names the rack's size");
+_Static_assert(FX_SLOTS == PRISMO_FX_SLOTS, "engine_protocol.h names the rack's size");
 #define FX_KNOBS 8
 #define FX_NAMES "OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|UTILITY|CONVOLVE|HALL"
 enum { FX_OFF, FX_REVERB, FX_DELAY, FX_CHORUS, FX_FLANGER, FX_PHASER, FX_COMP, FX_MULTIBAND, FX_EQ, FX_DIST,

@@ -1,4 +1,4 @@
-"""The Python bindings, end to end (needs libprism: `make` first, or PRISM_LIB)."""
+"""The Python bindings, end to end (needs libprismo_engine: `make` first, or PRISMO_LIB)."""
 import math
 import sys
 import tempfile
@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
-from prism_synth import Synth, Zone, factory_patches, factory_wavetables, library_path, wav  # noqa: E402
+from prismo_engine import Synth, Zone, factory_patches, factory_wavetables, library_path, wav  # noqa: E402
 
 try:
     library_path()
@@ -20,7 +20,7 @@ def rms(a, start=0, end=None):
     return math.sqrt(sum(x * x for x in s) / max(1, len(s)))
 
 
-@unittest.skipUnless(HAVE_LIB, "libprism isn't built (make)")
+@unittest.skipUnless(HAVE_LIB, "libprismo_engine isn't built (make)")
 class SynthTest(unittest.TestCase):
     def setUp(self):
         self.s = Synth(48000)

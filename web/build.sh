@@ -21,7 +21,7 @@ rm -f build/obj/*.o build/*.a
 for m in $MODS; do
   echo "ENTRY($m)" >> build/entries.h
   f=$ROOT/native/src/instruments/$m.c; [ -f $ROOT/native/src/effects/$m.c ] && f=$ROOT/native/src/effects/$m.c
-  [ $m = prism ] && f=$ROOT/prism/src/prism_engine.c   # Prism's own package
+  [ $m = prism ] && f=$ROOT/prismo-engine/src/engine.c   # Prism's own package, Prismo Engine
   $CC -Dpk_module_entry=pk_entry_$m -c $f -o build/obj/$m.o
 done
 RUST=""

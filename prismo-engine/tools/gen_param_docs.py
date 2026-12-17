@@ -5,7 +5,7 @@
 import re
 from itertools import groupby
 
-from prism_synth import Synth
+from prismo_engine import Synth
 
 GROUPS = [
     (r"^a_", "Oscillator A"), (r"^b_", "Oscillator B"), (r"^c_", "Oscillator C"),
@@ -34,10 +34,10 @@ def fmt(x):
 
 def main():
     s = Synth(48000)
-    print("# Prism parameters\n")
-    print(f"Generated from the engine by `make docs` (Prism {s.version}, {len(s.params)} parameters).")
-    print("Set them by id: `prism_set_by_id(p, \"f1_cutoff\", 800)` in C, `synth[\"f1_cutoff\"] = 800` in Python.")
-    print("Stepped parameters list their choices; set those by name with `prism_set_choice` / `synth.choose`.\n")
+    print("# Prismo Engine parameters\n")
+    print(f"Generated from the engine by `make docs` (Prismo Engine {s.version}, {len(s.params)} parameters).")
+    print("Set them by id: `prismo_set_by_id(p, \"f1_cutoff\", 800)` in C, `synth[\"f1_cutoff\"] = 800` in Python.")
+    print("Stepped parameters list their choices; set those by name with `prismo_set_choice` / `synth.choose`.\n")
     print("Numbered families (LFO 1-10, MOD 1-64, FX 1-12) are listed once, for their first member.\n")
     seen = set()
     rows = []

@@ -1,4 +1,4 @@
-# Prism
+# Prismo Engine
 
 **A deep polyphonic synthesizer in portable C.** Wavetables, samples, grains
 and spectra; a modulation matrix with sixty-four routes; a twelve-slot effects
@@ -6,18 +6,18 @@ rack. No dependencies beyond the C standard library and threads, real-time
 safe, and small enough for a handheld.
 
 ```c
-#include "prism.h"
+#include "prismo_engine.h"
 
-prism *p = prism_new(48000.f, 512);
-prism_set_by_id(p, "a_unison", 7);
-prism_set_choice(p, "f1_type", "LADDER");
-prism_note_on(p, 60, 0.8f);
-prism_render(p, buffer, 512);          /* stereo, interleaved, float */
-prism_free(p);
+prismo *p = prismo_new(48000.f, 512);
+prismo_set_by_id(p, "a_unison", 7);
+prismo_set_choice(p, "f1_type", "LADDER");
+prismo_note_on(p, 60, 0.8f);
+prismo_render(p, buffer, 512);          /* stereo, interleaved, float */
+prismo_free(p);
 ```
 
 ```python
-from prism_synth import Synth
+from prismo_engine import Synth
 
 synth = Synth(48000)
 synth.load_patch("Glass pad")
@@ -42,10 +42,10 @@ All 843 parameters are listed in [docs/parameters.md](docs/parameters.md).
 
 ## Building
 
-Prism is two C files and some headers; it builds anywhere with a C11 compiler.
+Prismo Engine is two C files and some headers; it builds anywhere with a C11 compiler.
 
 ```sh
-make              # build/libprism.a and build/libprism.so (.dylib on macOS)
+make              # build/libprismo_engine.a and build/libprismo_engine.so (.dylib on macOS)
 make test         # C and Python tests
 make examples     # build/render_chord: writes chord.wav
 make install      # PREFIX=/usr/local
@@ -57,44 +57,44 @@ or with CMake:
 cmake -B build -DBUILD_SHARED_LIBS=ON && cmake --build build && ctest --test-dir build
 ```
 
-or drop `src/` and `include/` into your own project and compile `src/prism.c`
-and `src/prism_engine.c` with
-`-Iinclude -Isrc -Isrc/pocketry -Dpk_module_entry=prism__module_entry -DPK_EXPORT=`
+or drop `src/` and `include/` into your own project and compile `src/prismo_engine.c`
+and `src/engine.c` with
+`-Iinclude -Isrc -Isrc/pocketry -Dpk_module_entry=prismo__module_entry -DPK_EXPORT=`
 (and link `-lm -lpthread`).
 
 ## Using it from C
 
-The whole API is in [`include/prism.h`](include/prism.h). In short:
+The whole API is in [`include/prismo_engine.h`](include/prismo_engine.h). In short:
 
-- **Parameters** by index or id: `prism_set`, `prism_set_by_id`,
-  `prism_set_choice` (for stepped ones, by name), `prism_get`,
-  `prism_param_info` for ranges and labels. Continuous parameters glide
-  over 20 ms so automation doesn't click; `prism_set_now` jumps.
-- **Notes and expression**: `prism_note_on/off`, `prism_pitch_bend`,
-  `prism_note_bend`, `prism_pressure`, `prism_slide`, `prism_tune`.
-- **Rendering**: `prism_render` (replace) or `prism_render_add` (mix in).
+- **Parameters** by index or id: `prismo_set`, `prismo_set_by_id`,
+  `prismo_set_choice` (for stepped ones, by name), `prismo_get`,
+  `prismo_param_info` for ranges and labels. Continuous parameters glide
+  over 20 ms so automation doesn't click; `prismo_set_now` jumps.
+- **Notes and expression**: `prismo_note_on/off`, `prismo_pitch_bend`,
+  `prismo_note_bend`, `prismo_pressure`, `prismo_slide`, `prismo_tune`.
+- **Rendering**: `prismo_render` (replace) or `prismo_render_add` (mix in).
   Any length; it's split into blocks internally.
-- **Sound data**: `prism_load_wavetable`, `prism_load_sample` (a zone map) or
-  `prism_load_sample_simple`, `prism_load_noise`, `prism_draw_lfo`,
-  `prism_load_impulse`. These copy what they're given and allocate, so call
+- **Sound data**: `prismo_load_wavetable`, `prismo_load_sample` (a zone map) or
+  `prismo_load_sample_simple`, `prismo_load_noise`, `prismo_draw_lfo`,
+  `prismo_load_impulse`. These copy what they're given and allocate, so call
   them between renders.
-- **Small devices**: `prism_set_limits` caps unison, impulse-response length
+- **Small devices**: `prismo_set_limits` caps unison, impulse-response length
   and worker threads.
 
 See [`examples/render_chord.c`](examples/render_chord.c) for a complete program.
 
 ## Using it from Python
 
-The `prism_synth` package (in [`python/`](python)) wraps the library with
+The `prismo_engine` package (in [`python/`](python)) wraps the library with
 `ctypes`, so it needs no compiler of its own:
 
 ```sh
-make python && pip install ./python   # bundles libprism and the factory content
+make python && pip install ./python   # bundles libprismo_engine and the factory content
 # or, from the source tree: make && PYTHONPATH=python python3 ...
 ```
 
 ```python
-from prism_synth import Synth, factory_patches
+from prismo_engine import Synth, factory_patches
 
 synth = Synth(48000)
 synth.load_patch("Reese")                      # factory patches: factory_patches()
@@ -140,24 +140,25 @@ wavetable editors write it), else 2048.
 ## Layout
 
 ```
-include/prism.h        the public API
-src/prism.c            the API, hosting the engine
-src/prism_engine.c     the engine: voices, modulation, the rack's routing
-src/prism_fx.h         the effects
-src/prism_protocol.h   the engine's data messages
-src/pocketry/          the small module ABI and DSP helpers the engine is written against
-python/prism_synth/    Python bindings
-presets/, wavetables/  factory content
+include/prismo_engine.h   the public API
+src/prismo_engine.c       the API, hosting the engine
+src/engine.c              the engine: voices, modulation, the rack's routing
+src/engine_fx.h           the effects
+src/engine_protocol.h     the engine's data messages
+src/pocketry/             the small module ABI and DSP helpers the engine is written against
+python/prismo_engine/     Python bindings
+presets/, wavetables/     factory content
 examples/, tests/, tools/, docs/
 ```
 
 ## Origins
 
-Prism was written as the flagship engine of
+Prismo Engine began as Prism, the flagship synth of
 [Pocketry](https://github.com/gleichsnerd/pocketry), a synth framework for
 handheld game consoles, and is still built there from this folder. The engine
 is a module in Pocketry's small plugin ABI (`src/pocketry/pocketry.h`); the
-public API in `prism.h` hosts that one module so you don't need the rest.
+public API in `prismo_engine.h` hosts that one module so you don't need the rest.
+It is the sound engine of Prismo, a DAW and plugin to come.
 
 ## License
 
