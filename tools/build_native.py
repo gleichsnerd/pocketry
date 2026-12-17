@@ -15,6 +15,7 @@ Libraries built, one per instrument so an app ships only what it plays:
   libpk_audio   the audio device (optional: without it apps fall back to a
                 slower Python-driven backend)
   libpk_grain   the granular instrument      (native/src/instruments)
+  libpk_prism   the Prism synth              (prism/src, its own package)
   libpk_osc     the oscillator instrument
   libpk_string  the plucked-string instrument
   libpk_fm      the FM instrument
@@ -123,8 +124,9 @@ def main() -> None:
     # (name, source, extra flags, libraries, required)
     jobs = [("pocketry", src / "host" / "engine.c", [], math, True)]
     threads = [] if windows else ["-lpthread"]  # prism plays its voices on worker threads
-    jobs += [(f"pk_{c.stem}", c, [], math + (threads if c.stem == "prism" else []), True)
-             for c in sorted((src / "instruments").glob("*.c"))]
+    jobs += [(f"pk_{c.stem}", c, [], math, True) for c in sorted((src / "instruments").glob("*.c"))]
+    # Prism lives in its own package (prism/): its engine is built here as a module like the others
+    jobs += [("pk_prism", ROOT / "prism" / "src" / "prism_engine.c", [], math + threads, True)]
     jobs += [(f"pk_{c.stem}", c, [], math, True) for c in sorted((src / "effects").glob("*.c"))]
     jobs += [("pk_audio", src / "host" / "audio.c", ["-w", "-std=gnu11"],  # third-party header: quiet, and needs POSIX
              [] if windows or args.target.startswith("darwin") else ["-ldl", "-lpthread", "-lm"], False)]

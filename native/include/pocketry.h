@@ -19,10 +19,12 @@ extern "C" {
 /* The most controls a module may have (a kit of 16 pads needs over 100). */
 #define PK_MAX_PARAMS 1024
 
+#ifndef PK_EXPORT /* a host building a module into itself may define it away */
 #if defined(_WIN32)
 #define PK_EXPORT __declspec(dllexport)
 #else
 #define PK_EXPORT __attribute__((visibility("default")))
+#endif
 #endif
 
 /* ---- module ABI ------------------------------------------------------ */

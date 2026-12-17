@@ -1,4 +1,4 @@
-/* prism.c -- a deep synth (library pk_prism)
+/* prism_engine.c -- the Prism synth engine (public API: include/prism.h, src/prism.c)
  *
  * Three oscillators (A, B, C), each a wavetable or a sample (one sample,
  * or a multisample: zones across the keys, played from memory or streamed
@@ -6,8 +6,8 @@
  * filters; a sub and a noise source (white, or a sample of its own); two
  * filters of sixteen kinds; four envelopes (ENV 1 is the amp); ten LFOs
  * (drawn shapes and two chaotic ones among them); eight macros; a matrix of
- * thirty-two routes, each scaled by an AUX source and bent by a curve; and,
- * after the voices, a rack of eight effects (prism_fx.h). The kind of patch
+ * sixty-four routes, each scaled by an AUX source and bent by a curve; and,
+ * after the voices, a rack of twelve effects (prism_fx.h). The kind of patch
  * a big software synth makes: on a desktop as it is, on a handheld within
  * the limits its device profile sets (load_sample 7195, below).
  *
@@ -39,13 +39,13 @@
  *     NOTE: each note's own; ONCE: one cycle a note, then held), PHASE,
  *     RISE (a fade in, ms) and SMOOTH.
  *   MACRO 1-8.
- *   MOD 1-32: SOURCE, DEST, AMOUNT, AUX (a second source the route is
+ *   MOD 1-64: SOURCE, DEST, AMOUNT, AUX (a second source the route is
  *     multiplied by), CURVE (bends the source), BIPOLAR (a 0..1 source made
  *     -1..1). An amount of 1 moves a control across its whole range
  *     (logarithmically where it is LOG); pitch, 48 semitones; FINE, 100
  *     cents; AMP and PAN, their whole swing; an effect's knob, its range.
  *     Routes to the effects follow the newest note's sources.
- *   FX 1-8: TYPE, MIX, A-F (prism_fx.h says what each does).
+ *   FX 1-12: TYPE, MIX, A-F (prism_fx.h says what each does).
  *   then LEVEL, the amp envelope, GLIDE and PLAY MODE.
  *
  * load_sample: a table for A ([0] = 7178), B (7179) or C (7190), as the
@@ -85,26 +85,15 @@
 #include "pk_dsp.h"
 #include "pk_poly.h"
 #include "pk_table.h"
+#include "prism_protocol.h"
 #include "prism_fx.h"
 #include "pk_threads.h"
 #include "pk_simd.h"
 #include <stdatomic.h>
 
-#define MAGIC_A 7178.f
-#define MAGIC_B 7179.f
-#define MAGIC_C 7190.f
-#define MAGIC_SAMPLE 7191.f
-#define MAGIC_NOISE 7192.f
-#define MAGIC_LFO 7193.f
-#define MAGIC_IR 7194.f
-#define MAGIC_LIMITS 7195.f
-#define MAGIC_COMMIT 7196.f
-#define MAGIC_LATER_A 7197.f /* B 7198, C 7199 */
-#define MAGIC_SIDE 7200.f
-#define MAGIC_NOISE_SIDE 7201.f /* the side of the noise's sample: the same frames */
-#define NOSC 3
+#define NOSC PRISM_OSCS
 #define UNI 16
-#define NLFO 10
+#define NLFO PRISM_LFOS
 #define NENV 3 /* ENV 2-4 */
 #define NMAC 8
 #define NMOD 64
@@ -112,7 +101,7 @@
 #define COMB_MAX 4096 /* the comb's longest delay: below 12 Hz at 48 kHz */
 #define LFO_TAB 256
 #define LUT_N 256    /* a phase warp, as a curve this many steps long */
-#define MAX_ZONES 128 /* a factory piano: 128 (velocity layers over the keys) */
+#define MAX_ZONES PRISM_MAX_ZONES
 #define CHUNK 512     /* the rack runs on this many frames at a time */
 #define MAX_WORKERS 7 /* threads beside the audio thread that may take voices */
 #define SHARE_FROM 40 /* voices x (copies + 2) from which the workers are woken */
@@ -670,7 +659,7 @@ static int pick_zone(const psample *s, int note, float vel) {
     return in_key >= 0 ? in_key : best;
 }
 /* where copy u of n sits across DETUNE, -1..1: evenly, or bent toward the middle by SPREAD
- * (Serum's exponential detune is about 2, its super about 1.4) */
+ * (about 2 gives an exponential spread, about 1.4 a supersaw-like one) */
 static inline float uni_spread(int u, int n, float shape) {
     if (n < 2) return 0.f;
     float s = (float)u / (n - 1) * 2.f - 1.f;
@@ -696,7 +685,7 @@ static void osc_setup(prism *m, pvoice *v, int w, float note, const float *mod, 
     for (int k = 0; k < 2; k++)
         if (o->wm[k] == W_LP || o->wm[k] == W_HP) {
             float a = fabsf(o->wa[k]);
-            /* LOW-PASS opens as it turns up (48 Hz to past 20 kHz, as Serum's); HIGH-PASS closes */
+            /* LOW-PASS opens as it turns up (48 Hz to past 20 kHz); HIGH-PASS closes */
             float hz = o->wm[k] == W_LP ? fminf(48.5f * powf(2.f, 9.6f * a), 0.45f * m->sr) : 20.f * powf(1000.f, a);
             lpa = 1.f - expf(-6.2831853f * hz / m->sr);
         }
@@ -896,7 +885,7 @@ static inline float warp_out(int mode, float a, float s, float src, float *lp, f
         return 1.f - 4.f * fabsf(u - 0.5f);
     }
     case W_DRIVE: return pk_soft(s * (1.f + 15.f * aa)) / (1.f + aa);
-    case W_LP: /* four poles, 24 dB an octave as Serum's */
+    case W_LP: /* four poles, 24 dB an octave */
         lp[0] += (s - lp[0]) * lpa, lp[2] += (lp[0] - lp[2]) * lpa, lp[3] += (lp[2] - lp[3]) * lpa;
         return lp[4] += (lp[3] - lp[4]) * lpa;
     case W_HP: *lp += (s - *lp) * lpa; return s - *lp;
@@ -940,7 +929,7 @@ static void grain_block(prism *m, pvoice *v, int w, const osc_now *o, int n, flo
             /* a note's first sample: grains as they would stand had they been coming all along (each
              * part-way through its window and that far on into the sample), as far as PHASE says: at
              * 1 the sound is whole at once, at 0 they all start from nothing and take a grain's
-             * length to fade in (150 ms on a pluck, t396) */
+             * length to fade in (150 ms on a pluck) */
             v->gr_due[w] = 0.f;
             const float every = fmaxf(o->g_every, 8.f);
             int k = 1;
@@ -1744,7 +1733,7 @@ static void render_voice(prism *m, int vi, float *io, float *sx, int frames, con
     do {                                                                                        \
         bus[r][0] += (l), bus[r][1] += (rr);                                                    \
         if ((r) == R_BOTH) {                                                                    \
-            const float g0 = sqrtf(1.f - (b)), g1 = sqrtf(b); /* equal power, as Serum's */     \
+            const float g0 = sqrtf(1.f - (b)), g1 = sqrtf(b); /* equal power */     \
             side[0][0] += g0 * (l), side[0][1] += g0 * (rr);                                    \
             side[1][0] += g1 * (l), side[1][1] += g1 * (rr);                                    \
         }                                                                                       \

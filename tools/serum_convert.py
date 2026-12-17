@@ -237,7 +237,7 @@ SRC_BEND = 20                     # the pitch bend: 0 in a bare render (t132, t1
                                   # and in key home's reference (its bend goes to Fine, bipolar, at full)
 SRC_MACRO = range(25, 33)         # macros 1-8
 
-# Prism's (native/src/instruments/prism.c)
+# Prism's (prism/src/prism_engine.c)
 P_SOURCES = ("OFF|ENV 1|ENV 2|ENV 3|LFO 1|LFO 2|LFO 3|LFO 4|VELOCITY|KEY|MACRO 1|MACRO 2|MACRO 3|MACRO 4|"
              "NOTE RANDOM|ENV 4|LFO 5|LFO 6|LFO 7|LFO 8|LFO 9|LFO 10|MACRO 5|MACRO 6|MACRO 7|MACRO 8|PRESSURE|"
              "PITCH BEND|NOTE RANDOM 2|SLIDE|RISE|FALL|MOD WHEEL|ALTERNATE|ONE").split("|")

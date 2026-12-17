@@ -1,0 +1,7 @@
+build/
+python/prism_synth/factory/
+python/prism_synth/libprism.*
+python/*.egg-info/
+__pycache__/
+*.wav
+!wavetables/*.wav

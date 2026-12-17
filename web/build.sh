@@ -20,8 +20,9 @@ rm -f build/obj/*.o build/*.a
 : > build/entries.h
 for m in $MODS; do
   echo "ENTRY($m)" >> build/entries.h
-  d=instruments; [ -f $ROOT/native/src/effects/$m.c ] && d=effects
-  $CC -Dpk_module_entry=pk_entry_$m -c $ROOT/native/src/$d/$m.c -o build/obj/$m.o
+  f=$ROOT/native/src/instruments/$m.c; [ -f $ROOT/native/src/effects/$m.c ] && f=$ROOT/native/src/effects/$m.c
+  [ $m = prism ] && f=$ROOT/prism/src/prism_engine.c   # Prism's own package
+  $CC -Dpk_module_entry=pk_entry_$m -c $f -o build/obj/$m.o
 done
 RUST=""
 if command -v rustup >/dev/null && rustup target list --installed 2>/dev/null | grep -q '^wasm32-wasip1$'; then

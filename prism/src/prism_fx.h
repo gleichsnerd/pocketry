@@ -1,6 +1,6 @@
-/* prism_fx.h -- Prism's effects rack: eight slots after the voices, in order,
- * each any of fourteen effects with a MIX and six knobs (A-F, 0..1), whose
- * meaning depends on the effect:
+/* prism_fx.h -- Prism's effects rack: twelve slots after the voices, in order,
+ * each any of fifteen effects with a MIX and up to eight knobs (A-H, 0..1),
+ * whose meaning depends on the effect:
  *
  *   REVERB     A size, B decay (0.3-20 s), C damping, D pre-delay (0-250 ms), E width, F low cut
  *   DELAY      A time L (1-2000 ms), B time R, C feedback, D tone, E mode (stereo / ping-pong /
@@ -26,6 +26,8 @@
  *   UTILITY    A gain (+-24 dB), B width (0-2), C pan, D low end mono (off-500 Hz), E flip
  *   CONVOLVE   an impulse response (load_sample [7194, slot, channels, rate, samples...]):
  *              A length, C low cut, D high cut, E width; with none loaded it is REVERB
+ *   HALL       A size, B decay (0.3-20 s), C damping, D pre-delay (0-250 ms), E width, F low
+ *              damping, G bloom (0-0.7 s): a diffuse, drifting hall (see fx_hall)
  *
  * WET LO CUT and WET HI CUT band the wet alone (24 dB an octave each).
  *
@@ -48,6 +50,7 @@
 #define SEEN(x) atomic_load_explicit(&(x), memory_order_relaxed)
 
 #define FX_SLOTS 12
+_Static_assert(FX_SLOTS == PRISM_FX_SLOTS, "prism_protocol.h names the rack's size");
 #define FX_KNOBS 8
 #define FX_NAMES "OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|UTILITY|CONVOLVE|HALL"
 enum { FX_OFF, FX_REVERB, FX_DELAY, FX_CHORUS, FX_FLANGER, FX_PHASER, FX_COMP, FX_MULTIBAND, FX_EQ, FX_DIST,
@@ -368,8 +371,8 @@ static void fx_reverb(pfx *f, float *x, int n, const float *k) {
     float damp = fx_onepole_a(fx_log(1.f - k[2], 800.f, 20000.f), sr), lc = fx_onepole_a(fx_log(k[5], 10.f, 1000.f), sr);
     int pd = (int)(k[3] * 0.25f * sr);
     /* BLOOM (G): the sound keeps going in for up to 0.7 s, as much as the room loses meanwhile, so
-     * the tail holds its first level that long before it falls (Serum's bare hall holds 0.2 to 0.4
-     * s, t399). Spread over taps a little uneven so they don't ring as one echo */
+     * the tail holds its first level that long before it falls (a bare hall holds 0.2 to 0.4
+     * s). Spread over taps a little uneven so they don't ring as one echo */
     const float bloom = 0.7f * k[6] * sr;
     float bw = 0.f;
     if (bloom > 1.f) bw = sqrtf(fminf(13.8f / rt * (bloom / sr) / (float)RV_BLOOM, 1.f));
@@ -433,11 +436,11 @@ static void fx_reverb(pfx *f, float *x, int n, const float *k) {
  *  - Each line's highs (above 800 Hz) fade at a pace of their own, DAMP adding to it however
  *    long the room rings, and its lows (under LO-DAMP) die in a third of the decay; no fixed
  *    low-pass every pass, so long tails stay open.
- *  - Every line drifts on a slow wobble of its own (as Serum's SPIN), read through a cubic so
+ *  - Every line drifts on a slow wobble of its own (a spin), read through a cubic so
  *    the drift doesn't dull it: the tail turns to a wash rather than ringing on fixed notes.
  * Knobs: A size (onset 30-60 ms, line lengths), B decay (0.3-20 s), C damp, D pre-delay
  * (0-250 ms), E width (half as is), F lo-damp (10 Hz-20 kHz), G bloom (0-0.7 s).
- * Fitted to Serum's hall (t399, t400, t404, against its dry blip t390): its wet starts at about
+ * Measured against a reference hall's impulse response: its wet starts at about
  * the source's level, holds for a few hundred ms, thins under its Freq and darkens with FreqB. */
 static const float HL_MS[FX_RV_LINES] = {31.3f, 36.7f, 41.9f, 46.1f, 52.7f, 58.3f, 64.9f, 71.3f};
 static const float HL_AP_MS[2][4] = {{4.71f, 3.59f, 12.73f, 9.31f}, {5.03f, 3.37f, 11.89f, 9.77f}};
@@ -448,17 +451,17 @@ static const float HL_AP_MS[2][4] = {{4.71f, 3.59f, 12.73f, 9.31f}, {5.03f, 3.37
 #define HL_MOD_HZ 0.5f  /* the slowest line's wobble; the others up to 1.3 Hz */
 #endif
 #ifndef HL_MOD_SMALL
-#define HL_MOD_SMALL 4.f  /* a small room drifts this much further at Size 0 (Serum's small hall is a wash: t406) */
+#define HL_MOD_SMALL 4.f  /* a small room drifts this much further at Size 0 (a small hall is a wash) */
 #define HL_MOD_SMALL_HZ 8.f /* and this much faster; fading out by SIZE 20 */
 #endif
-#define HL_DAMP 0.64f   /* DAMP at full: the highs lose 60 dB this much sooner per second (Serum: t400) */
+#define HL_DAMP 0.64f   /* DAMP at full: the highs lose 60 dB this much sooner per second (measured) */
 #define HL_AP_G 0.7f
 #define HL_TAIL 0.35f
 #define HL_EARLY 0.6f
-#define HL_DIRECT 0.0f  /* the sound itself, undiffused (Serum's held chords say none) */
+#define HL_DIRECT 0.0f  /* the sound itself, undiffused (held chords say none) */
 #define HL_SHELF_HZ 800.f
 #define HL_EARLY_SIDE 0.3f
-#define HL_LOW_RT 0.3f   /* below LO-DAMP the room dies in this much of its decay (Serum's Hall is thin under its Freq) */
+#define HL_LOW_RT 0.3f   /* below LO-DAMP the room dies in this much of its decay (a hall is thin under its low cut) */
 static void fx_hall(pfx *f, float *x, int n, const float *k) {
     const float sr = f->sr;
     const int line_max = (int)(71.3f * 1.9f * sr / 1000.f) + 16, pre_max = (int)(1.0f * sr);
@@ -515,7 +518,7 @@ static void fx_hall(pfx *f, float *x, int n, const float *k) {
         float o[FX_RV_LINES];
         for (int i = 0; i < FX_RV_LINES; i++) {
             float v; /* only two lines drift: a fractional read dulls the highs a little every pass */
-            if (i < HL_MOD_N) { /* each line drifts on a slow wobble of its own (Serum's SPIN) */
+            if (i < HL_MOD_N) { /* each line drifts on a slow wobble of its own (a spin) */
                 float *ph = &f->st[20 + i];
                 *ph += mhz * (1.f + 0.23f * i) / sr;
                 if (*ph >= 1.f) *ph -= 1.f;
@@ -557,7 +560,7 @@ static void fx_hall(pfx *f, float *x, int n, const float *k) {
 }
 /* DELAY. The slot's WET LO and HI CUT are, for a delay, a band inside the loop: one gentle
  * band-pass (6 dB an octave either side, whole between the two) that every repeat goes through
- * again, so echoes thin as they go rather than being cut once (Serum's does the same, t390). */
+ * again, so echoes thin as they go rather than being cut once (as tape and analog delays do). */
 static void fx_delay(pfx *f, float *x, int n, const float *k, float bpm, float wlo, float whi) {
     const float sr = f->sr;
     const int max = (int)(2.05f * sr);
@@ -574,8 +577,8 @@ static void fx_delay(pfx *f, float *x, int n, const float *k, float bpm, float w
     float want[2] = {fminf(tl, 2000.f) * sr / 1000.f, fminf(tr, 2000.f) * sr / 1000.f};
     if (mode == 2) want[1] = want[0];
     if (f->dsm[0] == 0.f) f->dsm[0] = want[0], f->dsm[1] = want[1];
-    /* sides of different lengths fade together: the longer one loses more a repeat (Serum's does,
-     * t397: a side half as long again lost 12 dB a repeat to the other's 8) */
+    /* sides of different lengths fade together: the longer one loses more a repeat (a side half as
+     * long again loses 12 dB a repeat to the other's 8) */
     float least = fmaxf(fminf(want[0], want[1]), 1.f);
     float fbs[2] = {powf(fb, want[0] / least), powf(fb, want[1] / least)};
     wlo = fmaxf(20.f, fminf(wlo, 20000.f)), whi = fmaxf(wlo, fminf(whi, 20000.f));
@@ -603,8 +606,8 @@ static void fx_delay(pfx *f, float *x, int n, const float *k, float bpm, float w
         float in[2] = {x[2 * s], x[2 * s + 1]};
         if (mode == 1) {
             /* ping-pong: one loop round both sides. In to the left; the right repeats the left as
-             * loud, and FEEDBACK, TONE and the band are taken once a round trip (as Serum's: its
-             * left and right echoes come in equal pairs, t391) */
+             * loud, and FEEDBACK, TONE and the band are taken once a round trip (so left and
+             * right echoes come in equal pairs) */
             buf[f->w] = 0.5f * (in[0] + in[1]) + d[1] * fb;
             buf[max + f->w] = d[0];
         } else if (mode == 2) {
@@ -624,9 +627,8 @@ static void fx_mod_delay(pfx *f, float *x, int n, int voices, float base_ms, flo
     const float sr = f->sr;
     const int max = (int)(0.06f * sr) + 4;
     float *buf = f->mem;
-    /* TONE: a two-pole low-pass with a little lift at its corner (12 dB an octave above it, as
-     * Serum's chorus falls: t57, 7, 20 and 32 dB down at 1.3, 2.4 and 4.8 kHz with its filter at
-     * 1 kHz); right up it is out of the way. The lift is why FEEDBACK is held under 0.73 with it in */
+    /* TONE: a two-pole low-pass with a little lift at its corner (12 dB an octave above it:
+     * 7, 20 and 32 dB down at 1.3, 2.4 and 4.8 kHz with it at 1 kHz); right up it is out of the way. The lift is why FEEDBACK is held under 0.73 with it in */
     const int toned = tone_hz < 19900.f;
     const float tg = pk_svf_g(fminf(tone_hz, 0.45f * sr), sr), tk = 0.83f;
     if (toned) fb = fmaxf(-0.73f, fminf(fb, 0.73f));
@@ -724,12 +726,12 @@ static void fx_comp(pfx *f, float *x, int n, const float *k) {
 /* Three bands that sum back to the sound when their gains agree: fourth-order splits (two Butterworth
  * stages each way, which stay in phase with each other across the join), the top band passed through
  * the low split's phase turn so all three line up. Taking a band away from the whole instead left a
- * bump an octave wide at each join whenever the gains differed (t397: +6 dB at 1.4-2.8 kHz). */
+ * bump an octave wide at each join whenever the gains differed (+6 dB at 1.4-2.8 kHz). */
 #define MB_F1 120.f
 #define MB_F2 2500.f
-#define MB_OVER 8.f   /* dB over THRESH the lift starts from (t412) */
+#define MB_OVER 8.f   /* dB over THRESH the upward lift starts from */
 #define MB_LIFT 12.f
-static const float MB_SOONER[3] = {7.f, 0.f, 5.5f}; /* dB the low and top bands clamp ahead of the middle (t325, t397) */
+static const float MB_SOONER[3] = {7.f, 0.f, 5.5f}; /* dB the low and top bands clamp ahead of the middle */
 static void fx_multiband(pfx *f, float *x, int n, const float *k, float wlo, float whi) {
     const float sr = f->sr;
     /* the slot's WET LO and HI CUT move the joins (left at their ends: 120 Hz and 2.5 kHz) */
@@ -740,8 +742,8 @@ static void fx_multiband(pfx *f, float *x, int n, const float *k, float wlo, flo
     const float depth = k[0], thr = -48.f * k[1], time = 1.f, up = k[5];
     const float ups[3] = {k[6] > 0.f ? k[6] - 1.f / 256.f : up, up, k[7] > 0.f ? k[7] - 1.f / 256.f : up};
     float gains[3] = {fx_db((k[2] - 0.5f) * 48.f), fx_db((k[3] - 0.5f) * 48.f), fx_db((k[4] - 0.5f) * 48.f)};
-    /* it clamps within a few ms, as Serum's does (t367: a 30 ms attack let 15 dB by) */
-    float at = expf(-1.f / (0.003f * time * sr)), rl = expf(-1.f / (0.09f * time * sr)); /* about Serum's 90 ms */
+    /* it clamps within a few ms (a 30 ms attack lets 15 dB of a hit by) */
+    float at = expf(-1.f / (0.003f * time * sr)), rl = expf(-1.f / (0.09f * time * sr)); /* 90 ms */
     for (int s = 0; s < n; s++) {
         float band[3][2];
         for (int c = 0; c < 2; c++) {
@@ -758,15 +760,15 @@ static void fx_multiband(pfx *f, float *x, int n, const float *k, float wlo, flo
         for (int b = 0; b < 3; b++) {
             /* how loud the band is: both sides' size together, followed up within 3 ms and down
              * over 90. That one reader squeezes a low saw (whose top band is a spike every cycle) and
-             * noise as Serum squeezes each (t325-t332, t397); a faster one took 10 dB too much off
-             * the saw, one that averaged first 5 dB too little off the noise */
+             * noise alike; a faster one takes 10 dB too much off the saw, one that averages
+             * first 5 dB too little off the noise */
             float lv = sqrtf(band[b][0] * band[b][0] + band[b][1] * band[b][1]), e = f->st[b];
             e = lv > e ? at * e + (1.f - at) * lv : rl * e + (1.f - rl) * lv;
             f->st[b] = e;
             float raw = 20.f * log10f(e + 1e-9f), db = raw + MB_SOONER[b], red = 0.f;
             if (db > thr) red = -(db - thr) * depth;                                       /* down, above it */
-            /* up: from 8 dB over it, each band by its own BELOW, 12 dB at most (t412: a quiet saw
-             * lifted toward one level in every band; the factory presets hold the lift to 12) */
+            /* up: from 8 dB over it, each band by its own BELOW, 12 dB at most (a quiet
+             * sound is lifted toward one level in every band) */
             else if (raw > -75.f) red = fminf(fmaxf(thr + MB_OVER - raw, 0.f), 40.f) * ups[b] * 1.25f;
             if (red > MB_LIFT) red = MB_LIFT;
             float g = fx_db(red) * gains[b];
@@ -808,8 +810,8 @@ static void fx_dist(pfx *f, float *x, int n, const float *k) {
     float tone = k[3] > 0.99f ? 1.f : fx_onepole_a(fx_log(k[3], 500.f, 20000.f), sr);
     float bias = (k[4] - 0.5f) * 0.8f, outg = fx_db((k[5] - 0.667f) * 36.f) / sqrtf(drive);
     int hold = mode == 7 ? 1 + (int)(k[0] * 40.f) : 1;
-    /* G, H: Serum's distortion filter, a low-pass of 12 dB an octave with a small lift at its
-     * corner (t405: 4 dB), before the shaper or after it */
+    /* G, H: a tone filter, a low-pass of 12 dB an octave with a small lift (4 dB) at its
+     * corner, before the shaper or after it */
     const int lp = k[6] > 0.f, post = k[7] >= 0.5f;
     const float lg = lp ? pk_svf_g(fx_log(k[6], 20.f, 20000.f), sr) : 0.f;
     float steps = powf(2.f, 2.f + (1.f - k[0]) * 12.f);
