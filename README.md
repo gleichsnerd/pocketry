@@ -2005,3 +2005,10 @@ Dictionary with its licence beside it. Everything else is original.
 ## License
 
 MIT. See `LICENSE`.
+
+One exception: [`prismo-engine/`](prismo-engine), the Prism instrument's
+engine, is [Prismo Engine](https://github.com/gleichsnerd/prismo), licensed
+GPL-3.0-or-later. Builds that include `libpk_prism` are therefore covered by
+the GPL as a whole; leave Prism out for a build under MIT alone. The engine's
+source of truth is the Prismo repo: `tools/sync_prismo_engine.sh` brings
+changes across.
