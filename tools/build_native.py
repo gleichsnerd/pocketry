@@ -15,7 +15,7 @@ Libraries built, one per instrument so an app ships only what it plays:
   libpk_audio   the audio device (optional: without it apps fall back to a
                 slower Python-driven backend)
   libpk_grain   the granular instrument      (native/src/instruments)
-  libpk_prism   the Prism synth              (prismo-engine/src, its own package)
+  libpk_prism   the Prism synth              (native/src/prism over prismo-engine/, its own package)
   libpk_osc     the oscillator instrument
   libpk_string  the plucked-string instrument
   libpk_fm      the FM instrument
@@ -121,12 +121,14 @@ def main() -> None:
         flags.append("-mcpu=cortex_a53" if "ziglang" in " ".join(cc) else "-mtune=cortex-a53")
     math = [] if windows else ["-lm"]
     src = ROOT / "native" / "src"
-    # (name, source, extra flags, libraries, required)
+    # (name, source or sources, extra flags, libraries, required)
     jobs = [("pocketry", src / "host" / "engine.c", [], math, True)]
     threads = [] if windows else ["-lpthread"]  # prism plays its voices on worker threads
     jobs += [(f"pk_{c.stem}", c, [], math, True) for c in sorted((src / "instruments").glob("*.c"))]
-    # Prism lives in its own package, Prismo Engine (prismo-engine/): its engine is built here as a module like the others
-    jobs += [("pk_prism", ROOT / "prismo-engine" / "src" / "engine.c", [], math + threads, True)]
+    # Prism is Prismo Engine (prismo-engine/, its own package) behind a small adapter (native/src/prism/prism.c)
+    pe = ROOT / "prismo-engine"
+    jobs += [("pk_prism", [src / "prism" / "prism.c"] + sorted((pe / "src").rglob("*.c")),
+              ["-I", str(pe / "include"), "-I", str(pe / "src")], math + threads, True)]
     jobs += [(f"pk_{c.stem}", c, [], math, True) for c in sorted((src / "effects").glob("*.c"))]
     jobs += [("pk_audio", src / "host" / "audio.c", ["-w", "-std=gnu11"],  # third-party header: quiet, and needs POSIX
              [] if windows or args.target.startswith("darwin") else ["-ldl", "-lpthread", "-lm"], False)]
@@ -134,8 +136,9 @@ def main() -> None:
     built = 0
     for name, source, extra, libs, required in jobs:
         dst = out / f"lib{name}{ext}"
-        cmd = cc + flags + extra + [str(source), "-o", str(dst)] + libs
-        print(f"{source.name} -> {dst.relative_to(ROOT)}")
+        sources = source if isinstance(source, list) else [source]
+        cmd = cc + flags + extra + [str(x) for x in sources] + ["-o", str(dst)] + libs
+        print(f"{sources[0].name}{f' (+{len(sources) - 1})' if len(sources) > 1 else ''} -> {dst.relative_to(ROOT)}")
         result = subprocess.run(cmd)
         if result.returncode == 0:
             built += 1

@@ -2,15 +2,19 @@
  * from another thread while it plays (as the UI does), and wavetables made off to the side and
  * swapped in between blocks (as the engine's loading flag allows).
  *
- *   cc -std=c11 -O1 -g -fsanitize=thread -Inative/include tools/race_prism.c -o /tmp/race_prism \
- *      -lm -lpthread && /tmp/race_prism
+ *   cc -std=c11 -O1 -g -fsanitize=thread -Inative/include -Iprismo-engine/include -Iprismo-engine/src \
+ *      tools/race_prism.c $(find prismo-engine/src -name '*.c') -o /tmp/race_prism -lm -lpthread \
+ *      && /tmp/race_prism
  *
  * Prints "clean" and exits 0 when ThreadSanitizer found nothing (it prints its own report and
  * exits 66 otherwise). Not part of the test run: a sanitizer build of its own. */
-#include "../prismo-engine/src/engine.c"
+#include "../native/src/prism/prism.c" /* the module, over Prismo Engine (linked from its sources) */
+#include "pk_threads.h"
 
+#include <math.h>
+#include <stdatomic.h>
 #include <stdio.h>
-#include <time.h>
+#include <string.h>
 
 static atomic_int g_stop;
 static const pk_module_desc *g_d;

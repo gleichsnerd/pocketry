@@ -1,6 +1,5 @@
-"""Prism is its own package, Prismo Engine (prismo-engine/); Pocketry builds its engine as a module like the others.
-These keep the two in step."""
-import filecmp
+"""Prism is its own package, Prismo Engine (prismo-engine/), played as a Pocketry module through a small
+adapter (native/src/prism/prism.c) over its public API. These keep the two in step."""
 import shutil
 import subprocess
 import unittest
@@ -11,23 +10,18 @@ PKG = ROOT / "prismo-engine"
 
 
 class PrismPackageTest(unittest.TestCase):
-    def test_vendored_headers_match_pocketrys(self):
-        # the package carries copies of the module ABI headers it needs; they must not drift
-        vendored = sorted((PKG / "src" / "pocketry").glob("*.h"))
-        self.assertTrue(vendored)
-        for h in vendored:
-            self.assertTrue(filecmp.cmp(h, ROOT / "native" / "include" / h.name, shallow=False),
-                            f"prismo-engine/src/pocketry/{h.name} differs from native/include/{h.name}: copy it over")
-
-    def test_engine_includes_only_vendored_headers(self):
+    def test_engine_knows_nothing_of_pocketry(self):
+        # the engine is its own: Pocketry plays it through its public API only
         import re
-        have = {h.name for h in (PKG / "src" / "pocketry").glob("*.h")} | {"engine_fx.h", "engine_protocol.h"}
-        for src in ("engine.c", "engine_fx.h"):
-            for inc in re.findall(r'#include "([^"]+)"', (PKG / "src" / src).read_text()):
-                self.assertIn(inc, have, f"{src} includes {inc}, which the package doesn't carry")
-        for h in (PKG / "src" / "pocketry").glob("*.h"):
-            for inc in re.findall(r'#include "([^"]+)"', h.read_text()):
-                self.assertIn(inc, have, f"{h.name} includes {inc}, which the package doesn't carry")
+        for src in sorted((PKG / "src").rglob("*.[ch]")):
+            for inc in re.findall(r'#include "([^"]+)"', src.read_text()):
+                self.assertFalse(inc == "pocketry.h" or inc.startswith("pk_"),
+                                 f"prismo-engine/{src.relative_to(PKG)} includes {inc}")
+
+    def test_adapter_uses_the_public_api_only(self):
+        import re
+        adapter = (ROOT / "native" / "src" / "prism" / "prism.c").read_text()
+        self.assertEqual(sorted(re.findall(r'#include "([^"]+)"', adapter)), ["pocketry.h", "prismo_engine.h"])
 
     def test_factory_patches_match(self):
         ours = {p.name for p in (ROOT / "pocketry" / "audio" / "presets" / "prism").glob("*.json")}

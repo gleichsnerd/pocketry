@@ -20,8 +20,16 @@ rm -f build/obj/*.o build/*.a
 : > build/entries.h
 for m in $MODS; do
   echo "ENTRY($m)" >> build/entries.h
+  if [ $m = prism ]; then   # Prism: Prismo Engine (its own package) behind its adapter
+    PE=$ROOT/prismo-engine
+    $CC -I$PE/include -Dpk_module_entry=pk_entry_prism -c $ROOT/native/src/prism/prism.c -o build/obj/prism.o
+    for s in $(find $PE/src -name '*.c'); do
+      o=build/obj/prismo_$(echo ${s#$PE/src/} | tr / _ | sed 's/\.c$//').o
+      $CC -I$PE/include -I$PE/src -c $s -o $o
+    done
+    continue
+  fi
   f=$ROOT/native/src/instruments/$m.c; [ -f $ROOT/native/src/effects/$m.c ] && f=$ROOT/native/src/effects/$m.c
-  [ $m = prism ] && f=$ROOT/prismo-engine/src/engine.c   # Prism's own package, Prismo Engine
   $CC -Dpk_module_entry=pk_entry_$m -c $f -o build/obj/$m.o
 done
 RUST=""

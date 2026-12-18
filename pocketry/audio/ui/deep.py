@@ -184,7 +184,7 @@ OSC = ["level", "octave", "semi", "fine", "position", "warp", "warp_mode", "warp
 ROUTES = 64
 FX_SLOTS = 12
 FX_TYPES = "OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|UTILITY|CONVOLVE|HALL".split("|")
-# what each effect's knobs do (prismo-engine/src/engine_fx.h)
+# what each effect's knobs do (prismo-engine/src/fx/fx.h)
 FX_KNOBS = {
     "REVERB": "size decay damp pre-dly width lo-cut bloom", "HALL": "size decay damp pre-dly width lo-damp bloom", "DELAY": "time-L time-R feedback tone mode sync",
     "CHORUS": "rate depth delay feedback tone width", "FLANGER": "rate depth feedback delay stereo -",

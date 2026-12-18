@@ -3,6 +3,8 @@
 #   make            libprismo_engine.a and libprismo_engine.so (or .dylib) in build/
 #   make test       build and run the C tests, then the Python ones
 #   make examples   build/render_chord, which writes chord.wav
+#   make bench      time a heavy patch on one thread (tools/bench.c)
+#   make golden     GOLDEN=file: hash renders of many scenarios (save once, then check)
 #   make docs       regenerate docs/parameters.md from the engine
 #   make python     copy the library and factory content into python/prismo_engine
 #                   (then: pip install ./python)
@@ -16,14 +18,14 @@ SOEXT   := $(if $(filter Darwin,$(UNAME)),dylib,so)
 
 CFLAGS  ?= -O2
 CFLAGS  += -std=c11 -fPIC -fvisibility=hidden -fno-math-errno -fno-trapping-math \
-           -Wall -Wextra -Wno-unused-parameter -Iinclude -Isrc -Isrc/pocketry
-ENGINE_FLAGS := -Dpk_module_entry=prismo__module_entry -DPK_EXPORT=
+           -Wall -Wextra -Wno-unused-parameter -Iinclude -Isrc -DPRISMO_SHARED
 LDLIBS  := -lm -lpthread
 
-OBJS := $(BUILD)/engine.o $(BUILD)/prismo_engine.o
-HDRS := include/prismo_engine.h src/engine_protocol.h src/engine_fx.h $(wildcard src/pocketry/*.h)
+SRCS := $(wildcard src/*.c src/*/*.c)
+OBJS := $(patsubst src/%.c,$(BUILD)/obj/%.o,$(SRCS))
+HDRS := include/prismo_engine.h $(wildcard src/*.h src/*/*.h)
 
-.PHONY: all lib test examples docs python install clean
+.PHONY: all lib test examples bench golden docs python install clean
 
 all: lib
 
@@ -32,13 +34,12 @@ lib: $(BUILD)/libprismo_engine.a $(BUILD)/libprismo_engine.$(SOEXT)
 $(BUILD):
 	mkdir -p $@
 
-$(BUILD)/engine.o: src/engine.c $(HDRS) | $(BUILD)
-	$(CC) $(CFLAGS) $(ENGINE_FLAGS) -c $< -o $@
-
-$(BUILD)/prismo_engine.o: src/prismo_engine.c $(HDRS) | $(BUILD)
-	$(CC) $(CFLAGS) -DPRISMO_SHARED -c $< -o $@
+$(BUILD)/obj/%.o: src/%.c $(HDRS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD)/libprismo_engine.a: $(OBJS)
+	rm -f $@
 	$(AR) rcs $@ $^
 
 $(BUILD)/libprismo_engine.$(SOEXT): $(OBJS)
@@ -51,6 +52,17 @@ $(BUILD)/test_prismo_engine: tests/test_prismo_engine.c $(BUILD)/libprismo_engin
 	$(CC) -O2 -std=c11 -Wall -Iinclude $< $(BUILD)/libprismo_engine.a -o $@ $(LDLIBS)
 
 examples: $(BUILD)/render_chord
+
+$(BUILD)/bench: tools/bench.c $(BUILD)/libprismo_engine.a
+	$(CC) -O2 -std=c11 -Wall -Iinclude $< $(BUILD)/libprismo_engine.a -o $@ $(LDLIBS)
+
+bench: $(BUILD)/bench
+	$(BUILD)/bench
+
+GOLDEN ?= $(BUILD)/golden.txt
+golden: lib
+	PRISMO_LIB=$(abspath $(BUILD)/libprismo_engine.$(SOEXT)) PYTHONPATH=python python3 tools/golden.py \
+	    $(if $(wildcard $(GOLDEN)),check,save) $(GOLDEN)
 
 test: $(BUILD)/test_prismo_engine lib
 	$(BUILD)/test_prismo_engine
