@@ -34,10 +34,32 @@ class Result:
     seconds: float = 0.0
 
 
+def _scratch() -> Path:
+    user = Path(__file__).resolve().parent / "user"
+    try:
+        user.mkdir(parents=True, exist_ok=True)
+        return Path(tempfile.mkdtemp(prefix="pkcheck-", dir=user))
+    except OSError:   # a read-only copy
+        return Path(tempfile.mkdtemp(prefix="pkcheck-"))
+
+
+def filesystem(path) -> tuple[str, str]:
+    """(kind, device) of the filesystem a path is on: ("ext4", "/dev/mmcblk1p2")."""
+    best = ("?", "?", "")
+    full = str(Path(path).resolve())
+    for line in (read("/proc/mounts", "") or "").splitlines():
+        dev, where, kind = (line.split() + ["", "", ""])[:3]
+        where = where.replace("\\040", " ")
+        if (full == where or full.startswith(where.rstrip("/") + "/")) and len(where) >= len(best[2]):
+            best = (kind, dev, where)
+    return best[0], best[1]
+
+
 @dataclass
 class Run:
     quick: bool = False
-    scratch: Path = field(default_factory=lambda: Path(tempfile.mkdtemp(prefix="pkcheck-")))
+    # beside the app, on the card or flash its sounds live on: a handheld's /tmp is often memory
+    scratch: Path = field(default_factory=lambda: _scratch())
     progress: object = None   # fn(text): what's happening, for the screen
     results: list = field(default_factory=list)
     suggest: dict = field(default_factory=dict)   # the device profile it will write
@@ -171,9 +193,14 @@ def check_storage(run: Run) -> Result:
     free = shutil.disk_usage(run.scratch).free >> 20
     # a stream block is 64 KB, 0.34 s of sound; four streams read ahead two each
     status = PASS if p99 < 40 and seq > 8 else MARGINAL if p99 < 150 else FAIL
+    kind, device = filesystem(run.scratch)
+    memory = kind in ("tmpfs", "ramfs")
+    if memory:
+        status = MARGINAL   # fast, but not what the sounds play from
     data = {"write_mb_s": round(write, 1), "read_mb_s": round(seq, 1), "cold_cache": cold,
-            "block_ms_p50": round(lat[len(lat) // 2], 2), "block_ms_p99": round(p99, 2), "free_mb": free}
-    return Result("Storage", status, f"read {seq:.0f} MB/s, a 64 KB block in {lat[len(lat) // 2]:.1f} ms "
+            "block_ms_p50": round(lat[len(lat) // 2], 2), "block_ms_p99": round(p99, 2), "free_mb": free,
+            "filesystem": kind, "device": device}
+    return Result("Storage", status, f"{'MEMORY, not the card: ' if memory else ''}{kind} on {device}: read {seq:.0f} MB/s, a 64 KB block in {lat[len(lat) // 2]:.1f} ms "
                   f"(worst 1%: {p99:.1f} ms){'' if cold else ', page cache warm'}", data)
 
 
