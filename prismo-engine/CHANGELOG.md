@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.3.0
+
+- Standalone effects: `prismo_fx_new`, `prismo_fx_process` and friends run any of the
+  rack's fifteen effects on a host's own signal (a DAW's track), with the same knobs,
+  MIX and wet cuts as a rack slot, allocation-free while processing, and a convolution
+  impulse of its own (`prismo_fx_load_impulse`).
+
+## 1.2.0
+
+- Per-note modulation from a host: `prismo_note_mod` offsets a parameter for one note's voice,
+  in the parameter's own units, the way a matrix route of the same size would (the
+  oscillators', filters', envelopes' and LFOs' parameters: `prismo_param_per_note` says which).
+- `prismo_note_sounding`: whether a note's voice is still ringing, for a host's note-end events.
+- Builds for Windows (MinGW): a static function no longer clashes with Winsock's `send`.
+- `prismo_builtin_wavetable`: put an oscillator's built-in table back (and drop one still being
+  built). Python: `Synth.builtin_wavetable`.
+- Python `load_patch` reads the whole patch format: wavetables by name, by file (`"file"`,
+  `"frame_len"`) or carried in the patch, and samples by file or carried. Oscillators a patch
+  gives no table play the built-in one. Patches for another module are refused.
+- The public symbols are exported only from shared builds (`PRISMO_SHARED`), so a plugin or
+  app that compiles the engine in doesn't re-export it.
+- The shared built-in wavetable is freed when the library is unloaded (a plugin
+  host closing the plugin) instead of left behind.
+- The background-wavetable test waits on the clock, so it no longer fails on a busy machine.
+
 ## 1.1.0
 
 - The engine is its own code now: split from two large files into one file per

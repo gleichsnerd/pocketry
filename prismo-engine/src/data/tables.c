@@ -21,6 +21,13 @@ const float *pe_builtin_table(int *frames) {
     *frames = g_builtin_frames;
     return g_builtin;
 }
+/* Given back when the library is unloaded (a plugin host closing the plugin), not left behind. */
+#if defined(__GNUC__)
+__attribute__((destructor)) static void free_builtin(void) {
+    free(g_builtin);
+    g_builtin = NULL;
+}
+#endif
 void pe_free_table(float *t) {
     if (t != g_builtin) free(t);
 }
@@ -56,6 +63,17 @@ int pe_load_table(engine *m, int w, const float *frames, int flen, int count) {
     float *mip = pe_wt_load(frames, flen, count, &made);
     if (!mip) return -1;
     table_take(m, w, mip, made);
+    return 0;
+}
+
+/* the built-in table back, dropping one still being built */
+int pe_builtin_back(engine *m, int w) {
+    if (w < 0 || w >= NOSC) return -1;
+    int frames;
+    const float *bt = pe_builtin_table(&frames);
+    if (!bt) return -1;
+    pe_table_drop(&m->bld[w]);
+    table_take(m, w, (float *)bt, frames);
     return 0;
 }
 

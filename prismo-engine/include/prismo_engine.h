@@ -27,12 +27,12 @@ extern "C" {
 #endif
 
 #define PRISMO_VERSION_MAJOR 1
-#define PRISMO_VERSION_MINOR 1
+#define PRISMO_VERSION_MINOR 3
 #define PRISMO_VERSION_PATCH 0
 
 #if defined(_WIN32) && defined(PRISMO_SHARED)
 #define PRISMO_API __declspec(dllexport)
-#elif defined(__GNUC__)
+#elif defined(__GNUC__) && defined(PRISMO_SHARED)
 #define PRISMO_API __attribute__((visibility("default")))
 #else
 #define PRISMO_API
@@ -111,6 +111,17 @@ PRISMO_API void prismo_pitch_bend(prismo *p, float semitones);
 PRISMO_API void prismo_note_bend(prismo *p, int note, float semitones);
 PRISMO_API void prismo_pressure(prismo *p, int note, float amount);
 PRISMO_API void prismo_slide(prismo *p, int note, float amount);
+/* A host's per-note modulation: an offset to parameter `index` for the voice playing `note`
+ * (note < 0: every voice), in the parameter's own units, on top of its value and the matrix.
+ * It lasts until the note ends. Only parameters the matrix moves voice by voice take it:
+ * prismo_param_per_note says which (the oscillators', filters', envelopes' and LFOs', not the
+ * effects rack's). Mapped as the matrix maps: a share of the range, or for a LOG parameter, a
+ * share of its octaves. */
+PRISMO_API void prismo_note_mod(prismo *p, int note, int index, float amount);
+PRISMO_API int prismo_param_per_note(int index);
+/* How many voices are sounding `note` (note < 0: any), released ones still ringing out
+ * included, as of the last render: 0 once a note has died away (a host's "note end"). */
+PRISMO_API int prismo_note_sounding(const prismo *p, int note);
 /* Microtuning: how far `note` sits from equal temperament, in semitones
  * (note < 0 puts every key back). */
 PRISMO_API void prismo_tune(prismo *p, int note, float semitones);
@@ -142,6 +153,9 @@ PRISMO_API int prismo_load_wavetable_later(prismo *p, int osc, const float *fram
 /* Swap in every table that is ready: 0, or -1 if one of them failed. Cheap: a
  * render loop may call it every block. */
 PRISMO_API int prismo_commit_wavetables(prismo *p);
+/* Put an oscillator's built-in table back (and drop one still being built for
+ * it). Cheap: nothing is made, so it may be called between any two renders. */
+PRISMO_API int prismo_builtin_wavetable(prismo *p, int osc);
 /* How many tables are still being built. */
 PRISMO_API int prismo_wavetables_pending(const prismo *p);
 
@@ -224,6 +238,41 @@ enum {
 };
 /* A cheap read-only value for a display (see PRISMO_READ_*). */
 PRISMO_API float prismo_readout(const prismo *p, int what);
+
+/* ---- standalone effects ------------------------------------------------------ */
+
+/* One of the rack's effects on its own, for a host's own signal (a DAW's track):
+ * the same fifteen effects, knobs and MIX as a rack slot (see the FX TYPE choices
+ * and src/fx/fx.h for what knobs A-H do in each). Owns its memory from the start,
+ * so processing allocates nothing; changing its type clears it. */
+typedef struct prismo_fx prismo_fx;
+
+enum {
+    PRISMO_FX_OFF = 0, PRISMO_FX_REVERB, PRISMO_FX_DELAY, PRISMO_FX_CHORUS, PRISMO_FX_FLANGER,
+    PRISMO_FX_PHASER, PRISMO_FX_COMP, PRISMO_FX_MULTIBAND, PRISMO_FX_EQ, PRISMO_FX_DISTORTION,
+    PRISMO_FX_FILTER, PRISMO_FX_DIMENSION, PRISMO_FX_FREQ_SHIFT, PRISMO_FX_UTILITY,
+    PRISMO_FX_CONVOLVE, PRISMO_FX_HALL, PRISMO_FX_TYPES
+};
+#define PRISMO_FX_KNOBS 8
+
+/* An effect at `sample_rate`; `max_block` sizes its scratch (longer calls are split). */
+PRISMO_API prismo_fx *prismo_fx_new(float sample_rate, int max_block);
+PRISMO_API void prismo_fx_free(prismo_fx *f);
+/* The name of effect `type` ("REVERB"), or NULL. */
+PRISMO_API const char *prismo_fx_type_name(int type);
+/* Forget what it's holding: tails, delay lines, followers. */
+PRISMO_API void prismo_fx_reset(prismo_fx *f);
+/* Run effect `type` on `frames` stereo interleaved frames of `io` in place: knobs A-H
+ * (`knobs`, 0..1 each), `mix` 0..1, the tempo a synced delay follows, and the wet's
+ * low and high cuts in Hz (20 and 20000: open). */
+PRISMO_API void prismo_fx_process(prismo_fx *f, int type, float *io, int frames, const float *knobs, float mix,
+                                  float bpm, float wet_lo, float wet_hi);
+/* The loudest wet sample of the last call, for a meter. */
+PRISMO_API float prismo_fx_peak(const prismo_fx *f);
+/* An impulse response for CONVOLVE (NULL clears it), up to `max_seconds` long. Not
+ * while another thread is processing the effect. */
+PRISMO_API int prismo_fx_load_impulse(prismo_fx *f, const float *audio, int frames, int channels, float sample_rate,
+                                      float max_seconds);
 
 #ifdef __cplusplus
 }

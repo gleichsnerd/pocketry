@@ -1,12 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright (C) 2026 River Gleichsner and the Prismo contributors */
 /* test_prism.c -- the public API, end to end. Run by `make test` or ctest. */
+#define _POSIX_C_SOURCE 200809L
 #include "prismo_engine.h"
 
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 static int failures = 0, checks = 0;
 #define CHECK(cond)                                                              \
@@ -40,7 +42,7 @@ static void test_lifetime_and_params(void) {
     CHECK(prismo_new(RATE, 0) == NULL);
     prismo *p = prismo_new(RATE, 512);
     CHECK(p != NULL);
-    CHECK(strcmp(prismo_version(), "1.1.0") == 0);
+    CHECK(strcmp(prismo_version(), "1.3.0") == 0);
 
     int n = prismo_param_count();
     CHECK(n > 800);
@@ -234,9 +236,12 @@ static void test_tables_later(void) {
     CHECK(prismo_load_wavetable(now, PRISMO_OSC_A, table, 1024, 4) == 0);
     CHECK(prismo_load_wavetable_later(later, PRISMO_OSC_A, table, 1000, 4) == -1);
     CHECK(prismo_load_wavetable_later(later, PRISMO_OSC_A, table, 1024, 4) == 0);
-    for (int tries = 0; prismo_wavetables_pending(later) > 0 && tries < 2000; tries++) {
+    /* the old table plays meanwhile; wait on the clock, not a count of renders, so a busy
+     * machine (a parallel build) can't run out the tries before the thread is done */
+    for (int tries = 0; prismo_wavetables_pending(later) > 0 && tries < 10000; tries++) {
         float idle[2 * 64];
-        prismo_render(later, idle, 64); /* the old table plays meanwhile */
+        prismo_render(later, idle, 64);
+        nanosleep(&(struct timespec){0, 1000000}, NULL);
     }
     CHECK(prismo_wavetables_pending(later) == 0);
     CHECK(prismo_commit_wavetables(later) == 0);
@@ -249,6 +254,22 @@ static void test_tables_later(void) {
     CHECK(memcmp(a, b, sizeof(float) * 2 * 4800) == 0);
     free(a), free(b);
     prismo_free(now), prismo_free(later);
+
+    /* the built-in table back: plays exactly as a synth that never had another */
+    prismo *fresh = prismo_new(48000.f, 512), *back = prismo_new(48000.f, 512);
+    float builtin = prismo_readout(fresh, PRISMO_READ_A_FRAMES);
+    CHECK(prismo_load_wavetable(back, PRISMO_OSC_A, table, 1024, 4) == 0);
+    CHECK(prismo_readout(back, PRISMO_READ_A_FRAMES) == 4.f);
+    CHECK(prismo_load_wavetable_later(back, PRISMO_OSC_A, table, 1024, 4) == 0); /* superseded */
+    CHECK(prismo_builtin_wavetable(back, PRISMO_OSC_A) == 0);
+    CHECK(prismo_wavetables_pending(back) == 0);
+    CHECK(prismo_readout(back, PRISMO_READ_A_FRAMES) == builtin);
+    CHECK(prismo_builtin_wavetable(back, 3) == -1 && prismo_builtin_wavetable(NULL, 0) == -1);
+    prismo_note_on(fresh, 48, 1.f), prismo_note_on(back, 48, 1.f);
+    a = play(fresh, 4800), b = play(back, 4800);
+    CHECK(memcmp(a, b, sizeof(float) * 2 * 4800) == 0);
+    free(a), free(b);
+    prismo_free(fresh), prismo_free(back);
 }
 
 static void test_every_effect(void) {
@@ -270,6 +291,115 @@ static void test_every_effect(void) {
     }
 }
 
+/* the rack's effects on their own: every type stays finite and bounded on a loud
+ * signal; OFF and MIX 0 leave it alone; a delay echoes; changing type starts clean */
+static void test_standalone_effects(void) {
+    const int n = 48000;
+    float *src = malloc(sizeof(float) * 2 * n), *io = malloc(sizeof(float) * 2 * n);
+    for (int i = 0; i < n; i++) src[2 * i] = src[2 * i + 1] = i < 4800 ? 0.8f * sinf(0.05f * (float)i) : 0.f;
+    float knobs[PRISMO_FX_KNOBS] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
+    CHECK(prismo_fx_new(0.f, 64) == NULL);
+    prismo_fx *f = prismo_fx_new(RATE, 333);
+    CHECK(f != NULL);
+    for (int t = 0; t < PRISMO_FX_TYPES; t++) {
+        CHECK(prismo_fx_type_name(t) != NULL);
+        memcpy(io, src, sizeof(float) * 2 * n);
+        prismo_fx_process(f, t, io, n, knobs, 1.f, 120.f, 20.f, 20000.f);
+        CHECK(finite_all(io, n));
+        float peak = 0.f;
+        for (int i = 0; i < 2 * n; i++) peak = fmaxf(peak, fabsf(io[i]));
+        CHECK(peak < 8.f);
+        if (t == PRISMO_FX_OFF) CHECK(memcmp(io, src, sizeof(float) * 2 * n) == 0);
+        if (t == PRISMO_FX_DELAY) {
+            float tail = 0.f; /* the echo comes after the sound has stopped */
+            for (int i = 2 * 9600; i < 2 * n; i++) tail = fmaxf(tail, fabsf(io[i]));
+            CHECK(tail > 0.05f);
+            CHECK(prismo_fx_peak(f) > 0.f);
+        }
+    }
+    CHECK(prismo_fx_type_name(PRISMO_FX_TYPES) == NULL);
+    memcpy(io, src, sizeof(float) * 2 * n);
+    prismo_fx_process(f, PRISMO_FX_REVERB, io, n, knobs, 0.f, 120.f, 20.f, 20000.f);
+    CHECK(memcmp(io, src, sizeof(float) * 2 * n) == 0);
+    float ir[2 * 4800];
+    for (int i = 0; i < 4800; i++) ir[2 * i] = ir[2 * i + 1] = expf(-(float)i / 600.f) * ((i * 7919) % 13 - 6) / 6.f;
+    CHECK(prismo_fx_load_impulse(f, ir, 4800, 2, RATE, 2.f) == 0);
+    memcpy(io, src, sizeof(float) * 2 * n);
+    prismo_fx_process(f, PRISMO_FX_CONVOLVE, io, n, knobs, 1.f, 120.f, 20.f, 20000.f);
+    CHECK(finite_all(io, n));
+    CHECK(prismo_fx_load_impulse(f, NULL, 0, 0, 0.f, 0.f) == 0);
+    prismo_fx_free(f);
+    prismo_fx_free(NULL);
+    free(src);
+    free(io);
+}
+
+/* the host's per-note modulation lands as a matrix route of the same size would */
+static float max_diff(const float *a, const float *b, int n) {
+    float d = 0.f;
+    for (int i = 0; i < n; i++) d = fmaxf(d, fabsf(a[i] - b[i]));
+    return d;
+}
+
+static void test_note_mod(void) {
+    int cutoff = prismo_param_find("f1_cutoff"), level = prismo_param_find("a_level");
+    CHECK(prismo_param_per_note(cutoff) && prismo_param_per_note(level));
+    CHECK(prismo_param_per_note(prismo_param_find("env2_attack")));
+    CHECK(!prismo_param_per_note(prismo_param_find("fx1_mix")) && !prismo_param_per_note(prismo_param_find("f1_type")));
+    CHECK(!prismo_param_per_note(-1) && !prismo_param_per_note(prismo_param_count()));
+    int one = prismo_param_choice(prismo_param_find("mod1_source"), "ONE");
+    int dest_cut = prismo_param_choice(prismo_param_find("mod1_dest"), "F1 CUTOFF");
+    int dest_lvl = prismo_param_choice(prismo_param_find("mod1_dest"), "A LEVEL");
+    CHECK(one > 0 && dest_cut > 0 && dest_lvl > 0);
+    for (int log_param = 0; log_param < 2; log_param++) {
+        prismo *route = prismo_new(48000.f, 512), *host = prismo_new(48000.f, 512), *plain = prismo_new(48000.f, 512);
+        prismo *all[3] = {route, host, plain};
+        for (int k = 0; k < 3; k++) {
+            CHECK(prismo_set_choice(all[k], "f1_type", "LOW 24") == 0);
+            prismo_set_by_id(all[k], "f1_cutoff", 800.f);
+        }
+        /* the route: ONE, -0.3 of the way down; the host: the same, in the parameter's own units */
+        prismo_set_by_id(route, "mod1_source", (float)one);
+        prismo_set_by_id(route, "mod1_dest", (float)(log_param ? dest_cut : dest_lvl));
+        prismo_set_now(route, prismo_param_find("mod1_amount"), log_param ? 0.3f : -0.3f); /* no glide */
+        for (int k = 0; k < 3; k++) prismo_note_on(all[k], 57, 1.f);
+        if (log_param) /* LOG: 0.3 of the octaves from 20 Hz to 20 kHz above 800 Hz */
+            prismo_note_mod(host, 57, cutoff, 800.f * powf(20000.f / 20.f, 0.3f) - 800.f);
+        else
+            prismo_note_mod(host, 57, level, -0.3f * 1.f);
+        prismo_note_mod(plain, 58, cutoff, 5000.f); /* a key not playing: nothing */
+        float *a = play(route, 9600), *b = play(host, 9600), *c = play(plain, 9600);
+        float *d = NULL;
+        CHECK(max_diff(a, b, 2 * 9600) < 1e-4f);
+        if (max_diff(a, b, 2 * 9600) >= 1e-4f) printf("  note mod vs route: %g\n", max_diff(a, b, 2 * 9600));
+        prismo *fresh = prismo_new(48000.f, 512);
+        prismo_set_choice(fresh, "f1_type", "LOW 24");
+        prismo_set_by_id(fresh, "f1_cutoff", 800.f);
+        prismo_note_on(fresh, 57, 1.f);
+        d = play(fresh, 9600);
+        CHECK(max_diff(c, d, 2 * 9600) == 0.f);
+        CHECK(max_diff(a, d, 2 * 9600) > 1e-3f);
+        free(a), free(b), free(c), free(d);
+        prismo_free(fresh);
+        /* the offset ends with its note: the next note starts plain */
+        CHECK(prismo_note_sounding(host, 57) == 1 && prismo_note_sounding(host, 58) == 0 && prismo_note_sounding(host, -1) == 1);
+        prismo_note_off(host, 57);
+        free(play(host, 4800));
+        CHECK(prismo_note_sounding(host, 57) == 1); /* ringing out */
+        free(play(host, 48000 * 3));
+        CHECK(prismo_note_sounding(host, 57) == 0 && prismo_note_sounding(host, -1) == 0);
+        prismo_reset(host), prismo_reset(plain);
+        prismo_note_on(host, 57, 1.f), prismo_note_on(plain, 57, 1.f);
+        prismo_note_mod(plain, 58, cutoff, 1.f);
+        a = play(host, 4800), b = play(plain, 4800);
+        float e = 0.f;
+        for (int i = 0; i < 2 * 4800; i++) e += a[i] * a[i];
+        CHECK(e > 0.f);
+        free(a), free(b);
+        for (int k = 0; k < 3; k++) prismo_free(all[k]);
+    }
+}
+
 int main(void) {
     test_lifetime_and_params();
     test_playing();
@@ -278,6 +408,8 @@ int main(void) {
     test_streams();
     test_tables_later();
     test_every_effect();
+    test_note_mod();
+    test_standalone_effects();
     printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }
