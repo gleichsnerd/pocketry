@@ -1,19 +1,19 @@
-"""Afterglow -- a synthwave band that plays along with you.
+"""Vesper -- a darkwave band that plays along with you.
 
 START sets off drums, bass, arpeggio and pad on four Prism synths; you play
-the lead. The d-pad and A B X Y are eight notes that fit every chord, left
-to right. L1 and R1 held drop or raise them an octave. L2 and R2 take parts
+the lead. The d-pad and A B X Y are eight notes of a dark scale in the band's key,
+left to right. L1 and R1 held drop or raise them an octave. L2 and R2 take parts
 away and bring them in, on the bar.
 
 The sticks are the performance: left bends the note and, pushed up, shakes
 it; right opens and closes every filter up and down, and leans left into a
-big room or right into echoes.
+vast room or right into echoes.
 
 SELECT turns to the SONG page (key, tempo, chords, patterns, lead sound)
 and the SOUND page; MENU has projects and "Bounce" to a WAV.
 
-    python3 examples/afterglow/main.py                    # play it
-    python3 examples/afterglow/main.py --render out.wav   # hear the band without a screen
+    python3 examples/vesper/main.py                    # play it
+    python3 examples/vesper/main.py --render out.wav   # hear the band without a screen
 """
 import json
 import os
@@ -41,9 +41,9 @@ from pocketry.core.ui import (Column, Draw, Grid, KnobCard, Screen, Text, compon
 NOTE_BUTTONS = [b for b, _ in TOWERS]      # lowest note first
 TRACKS = (("pad", "pad"), ("arp", "arp"), ("bass", "bass"), ("kick", "kick"), ("hats", "drums"), ("snare", "drums"))
 # what plays at each level, from L2 to R2
-LEVELS = (("HAZE", {"pad"}), ("GLOW", {"pad", "arp"}), ("ROLL", {"pad", "arp", "bass", "hats"}),
-          ("DRIVE", {"pad", "arp", "bass", "hats", "kick"}), ("FULL", {"pad", "arp", "bass", "hats", "kick", "snare"}))
-START = {"key": 9, "bpm": 96, "chords": 0, "beat": 0, "bass": 0, "arp": 0, "lead": 0, "pump": 0.6, "level": 4}
+LEVELS = (("FOG", {"pad"}), ("DRIP", {"pad", "arp"}), ("STIR", {"pad", "arp", "bass", "hats"}),
+          ("WALK", {"pad", "arp", "bass", "hats", "kick"}), ("NIGHT", {"pad", "arp", "bass", "hats", "kick", "snare"}))
+START = {"key": 9, "bpm": 116, "chords": 0, "beat": 0, "bass": 0, "arp": 0, "lead": 0, "pump": 0.3, "level": 4}
 BEND = 2.0            # semitones at the left stick's edge
 EARLY = 0.2           # seconds before a bar that a new level goes in: ahead of the sequencer's own lookahead
 
@@ -87,7 +87,7 @@ class Band:
         for track in music.sequencer.tracks:
             track.history = None      # the band writes the parts: nothing to undo step by step
         audio.note_slot = "lead"
-        app.project_part("afterglow", lambda: dict(self.state), self._load)
+        app.project_part("vesper", lambda: dict(self.state), self._load)
         app.on_frame(self.frame)
         self.apply()
 
@@ -215,9 +215,8 @@ def Stage(band):
     app, t = use_app(), use_theme()
     scene = use_ref(lambda: Scene(t.color("live"), t.color("accent"))).current
 
-    def watch():
-        moving = band.music.playing or band.held or band.sticks["left"] != (0, 0) or band.sticks["right"] != (0, 0)
-        return app.frame_no // 2 if moving else -1, band.version
+    def watch():       # it rains whether the band plays or not
+        return app.frame_no // 2, band.version
 
     def painter(surf, rect, states) -> None:
         beat = band.beat()
@@ -225,7 +224,7 @@ def Stage(band):
         if band.music.playing and "kick" in LEVELS[band._live_level][1]:
             kick = max(0.0, 1.0 - (beat % 1.0) * 1.6) ** 2
         names = {b: song.NOTES[n % 12] for b, n in zip(NOTE_BUTTONS, song.lead_notes(band.state["key"]))}
-        scene.draw(surf, rect, t.font("xs"), beat * 2, kick, set(band.held), names,
+        scene.draw(surf, rect, t.font("xs"), app.frame_no / 60.0, kick, set(band.held), names,
                    band.sticks["left"][0], band.sticks["right"][1])
 
     return Draw(painter, watch=watch, flex=1)
@@ -365,7 +364,7 @@ def Main(band):
 
 
 def make_app():
-    app = App("Afterglow", HERE)
+    app = App("Vesper", HERE)
     app.undo_buttons = {}      # Y and L1/R1 are notes here; undo stays in the menu
     return app, Band(app)
 

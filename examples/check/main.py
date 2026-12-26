@@ -70,7 +70,8 @@ def build(app, run: checks.Run):
                          "buttons": j.get_numbuttons(), "axes": j.get_numaxes(), "hats": j.get_numhats()})
         status = checks.PASS if not missing else checks.MARGINAL
         extra.append(checks.Result("Buttons", status, "all " + str(len(BUTTONS)) + " found" if not missing else
-                                   f"not found: {', '.join(missing)}", {"mapping": joymap, "pads": pads}))
+                                   f"not found: {', '.join(missing)}", {"mapping": joymap, "pads": pads,
+                                    "known": bool(app.input.device)}))
         app.push(ScreenTest())
 
     # -- the screen
@@ -145,14 +146,17 @@ def build(app, run: checks.Run):
                     return False
                 if ev.button == "A":
                     bump(phase="buttons")
-                    app_.push(ButtonMapper(on_done=buttons_done))
+                    if app_.input.device:       # one Pocketry knows: nothing to ask
+                        buttons_done()
+                    else:
+                        app_.push(ButtonMapper(on_done=buttons_done))
                 elif ev.button == "B":
                     app_.quit()
                 else:
                     return False
                 return True
             return Screen(Column(Text("Pocketry Check", style="title"),
-                                 Text("About five minutes. First it asks for each button, then it measures "
+                                 Text("About five minutes. It asks for each button if it doesn't know this device, then measures "
                                       "everything else by itself: leave it be until it says done.", style="note"),
                                  style="center"),
                           title="CHECK", hints="A start   B quit", on_button=on_button)

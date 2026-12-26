@@ -1,4 +1,4 @@
-"""Afterglow (examples/afterglow) and what it brought to core: known devices
+"""Vesper (examples/vesper) and what it brought to core: known devices
 and analog sticks. The parts the band plays, levels changing on the bar, the
 sticks moving the sound without becoming edits, notes let go whatever
 happens, projects, and a clean, audible mix.
@@ -16,7 +16,7 @@ from unittest import mock
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("PK_AUDIO", "null")
 HERE = Path(__file__).resolve().parent
-APP = HERE.parent / "examples" / "afterglow"
+APP = HERE.parent / "examples" / "vesper"
 sys.path.insert(0, str(HERE.parent))
 
 import pygame  # noqa: E402
@@ -29,9 +29,9 @@ import song  # noqa: E402
 import sounds  # noqa: E402
 import importlib.util  # noqa: E402
 
-spec = importlib.util.spec_from_file_location("afterglow_main", APP / "main.py")
-glow = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(glow)
+spec = importlib.util.spec_from_file_location("vesper_main", APP / "main.py")
+vesper = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(vesper)
 sys.path.remove(str(APP))
 BRICK = "TRIMUI Brick Pro Controller"
 
@@ -105,18 +105,18 @@ class Song(unittest.TestCase):
             lead = song.lead_notes(key)
             self.assertLessEqual({n % 12 for n in lead}, scale)
             self.assertEqual(lead, sorted(set(lead)))
-            self.assertTrue(57 <= lead[0] <= 71)
+            self.assertTrue(55 <= lead[0] <= 69)
 
     def test_chords(self):
-        self.assertEqual([song.chord_name(9, d) for d in (0, 5, 2, 6)], ["Am", "F", "C", "G"])
-        self.assertEqual(len(song.pad_part(9, (5, 6, 0, 0))), 3)   # a repeated chord is held
+        self.assertEqual([song.chord_name(9, d) for d in (0, 5, 3, 4)], ["Am", "F", "Dm", "Em"])
+        self.assertEqual(len(song.pad_part(9, (5, 4, 0, 0))), 3)   # a repeated chord is held
 
 
 class Band(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
-        with mock.patch.object(glow.App, "__init__", autospec=True, side_effect=self._init(glow.App.__init__)):
-            self.app, self.band = glow.make_app()
+        with mock.patch.object(vesper.App, "__init__", autospec=True, side_effect=self._init(vesper.App.__init__)):
+            self.app, self.band = vesper.make_app()
 
     def _init(self, real):
         def init(app, name, app_dir, **kw):
@@ -136,15 +136,15 @@ class Band(unittest.TestCase):
 
     def test_levels_change_on_the_bar(self):
         band = self.band
-        self.assertEqual(self.mutes(), glow.LEVELS[4][1])
+        self.assertEqual(self.mutes(), vesper.LEVELS[4][1])
         with mock.patch.object(type(band.music), "playing", True), \
                 mock.patch.object(band, "beat", return_value=1.0) as beat:
             band.step_level(-1)
             band.frame()
-            self.assertEqual(self.mutes(), glow.LEVELS[4][1])   # mid-bar: not yet
+            self.assertEqual(self.mutes(), vesper.LEVELS[4][1])   # mid-bar: not yet
             beat.return_value = 3.9
             band.frame()
-            self.assertEqual(self.mutes(), glow.LEVELS[3][1])
+            self.assertEqual(self.mutes(), vesper.LEVELS[3][1])
 
     def test_sticks_play_but_do_not_edit(self):
         band, app = self.band, self.app
@@ -199,7 +199,7 @@ class Band(unittest.TestCase):
     def test_screens_draw(self):
         from pocketry.core.ui import Tree
         canvas = pygame.Surface((512, 384))
-        tree = Tree(glow.Main(self.band), self.app)
+        tree = Tree(vesper.Main(self.band), self.app)
         tree.frame(canvas, canvas.get_rect(), force=True)     # as the app does: drawn before any button
         for button in ("SELECT", "SELECT", "SELECT", "X", "R2", "L2"):
             tree.dispatch(InputEvent(button, "press"))

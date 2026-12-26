@@ -365,7 +365,7 @@ Open Font License, their licences beside them in `themes/fonts`).
 | `examples/strings` | The `string` module laid out as engine, envelope, effects and LFO pages, an animated picture of the string drawn with `Draw`, pads. `--render demo.wav` plays a demo without a screen |
 | `examples/fm` | The `fm` module in the same four-part layout, with a diagram of the operator wiring. `--render demo.wav` too |
 | `examples/pocketbox` | The sequencer with three tracks: an FM bass, a string lead, and ZOO, which plays whichever newer engine its ENGINE knob picks (chip, organ, struck, tube, bowed, wavedraw, goose, frogs, CHIMERA's critter and mouth, Prism and Drone with a page of their main controls, and the period instruments: brass, shawm, carnyx, pipes, positive, gurdy, harp, field, forge) with its face, through a harmonizer, grain delay, shimmer and looper; Z.ENV, Z.FX, LOOP and DRAW pages. Locks, swing, chance; a project keeps the ZOO engine. `--render demo.wav` plays the pattern |
-| `examples/afterglow` | A synthwave band that plays along: four Prism synths and sampled drums follow a chosen key, chords and patterns, while the buttons play a lead that fits and the sticks bend it, open the filters and throw echoes. Its own screens and picture. `--render demo.wav` too |
+| `examples/vesper` | A darkwave band that plays along: four Prism synths and sampled drums follow a chosen key, chords and patterns, while the buttons play a lead in the same key and the sticks bend it, open the filters and throw echoes. Its own screens and picture. `--render demo.wav` too |
 | `examples/checklist` | A core-only app with its own service |
 | `examples/check` | Pocketry Check: measures a new handheld, writes a report and the device profile (see above) |
 

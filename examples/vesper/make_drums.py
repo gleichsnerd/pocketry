@@ -1,9 +1,9 @@
-"""Makes Afterglow's drums from sines and noise: samples/kick.wav and
+"""Makes Vesper's drums from sines and noise: samples/kick.wav and
 samples/drums.wav (the rest, end to end), with where each one lies in
 samples/drums.json. Run it after changing a sound; the app only reads the
 files. Needs numpy (the app doesn't).
 
-    python3 examples/afterglow/make_drums.py
+    python3 examples/vesper/make_drums.py
 """
 import json
 import wave
@@ -60,26 +60,26 @@ def gated(x, hold, fall):
 
 def kick():
     x = t(0.42)
-    body = tone(0.42, 190, 47, 0.028) * np.exp(-x / 0.15)
-    click = band(noise(0.42), 1500, 9000) * np.exp(-x / 0.004) * 0.5
+    body = tone(0.42, 165, 43, 0.034) * np.exp(-x / 0.13)
+    click = band(noise(0.42), 900, 5000) * np.exp(-x / 0.005) * 0.6
     return finish(body * 1.6 + click, drive=1.3)
 
 
 def snare():
-    x = t(0.5)
-    shell = (tone(0.5, 250, 182, 0.02) + 0.6 * tone(0.5, 410, 330, 0.015)) * np.exp(-x / 0.09)
-    wires = band(noise(0.5), 900, 9500) * np.exp(-x / 0.11) * 0.8
+    x = t(0.62)
+    shell = (tone(0.62, 205, 148, 0.025) + 0.5 * tone(0.62, 330, 262, 0.02)) * np.exp(-x / 0.1)
+    wires = band(noise(0.62), 700, 6000) * np.exp(-x / 0.13) * 0.8
     dry = shell + wires
-    wet = room(dry, 0.5, 0.3)[:len(dry)]
+    wet = band(room(dry, 0.6, 0.4)[:len(dry)], 150, 4200)
     wet /= np.max(np.abs(wet))
-    return finish(gated(dry * 0.75 + wet * 0.95, 0.25, 0.016)[:int(0.36 * SR)], drive=1.5)
+    return finish(gated(dry * 0.6 + wet * 1.1, 0.34, 0.02)[:int(0.48 * SR)], drive=1.6)
 
 
 def clap():
     x = np.zeros(int(0.35 * SR))
     for at, amp in ((0, .7), (.011, .8), (.023, .9), (.034, 1)):
         i = int(at * SR)
-        n = band(noise(0.3), 700, 5200) * np.exp(-t(0.3) / (0.09 if at > .03 else 0.006)) * amp
+        n = band(noise(0.3), 500, 3600) * np.exp(-t(0.3) / (0.09 if at > .03 else 0.006)) * amp
         x[i:i + len(n)] += n[:len(x) - i]
     return finish(x, 0.75, 1.0)
 
@@ -87,7 +87,7 @@ def clap():
 def hat(decay, sec):
     x = t(sec)
     metal = sum(np.sign(np.sin(2 * np.pi * f * x)) for f in (3170, 4210, 5423, 6270, 7411, 8893))
-    return finish(band(metal * 0.25 + noise(sec), 7000, 15000, 3) * np.exp(-x / decay), 0.6)
+    return finish(band(metal * 0.25 + noise(sec), 5200, 10500, 3) * np.exp(-x / decay), 0.6)
 
 
 def tom(f):
@@ -100,7 +100,7 @@ def tom(f):
 def crash():
     x = t(1.8)
     metal = sum(np.sin(2 * np.pi * f * x + rng.uniform(0, 6)) for f in rng.uniform(2500, 11000, 40)) / 12
-    return finish((band(noise(1.8), 3000, 14000) + metal * 0.6) * np.exp(-x / 0.5), 0.55)
+    return finish((band(noise(1.8), 1800, 8500) + metal * 0.6) * np.exp(-x / 0.5), 0.55)
 
 
 def write(path, x):
@@ -115,7 +115,7 @@ def main():
     OUT.mkdir(exist_ok=True)
     write(OUT / "kick.wav", kick())
     parts = [("snare", snare()), ("clap", clap()), ("hat", hat(0.022, 0.09)), ("open", hat(0.13, 0.4)),
-             ("tom1", tom(155)), ("tom2", tom(116)), ("tom3", tom(84)), ("crash", crash())]
+             ("tom1", tom(124)), ("tom2", tom(92)), ("tom3", tom(66)), ("crash", crash())]
     gap = np.zeros(int(0.01 * SR))
     whole, at, where = [], 0, []
     for name, x in parts:
