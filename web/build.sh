@@ -22,7 +22,7 @@ for m in $MODS; do
   echo "ENTRY($m)" >> build/entries.h
   if [ $m = prism ]; then   # Prism: Prismo Engine (its own package) behind its adapter
     PE=$ROOT/prismo-engine
-    $CC -I$PE/include -Dpk_module_entry=pk_entry_prism -c $ROOT/native/src/prism/prism.c -o build/obj/prism.o
+    $CC -I$PE/include -Dpk_module_entry=pk_entry_prism -c $ROOT/native/src/prismo/prism.c -o build/obj/prism.o
     for s in $(find $PE/src -name '*.c'); do
       o=build/obj/prismo_$(echo ${s#$PE/src/} | tr / _ | sed 's/\.c$//').o
       $CC -I$PE/include -I$PE/src -c $s -o $o
@@ -59,7 +59,7 @@ import base64, json, sys
 from pathlib import Path
 root = Path(sys.argv[1])
 presets = {}
-for folder in sorted((root / "pocketry/audio/presets").iterdir()):
+for folder in sorted((root / "pocketry/audio/presets").iterdir()) + [root / "pocketry/prismo/presets/prism"]:
     if folder.is_dir():
         docs = [json.loads(p.read_text()) for p in sorted(folder.glob("*.json"))]
         presets[folder.name] = [{"name": d["name"], "values": d["values"]} for d in docs]

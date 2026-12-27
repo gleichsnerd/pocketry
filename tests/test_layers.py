@@ -18,7 +18,7 @@ from pocketry.core import App, theme as themes  # noqa: E402
 from pocketry.core.input import InputEvent  # noqa: E402
 from pocketry.core.ui import Screen, Text, component, use_app, use_watch  # noqa: E402
 
-LAYERS = ["core", "audio"]  # each may import the ones before it, never the ones after
+LAYERS = ["core", "audio", "prismo"]  # each may import the ones before it, never the ones after
 
 
 def imported_layers(path: Path, layer: str) -> set:
@@ -73,6 +73,13 @@ class DependencyTests(unittest.TestCase):
                        for n in names):
                     problems.append(str(path.relative_to(ROOT)))
         self.assertEqual(problems, [])
+
+    def test_audio_names_none_of_prismos_modules(self):
+        """The audio layer is anyone's: what Prismo's need of it goes through a Binding."""
+        ids = {"prism", "sampled", "pk_prism", "pk_kit", "pk_sampled", "pk_prismo_fx"}
+        for path in sorted((ROOT / "pocketry" / "audio").rglob("*.py")):
+            said = {n.value for n in ast.walk(ast.parse(path.read_text())) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
+            self.assertEqual(said & ids, set(), path.relative_to(ROOT))
 
     def test_importing_core_loads_nothing_from_other_layers(self):
         code = ("import sys, pocketry.core, pocketry.core.gallery; "

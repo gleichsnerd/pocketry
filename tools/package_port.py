@@ -87,15 +87,15 @@ def add_tree(z: zipfile.ZipFile, src: Path, arc: str, keep=lambda p: True) -> No
         z.write(p, f"{arc}/{rel.as_posix()}")
 
 
-LAYERS = ("core", "audio")  # each may use the ones before it
+LAYERS = ("core", "audio", "prismo")  # each may use the ones before it
 
 
 def detect_layers(app: Path) -> list[str]:
     """Which layers the app imports. Core is always included, and a layer
     brings the ones it builds on."""
     text = app_source(app)
-    used = {layer for layer in LAYERS if re.search(rf"\bpocketry\.{layer}\b", text)}
-    return [layer for layer in LAYERS if layer == "core" or layer in used]
+    used = [i for i, layer in enumerate(LAYERS) if re.search(rf"\bpocketry\.{layer}\b", text)]
+    return list(LAYERS[: max(used, default=0) + 1])
 
 
 ENGINE_LIBS = {"pocketry", "pk_audio"}  # every audio app needs these
@@ -151,11 +151,10 @@ def main() -> None:
         sys.exit(f"{app} has no main.py")
     slug = re.sub(r"[^a-z0-9]+", "-", args.name.lower()).strip("-")
     layers = [x.strip() for x in args.layers.split(",")] if args.layers else detect_layers(app)
-    if "core" not in layers:
-        layers.insert(0, "core")
     unknown = [x for x in layers if x not in LAYERS]
     if unknown:
         sys.exit(f"unknown layer(s): {', '.join(unknown)}")
+    layers = list(LAYERS[: max([LAYERS.index(x) for x in layers], default=0) + 1])  # and what they build on
     if args.with_bench and "audio" not in layers:
         layers.append("audio")
     has_audio = "audio" in layers

@@ -10,8 +10,9 @@ from pathlib import Path
 from test_screens import AppCase
 from test_views import texts
 
-from pocketry.audio.ui.deep import DroneFace, DronePages, PrismPages, drone_pages, prism_pages
+from pocketry.audio.ui.deep import DroneFace, DronePages, drone_pages
 from pocketry.core.input import InputEvent
+from pocketry.prismo import Prismo, PrismPages, prism_pages
 
 SR = 48000
 
@@ -19,6 +20,7 @@ SR = 48000
 class DeepViews(AppCase):
     def setUp(self):
         super().setUp()
+        Prismo(self.audio)
         for lib in ("pk_drone", "pk_prism"):
             self.audio.load_plugin(lib)
         self.audio.add("drone", "dr")

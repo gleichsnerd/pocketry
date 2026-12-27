@@ -1,4 +1,4 @@
-"""Instruments other programs made, read as zones (host/recorded.py) for "sampled" and "kit":
+"""Instruments other programs made, read as zones (recorded.py) for "sampled" and "kit":
 
   .sf2 .sf3   SoundFonts: every preset in one
   .sfz        a text file beside its recordings
@@ -30,10 +30,10 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from .multisample import root_from_name
-from .native import engine_lib
+from ..audio.host.multisample import root_from_name
+from ..audio.host.native import engine_lib
 from .recorded import FORWARD, OFF, SUSTAIN, Zone
-from .samples import Sample, load_sample
+from ..audio.host.samples import Sample, load_sample
 
 KINDS = (".sf2", ".sf3", ".sfz", ".xpm")
 ROOM = 16_000_000                  # floats an instrument may take in memory: 64 MB

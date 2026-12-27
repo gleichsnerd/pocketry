@@ -113,9 +113,9 @@ class Using(AppCase):
         track = made[0]
         self.assertEqual(track.length, 32)                                    # two bars of the loop's sixteenths
         self.assertEqual(self.audio.params[f"{track.slot}.mode"].value, 1)    # sliced onto pads
-        self.assertEqual(len(made), 2)                                        # and its MIDI, on a prism
+        self.assertEqual(len(made), 2)                                        # and its MIDI, on a synth
         midi_track = made[1]
-        self.assertEqual(self.audio.engine.slot(midi_track.slot).module.id, "prism")
+        self.assertEqual(self.audio.engine.slot(midi_track.slot).module.id, "osc")
         self.assertGreater(sum(1 for s in midi_track.steps if s.on), 4)
 
     def test_oneshot_texture_midi(self):

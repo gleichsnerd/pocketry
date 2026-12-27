@@ -37,6 +37,7 @@ from pocketry.audio.sequencing.sequencer import Step  # noqa: E402
 from pocketry.core import App  # noqa: E402
 from pocketry.core.ui import (Column, Draw, Grid, KnobCard, Screen, Text, component, use_app,  # noqa: E402
                               use_ref, use_state, use_theme, use_watch)
+from pocketry.prismo import Prismo  # noqa: E402
 
 NOTE_BUTTONS = [b for b, _ in TOWERS]      # lowest note first
 TRACKS = (("pad", "pad"), ("arp", "arp"), ("bass", "bass"), ("kick", "kick"), ("hats", "drums"), ("snare", "drums"))
@@ -55,6 +56,7 @@ class Band:
     def __init__(self, app):
         self.app, self.state = app, dict(START)
         self.audio = audio = Audio(app, status=None)
+        Prismo(audio)
         audio.load_plugin("pk_prism")
         audio.load_plugin("pk_sampler")
         audio.load_plugin("pk_fx")

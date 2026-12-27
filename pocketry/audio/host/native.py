@@ -472,7 +472,7 @@ class Engine:
     def set_threads(self, threads: int) -> int:
         """Render the mixer's channels on up to 3 threads beside the audio
         thread: the same sound to the bit, sooner, when several channels are
-        dear to play. (Give Prism slots no workers of their own then.)
+        dear to play. (Modules with workers of their own are best given none then.)
         Returns how many run."""
         return self.lib.pk_engine_set_threads(self._h, int(threads))
 

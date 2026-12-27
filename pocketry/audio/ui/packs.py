@@ -61,7 +61,7 @@ def _name(item) -> str:
 def use_loop(music, item, slot: str | None = None, with_midi: bool = True) -> list:
     """A loop onto a track: a new sampler (or `slot`) holding it, sliced on
     the loop's own grid (its BPM from the name; else the tempo becomes the
-    loop's), and its MIDI, if it has one, onto a track playing a prism."""
+    loop's), and its MIDI, if it has one, onto a track playing `audio.synth`."""
     audio = music.audio
     slot = slot or _new_slot(audio, "sampler", _name(item))
     audio.load_sample(slot, item.path)
@@ -74,8 +74,8 @@ def use_loop(music, item, slot: str | None = None, with_midi: bool = True) -> li
 
 
 def use_midi(music, path, slot: str | None = None) -> list:
-    """A MIDI file onto tracks playing `slot` (a new prism if none)."""
-    slot = slot or _new_slot(music.audio, "prism", "midi")
+    """A MIDI file onto tracks playing `slot` (a new `audio.synth` if none)."""
+    slot = slot or _new_slot(music.audio, music.audio.synth, "midi")
     return music.import_midi(path, slot=slot, set_tempo=False)
 
 

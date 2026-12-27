@@ -4,7 +4,7 @@ Sampler) plays across the keys, and "kit" (Prismo Kit) on its pads.
     zones = [Zone(piano_c3, root=48, hi=53), Zone(piano_c4, root=60, lo=54)]
     load_zones(audio.engine, "t1", zones)
 
-A Zone's `sound` is a Sample (host/samples.py), mono or stereo; zones may
+A Zone's `sound` is a Sample (audio/host/samples.py), mono or stereo; zones may
 share one. The engine keeps its own copy, so nothing need be kept here.
 """
 from __future__ import annotations
@@ -41,7 +41,7 @@ class Zone:
 
 
 def pack(magic: float, sounds: list, places: list) -> tuple:
-    """(buffer, how many floats): see native/src/sampled/pack.h."""
+    """(buffer, how many floats): see native/src/prismo/pack.h."""
     head = 3 + 5 * len(sounds) + PLACE * len(places)
     counts = [s.frames * max(1, min(2, _channels(s))) for s in sounds]
     total = head + sum(counts)

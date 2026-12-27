@@ -19,9 +19,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from pocketry.audio.host import instruments, mpc  # noqa: E402
+from pocketry.audio.host import mpc  # noqa: E402
 from pocketry.audio.host.native import Engine  # noqa: E402
-from pocketry.audio.host.recorded import load_layers, load_zones  # noqa: E402
+from pocketry.prismo import instruments  # noqa: E402
+from pocketry.prismo.recorded import load_layers, load_zones  # noqa: E402
 
 SR = 44100
 

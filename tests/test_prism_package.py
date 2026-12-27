@@ -1,5 +1,5 @@
 """Prism is its own package, Prismo Engine (prismo-engine/), played as a Pocketry module through a small
-adapter (native/src/prism/prism.c) over its public API. These keep the two in step."""
+adapter (native/src/prismo) over its public API. These keep the two in step."""
 import shutil
 import subprocess
 import sys
@@ -21,11 +21,12 @@ class PrismPackageTest(unittest.TestCase):
 
     def test_adapter_uses_the_public_api_only(self):
         import re
-        adapter = (ROOT / "native" / "src" / "prism" / "prism.c").read_text()
-        self.assertEqual(sorted(re.findall(r'#include "([^"]+)"', adapter)), ["pocketry.h", "prismo_engine.h"])
+        for name, theirs in (("prism", "prismo_engine.h"), ("fx", "prismo_engine.h"), ("sampled", "prismo_sampler.h"), ("kit", "prismo_kit.h")):
+            adapter = (ROOT / "native" / "src" / "prismo" / f"{name}.c").read_text()
+            self.assertEqual(set(re.findall(r'#include "([^"]+)"', adapter)) - {"pack.h"}, {"pocketry.h", theirs}, name)
 
     def test_factory_patches_match(self):
-        ours = {p.name for p in (ROOT / "pocketry" / "audio" / "presets" / "prism").glob("*.json")}
+        ours = {p.name for p in (ROOT / "pocketry" / "prismo" / "presets" / "prism").glob("*.json")}
         theirs = {p.name for p in (PKG / "presets").glob("*.json")}
         self.assertEqual(ours, theirs)
 

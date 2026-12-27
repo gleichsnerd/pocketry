@@ -41,7 +41,7 @@ from .ui.presets import PresetBrowser, SoundLab  # noqa: F401
 from .ui.tracker import TrackerView  # noqa: F401
 from .host.packs import Pack, PackItem  # noqa: F401
 from .ui.packs import PackBrowser, set_song_from, use_in_drone, use_loop, use_midi, use_oneshot, use_starter  # noqa: F401
-from .ui.deep import DroneFace, DronePages, PrismFace, PrismPages, RouteList, drone_pages, prism_pages  # noqa: F401
+from .ui.deep import DroneFace, DronePages, drone_pages  # noqa: F401
 from .ui.arrange import LockLane, SessionGrid, SongTimeline  # noqa: F401
 from .ui.perform import CpuView, KeysView, PunchPads, ScaleLockView, TuningView  # noqa: F401
 from .host.tuning import Mapping, Tuning  # noqa: F401

@@ -38,7 +38,8 @@ from pocketry.audio import (RATES, GenerateView, MidiTrackView, Music, PatternRo
 from pocketry.audio import PlayerKnobs, PlayerView, SketchPad, TapeDeck, TapeKnobs  # noqa: E402
 from pocketry.audio import (ChipFace, CritterView, FrogsView, GooseView, OrganView, StruckView,  # noqa: E402
                             PresetBrowser, PunchPads, ScaleLockView, VoiceHead, WaveDrawEditor, ModMatrixView, MacroKnobs, WavetableView,
-                            TuningView, CpuView, TrackerView, SoundLab, KeysView, SongTimeline, FillPad, ChainRow, LockLane, SessionGrid, PrismFace, DroneFace)
+                            TuningView, CpuView, TrackerView, SoundLab, KeysView, SongTimeline, FillPad, ChainRow, LockLane, SessionGrid, DroneFace)
+from pocketry.prismo import PrismFace, Prismo  # noqa: E402
 
 KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
 
@@ -330,6 +331,7 @@ def main() -> None:
         return
     app = App("Pocketbox", HERE)
     audio = Audio(app, outputs=int(os.environ.get("PK_OUTPUTS", "2")))
+    Prismo(audio)
     mixer = audio.mixer
     build(audio.engine, audio.params,
           lambda place, name: mixer.channel(place, name) if isinstance(place, int) else mixer.bus(place, name))

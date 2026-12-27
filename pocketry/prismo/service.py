@@ -1,12 +1,19 @@
-"""What a Prism slot holds besides its controls: a sample for any of its
-three oscillators, the noise's sample, drawn LFO shapes and the impulse
-responses of its CONVOLVE effects (see native/src/prism/prism.c).
+"""Prismo in a Pocketry app.
 
-    audio.load_prism_sample("pad", "b", "~/Wurli")        # a folder: a multisample
-    audio.load_prism_sample("pad", "c", "choir.wav")      # one file: all the keys
-    audio.load_prism_noise("pad", "vinyl.wav")
-    audio.set_prism_lfo_shape("pad", 3, [0, 1, 0.2, -1])  # LFO 3's DRAWN shape
-    audio.load_prism_ir("pad", 2, "hall.wav")             # FX 2's impulse response
+    audio = Audio(app)
+    prismo = Prismo(audio)                          # before anything's added
+    audio.load_plugin("pk_prism")
+    audio.add("prism", "pad")
+
+It looks after what a Prism slot holds besides its controls: a sample for
+any of its three oscillators, the noise's sample, drawn LFO shapes and the
+impulse responses of its CONVOLVE effects (native/src/prismo/prism.c).
+
+    prismo.load_sample("pad", "b", "~/Wurli")        # a folder: a multisample
+    prismo.load_sample("pad", "c", "choir.wav")      # one file: all the keys
+    prismo.load_noise("pad", "vinyl.wav")
+    prismo.set_lfo_shape("pad", 3, [0, 1, 0.2, -1])  # LFO 3's DRAWN shape
+    prismo.load_impulse("pad", "hall.wav", fx=2)     # effect 2's impulse response
 
 An oscillator plays its sample once its TYPE is SAMPLE (and the noise
 its sample once NOISE TYPE is SAMPLE); a sample longer than the streaming
@@ -25,14 +32,18 @@ from __future__ import annotations
 import ctypes as C
 import hashlib
 import os
+import time
 from pathlib import Path
 
-MAGIC_TABLE = {"a": 7178.0, "b": 7179.0, "c": 7190.0}
+from ..audio.host.binding import Binding
+
+MAGIC_COMMIT, MAGIC_LATER = 7196.0, {"a": 7197.0, "b": 7198.0, "c": 7199.0}
 MAGIC_SAMPLE, MAGIC_NOISE, MAGIC_LFO, MAGIC_IR, MAGIC_LIMITS = 7191.0, 7192.0, 7193.0, 7194.0, 7195.0
 MAGIC_NOISE_SIDE = 7201.0
 MAGIC_SIDE = 7200.0
 OSCS = ("a", "b", "c")
 PIN_SECONDS = 0.5
+READ_PENDING = 25  # PRISMO_READ_PENDING: wavetables still being made
 
 
 def limits(profile: dict) -> tuple[int, float, int]:
@@ -45,7 +56,8 @@ def limits(profile: dict) -> tuple[int, float, int]:
 def side_of(path, frames: int):
     """(left - right) / 2 of a stereo file, `frames` floats, or None for a mono one (or one that
     reads to another length): what a mixed-down sample lost, for Prism to put back."""
-    from .samples import engine_lib, load_sample
+    from ..audio.host.native import engine_lib
+    from ..audio.host.samples import load_sample
     try:
         st = load_sample(path, stereo=True)
     except (ValueError, OSError):
@@ -57,19 +69,43 @@ def side_of(path, frames: int):
     return out
 
 
-class PrismParts:
-    """The extras of every Prism slot in an Audio, and how they're sent and kept."""
+class Prismo(Binding):
+    """Looks after every Prism in an Audio, and Prismo's convolution."""
+
+    modules = ("prism", "prismo_convolve")
+    project_part = "prism"
+    presets = Path(__file__).resolve().parent / "presets"
 
     def __init__(self, audio):
-        self.audio = audio
-        self.live: dict = {}  # (slot, osc) -> the Zones playing, their samples held (streamed ones map files)
-        self.held: dict = {}  # slot -> {"samples": {osc: [zone dicts]}, "noise": path, "lfo": {n: points}, "irs": {n: path}}
+        super().__init__(audio)  # held: slot -> {"samples": {osc: [zone dicts]}, "noise": path, "lfo": {n: points}, "irs": {n: path}}
+        self.live: dict = {}     # (slot, osc) -> the Zones playing, their samples held (streamed ones map files)
+        audio.bind(self)
+        audio.synth = "prism"
+        audio.app.provide("prismo", self)
 
-    def _slot(self, slot_key: str):
+    def _slot(self, slot_key: str, kind: str = "prism"):
         slot = self.audio.engine.slot(slot_key)
-        if slot.module.id != "prism":
-            raise ValueError(f"{slot_key} is a {slot.module.id} slot, not prism")
+        if slot.module.id != kind:
+            raise ValueError(f"{slot_key} is a {slot.module.id} slot, not {kind}")
         return slot
+
+    def added(self, slot) -> None:
+        if slot.module.id == "prism":
+            self.apply_limits(slot.key)
+
+    def held_samples(self) -> list:
+        return [z.sample for zones in self.live.values() for z in zones]
+
+    # -- an oscillator's wavetable (Audio.load_wavetable) ---------------------------
+    def send_wavetable(self, slot, osc: str, buf, count: int, rate: float) -> None:
+        """Made ready off to the side while the old table plays on, then swapped in."""
+        engine = self.audio.engine
+        buf[0] = MAGIC_LATER[osc]
+        engine.load_sample(slot.index, buf, count, rate)
+        deadline = time.monotonic() + 30.0
+        while engine.readout(slot.index, READ_PENDING) > 0 and time.monotonic() < deadline:
+            time.sleep(0.002)
+        engine.load_sample(slot.index, (C.c_float * 2)(MAGIC_COMMIT, 0.0), 2, rate)
 
     def _part(self, slot_key: str) -> dict:
         return self.held.setdefault(slot_key, {})
@@ -84,9 +120,9 @@ class PrismParts:
         """Give oscillator `osc` a sample: one file (it spans every key), a folder
         or list of files (a multisample, mapped as load_multisample maps them),
         or `zones` (multisample Zones, as made before). None clears it."""
-        from . import multisample as ms
-        from .pitch import detect
-        from .samples import load_sample
+        from ..audio.host import multisample as ms
+        from ..audio.host.pitch import detect
+        from ..audio.host.samples import load_sample
         a = self.audio
         if osc not in OSCS:
             raise ValueError('osc is "a", "b" or "c"')
@@ -236,7 +272,7 @@ class PrismParts:
     # -- the noise's sample -------------------------------------------------------------
     def load_noise(self, slot_key: str, path) -> int:
         """The noise source's sample (looped; NOISE PITCH makes it follow the key). None clears it."""
-        from .samples import load_sample
+        from ..audio.host.samples import load_sample
         a = self.audio
         slot = self._slot(slot_key)
         key = f"{slot_key}:noise"
@@ -322,32 +358,35 @@ class PrismParts:
         self._part(slot_key).setdefault("lfo", {})[str(lfo)] = pts
 
     # -- impulse responses ------------------------------------------------------------------
-    def load_ir(self, slot_key: str, fx: int, path) -> float:
-        """FX slot `fx`'s (1-12) impulse response for CONVOLVE (None clears it); its seconds."""
-        from .samples import load_sample
+    def load_impulse(self, slot_key: str, path, fx: int = 1) -> float:
+        """An impulse response for CONVOLVE (None clears it): a Prism's effect
+        `fx` (1-12), or a "prismo_convolve" slot. Returns its seconds."""
+        from ..audio.host.samples import load_sample
         if not 1 <= fx <= 12:
-            raise ValueError("an FX slot 1-12")
-        slot = self._slot(slot_key)
+            raise ValueError("an effect 1-12")
+        engine = self.audio.engine
+        slot = engine.slot(slot_key)
+        if slot.module.id not in self.modules:
+            raise ValueError(f"{slot_key} is a {slot.module.id} slot: it has no convolution")
         if path is None:
-            buf = (C.c_float * 4)(MAGIC_IR, float(fx - 1), 0.0, 0.0)
-            self.audio.engine.load_sample(slot.index, buf, 4, float(self.audio.engine.sample_rate))
+            engine.load_sample(slot.index, (C.c_float * 4)(MAGIC_IR, float(fx - 1), 0.0, 0.0), 4, float(engine.sample_rate))
             self._part(slot_key).get("irs", {}).pop(str(fx), None)
             return 0.0
         path = str(Path(path).expanduser())
         _uni, most, _threads = limits(self.audio.profile)
-        s = load_sample(path, most + 0.1, stereo=True)   # a stereo IR keeps its two sides
+        s = load_sample(path, most + 0.1, stereo=True)   # a stereo one keeps its two sides
         n = s.frames * (2 if s.channels == 2 else 1)
         buf = (C.c_float * (4 + n))()
         buf[0], buf[1], buf[2], buf[3] = MAGIC_IR, float(fx - 1), float(min(s.channels, 2)), float(s.sample_rate)
         C.memmove(C.addressof(buf) + 16, s.data, 4 * n)
-        self.audio.engine.load_sample(slot.index, buf, 4 + n, float(self.audio.engine.sample_rate))
+        engine.load_sample(slot.index, buf, 4 + n, float(engine.sample_rate))
         self._part(slot_key).setdefault("irs", {})[str(fx)] = path
         return s.frames / s.sample_rate
 
     # -- keeping it ---------------------------------------------------------------------------
-    def capture(self, slot_key: str, relative=None) -> dict:
+    def capture(self, slot_key: str, relative=str) -> dict:
         """The slot's extras as a preset or a project holds them; `relative` turns a path into what's stored."""
-        rel = relative or str
+        rel = relative
         part = self.held.get(slot_key, {})
         out = {}
         if part.get("samples"):
@@ -360,10 +399,10 @@ class PrismParts:
             out["irs"] = {k: rel(p) for k, p in part["irs"].items()}
         return out
 
-    def restore(self, slot_key: str, doc: dict, resolve=None) -> list:
+    def restore(self, slot_key: str, doc: dict, resolve=Path) -> list:
         """Put back what capture gave; returns what couldn't be (as messages)."""
-        from . import multisample as ms
-        res = resolve or (lambda p: Path(p))
+        from ..audio.host import multisample as ms
+        res = resolve
         problems = []
         for osc, zs in (doc.get("samples") or {}).items():
             try:
@@ -384,19 +423,7 @@ class PrismParts:
                 problems.append(f"lfo {n}: {exc}")
         for n, p in (doc.get("irs") or {}).items():
             try:
-                self.load_ir(slot_key, int(n), res(p))
+                self.load_impulse(slot_key, res(p), int(n))
             except (OSError, ValueError, EOFError) as exc:
                 problems.append(f"ir {n}: {exc}")
         return problems
-
-    def dump(self) -> dict:
-        return {k: self.capture(k, self.audio.app.relative) for k in self.held if self.capture(k)}
-
-    def load(self, stored) -> None:
-        for slot_key, doc in (stored or {}).items():
-            try:
-                self._slot(slot_key)
-            except (KeyError, ValueError):
-                continue
-            for msg in self.restore(slot_key, doc, self.audio.app.resolve):
-                self.audio.app.toast(f"Prism {slot_key}: {msg}")

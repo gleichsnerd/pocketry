@@ -1,4 +1,4 @@
-"""Recordings handed over in a pack (host/recorded.py): keys and strengths find
+"""Recordings handed over in a pack (pocketry/prismo/recorded.py): keys and strengths find
 theirs, stereo stays stereo, a kit's pads take them and give them back, a bad
 pack is refused, .ogg is read, and a ready-made step plays in a step's place.
 python3 -m unittest discover -s tests -v
@@ -6,15 +6,13 @@ python3 -m unittest discover -s tests -v
 import ctypes
 import math
 import sys
-import tempfile
 import unittest
-import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from pocketry.audio.host.native import Engine, NativeError  # noqa: E402
-from pocketry.audio.host.recorded import ZONES, Zone, load_layers, load_zones, pack  # noqa: E402
+from pocketry.prismo.recorded import ZONES, Zone, load_layers, load_zones, pack  # noqa: E402
 from pocketry.audio.host.samples import Sample, load_sample  # noqa: E402
 from pocketry.audio.sequencing.clock import Transport  # noqa: E402
 from pocketry.audio.sequencing.sequencer import Sequencer  # noqa: E402
@@ -82,8 +80,7 @@ class Recorded(unittest.TestCase):
             self.e.load_sample(self.s, buf, n, SR)
 
     def test_ogg(self):
-        with zipfile.ZipFile(ROOT / "examples" / "prismo" / "recordings.zip") as z, tempfile.TemporaryDirectory() as tmp:
-            s = load_sample(z.extract("harp-35a.ogg", tmp), stereo=True)
+        s = load_sample(ROOT / "tests" / "data" / "harp-35a.ogg", stereo=True)
         self.assertEqual((s.sample_rate, len(s.data)), (48000, s.frames * 2))
         self.assertGreater(max(map(abs, s.data[:96000])), .05)
 

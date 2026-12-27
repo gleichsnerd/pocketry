@@ -15,14 +15,18 @@ Libraries built, one per instrument so an app ships only what it plays:
   libpk_audio   the audio device (optional: without it apps fall back to a
                 slower Python-driven backend)
   libpk_grain   the granular instrument      (native/src/instruments)
-  libpk_sampled Prismo's sampler             (native/src/sampled over prismo-sampler/)
+  libpk_sampled Prismo's sampler             (native/src/prismo over prismo-sampler/)
   libpk_mpc     Akai MPC plugins, hosted     (native/src/mpc; built everywhere, but plugins only run on Linux)
-  libpk_kit     Prismo's drums               (native/src/kit over prismo-kit/ and prismo-sampler/)
-  libpk_prism   the Prism synth              (native/src/prism over prismo-engine/, its own package)
+  libpk_kit     Prismo's drums               (native/src/prismo over prismo-kit/ and prismo-sampler/)
+  libpk_prism   the Prism synth              (native/src/prismo over prismo-engine/, its own package)
   libpk_osc     the oscillator instrument
   libpk_string  the plucked-string instrument
   libpk_fm      the FM instrument
   libpk_fx      filter, delay and reverb     (native/src/effects)
+  libpk_prismo_fx  Prismo's effects          (native/src/prismo over prismo-engine/)
+
+The four over Prismo's engines (pk_prism, pk_prismo_fx, pk_sampled, pk_kit) are
+GPL-3.0-or-later; --without-prismo leaves them out.
 """
 from __future__ import annotations
 
@@ -109,6 +113,8 @@ def main() -> None:
     host = platform_tag()
     ap.add_argument("--target", default=host)
     ap.add_argument("--module", action="append", default=[], help="extra module .c file")
+    ap.add_argument("--without-prismo", action="store_true",
+                    help="leave out the libraries over Prismo's engines (pocketry.prismo): what's built is MIT alone")
     args = ap.parse_args()
 
     out = ROOT / "pocketry" / "audio" / "_native" / args.target
@@ -128,18 +134,26 @@ def main() -> None:
     threads = [] if windows else ["-lpthread"]  # the engine spreads channels over cores, prism its voices
     jobs = [("pocketry", src / "host" / "engine.c", [], math + threads, True)]
     jobs += [(f"pk_{c.stem}", c, [], math, True) for c in sorted((src / "instruments").glob("*.c"))]
-    # Prism is Prismo Engine (prismo-engine/, its own package) behind a small adapter (native/src/prism/prism.c)
+    # Prismo's engines, each its own package behind a small adapter (native/src/prismo): Prism and the
+    # effects are Prismo Engine
     pe = ROOT / "prismo-engine"
-    jobs += [("pk_prism", [src / "prism" / "prism.c"] + sorted((pe / "src").rglob("*.c")),
+    prismo = [("pk_prism", [src / "prismo" / "prism.c"] + sorted((pe / "src").rglob("*.c")),
               ["-I", str(pe / "include"), "-I", str(pe / "src")], math + threads, True)]
-    # and its drums are Prismo Kit, which plays recordings with Prismo Sampler (native/src/kit/kit.c)
+    prismo += [("pk_prismo_fx", [src / "prismo" / "fx.c"] + sorted((pe / "src").rglob("*.c")),
+                ["-I", str(pe / "include"), "-I", str(pe / "src")], math + threads, True)]
+    # and the drums are Prismo Kit, which plays recordings with Prismo Sampler
     pk, ps = ROOT / "prismo-kit", ROOT / "prismo-sampler"
-    jobs += [("pk_sampled", [src / "sampled" / "sampled.c"] + sorted((ps / "src").glob("*.c")),
+    prismo += [("pk_sampled", [src / "prismo" / "sampled.c"] + sorted((ps / "src").glob("*.c")),
               ["-I", str(ps / "include")], math + threads, True)]
     jobs += [("pk_mpc", [src / "mpc" / "mpc.c"], ["-std=gnu11"], math + (["-ldl"] if args.target.startswith("linux") else []), True)]
-    jobs += [("pk_kit", [src / "kit" / "kit.c"] + sorted((pk / "src").glob("*.c")) + sorted((ps / "src").glob("*.c")),
+    prismo += [("pk_kit", [src / "prismo" / "kit.c"] + sorted((pk / "src").glob("*.c")) + sorted((ps / "src").glob("*.c")),
               ["-I", str(pk / "include"), "-I", str(ps / "include")], math + threads, True)]
     jobs += [(f"pk_{c.stem}", c, [], math, True) for c in sorted((src / "effects").glob("*.c"))]
+    if args.without_prismo:
+        for name, *_rest in prismo:        # nor any built before
+            (out / f"lib{name}{ext}").unlink(missing_ok=True)
+    else:
+        jobs += prismo
     jobs += [("pk_audio", src / "host" / "audio.c", ["-w", "-std=gnu11"],  # third-party header: quiet, and needs POSIX
              [] if windows or args.target.startswith("darwin") else ["-ldl", "-lpthread", "-lm"], False)]
     jobs += [(Path(m).stem, Path(m), [], math, True) for m in args.module]

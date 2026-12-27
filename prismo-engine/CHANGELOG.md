@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- A limiter for the end of a mix: `prismo_limiter_new`, `prismo_limiter_process` and friends.
+  It was the DAW's own; now the DAW and the handheld app share it.
+- Faster: `make bench` takes about two thirds of the time, and patches with a hall reverb
+  save the most. The hall, the 12 and 24 dB, band, notch and formant filters, wavetable reads
+  and unison's copies are worked out four samples at a time or kept from one block to the next.
+- Renders are no longer bit for bit those of 1.3.0. Differences are rounding, below -90 dB,
+  except the hall's: its drift kept time by adding up tiny steps, which rounding pulled off its
+  rate, and now keeps to it. Levels are the same.
+- Worker threads run just under the thread that renders, never over it. A worker ahead of
+  the audio thread on one core could hold it up for a tenth of a second at a time.
+
 ## 1.3.0
 
 - Standalone effects: `prismo_fx_new`, `prismo_fx_process` and friends run any of the

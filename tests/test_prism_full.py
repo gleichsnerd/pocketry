@@ -17,6 +17,8 @@ from test_engines import SR, Synth
 from test_screens import AppCase
 from test_string import peak_hz, rms
 
+from pocketry.prismo import Prismo
+
 SRC = "OFF|ENV 1|ENV 2|ENV 3|LFO 1|LFO 2|LFO 3|LFO 4|VELOCITY|KEY|MACRO 1|MACRO 2|MACRO 3|MACRO 4|NOTE RANDOM|ENV 4|LFO 5|LFO 6|LFO 7|LFO 8|LFO 9|LFO 10|MACRO 5|MACRO 6|MACRO 7|MACRO 8|PRESSURE|PITCH BEND|NOTE RANDOM 2|SLIDE".split("|")
 FX = "OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|UTILITY|CONVOLVE|HALL".split("|")
 WARPS = "OFF|BEND|SYNC|PWM|ASYM|MIRROR|FLIP|QUANTIZE|PHASE DIST|SELF FM|FM|AM|RING|FOLD|DRIVE|LOW-PASS|HIGH-PASS|EVEN/ODD|DEEP FM".split("|")
@@ -991,6 +993,7 @@ class InTheApp(AppCase):
     def setUp(self):
         super().setUp()
         self.audio.backend.stop()
+        self.prismo = Prismo(self.audio)
         self.audio.load_plugin("pk_prism")
         self.audio.add("prism", "pad")
         self.tmpd = tempfile.TemporaryDirectory()
@@ -1006,24 +1009,24 @@ class InTheApp(AppCase):
 
     def test_extras_load_and_come_back_with_the_project(self):
         a = self.audio
-        a.load_prism_sample("pad", "b", self.wav("Keys C4.wav", 261.63, 0.5))
+        self.prismo.load_sample("pad", "b", self.wav("Keys C4.wav", 261.63, 0.5))
         folder = self.d / "multi"
         folder.mkdir()
         for name, hz in (("Wurli C3.wav", 130.81), ("Wurli C5.wav", 523.25)):
             (folder / name).write_bytes(self.wav(name, hz, 0.3).read_bytes())
-        zones = a.load_prism_sample("pad", "c", folder)
+        zones = self.prismo.load_sample("pad", "c", folder)
         self.assertEqual([z.root for z in zones], [48, 72])
-        a.load_prism_noise("pad", self.wav("hum.wav", 60.0, 0.5))
-        a.set_prism_lfo_shape("pad", 7, [0, 1, 0, -1])
-        self.assertGreater(a.load_prism_ir("pad", 2, self.wav("ir.wav", 1000.0, 0.2)), 0.19)
+        self.prismo.load_noise("pad", self.wav("hum.wav", 60.0, 0.5))
+        self.prismo.set_lfo_shape("pad", 7, [0, 1, 0, -1])
+        self.assertGreater(self.prismo.load_impulse("pad", self.wav("ir.wav", 1000.0, 0.2), fx=2), 0.19)
         idx = a.engine.slot("pad").index
         self.assertEqual((a.engine.readout(idx, 8), a.engine.readout(idx, 9)), (1, 2))
-        dumped = a.prism_parts.dump()
+        dumped = self.prismo.dump()
         self.assertEqual(set(dumped["pad"]), {"samples", "noise", "lfo_shapes", "irs"})
-        a.prism_parts.held.clear()
-        a.prism_parts.load(dumped)
-        self.assertEqual(a.prism_parts.capture("pad")["lfo_shapes"], {"7": [0.0, 1.0, 0.0, -1.0]})
-        self.assertEqual(len(a.prism_parts.capture("pad")["samples"]["c"]), 2)
+        self.prismo.held.clear()
+        self.prismo.load(dumped)
+        self.assertEqual(self.prismo.capture("pad")["lfo_shapes"], {"7": [0.0, 1.0, 0.0, -1.0]})
+        self.assertEqual(len(self.prismo.capture("pad")["samples"]["c"]), 2)
 
     def test_a_stereo_file_plays_in_stereo(self):
         a = self.audio
@@ -1035,7 +1038,7 @@ class InTheApp(AppCase):
             w.setnchannels(2), w.setsampwidth(2), w.setframerate(SR), w.writeframes(pcm.tobytes())
 
         def sides():
-            a.load_prism_sample("pad", "a", path)
+            self.prismo.load_sample("pad", "a", path)
             for k, v in dict(a_type=1, a_level=0.8, f1_type=0, a_random=0.0, b_level=0.0).items():
                 a.params.set(f"pad.{k}", v)
             idx = a.engine.slot("pad").index
@@ -1066,7 +1069,7 @@ class InTheApp(AppCase):
 
     def test_a_preset_carries_them(self):
         a = self.audio
-        a.load_prism_sample("pad", "a", self.wav("tone.wav", 440.0, 0.4))
+        self.prismo.load_sample("pad", "a", self.wav("tone.wav", 440.0, 0.4))
         a.params.set("pad.a_type", 1)
         a.load_wavetable("pad", "Bell", osc="c")
         doc = a.presets.capture("pad")
@@ -1075,21 +1078,21 @@ class InTheApp(AppCase):
         from pocketry.audio.host.presets import Preset
         path = self.d / "p.json"
         path.write_text(json.dumps({**doc, "name": "p"}))
-        a.prism_parts.load_sample("pad", "a", None)
-        self.assertNotIn("samples", a.prism_parts.capture("pad"))
+        self.prismo.load_sample("pad", "a", None)
+        self.assertNotIn("samples", self.prismo.capture("pad"))
         self.assertEqual(a.presets.load("pad", Preset("p", "prism", path, False)), [])
-        self.assertEqual(len(a.prism_parts.capture("pad")["samples"]["a"]), 1)
+        self.assertEqual(len(self.prismo.capture("pad")["samples"]["a"]), 1)
 
     def test_the_device_profile_limits_unison(self):
-        from pocketry.audio.host import prism_parts
-        self.assertEqual(prism_parts.limits({"prism": {"max_unison": 4, "max_ir_seconds": 1.5, "threads": 2}}), (4, 1.5, 2))
-        uni, ir, threads = prism_parts.limits({})
+        from pocketry.prismo.service import limits
+        self.assertEqual(limits({"prism": {"max_unison": 4, "max_ir_seconds": 1.5, "threads": 2}}), (4, 1.5, 2))
+        uni, ir, threads = limits({})
         self.assertEqual((uni, ir), (16, 12.0))   # long impulses are taken in two stages now
         self.assertTrue(0 <= threads <= 3)                          # one less than the cores, at most three
 
     def test_streamed_voices_on_workers(self):
         a = self.audio
-        a.load_prism_sample("pad", "a", self.wav("long.wav", 220.0, 12.0))
+        self.prismo.load_sample("pad", "a", self.wav("long.wav", 220.0, 12.0))
         for k, v in (("a_type", 1), ("f1_type", 0), ("a_unison", 16)):
             a.params.set(f"pad.{k}", v)
         idx = a.engine.slot("pad").index
@@ -1109,7 +1112,7 @@ class InTheApp(AppCase):
     def test_a_long_sample_streams(self):
         a = self.audio
         long = self.wav("long.wav", 220.0, 12.0)
-        a.load_prism_sample("pad", "a", long)
+        self.prismo.load_sample("pad", "a", long)
         self.assertIn("pad:a", a._sample_streams)
         a.params.set("pad.a_type", 1)
         a.params.set("pad.f1_type", 0)

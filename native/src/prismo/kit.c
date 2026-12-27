@@ -5,7 +5,7 @@
  * p1_level, p1_tune ... p16_choke, in the engine's own units and at its starting kit's
  * values. Pocketry has its own sequencer and mixer, so the kit's are left alone.
  *
- * load_sample takes a pack of recordings (../sampled/pack.h, magic 7421), whose places are a pad's
+ * load_sample takes a pack of recordings (pack.h, magic 7421), whose places are a pad's
  * layers: sound, pad (0..15), softest, hardest (0..1), its turn among those as hard (0: none). A pad
  * with recordings plays them in place of its own sound; an empty pack gives every pad its own back.
  *
@@ -13,7 +13,7 @@
  */
 #include "pocketry.h"
 #include "prismo_kit.h"
-#include "../sampled/pack.h"
+#include "pack.h"
 
 #include <stdio.h>
 #include <stdlib.h>

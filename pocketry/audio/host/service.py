@@ -20,7 +20,6 @@ import logging
 import os
 import re
 import threading
-import ctypes as C
 import time
 from pathlib import Path
 
@@ -87,6 +86,8 @@ class Audio:
         self._sustained_fan: list = []
         self.tunings: dict = {}   # slot key -> (Tuning, root): see set_tuning
         self.polyphony: dict = {}  # slot key -> voices it may use: see set_polyphony
+        self.bindings: dict = {}  # module id -> the Binding that looks after it: see bind
+        self.synth = "osc"        # the module played by what needs a synth and isn't given one (packs' MIDI)
         app.settings.define("midi.mpe", False)  # see the mpe property
         app.settings.define("chimera.rate", str(self.profile.get("chimera", {}).get("rate", "auto")))  # see chimera_rate
         self.mpe_bend_range = 48.0  # semitones at full travel on a note's own channel (the MPE default)
@@ -134,9 +135,6 @@ class Audio:
         app.project_part("multisamples", self._dump_multisamples, self._load_multisamples)
         app.project_part("modmatrix", lambda: self.mod.to_dict(), lambda d: self.mod.load(d))
         app.project_part("wavetables", self._dump_wavetables, self._load_wavetables)
-        from .prism_parts import PrismParts
-        self.prism_parts = PrismParts(self)
-        app.project_part("prism", self.prism_parts.dump, self.prism_parts.load)
         app.project_part("drone_samples", self._dump_drone_samples, self._load_drone_samples)
         app.project_part("tunings", self._dump_tunings, self._load_tunings)
         app.project_part("keys", lambda: {"zones": [dict(z) for z in self.key_zones], "chord": self.chord_keys},
@@ -190,22 +188,22 @@ class Audio:
             self.engine.set_tuning(slot.index, t.offsets(root) if t else None)
         if slot.key in self.polyphony:
             self.engine.set_polyphony(slot.index, self.polyphony[slot.key])
-        if module_id == "prism":  # this device's limits (its profile's "prism" part)
-            self.prism_parts.apply_limits(slot.key)
+        binding = self.bindings.get(module_id)
+        if binding is not None:
+            binding.added(slot)
         return slot
 
-    # -- Prism's extras (host/prism_parts.py) ----------------------------------
-    def load_prism_sample(self, slot_key: str, osc: str, files, roots: dict | None = None) -> list:
-        return self.prism_parts.load_sample(slot_key, osc, files, roots)
-
-    def load_prism_noise(self, slot_key: str, path) -> int:
-        return self.prism_parts.load_noise(slot_key, path)
-
-    def set_prism_lfo_shape(self, slot_key: str, lfo: int, points) -> None:
-        self.prism_parts.set_lfo_shape(slot_key, lfo, points)
-
-    def load_prism_ir(self, slot_key: str, fx: int, path) -> float:
-        return self.prism_parts.load_ir(slot_key, fx, path)
+    def bind(self, binding) -> None:
+        """Let a Binding (host/binding.py) look after the modules it names:
+        what they're told when they're added, and the sounds and drawings
+        they hold besides their controls, in presets and projects. Bind it
+        before adding them; pocketry.prismo's is one."""
+        for module_id in binding.modules:
+            self.bindings[module_id] = binding
+        if binding.presets is not None:
+            self.presets.factory.append(Path(binding.presets))
+        if binding.project_part:
+            self.app.project_part(binding.project_part, binding.dump, binding.load)
 
     # -- CPU -----------------------------------------------------------------
     def cpu(self) -> dict:
@@ -475,7 +473,7 @@ class Audio:
 
     def _load_wavetables(self, stored) -> None:
         for key, rel in (stored or {}).items():
-            slot, _, osc = key.partition(":")              # "pad:b": prism's second oscillator
+            slot, _, osc = key.partition(":")              # "pad:b": a second oscillator's
             try:
                 self.load_wavetable(slot, rel if "/" not in rel and "\\" not in rel and not rel.lower().endswith(".wav")
                                     else self.app.resolve(rel), osc=osc or "a")
@@ -507,8 +505,8 @@ class Audio:
     # -- wavetables --------------------------------------------------------------------
     def load_wavetable(self, slot_key: str, table, frame: int | None = None, osc: str = "a") -> int:
         """Put a wavetable (a factory name or a WAV path, see host/wavetables.py)
-        into a "wavetable" slot, or a "prism" slot's oscillator `osc` ("a" or
-        "b"). Returns how many frames it has."""
+        into a "wavetable" slot, or the oscillator `osc` ("a", "b" or "c") of a
+        module with several. Returns how many frames it has."""
         from . import wavetables as wt
         if osc not in ("a", "b", "c"):
             raise ValueError('osc is "a", "b" or "c"')
@@ -516,19 +514,13 @@ class Audio:
         sample = load_sample(path)
         buf, n, count = wt.pack(sample, frame or wt.frame_length(path))
         slot = self.engine.slot(slot_key)
-        if slot.module.id == "prism":
-            # made ready off to the side (7197-7199) while the old table plays on, then swapped in (7196)
-            buf[0] = {"a": 7197.0, "b": 7198.0, "c": 7199.0}[osc]
+        binding = self.bindings.get(slot.module.id)
+        if binding is not None:
+            binding.send_wavetable(slot, osc, buf, n, float(sample.sample_rate))
+        elif osc == "a":
             self.engine.load_sample(slot.index, buf, n, float(sample.sample_rate))
-            deadline = time.monotonic() + 30.0
-            while self.engine.readout(slot.index, 25) > 0 and time.monotonic() < deadline:
-                time.sleep(0.002)
-            commit = (C.c_float * 2)(7196.0, 0.0)
-            self.engine.load_sample(slot.index, commit, 2, float(sample.sample_rate))
         else:
-            if osc in ("b", "c"):
-                buf[0] = wt.MAGIC + (1.0 if osc == "b" else 12.0)
-            self.engine.load_sample(slot.index, buf, n, float(sample.sample_rate))
+            raise ValueError(f"{slot_key} has one oscillator, or needs its Binding")
         self.wavetables[slot_key if osc == "a" else f"{slot_key}:{osc}"] = str(path)
         return count
 
@@ -1577,7 +1569,8 @@ class Audio:
         if self._streams is not None:
             self._streams.stop()  # before the engine: its loader reads into the engine's pool
         held = list(self.samples.values()) + [z.sample for zs in self.multisamples.values() for z in zs]
-        held += [z.sample for zs in self.prism_parts.live.values() for z in zs]
+        for binding in {id(b): b for b in self.bindings.values()}.values():
+            held += binding.held_samples()
         for sample in held:  # streamed samples map their cached files: let them go
             if hasattr(sample, "close"):
                 sample.close()

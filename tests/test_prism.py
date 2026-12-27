@@ -124,10 +124,13 @@ if __name__ == "__main__":
 
 from test_screens import AppCase  # noqa: E402
 
+from pocketry.prismo import Prismo  # noqa: E402
+
 
 class PrismInTheApp(AppCase):
     def setUp(self):
         super().setUp()
+        Prismo(self.audio)
         self.audio.load_plugin("pk_prism")
         self.audio.add("prism", "pad")
 

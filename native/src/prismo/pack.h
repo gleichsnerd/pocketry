@@ -1,5 +1,5 @@
 /* pack.h -- several recordings and where each plays, handed over in one load_sample buffer
- * (pocketry/audio/host/recorded.py writes them):
+ * (pocketry/prismo/recorded.py writes them):
  *
  *   [0] the magic number   [1] sounds   [2] places
  *   a sound:  its first float, as two numbers (whole 65536s, then the rest), frames, channels, rate
