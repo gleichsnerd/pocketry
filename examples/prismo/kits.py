@@ -13,6 +13,8 @@ SHORT = ("Kk", "Rm", "Sn", "Cp", "Ch", "Oh", "Lt", "Mt", "Ht", "Cr", "Rd", "Cb",
 FIRST = 36                                   # the kick's note
 PLAY = (0, 2, 3, 13, 4, 5, 12, 9)            # what the eight buttons play
 KITS = (
+    ("Real drums", "all.decay=10 all.tune=0 all.vel_amp=.6 volume=6.5"),
+    ("Real hand drums", "all.decay=10 all.tune=0 all.vel_amp=.6 volume=6.5"),      # recordings (tapes.py)
     ("Plain", ""),
     ("Deep", "all.tune=-3 kick.tune=-5 kick.level=2 kick.tone=.35 snare.tune=-4 snare.decay=.5 all.cutoff=9000 all.filter=1 "
              "closedhat.level=-3 openhat.level=-3 kick.filter=0 volume=-0.8"),

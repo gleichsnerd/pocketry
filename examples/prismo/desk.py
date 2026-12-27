@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 River Gleichsner and the Prismo contributors
 """Prismo's song and the band that plays it: seven tracks (Prismo Kit and six
-Prisms), sixteen patterns each, and a song of parts that each say which
+that play a Prism sound or a recording), sixteen patterns each, and a song of parts that each say which
 pattern every track plays. There is always at least one part, and what's on
 screen is always a part's, so there is one answer to "what am I editing?".
 
@@ -12,6 +12,8 @@ Voice is a track of the song: one lane, or the drums' sixteen together.
 from __future__ import annotations
 
 import copy
+import json
+import logging
 import math
 import os
 import random
@@ -20,26 +22,34 @@ import threading
 import time
 from pathlib import Path
 
+import freeze
 import kits
+import tapes
+from live import Live
 from player import DOTS, SCALES, TOYS, Player
 from studio import BLEND, Dial, HUES, LIGHT, MOTION, PLAYER, SHAPE, SPACE, SURPRISE, WAVE, Studio, library, percent, shares
 from waves import Waves
 
 from pocketry.audio import Audio, Music
 from pocketry.audio.host.mixer import fader_db, fader_position
+from pocketry.audio.host.recorded import load_layers, load_zones
 from pocketry.audio.sequencing.sequencer import PATTERN_NAMES, SongEntry, Step
 
+log = logging.getLogger("pocketry")
 HERE = Path(__file__).resolve().parent
 NOTES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 SONG, GRID, CLOSE, SOUND, MIX = PAGES = ("Song", "Grid", "Notes", "Sound", "Mix")
 VIEWS = (WAVE, LIGHT, SHAPE, MOTION, SPACE, BLEND, PLAYER)
+TAPE, TOUCH = "Tape", "Touch"
+TAPE_VIEWS = (TAPE, TOUCH, PLAYER)         # what a recording has in their place
 CORNERS = ("Dark drone", "Glass keys", "Growling bass", "Voices")
 OLD = ("prismo-tracks", "prismo-pocket")     # the two apps this one was, whose things it takes in
 SYNTHS, PATTERNS, WINDOW = 6, 16, 16
 TINTS = ((0xff, 0xe6, 0x00), HUES[WAVE], HUES[SHAPE], HUES[MOTION], HUES[LIGHT], HUES[SPACE], (0xff, 0x4b, 0xe1))
-GROUPS = ("Yours", "Bass", "Keys", "Pad", "Lead", "Pluck", "Effect")
+GROUPS = ("Yours", "Real", "Bass", "Keys", "Pad", "Lead", "Pluck", "Effect")
 FACTORY = {"Reese": ("Bass", "Growling bass"), "Wobble": ("Bass", "Wobble"), "Glass pad": ("Pad", "Glass pad"),
            "Wide saws": ("Lead", "Wide saws"), "Pluck": ("Pluck", "Pluck"), "Comb bell": ("Keys", "Bell")}
+LOW = ("Upright piano", "Grand piano", "Pipe organ", "Harp", "Saxophone", "Harmonica", "Marimba", "Vibraphone", "Strumstick")
 OCTAVES = {"Bass": 1, "Pad": 3, "Keys": 3, "Lead": 4, "Pluck": 3, "Effect": 3}
 START = (("Bass", "Round bass"), ("Pad", "Film strings"), ("Keys", "Glass keys"), ("Lead", "Soft flute"),
          ("Pluck", "Echo pluck"), ("Pad", "Voices"))
@@ -79,10 +89,19 @@ class Voice:
         self.pad = 0
         self.toy = Player()      # what can play it by itself
         self.lane = 0            # the drum lane the cursor's on
+        self.source = None       # a recording it plays in place of a synth sound (tapes.py)
+        self.asked = 0           # counts changes of recording, so a slow one can't arrive late
+        self.frozen = False      # it's meant to be playing ready-made sound
+        self.ready: dict = {}    # what's ready-made: {what a step asks: its note}
+        self.freezing = None     # how far along that is, "3 of 20"
 
     @property
     def slot(self) -> str:
         return self.slots[0]
+
+    @property
+    def chopped(self) -> bool:
+        return bool(self.source and self.source.get("chops"))
 
     @property
     def length(self) -> int:
@@ -98,7 +117,8 @@ class Voice:
 
 class ToyPlayer:
     """Gives the engine what a track's toy plays, as Pocketry's sequencer asks for it:
-    while the Player picture is open the toy has the track, in place of its pattern."""
+    while the Player picture is open the toy has the track, in place of its pattern. It's
+    also where playing live is kept in time (live.py)."""
     kind, slot = "TOY", None
 
     def __init__(self, desk):
@@ -112,6 +132,7 @@ class ToyPlayer:
 
     def advance(self, seq, until) -> None:
         v, t = self.desk.toying, seq.transport
+        self.desk.live.advance(seq, until)
         if v is None or not t.playing:
             self.upto = None
             return
@@ -136,7 +157,9 @@ class Desk:
         self.audio = audio = Audio(app, status=None)
         audio.load_plugin("pk_prism")
         audio.load_plugin("pk_kit")
+        audio.load_plugin("pk_sampled")
         audio.load_plugin("pk_fx")
+        audio.load_plugin("pk_fxtime")
         audio.load_plugin("pk_hall")
         # seven channels on three cores, the fourth left for the screen; so each Prism keeps to one
         if audio.engine.set_threads(min(2, (os.cpu_count() or 1) - 1)):
@@ -147,6 +170,10 @@ class Desk:
             audio.add("kit", "kick", 7)
             for n in range(SYNTHS):
                 audio.add("prism", f"t{n + 1}", n + 1)
+                audio.add("sampled", f"r{n + 1}", n + 1)      # a recording, when it has one
+                audio.add("sampled", f"f{n + 1}", n + 1)      # what's frozen
+                for pid, x in {"vel_amp": 0, "amp_attack": 0, "amp_release": .02, "polyphony": 24, "quality": 0}.items():
+                    audio.params.set(f"f{n + 1}.{pid}", x)
             audio.mixer.channel(0, "kit_ch")
             audio.mixer.channel(7, "kick_ch")
             for n in range(SYNTHS):
@@ -157,6 +184,7 @@ class Desk:
             audio.mixer.bus("b", "room_bus")
             audio.add("comp", "glue", "master")
             audio.add("limiter", "ceiling", "master")
+            audio.add_punch_in("punch")
             for n in range(SYNTHS):
                 audio.set_polyphony(f"t{n + 1}", VOICES)
         self.params = audio.params
@@ -169,6 +197,8 @@ class Desk:
         self.voices += [Voice(n + 1, [music.add_track(f"t{n + 1}", f"t{n + 1}", patterns=PATTERNS)], (f"t{n + 1}",),
                               (f"t{n + 1}_ch",)) for n in range(SYNTHS)]
         specs = {p.id: p for p in audio.engine.slot("t1").module.params}
+        self.tape_specs = {p.id: p for p in audio.engine.slot("r1").module.params}
+        self.tapes = tapes.Tapes(app.user_dir / "cache")
         self.kit_specs = {p.id: p for p in audio.engine.slot("kit").module.params}
         self.studio = Studio(specs)
         self.sounds = [(g, n, self.studio.clean(v)) for g, n, v in library()]
@@ -178,6 +208,7 @@ class Desk:
         self.waves = Waves(self.studio)
         self.corners = [(n, next(x for g, m, x in self.sounds if m == n)) for n in CORNERS]
         self.light, self.corner = (.5, .5), 0
+        self.live = Live(self)
         self.toying = None            # the track its toy is playing
         # where we are
         self.page, self.view, self.kitview = GRID, WAVE, 0
@@ -189,6 +220,11 @@ class Desk:
         self.hands = False            # the buttons play notes
         self.writing = False          # and what they play is written
         self.version = 0
+        self.patient = False          # wait for what's done beside (tests)
+        self.closed = False
+        self._handing = threading.Lock()
+        self.when_in = None           # what to do when a recording's been read
+        self._kit = ""                # the recorded kit the drums have
         self.scale, self.key, self.pump = 5, 9, .55
         self.held: dict = {}
         self.played: list = []        # [voice, key, when, until or None], for the pictures
@@ -210,6 +246,7 @@ class Desk:
         app.project_part("desk", self.to_dict, self.load)
         app.on_frame(self.frame)
         app.on_shutdown(self.waves.engine.close)
+        app.on_shutdown(lambda: setattr(self, "closed", True))
 
     # -- where we are ------------------------------------------------------------------------
     @property
@@ -308,6 +345,12 @@ class Desk:
             v.toy.toy = TOYS[(TOYS.index(v.toy.toy) + 1) % len(TOYS)]
             self.touch()
             return
+        if v.source:
+            if v.source["kind"] == "mine":
+                self.set_way((tapes.way_of(v.source) + 1) % len(tapes.WAYS))
+            else:
+                self.step_sound(1)
+            return
         names, now = self.studio.kinds(v.sound, self.view)
         if names:
             k = (now + 1) % len(names) if now is not None else 0
@@ -321,6 +364,8 @@ class Desk:
             return f"corner {self.corner + 1}"
         if self.view == PLAYER:
             return self.voice.toy.toy
+        if self.voice.source:
+            return tapes.WAYS[tapes.way_of(self.voice.source)].lower() if self.voice.source["kind"] == "mine" else "a real one"
         names, now = self.studio.kinds(self.voice.sound, self.view)
         return names[now] if names and now is not None else ""
 
@@ -393,6 +438,8 @@ class Desk:
     # -- steps ----------------------------------------------------------------------------------------
     def keys(self, voice: Voice, lo: int = 12, hi: int = 120) -> list:
         """The notes of the key in a range."""
+        if voice.chopped:
+            return list(range(tapes.FIRST, tapes.FIRST + len(voice.source["chops"])))
         s = SCALES[self.scale][1]
         return [n for n in range(lo, hi) if (n - self.key) % 12 in s]
 
@@ -409,6 +456,10 @@ class Desk:
         v = voice or self.voice
         if v.drums:
             return [kits.FIRST + n for n in kits.PLAY]
+        if v.chopped:
+            n = len(v.source["chops"])
+            first = tapes.FIRST + (8 if v.octave > 3 and n > 8 else 0)
+            return [min(tapes.FIRST + n - 1, first + i) for i in range(8)]
         s, low = SCALES[self.scale][1], 12 * (v.octave + 1) + self.key
         return [min(127, low + i // len(s) * 12 + s[i % len(s)]) for i in range(8)]
 
@@ -501,6 +552,8 @@ class Desk:
             for r in self.rows():
                 st = t.steps[r]
                 if st.on:
+                    if v.chopped:
+                        octave = False
                     to = [max(12, min(119, n + 12 * by)) if octave else self.near(n, by) for n in st.notes]
                     t.edit(r, merge=False, notes=sorted(set(to)))
         st = t.steps[self.row]
@@ -636,6 +689,7 @@ class Desk:
 
     def play(self, song: bool) -> None:
         self.stop()
+        self.live.clear()
         self.sync()
         self.seq.song_mode = song
         if song:
@@ -644,6 +698,7 @@ class Desk:
         self.version += 1
 
     def stop(self) -> None:
+        self.live.hush()
         if self.music.playing:
             self.music.stop()
         self.played = [n for n in self.played if n[3] is None]
@@ -722,7 +777,184 @@ class Desk:
     def all_sounds(self) -> list:
         """[(group, name, values, or a preset)], yours first."""
         yours = [("Yours", p.name, p) for p in self.audio.presets.list("prism") if not p.factory]
-        return yours + sorted(self.sounds, key=lambda s: GROUPS.index(s[0]))
+        yours += [("Yours", f.stem, f) for f in sorted(self.tape_dir.glob("*.json"))]
+        real = [("Real", n, {"source": {"kind": "real", "name": n}}) for n in self.tapes.real]
+        return yours + real + sorted(self.sounds, key=lambda s: GROUPS.index(s[0]))
+
+    @property
+    def tape_dir(self) -> Path:
+        return self.app.user_dir / "presets" / "recorded"
+
+    def specs_of(self, voice: Voice) -> dict:
+        return self.kit_specs if voice.drums else self.tape_specs if voice.source else self.studio.specs
+
+    def sound_of(self, entry) -> tuple:
+        """(values, a recording or None) of one of all_sounds."""
+        v = entry[2]
+        if isinstance(v, Path):
+            try:
+                doc = json.loads(v.read_text())
+                return {k: float(x) for k, x in doc["values"].items() if k in self.tape_specs}, doc["source"]
+            except (OSError, ValueError, KeyError):
+                self.app.toast("That sound can't be read")
+                return {}, None
+        if isinstance(v, dict) and "source" in v:
+            return self.tapes.base(v["source"]), v["source"]
+        return self.values_of(entry), None
+
+    def set_source(self, voice: Voice, source: dict | None) -> None:
+        """Point a track at a recording, or back at its synth. The recording's read beside the music."""
+        if source == voice.source:
+            return
+        was, voice.source = voice.source, copy.deepcopy(source)
+        voice.asked += 1
+        with self.app.history.paused():             # the slot it leaves goes back to plain, so nothing of it lingers
+            if bool(was) != bool(source):
+                specs = self.tape_specs if was else self.studio.specs
+                for pid in voice.sound:
+                    self.params.set(f"{voice.slot}.{pid}", specs[pid].default)
+                voice.sound = {}
+        voice.slots = (f"{'r' if source else 't'}{voice.i}",)
+        with self.seq._lock:
+            voice.lanes[0].slot = voice.slot
+        self.audio.engine.all_notes_off(slot=self.audio.engine.slot(f"{'r' if was else 't'}{voice.i}").index)
+        if source is None:
+            self._empty(f"r{voice.i}", lambda: voice.source is None)
+            return
+        asked, slot = voice.asked, voice.slot
+        self.audio.loading.add(slot)
+
+        def get():
+            try:
+                if not self.patient:
+                    time.sleep(.12)                  # someone going down the list hasn't chosen this one
+                if voice.asked != asked:
+                    return
+                zones = self.tapes.zones(source, self.app.resolve)
+                with self._handing:                  # one at a time, and only what's still wanted
+                    if voice.asked == asked:
+                        load_zones(self.audio.engine, slot, zones)
+            except (OSError, ValueError, KeyError, EOFError) as exc:
+                log.warning("recording: %s", exc)
+                self.app.toast(f"{source.get('name') or Path(source['path']).name} can't be read")
+            finally:
+                if voice.asked == asked:
+                    self.audio.loading.discard(slot)
+                    if self.when_in:
+                        self.when_in()
+                    self.when_in = None
+                self.version += 1
+        self._beside(get)
+
+    def _empty(self, slot: str, still) -> None:
+        """Give back the memory a slot's recordings had, if nothing's come to want it since."""
+        def go():
+            with self._handing:
+                if still():
+                    load_zones(self.audio.engine, slot, [])
+        self._beside(go)
+
+    def _beside(self, fn) -> None:
+        """Off to the side, so the picture and the music go on. (In tests, there and then.)"""
+        if self.patient:
+            fn()
+        else:
+            threading.Thread(target=fn, name="prismo-beside", daemon=True).start()
+
+    def set_way(self, way: int) -> None:
+        """Another way to play a recording of yours: across the notes, going round, or cut in pieces."""
+        v = self.voice
+        source = self.tapes.way(v.source, way, self.app.resolve(v.source["path"]))
+        self.become(v, {**v.sound, "amp_release": self.tapes.base(source)["amp_release"]}, tapes.WAYS[way].lower(), source=source)
+        self.settle()
+
+    def bring(self, path: Path) -> None:
+        """A recording of yours onto the track: kept with the app, so a song never loses it."""
+        v = self.voice
+        try:
+            home = self.app.user_dir / "recordings"
+            to = home / path.name
+            if home not in path.parents and not (to.is_file() and to.stat().st_size == path.stat().st_size):
+                home.mkdir(parents=True, exist_ok=True)
+                n = 2
+                while to.exists():
+                    to, n = home / f"{path.stem} {n}{path.suffix}", n + 1
+                shutil.copy2(path, to)
+            elif home in path.parents:
+                to = path
+            source = self.tapes.source_for(to, self.app.relative(to))
+        except (OSError, ValueError, EOFError) as exc:
+            log.warning("recording: %s", exc)
+            self.app.toast("That can't be read")
+            return
+        v.octave = min(5, max(1, int(source["note"]) // 12 - 1))
+        self.become(v, self.tapes.base(source), f"to {path.stem}", name=path.stem, group="Recording", source=source, edited=False)
+        self.settle()
+
+    # -- frozen tracks -----------------------------------------------------------------------------------------
+    def freeze(self, voice: Voice) -> None:
+        """Make a track's sounds beforehand, beside the music; it changes over when they're all there."""
+        bpm, t = self.music.transport.bpm, voice.lanes[0]
+        steps = freeze.wanted(voice, bpm)
+        if voice.drums or not steps:
+            self.app.toast("Nothing here to freeze")
+            return
+        if len(steps) > freeze.MOST:
+            self.app.toast(f"Too many different notes to freeze ({len(steps)})")
+            return
+        voice.frozen, voice.freezing = True, "0"
+        values, asked, slot = dict(voice.sound), voice.asked, f"f{voice.i}"
+        name = freeze.name_of(voice, steps, values)
+        alone = not voice.source and self.studio.at(values, "play_mode") > .5
+        folder = self.app.user_dir / "cache"
+
+        def stale():
+            return not voice.frozen or voice.asked != asked or voice.sound != values or self.closed
+
+        def make():
+            try:
+                clips = freeze.read(folder, name)
+                if clips is None:
+                    zones = self.tapes.zones(voice.source, self.app.resolve) if voice.source else None
+
+                    def said(n, of):
+                        voice.freezing = f"{n} of {of}"
+                        self.version += 1
+                    clips = freeze.play(voice, values, zones, steps, bpm, t.rate, said, stale)
+                    if clips and not stale():
+                        freeze.save(folder, name, clips)
+                if clips and not stale():
+                    with self._handing:
+                        ready = freeze.give(self.audio.engine, slot, clips, alone)
+                    voice.ready = ready
+                    t.stand_in = lambda step: ((slot, ready[k]) if (k := freeze.ask(step, voice.slot, self.music.transport.bpm, t.rate)) in ready
+                                               else None)
+                    self.app.toast(f"{voice.name} is frozen")
+            except Exception:  # noqa: BLE001 -- whatever went wrong, it plays live
+                log.exception("freeze")
+                voice.frozen = False
+                self.app.toast("It couldn't be frozen")
+            finally:
+                voice.freezing = None
+                self.version += 1
+        self.touch()
+        self._beside(make)
+
+    def thaw(self, voice: Voice, say: bool = True) -> None:
+        if not voice.frozen:
+            return
+        voice.frozen, voice.ready, voice.lanes[0].stand_in = False, {}, None
+        self._empty(f"f{voice.i}", lambda: not voice.ready)
+        if say:
+            self.app.toast(f"{voice.name} plays live again")
+        self.touch()
+
+    def warmed(self, voice: Voice) -> bool:
+        """Frozen, but some of this pattern isn't as it was: those steps are played live."""
+        if not voice.ready:
+            return False
+        t, bpm = voice.lanes[0], self.music.transport.bpm
+        return any(st.on and freeze.ask(st, voice.slot, bpm, t.rate) not in voice.ready for st in t.steps[:t.length])
 
     def values_of(self, entry) -> dict:
         v = entry[2]
@@ -736,30 +968,60 @@ class Desk:
 
     def put_sound(self, voice: Voice, sound: dict) -> None:
         """Make this the track's sound: only what's different is sent."""
-        specs = self.kit_specs if voice.drums else self.studio.specs
+        specs = self.specs_of(voice)
         with self.app.history.paused():
             for pid in set(sound) | set(voice.sound):
                 x = sound.get(pid, specs[pid].default)
                 for slot in voice.slots:
                     if self.params[f"{slot}.{pid}"].value != x:
                         self.params.set(f"{slot}.{pid}", x)
+        if voice.frozen and sound != voice.sound:
+            self.thaw(voice)                  # what's frozen is another sound
         voice.sound = dict(sound)
+        if voice.drums:
+            self.real_kit(voice.name)
         self.touch()
 
-    def become(self, voice: Voice, sound: dict, label: str, merge=None, name=None, group=None, edited=True) -> None:
-        if not voice.drums:
-            sound = self.studio.clean(sound)
-        else:
+    def real_kit(self, name: str) -> None:
+        """Give the drums a kit's recordings, or take them away."""
+        name = name if name in self.tapes.kits else ""
+        if name == self._kit:
+            return
+        self._kit = name
+
+        def get():
+            layers = self.tapes.layers(name) if name else []
+            with self._handing:
+                if self._kit == name:
+                    load_layers(self.audio.engine, "kit", layers)
+                    load_layers(self.audio.engine, "kick", [x for x in layers if x[0] == 0])
+        self._beside(get)
+
+    def state_of(self, voice: Voice) -> tuple:
+        return dict(voice.sound), voice.name, voice.group, voice.edited, copy.deepcopy(voice.source)
+
+    def put_state(self, voice: Voice, state: tuple) -> None:
+        self.set_source(voice, state[4])
+        _s, voice.name, voice.group, voice.edited, _source = state
+        self.put_sound(voice, dict(state[0]))
+        self._turning.clear()
+
+    def become(self, voice: Voice, sound: dict, label: str, merge=None, name=None, group=None, edited=True, source=...) -> None:
+        source = voice.source if source is ... else source
+        if voice.drums:
             sound = {k: v for k, v in sound.items() if v != self.kit_specs[k].default}
+        elif source:
+            sound = {k: min(self.tape_specs[k].max, max(self.tape_specs[k].min, v)) for k, v in sound.items() if k in self.tape_specs}
+        else:
+            sound = self.studio.clean(sound)
 
         def go(state):
-            self.put_sound(voice, state[0])
-            _s, voice.name, voice.group, voice.edited = state
-            self._turning.clear()
-        was = (dict(voice.sound), voice.name, voice.group, voice.edited)
-        to = (dict(sound), name or voice.name, group or voice.group, edited)
-        self.put_sound(voice, sound)
-        _s, voice.name, voice.group, voice.edited = to
+            self.put_state(voice, state)
+        was = self.state_of(voice)
+        to = (dict(sound), name or voice.name, group or voice.group, edited, copy.deepcopy(source))
+        turning = dict(self._turning)
+        self.put_state(voice, to)
+        self._turning = turning
         self.app.history.record(label, lambda: go(was), lambda: go(to), merge=merge)
 
     def use(self, voice: Voice, name: str, group: str | None = None) -> None:
@@ -768,8 +1030,19 @@ class Desk:
             self.become(voice, kits.kit(name), f"to {name}", name=name, group="Drums", edited=False)
             return
         e = next(s for s in self.all_sounds() if s[1] == name and group in (None, s[0]))
-        voice.octave = OCTAVES.get(e[0], voice.octave)
-        self.become(voice, self.values_of(e), f"to {name}", name=name, group=e[0], edited=False)
+        values, source = self.sound_of(e)
+        voice.octave = self.octave_for(e[0], name, voice)
+        self.become(voice, values, f"to {name}", name=name, group=e[0], edited=False, source=source)
+        self.view = self.view if self.view in self.views(voice) else self.views(voice)[0]
+
+    def octave_for(self, group: str, name: str, voice: Voice) -> int:
+        if group == "Real":
+            return 3 if name in LOW else 4
+        return OCTAVES.get(group, voice.octave)
+
+    def views(self, voice: Voice | None = None) -> tuple:
+        v = voice or self.voice
+        return TAPE_VIEWS if v.source else VIEWS
 
     def step_sound(self, by: int) -> None:
         v = self.voice
@@ -785,7 +1058,7 @@ class Desk:
         self.app.toast(v.name)
 
     def move_light(self, dx: float, dy: float) -> None:
-        """Blend: the track's sound becomes what's between the four, where the light is."""
+        """Blend: the (synth) track's sound becomes what's between the four, where the light is."""
         self.light = (min(1.0, max(0.0, self.light[0] + dx)), min(1.0, max(0.0, self.light[1] + dy)))
         v = self.voice
         self.become(v, self.studio.blend([c[1] for c in self.corners], self.light), "blend", merge=("blend", v.i), name="Blend",
@@ -820,6 +1093,11 @@ class Desk:
     def surprise(self, seed: int | None = None) -> None:
         """A cousin of the track's sound, as loud as it was."""
         v, dice, at = self.voice, random.Random(seed), self.studio.at
+        if v.source:
+            new = {**v.sound, "tune": float(dice.choice((-12, -5, 0, 0, 7, 12))) if not v.chopped else float(dice.randint(-7, 7)),
+                   "cutoff": 20000 * 2 ** -dice.uniform(0, 5), "resonance": dice.uniform(0, .4), "amp_attack": dice.choice((.001, .001, .08, .4))}
+            self.become(v, new, "surprise")
+            return
         if v.drums:
             new = dict(v.sound)
             for p in range(16):
@@ -844,6 +1122,15 @@ class Desk:
 
     def keep(self, name: str) -> None:
         v = self.voice
+        if v.source:
+            from pocketry.core.files import write_json_atomic
+            self.tape_dir.mkdir(parents=True, exist_ok=True)
+            clean = "".join(c for c in name if c not in '/\\:*?"<>|').strip() or "Mine"
+            write_json_atomic(self.tape_dir / f"{clean}.json", {"values": v.sound, "source": v.source})
+            v.name, v.group, v.edited = clean, "Yours", False
+            self.touch()
+            self.app.toast(f"Kept {clean}")
+            return
         p = self.audio.presets.save(v.slot, name)
         v.name, v.group, v.edited = p.name, "Yours", False
         self.touch()
@@ -879,10 +1166,42 @@ class Desk:
                 return [Dial(c[0], w, percent(w)) for c, w in zip(self.corners, shares(self.light))]
             if not v.drums and self.view == PLAYER:
                 return [Dial(n, x, says) for (n, says), x in zip(v.toy.words(), v.toy.at)]
+            if v.source:
+                return self._tape_dials(v)
             return kits.dials(self.kit_specs, v.sound, v.pad, self.kitview) if v.drums else self.studio.dials(v.sound, self.view)
         if page == MIX:
             return self._mix_dials(which)
         return self._step_dials(which)
+
+    TAPE_DIALS = {TAPE: (("Pitch", "tune"), ("Brightness", "cutoff"), ("Start", "start"), ("Loud", "volume")),
+                  TOUCH: (("Attack", "amp_attack"), ("Ring", "amp_release"), ("Edge", "resonance"), ("By touch", "vel_amp"))}
+
+    def _tape_dials(self, v: Voice) -> list:
+        out = []
+        for name, pid in self.TAPE_DIALS[self.view if self.view in self.TAPE_DIALS else TAPE]:
+            x = v.sound.get(pid, self.tape_specs[pid].default)
+            if pid == "tune":
+                out.append(Dial(name, (x + 24) / 48, "As it is" if not round(x) else f"{x:+.0f}", True))
+            elif pid == "cutoff":
+                out.append(Dial(name, math.log(max(100, x) / 100) / math.log(200), "All of it" if x > 19000 else f"{x / 1000:.1f} kHz" if x > 999 else f"{x:.0f} Hz"))
+            elif pid == "volume":
+                out.append(Dial(name, (x + 24) / 36, f"{x:+.0f} dB"))
+            elif pid in ("start", "amp_attack", "amp_release"):
+                far = self._reach(pid)
+                out.append(Dial(name, min(1.0, (x / far) ** (1 / 3)), "At once" if x < .003 else f"{x * 1000:.0f} ms" if x < 1 else f"{x:.1f} s"))
+            else:
+                out.append(Dial(name, x, percent(x)))
+        return out
+
+    @staticmethod
+    def _reach(pid: str) -> float:
+        return {"start": 8.0, "amp_attack": 4.0, "amp_release": 8.0}[pid]
+
+    def _turn_tape(self, v: Voice, i: int, x: float) -> None:
+        pid = self.TAPE_DIALS[self.view][i][1]
+        value = {"tune": lambda: float(round(x * 48 - 24)), "cutoff": lambda: 100 * 200 ** x, "volume": lambda: x * 36 - 24}.get(
+            pid, lambda: max(.001 if pid != "start" else 0.0, self._reach(pid) * x ** 3) if pid in ("start", "amp_attack", "amp_release") else x)()
+        self.become(v, {**v.sound, pid: value}, "recording", merge=("tape", v.i, pid))
 
     def _mix_dials(self, which: int) -> list:
         val = lambda pid: self.params[pid].value                       # noqa: E731
@@ -910,6 +1229,9 @@ class Desk:
             s, n = ("kick" if v.lane == 0 else "kit"), v.lane + 1
             return [("Tune", f"{s}.p{n}_tune", "add", 12), ("Length", f"{s}.p{n}_decay", "times", 3),
                     ("Tone", f"{s}.p{n}_tone", "add", .5), ("Snap", f"{s}.p{n}_snap", "add", .5)]
+        if v.source:
+            return [("Brightness", f"{v.slot}.cutoff", "times", 3), ("Start", f"{v.slot}.start", "add", 1),
+                    ("Echo", f"{v.strips[0]}.send_a", "add", 1), ("Room", f"{v.strips[0]}.send_b", "add", 1)]
         return [("Brightness", f"{v.slot}.f1_cutoff", "times", 3), ("Wave", f"{v.slot}.a_position", "add", 1),
                 ("Echo", f"{v.strips[0]}.send_a", "add", 1), ("Room", f"{v.strips[0]}.send_b", "add", 1)]
 
@@ -960,6 +1282,8 @@ class Desk:
                             merge=("kit", v.pad, self.kitview, i))
             elif self.view == PLAYER:
                 v.toy.turn(i, x)
+            elif v.source:
+                self._turn_tape(v, i, x)
             else:
                 self.become(v, {**v.sound, **self.studio.turn(v.sound, self.view, i, x)}, "sound",
                             merge=("sound", v.i, self.view, i))
@@ -1071,7 +1395,7 @@ class Desk:
         self._look()
         self.level = max(min(1.0, max(self.audio.engine.peaks()) * 1.6), self.level * .88)
         v = self.voices[min(self.col, 6)]
-        if not v.drums:
+        if not v.drums and not v.source:
             self.swing = (self.swing + dt * self.studio.speed(v.sound, self.music.transport.bpm)) % 1000
         self.played = [n for n in self.played if n[3] is None or now - n[3] < 6][-40:]
         inp = self.app.input
@@ -1093,7 +1417,7 @@ class Desk:
                 self._turning.clear()
             return
         self._idle = 0.0
-        if self.page == SOUND and self.view == BLEND and not self.voice.drums:
+        if self.page == SOUND and self.view == BLEND and not self.voice.drums and not self.voice.source:
             by = [s * abs(s) * .85 * dt for s in sticks]
             self.move_light(by[0] + by[2], -(by[1] + by[3]))
             return
@@ -1115,8 +1439,8 @@ class Desk:
             e = self.audio.engine
             slot = e.slot(v.slot).index
             e.bend(bent[0], slot=slot)
-            s = self.studio.specs["f1_cutoff"]
-            x = self.studio.at(v.sound, "f1_cutoff") * 2 ** (3 * bent[1])
+            s = self.tape_specs["cutoff"] if v.source else self.studio.specs["f1_cutoff"]
+            x = v.sound.get(s.id, s.default) * 2 ** (3 * bent[1])
             e.set_param(slot, s.index, min(s.max, max(s.min, x)))
             self._bent = bent
 
@@ -1140,7 +1464,9 @@ class Desk:
     def beat(self) -> float:
         return self.music.transport.position()
 
-    def key_name(self, key: int) -> str:
+    def key_name(self, key: int, voice: Voice | None = None) -> str:
+        if (voice or self.voices[min(self.col, 6)]).chopped and 0 <= key - tapes.FIRST < tapes.PIECES:
+            return f"Cut {key - tapes.FIRST + 1}"
         return f"{NOTES[key % 12]}{key // 12 - 1}"
 
     # -- songs ------------------------------------------------------------------------------------------------------------------------
@@ -1157,7 +1483,9 @@ class Desk:
             self.seq.swing = 50.0
             self.part = self.row = 0
             self.mark = None
+            self.live.clear()
             for v in self.voices:
+                self.thaw(v, say=False)
                 for s in v.strips:
                     for what in ("level", "pan", "send_a", "send_b", "eq_low", "eq_mid", "eq_high", "mute", "solo"):
                         self.params.set(f"{s}.{what}", 0.0)
@@ -1180,7 +1508,7 @@ class Desk:
         self.touch()
 
     def to_dict(self) -> dict:
-        return {"voices": [{"sound": dict(v.sound), "name": v.name, "group": v.group, "edited": v.edited, "octave": v.octave,
+        return {"voices": [{"sound": dict(v.sound), "name": v.name, "group": v.group, "edited": v.edited, "octave": v.octave, "source": v.source, "frozen": v.frozen,
                             "toy": v.toy.to_dict()}
                            for v in self.voices], "key": self.key, "scale": self.scale, "pump": self.pump, "part": self.part,
                 "song": [e.to_dict() for e in self.seq.song], "light": list(self.light), "corners": [[n, x] for n, x in self.corners]}
@@ -1191,10 +1519,13 @@ class Desk:
             v.octave = min(6, max(0, int(s.get("octave", 3))))
             v.toy = Player()
             v.toy.load(s.get("toy") or {})
+            self.thaw(v, say=False)
+            got, source = s.get("sound") or {}, s.get("source") if not v.drums else None
+            self.set_source(v, source if isinstance(source, dict) and source.get("kind") in ("real", "mine") else None)
             v.sound = {}
-            got = s.get("sound") or {}
-            self.put_sound(v, self.studio.clean(got) if not v.drums else
-                           {k: float(x) for k, x in got.items() if k in self.kit_specs})
+            specs = self.specs_of(v)
+            self.put_sound(v, self.studio.clean(got) if not v.drums and not v.source else
+                           {k: float(x) for k, x in got.items() if k in specs})
         if len(d.get("corners") or ()) == 4:
             self.corners = [(str(n), self.studio.clean(x)) for n, x in d["corners"]]
         light = d.get("light") or (.5, .5)
@@ -1205,8 +1536,12 @@ class Desk:
             self.seq.song = [SongEntry.from_dict(e) for e in d["song"]]
         self.part, self.row, self.mark = max(0, int(d.get("part", 0))), 0, None
         self.seq.song_mode = False
+        self.view = self.view if self.view in self.views() else self.views()[0]
         self.sync()
         self.touch()
+        for v, s in zip(self.voices[1:], (d.get("voices") or ())[1:]):
+            if s.get("frozen"):
+                self.freeze(v)
 
 
 def letter(p: int) -> str:
