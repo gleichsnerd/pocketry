@@ -97,7 +97,12 @@ static inline void pe_thread_rt(void) { /* the audio thread: real-time where all
 static inline void pe_thread_under(const pe_thread *t, int n) {
     struct sched_param sp;
     int policy = SCHED_OTHER;
+#if defined(__linux__) /* asked of the system: the C library remembers what it was last told, which may be old */
+    policy = sched_getscheduler(0) & ~0x40000000;
+    if (policy < 0 || sched_getparam(0, &sp) != 0) return;
+#else
     if (pthread_getschedparam(pthread_self(), &policy, &sp) != 0) return;
+#endif
     if (policy == SCHED_FIFO || policy == SCHED_RR) sp.sched_priority = sp.sched_priority > 1 ? sp.sched_priority - 1 : 1;
     else policy = SCHED_OTHER, sp.sched_priority = 0;
     for (int i = 0; i < n; i++) pthread_setschedparam(t[i], policy, &sp);
