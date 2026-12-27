@@ -1,0 +1,11 @@
+# the demos it opens, each a whole app: packed as demos/<its folder>
+../vesper/
+../drift/
+../strings/
+../fm/
+../pocketbox/
+../scrapbook/
+../checklist/
+../check/
+# two of them play Prism, which makes the whole package GPL
+../../prismo-engine/LICENSE

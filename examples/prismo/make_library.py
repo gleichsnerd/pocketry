@@ -3,7 +3,7 @@
 """Brings Prismo's synth sounds across: reads daw/src/sounds.rs in a Prismo
 checkout and writes library.txt beside this file, a sound a line.
 
-    python3 examples/prismo_pocket/make_library.py /path/to/prismo
+    python3 examples/prismo/make_library.py /path/to/prismo
 """
 import re
 import subprocess

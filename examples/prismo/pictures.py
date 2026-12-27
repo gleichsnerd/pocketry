@@ -2,7 +2,7 @@
 # Copyright (C) 2026 River Gleichsner and the Prismo contributors
 """The Studio's living pictures, after Prismo's (daw/src/ui/pictures.rs), drawn
 for a small screen: light on black, one colour a page, and only what's chosen,
-turned or sounding lit. Each is a function of the app's Pocket, a surface and
+turned or sounding lit. Each is a function of the app's Desk, a surface and
 a rectangle; nothing here changes anything.
 """
 from __future__ import annotations

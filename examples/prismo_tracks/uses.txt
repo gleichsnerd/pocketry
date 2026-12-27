@@ -1,6 +1,0 @@
-# shared with Prismo Pocket: the Studio's thinking, its pictures and its sounds
-../prismo_pocket/studio.py
-../prismo_pocket/pictures.py
-../prismo_pocket/player.py
-../prismo_pocket/waves.py
-../prismo_pocket/library.txt

@@ -1,4 +1,4 @@
-"""Prismo Tracks (examples/prismo_tracks): the kit, putting and moving notes,
+"""Prismo (examples/prismo): the kit, putting and moving notes,
 drums a lane a pad, the four dials on every page, parts and the song, writing
 by hand, copying, undo all the way back, songs that come back as they were,
 the mix, a set for Prismo, and a lot of buttons pressed at random.
@@ -19,14 +19,15 @@ from unittest import mock
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("PK_AUDIO", "null")
 ROOT = Path(__file__).resolve().parent.parent
-APP = ROOT / "examples" / "prismo_tracks"
+APP = ROOT / "examples" / "prismo"
 sys.path.insert(0, str(ROOT))
-SHARED = [str(APP), str(APP.parent / "prismo_pocket")]
+SHARED = [str(APP)]
 sys.path[1:1] = SHARED
-spec = importlib.util.spec_from_file_location("prismo_tracks_main", APP / "main.py")
+spec = importlib.util.spec_from_file_location("prismo_main", APP / "main.py")
 pt = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pt)
 import kits  # noqa: E402
+import player  # noqa: E402
 import prismo_set  # noqa: E402
 for p in SHARED:
     if p in sys.path:
@@ -318,19 +319,131 @@ class Tracks(unittest.TestCase):
         self.app.load(self.app.projects_dir / "Kept.json")
         self.assertEqual(self.song(), was)
 
-    def test_a_sound_of_ones_own_and_prismo_pockets(self):
+    def test_a_sound_of_ones_own(self):
         d = self.d
         d.col = 3
         d.page, d.view = pt.SOUND, pt.VIEWS[1]
         d.turn(1, .7)
         mine = dict(d.voice.sound)
         d.keep("Mine")
-        with mock.patch.object(d, "shelves", lambda: [Path(self.tmp.name) / "presets" / "prism"]):
-            self.assertEqual([s[1] for s in d.all_sounds()].count("Mine"), 1)
+        self.assertEqual([s[1] for s in d.all_sounds()].count("Mine"), 1)
         d.col = 1
         d.use(d.voice, "Mine", "Yours")
         for k, v in mine.items():
             self.assertAlmostEqual(d.voice.sound.get(k, v + 1), v, 4, k)
+
+    def test_the_two_apps_it_was_are_taken_in_once(self):
+        d, here = self.d, Path(self.tmp.name)
+        self.app.save("From tracks")
+        old = here / "ports"
+        for app, kind, name in (("prismo-tracks", "projects", "From tracks"), ("prismo-tracks", "presets/prism", "Mine"),
+                                ("prismo-pocket", "presets/prism", "Other"), ("prismo-pocket", "projects", "Not a song")):
+            to = old / app / "user" / kind
+            to.mkdir(parents=True, exist_ok=True)
+            to.joinpath(f"{name}.json").write_text((here / "From tracks.json").read_text() if kind == "projects" else
+                                                   json.dumps({"module": "prism", "name": name, "values": {"f1_cutoff": 700}}))
+        (here / "From tracks.json").unlink()
+        self.app.settings["took_in"] = []
+        with mock.patch("desk.HERE", old / "prismo"):
+            self.assertEqual(d.take_in(), 3)
+            self.assertEqual({s[1] for s in d.all_sounds() if s[0] == "Yours"}, {"Mine", "Other"})
+            self.assertEqual([f.stem for f in here.glob("*.json") if f.stem == "From tracks"], ["From tracks"])
+            (here / "presets" / "prism" / "Mine.json").unlink()
+            self.assertEqual(d.take_in(), 0)                 # what's thrown away stays away
+        d.use(d.voices[1], "Other", "Yours")
+        self.assertAlmostEqual(d.voices[1].sound["f1_cutoff"], 700)
+        self.app.load(here / "From tracks.json")
+        self.assertGreater(len(d.seq.song), 1)
+
+    # -- Blend and the toys -----------------------------------------------------------------------
+    def test_blend(self):
+        d = self.d
+        d.page, d.view, d.col = pt.SOUND, "Blend", 3
+        d.settle()
+        was = dict(d.voice.sound)
+        self.stick["left"] = (-1.0, 1.0)                     # to the first corner
+        self.frames(120)
+        self.stick["left"] = (0.0, 0.0)
+        self.assertEqual(d.voice.sound, d.studio.clean(d.corners[0][1]))
+        self.assertGreater(d.dials()[0].at, .99)
+        self.press("SELECT")
+        name = d.corners[1][0]
+        self.holding("SELECT", "R1")
+        self.assertEqual(d.corner, 1)
+        self.assertNotEqual(d.corners[1][0], name)
+        self.app._draw(time.monotonic())
+        while self.app.history.can_undo:
+            self.app.history.undo()
+        self.assertEqual(d.voice.sound, was)
+
+    def test_every_toy_plays_its_track_and_can_be_put_in_the_pattern(self):
+        d = self.d
+        d.page, d.view, d.col, d.part = pt.SOUND, "Player", 5, 1
+        d.settle()
+        slot = self.engine.slot("t5").index
+        for toy in player.TOYS:
+            d.voice.toy.toy = toy
+            sent, real = [], self.engine.note_on
+
+            def on(k, v=.8, slot=None, when=0, **kw):
+                sent.append((slot, k, when))
+                return real(k, v, slot=slot, when=when, **kw)
+            with mock.patch.object(self.engine, "note_on", on):
+                d.play(False)
+                for _ in range(260):
+                    d.seq.advance()
+                    render(self.engine, 1)
+                    self.frames(1)
+            mine = [x for x in sent if x[0] == slot]
+            self.assertGreater(len(mine), 3, toy)
+            self.assertEqual(len(mine), len(set(mine)), toy)
+            self.assertTrue(set(k for _s, k, _w in mine) <= set(d.hand_keys()), toy)
+            self.assertTrue(any(x[0] != slot for x in sent))    # the others play on
+            self.assertTrue(d.heard())
+            self.app._draw(time.monotonic())
+            d.stop()
+        self.assertTrue(d.voice.lanes[0].mute)
+        d.voice.toy.toy = "Orbits"
+        before = [s.to_dict() for s in d.voice.lanes[0].steps]
+        self.holding("SELECT", "START")
+        self.assertEqual(d.page, pt.CLOSE)
+        self.assertFalse(d.voice.lanes[0].mute)
+        n = d.voice.length
+        want = {(int(b / .25 + .5) % n, k) for k, b, _l, _v in d.voice.toy.each(0, n * .25)}
+        self.assertEqual({(i, k) for i, s in enumerate(d.voice.lanes[0].steps) for k in s.notes}, want)
+        self.app.undo()
+        self.assertEqual([s.to_dict() for s in d.voice.lanes[0].steps], before)
+
+    def test_playing_into_the_dots(self):
+        d = self.d
+        d.page, d.view, d.col = pt.SOUND, "Player", 3
+        d.settle()
+        d.play(False)
+        d.seq.advance()
+        render(self.engine, 4)
+        self.frames(1)
+        before = list(d.voice.toy.dots)
+        self.press("A")
+        self.assertEqual(sum(a != b for a, b in zip(before, d.voice.toy.dots)), 1)
+        d.stop()
+
+    def test_surprise_is_as_loud_and_undone(self):
+        d = self.d
+        d.col = 3
+        was = dict(d.voice.sound)
+        loud = d.waves.loudness(was)
+        for seed in range(4):
+            d.surprise(seed)
+            self.assertNotEqual(d.voice.sound, was)
+            self.assertAlmostEqual(d.waves.loudness(d.voice.sound) / loud, 1, delta=.35)
+            self.app.undo()
+            self.assertEqual(d.voice.sound, was)
+
+    def test_the_standard_menu_still_opens(self):
+        self.d.view, self.d.page = "Player", pt.SOUND
+        self.frames(1)
+        self.app.open_menu()
+        self.app._draw(time.monotonic())
 
     def test_a_set_for_prismo(self):
         d = self.d

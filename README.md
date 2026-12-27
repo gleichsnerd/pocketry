@@ -76,7 +76,7 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 |---|---|---|
 | Benchmark | `pocketry/bench.py` | Measures startup, engine speed, the audio device and UI frame times on whatever it runs on |
 | Build | `tools/build_native.py` | Compiles the audio layer's libraries, with cross-compiling for the handheld and Windows |
-| Packager | `tools/package_port.py` | Bundles an app with only the layers it imports, and any files of another app's it names in a `uses.txt` |
+| Packager | `tools/package_port.py` | Bundles an app with only the layers it imports, and what it names in a `uses.txt`: single files, or whole apps to carry as `demos/` |
 
 No NumPy anywhere: an audio app packages to about half a megabyte, a
 core-only app to under 100 KB.
@@ -365,8 +365,8 @@ Open Font License, their licences beside them in `themes/fonts`).
 | `examples/strings` | The `string` module laid out as engine, envelope, effects and LFO pages, an animated picture of the string drawn with `Draw`, pads. `--render demo.wav` plays a demo without a screen |
 | `examples/fm` | The `fm` module in the same four-part layout, with a diagram of the operator wiring. `--render demo.wav` too |
 | `examples/pocketbox` | The sequencer with three tracks: an FM bass, a string lead, and ZOO, which plays whichever newer engine its ENGINE knob picks (chip, organ, struck, tube, bowed, wavedraw, goose, frogs, CHIMERA's critter and mouth, Prism and Drone with a page of their main controls, and the period instruments: brass, shawm, carnyx, pipes, positive, gurdy, harp, field, forge) with its face, through a harmonizer, grain delay, shimmer and looper; Z.ENV, Z.FX, LOOP and DRAW pages. Locks, swing, chance; a project keeps the ZOO engine. `--render demo.wav` plays the pattern |
-| `examples/prismo_tracks` | Whole songs in your hands: a tracker's grid with Prismo behind it. Prismo Kit's drums and six Prism tracks with sixteen patterns each, a song of parts, a roll for chords, steps with their own chance, repeats, slides and sounds, a mixer that pumps, and Prismo Pocket's Studio on every track; the sticks are four dials on every page. Makes a WAV, or a `.prismo` set that Prismo opens. GPL-3.0-or-later, as it builds in Prismo's engines |
-| `examples/prismo_pocket` | Prismo's Studio in your hands: 87 synth sounds, each shaped on pages of a living picture and four dials that the two sticks turn. A blend of any four sounds, surprises, six self-playing toys, and your own sounds kept. GPL-3.0-or-later, as it builds in Prismo Engine and takes its sounds from Prismo |
+| `examples/prismo` | Prismo on a handheld, in one app: sounds and whole songs. 87 synth sounds shaped on living pictures and four dials the sticks turn, a blend of any four, self-playing toys whose tunes can be put in a pattern, Prismo Kit's drums, a tracker's grid and a roll, a song of parts, and a mixer that pumps. Makes a WAV, or a `.prismo` set that Prismo opens. GPL-3.0-or-later, as it builds in Prismo's engines |
+| `examples/playground` | Pocketry Playground: a menu of the demos below, packed as one port. Each runs as a program of its own and comes back to the menu when it quits |
 | `examples/vesper` | A darkwave band that plays along: four Prism synths and sampled drums follow a chosen key, chords and patterns, while the buttons play a lead in the same key and the sticks bend it, open the filters and throw echoes. Its own screens and picture. `--render demo.wav` too |
 | `examples/checklist` | A core-only app with its own service |
 | `examples/check` | Pocketry Check: measures a new handheld, writes a report and the device profile (see above) |
@@ -2011,7 +2011,7 @@ Dictionary with its licence beside it. Everything else is original.
 **More than one core.** `audio.engine.set_threads(2)` renders the mixer's
 channels side by side, on up to three threads beside the audio thread. The
 sound is the same to the bit; an app with several dear channels gets it
-sooner (Prismo Tracks' fullest bar takes about 60% of the time on two cores).
+sooner (Prismo's fullest bar takes about 60% of the time on two cores).
 Give Prism slots no workers of their own then (`"prism": {"threads": 0}` in
 the profile). When it doesn't pay, because other programs have the cores, the
 engine goes back to one for a while by itself. While a sound is streamed

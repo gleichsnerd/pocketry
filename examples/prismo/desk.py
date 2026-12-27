@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 River Gleichsner and the Prismo contributors
-"""The song and the band that plays it: seven tracks (Prismo Kit and six
+"""Prismo's song and the band that plays it: seven tracks (Prismo Kit and six
 Prisms), sixteen patterns each, and a song of parts that each say which
 pattern every track plays. There is always at least one part, and what's on
 screen is always a part's, so there is one answer to "what am I editing?".
@@ -12,17 +12,17 @@ Voice is a track of the song: one lane, or the drums' sixteen together.
 from __future__ import annotations
 
 import copy
-import json
 import math
 import os
 import random
+import shutil
 import threading
 import time
 from pathlib import Path
 
 import kits
-from player import SCALES
-from studio import Dial, HUES, LIGHT, MOTION, SHAPE, SPACE, SURPRISE, WAVE, Studio, library, percent
+from player import DOTS, SCALES, TOYS, Player
+from studio import BLEND, Dial, HUES, LIGHT, MOTION, PLAYER, SHAPE, SPACE, SURPRISE, WAVE, Studio, library, percent, shares
 from waves import Waves
 
 from pocketry.audio import Audio, Music
@@ -32,7 +32,9 @@ from pocketry.audio.sequencing.sequencer import PATTERN_NAMES, SongEntry, Step
 HERE = Path(__file__).resolve().parent
 NOTES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 SONG, GRID, CLOSE, SOUND, MIX = PAGES = ("Song", "Grid", "Notes", "Sound", "Mix")
-VIEWS = (WAVE, LIGHT, SHAPE, MOTION, SPACE)
+VIEWS = (WAVE, LIGHT, SHAPE, MOTION, SPACE, BLEND, PLAYER)
+CORNERS = ("Dark drone", "Glass keys", "Growling bass", "Voices")
+OLD = ("prismo-tracks", "prismo-pocket")     # the two apps this one was, whose things it takes in
 SYNTHS, PATTERNS, WINDOW = 6, 16, 16
 TINTS = ((0xff, 0xe6, 0x00), HUES[WAVE], HUES[SHAPE], HUES[MOTION], HUES[LIGHT], HUES[SPACE], (0xff, 0x4b, 0xe1))
 GROUPS = ("Yours", "Bass", "Keys", "Pad", "Lead", "Pluck", "Effect")
@@ -75,6 +77,7 @@ class Voice:
         self.octave = 3
         self.last = [57]         # the note or chord last put, for the next
         self.pad = 0
+        self.toy = Player()      # what can play it by itself
         self.lane = 0            # the drum lane the cursor's on
 
     @property
@@ -91,6 +94,40 @@ class Voice:
 
     def used(self, p: int) -> bool:
         return any(t.pattern_used(p) for t in self.lanes)
+
+
+class ToyPlayer:
+    """Gives the engine what a track's toy plays, as Pocketry's sequencer asks for it:
+    while the Player picture is open the toy has the track, in place of its pattern."""
+    kind, slot = "TOY", None
+
+    def __init__(self, desk):
+        self.desk, self.upto = desk, None
+
+    def start(self, seq, frame, beat=0.0) -> None:
+        self.upto = beat
+
+    def stop(self, seq) -> None:
+        self.upto = None
+
+    def advance(self, seq, until) -> None:
+        v, t = self.desk.toying, seq.transport
+        if v is None or not t.playing:
+            self.upto = None
+            return
+        to = t.beat_at(until)
+        if self.upto is None:                  # it's just been let in: from where its pattern has got to
+            self.upto = max(0.0, t.beat_at(max(seq._horizon, seq.engine.frames)))
+        if to <= self.upto:
+            return
+        slot = seq.engine.slot(v.slot).index
+        for key, at, length, vel in v.toy.each(self.upto, to):
+            seq._send(seq.engine.note_on(key, vel, slot=slot, when=t.frame_at(at)))
+            seq._send(seq.engine.note_off(key, slot=slot, when=t.frame_at(at + length)))
+        self.upto = to
+
+    def to_dict(self) -> dict:
+        return {}
 
 
 class Desk:
@@ -139,6 +176,9 @@ class Desk:
             if p.factory and p.name in FACTORY:
                 self.sounds.append((*FACTORY[p.name], self.studio.clean(p.read()["values"])))
         self.waves = Waves(self.studio)
+        self.corners = [(n, next(x for g, m, x in self.sounds if m == n)) for n in CORNERS]
+        self.light, self.corner = (.5, .5), 0
+        self.toying = None            # the track its toy is playing
         # where we are
         self.page, self.view, self.kitview = GRID, WAVE, 0
         self.part, self.col, self.row = 0, 1, 0
@@ -163,8 +203,10 @@ class Desk:
         self._bent = (0.0, 0.0)
         self._load_said, self._load_at = 0.0, 0.0
         self._lock = threading.RLock()
+        seq.player = ToyPlayer(self)
         self.fresh()
         app.history.clear()
+        self.take_in()
         app.project_part("desk", self.to_dict, self.load)
         app.on_frame(self.frame)
         app.on_shutdown(self.waves.engine.close)
@@ -192,8 +234,12 @@ class Desk:
         with self.seq._lock:
             if not self.seq.song:
                 self.seq.song = [SongEntry({}, 1)]
+            v = self.voices[min(self.col, 6)]
+            self.toying = v if self.page == SOUND and self.view == PLAYER and not v.drums else None
+            if self.toying:
+                v.toy.scale, v.toy.keys = self.scale, self.hand_keys(v)
             for v in self.voices:
-                p, m = self.pattern_of(v), self.muted(v)
+                p, m = self.pattern_of(v), self.muted(v) or v is self.toying
                 for t in v.lanes:
                     if t.pattern != p:
                         t.pattern = p
@@ -253,6 +299,15 @@ class Desk:
         if v.drums:
             self.step_sound(1)
             return
+        self._turning.clear()
+        if self.view == BLEND:
+            self.corner = (self.corner + 1) % 4
+            self.version += 1
+            return
+        if self.view == PLAYER:
+            v.toy.toy = TOYS[(TOYS.index(v.toy.toy) + 1) % len(TOYS)]
+            self.touch()
+            return
         names, now = self.studio.kinds(v.sound, self.view)
         if names:
             k = (now + 1) % len(names) if now is not None else 0
@@ -262,6 +317,10 @@ class Desk:
     def kind(self) -> str:
         if self.voice.drums:
             return kits.PADS[self.voice.pad]
+        if self.view == BLEND:
+            return f"corner {self.corner + 1}"
+        if self.view == PLAYER:
+            return self.voice.toy.toy
         names, now = self.studio.kinds(self.voice.sound, self.view)
         return names[now] if names and now is not None else ""
 
@@ -547,7 +606,11 @@ class Desk:
         if v.drums:
             v.pad = v.lane = key - kits.FIRST
             self.version += 1
-        if not (self.hands and self.writing):
+        if v is self.toying and v.toy.toy == DOTS and self.music.playing:       # played into the dots
+            pace = (1, 2, 3, 4, 6, 8)[round(v.toy.at[1] * 5) % 6]
+            v.toy.dots[round(self.beat() * pace) % v.toy.steps()] ^= 1 << row
+            self.touch()
+        if not (self.hands and self.writing and self.page in (GRID, CLOSE)):
             return
         t = self.lane()
         if self.music.playing:
@@ -618,6 +681,8 @@ class Desk:
 
     def _playing(self, pos: float) -> list:
         v, spb, out = self.voice, 60 / self.music.transport.bpm, []
+        if v is self.toying:
+            return [(key, (pos - at) * spb, min(pos - at, length) * spb) for key, at, length, _v in v.toy.each(max(0.0, pos - 6), pos)]
         if self.muted(v, self._now_part):
             return out
         for t in v.lanes:
@@ -630,17 +695,33 @@ class Desk:
         return out
 
     # -- sounds ------------------------------------------------------------------------------------------------------
-    def shelves(self) -> list:
-        """Folders sounds of your own are in: this app's, and Prismo Pocket's beside it."""
-        return [d for d in (HERE.parent / "prismo-pocket" / "user" / "presets" / "prism",
-                            HERE.parent / "prismo_pocket" / "user" / "presets" / "prism") if d.is_dir()]
+    def take_in(self) -> int:
+        """The first time: copies of the sounds and songs kept in Prismo Tracks and Prismo
+        Pocket, if they're installed beside this. Those can go then."""
+        app, came = self.app, 0
+        done = list(app.settings.get("took_in") or [])
+        for name in OLD:
+            home = HERE.parent / name / "user"
+            if name in done or not home.is_dir():
+                continue
+            for kind, to in (("presets/prism", app.user_dir / "presets" / "prism"), ("projects", app.projects_dir)):
+                if kind == "projects" and name != "prismo-tracks":
+                    continue                       # Pocket's hold a sound and no song
+                for f in sorted((home / kind).glob("*.json")):
+                    if f.name.startswith(".") or "autosave" in f.name or (to / f.name).exists():
+                        continue
+                    to.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(f, to / f.name)
+                    came += 1
+            done.append(name)
+            app.settings["took_in"] = done
+        if came:
+            app.toast(f"Brought {came} of your sounds and songs across", 5)
+        return came
 
     def all_sounds(self) -> list:
-        """[(group, name, values, a preset or a file)], yours first."""
+        """[(group, name, values, or a preset)], yours first."""
         yours = [("Yours", p.name, p) for p in self.audio.presets.list("prism") if not p.factory]
-        have = {y[1] for y in yours}
-        for d in self.shelves():
-            yours += [("Yours", f.stem, f) for f in sorted(d.glob("*.json")) if f.stem not in have]
         return yours + sorted(self.sounds, key=lambda s: GROUPS.index(s[0]))
 
     def values_of(self, entry) -> dict:
@@ -648,8 +729,7 @@ class Desk:
         if isinstance(v, dict):
             return v
         try:
-            doc = json.loads(v.read_text()) if isinstance(v, Path) else v.read()
-            return self.studio.clean(doc.get("values", {}))
+            return self.studio.clean(v.read().get("values", {}))
         except (OSError, ValueError, AttributeError):
             self.app.toast("That sound can't be read")
             return {}
@@ -703,6 +783,39 @@ class Desk:
             self.use(v, n, g)
         self.hear(v, self.hand_keys()[:1], .6)
         self.app.toast(v.name)
+
+    def move_light(self, dx: float, dy: float) -> None:
+        """Blend: the track's sound becomes what's between the four, where the light is."""
+        self.light = (min(1.0, max(0.0, self.light[0] + dx)), min(1.0, max(0.0, self.light[1] + dy)))
+        v = self.voice
+        self.become(v, self.studio.blend([c[1] for c in self.corners], self.light), "blend", merge=("blend", v.i), name="Blend",
+                    group="Blend")
+
+    def step_corner(self, by: int) -> None:
+        names = [(s[0], s[1]) for s in self.all_sounds()]
+        here = next((i for i, n in enumerate(names) if n[1] == self.corners[self.corner][0]), 0)
+        g, n = names[(here + by) % len(names)]
+        self.corners[self.corner] = (n, self.values_of(next(s for s in self.all_sounds() if (s[0], s[1]) == (g, n))))
+        self.move_light(0, 0)
+
+    def write_toy(self) -> None:
+        """What the toy plays, put into the pattern: from then on it's notes like any others."""
+        v = self.voice
+        t = v.lanes[0]
+        steps: dict = {}
+        for key, at, length, vel in v.toy.each(0.0, v.length * t.rate):
+            st = steps.setdefault(int(at / t.rate + .5) % v.length, Step(True, [], 0.0, .1))
+            st.notes = sorted({*st.notes, key})
+            st.velocity = max(st.velocity, min(1.0, vel))
+            st.gate = max(st.gate, min(LONGEST, length / t.rate))
+        if not steps:
+            self.app.toast("It has nothing to say yet")
+            return
+        t.paste(0, [steps.get(i, Step()) for i in range(v.length)])
+        self.page, self.row = CLOSE, 0
+        self.settle()
+        self.touch()
+        self.app.toast(f"In pattern {letter(self.pattern_of(v))} now")
 
     def surprise(self, seed: int | None = None) -> None:
         """A cousin of the track's sound, as loud as it was."""
@@ -762,6 +875,10 @@ class Desk:
                     Dial("Pump", self.pump, percent(self.pump))]
         if page == SOUND:
             v = self.voice
+            if not v.drums and self.view == BLEND:
+                return [Dial(c[0], w, percent(w)) for c, w in zip(self.corners, shares(self.light))]
+            if not v.drums and self.view == PLAYER:
+                return [Dial(n, x, says) for (n, says), x in zip(v.toy.words(), v.toy.at)]
             return kits.dials(self.kit_specs, v.sound, v.pad, self.kitview) if v.drums else self.studio.dials(v.sound, self.view)
         if page == MIX:
             return self._mix_dials(which)
@@ -841,6 +958,8 @@ class Desk:
             if v.drums:
                 self.become(v, {**v.sound, **kits.turn(self.kit_specs, v.sound, v.pad, self.kitview, i, x)}, "drum",
                             merge=("kit", v.pad, self.kitview, i))
+            elif self.view == PLAYER:
+                v.toy.turn(i, x)
             else:
                 self.become(v, {**v.sound, **self.studio.turn(v.sound, self.view, i, x)}, "sound",
                             merge=("sound", v.i, self.view, i))
@@ -974,6 +1093,10 @@ class Desk:
                 self._turning.clear()
             return
         self._idle = 0.0
+        if self.page == SOUND and self.view == BLEND and not self.voice.drums:
+            by = [s * abs(s) * .85 * dt for s in sticks]
+            self.move_light(by[0] + by[2], -(by[1] + by[3]))
+            return
         for i, s in enumerate(sticks):
             if s:
                 x = self._turning.get(i)
@@ -996,6 +1119,10 @@ class Desk:
             x = self.studio.at(v.sound, "f1_cutoff") * 2 ** (3 * bent[1])
             e.set_param(slot, s.index, min(s.max, max(s.min, x)))
             self._bent = bent
+
+    @property
+    def player(self) -> Player:
+        return self.voice.toy
 
     # -- what the Studio's pictures ask for -----------------------------------------------------------------------------------------
     @property
@@ -1053,18 +1180,25 @@ class Desk:
         self.touch()
 
     def to_dict(self) -> dict:
-        return {"voices": [{"sound": dict(v.sound), "name": v.name, "group": v.group, "edited": v.edited, "octave": v.octave}
+        return {"voices": [{"sound": dict(v.sound), "name": v.name, "group": v.group, "edited": v.edited, "octave": v.octave,
+                            "toy": v.toy.to_dict()}
                            for v in self.voices], "key": self.key, "scale": self.scale, "pump": self.pump, "part": self.part,
-                "song": [e.to_dict() for e in self.seq.song]}
+                "song": [e.to_dict() for e in self.seq.song], "light": list(self.light), "corners": [[n, x] for n, x in self.corners]}
 
     def load(self, d: dict) -> None:
         for v, s in zip(self.voices, d.get("voices", ())):
             v.name, v.group, v.edited = str(s.get("name", "")), str(s.get("group", "")), bool(s.get("edited"))
             v.octave = min(6, max(0, int(s.get("octave", 3))))
+            v.toy = Player()
+            v.toy.load(s.get("toy") or {})
             v.sound = {}
             got = s.get("sound") or {}
             self.put_sound(v, self.studio.clean(got) if not v.drums else
                            {k: float(x) for k, x in got.items() if k in self.kit_specs})
+        if len(d.get("corners") or ()) == 4:
+            self.corners = [(str(n), self.studio.clean(x)) for n, x in d["corners"]]
+        light = d.get("light") or (.5, .5)
+        self.light = (min(1.0, max(0.0, float(light[0]))), min(1.0, max(0.0, float(light[1]))))
         self.key, self.scale = int(d.get("key", 9)) % 12, min(len(SCALES) - 1, max(0, int(d.get("scale", 5))))
         self.pump = min(1.0, max(0.0, float(d.get("pump", .55))))
         if d.get("song"):

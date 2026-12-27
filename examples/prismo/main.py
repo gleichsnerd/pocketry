@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 River Gleichsner and the Prismo contributors
-"""Prismo Tracks -- whole songs in your hands, on Prismo's engines: a tracker's
+"""Prismo -- sounds and whole songs in your hands, on Prismo's engines: a tracker's
 grid under your thumbs, four dials under the sticks, and a mixer, Prismo's
 Studio and Prismo's drums behind them.
 
@@ -10,7 +10,7 @@ Studio and Prismo's drums behind them.
     SELECT   held, the other half of the buttons (MENU, "What the buttons do")
     MENU     sounds, songs, key, a WAV, a set to open in Prismo on a computer
 
-    python3 examples/prismo_tracks/main.py
+    python3 examples/prismo/main.py
 """
 import sys
 from pathlib import Path
@@ -18,7 +18,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 if not (HERE / "pocketry").is_dir():  # running from the repo, not a packaged port
     sys.path.insert(0, str(HERE.parent.parent))
-    sys.path.append(str(HERE.parent / "prismo_pocket"))      # what uses.txt names
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
@@ -327,7 +326,7 @@ def Body(d):
         if d.page == SOUND and d.view == "Wave" and not d.voice.drums:
             d.waves.step(d.sound)
         if d.page == SOUND:
-            live = d.music.playing or d.held or d.level > .004 or d.view in ("Motion", "Space") or bool(d.waves.todo)
+            live = d.music.playing or d.held or d.level > .004 or d.view in ("Motion", "Space", "Player") or bool(d.waves.todo)
             return d.version, d.waves.version, app.frame_no // 2 if live else -1
         if d.page == MIX:
             return d.version, app.frame_no // 3 if d.level > .002 else -1
@@ -380,6 +379,8 @@ MORE = {SONG: "^v move the part   SELECT held",
         GRID: "^v mark   A copy   B cut   X paste   Y undo   L1R1 sound   START song",
         CLOSE: "<> mark   A copy   B cut   X paste   Y undo   L1R1 sound   START song",
         SOUND: "<> track   L1R1 sound   L2R2 octave   sticks bend and open it",
+        "Blend": "<> track   L1R1 this corner's sound   L2R2 octave",
+        "Player": "START puts it in the pattern   <> track   L1R1 sound   L2R2 octave",
         MIX: "START song"}
 
 
@@ -423,7 +424,8 @@ def Foot(d):
                 words(surf, small, "Writing" if d.writing else "Playing", r.x, r.y + 7, PAGE_TINT[MIX] if d.writing else SOFT)
                 hint = "SELECT write or just play   SELECT+<> step   MENU done"
             else:
-                hint = MORE[SOUND] if d.select is not None else "SELECT kind   L2R2 next picture   hold SELECT for more"
+                what = {"Blend": "corner   sticks move it", "Player": "toy   START play"}.get(d.view, "kind")
+                hint = MORE.get(d.view, MORE[SOUND]) if d.select is not None else f"SELECT {what}   L2R2 picture   hold SELECT: more"
         elif d.page == SOUND:
             hint = "<>v^ pad   A hit   L2R2 dials   SELECT next kit   SELECT+<> track"
         elif d.select is not None:
@@ -494,7 +496,9 @@ GUIDE = (("L1  R1", "the pages: Song, Grid, Notes, Sound, Mix"), ("Sticks", "the
          ("B", "clear"), ("X", "the next four dials: Step, Moves, Colour, Pattern"),
          ("Y", "play notes with the eight buttons"), ("  then SELECT", "write what you play, or stop writing"),
          ("SELECT + ^ v", "mark steps"), ("SELECT + A  B  X", "copy, cut, paste (nothing marked: all of it)"),
-         ("SELECT + Y", "undo"), ("SELECT + L1  R1", "another sound for this track"), ("SELECT", "silence the track in this part"))
+         ("SELECT + Y", "undo"), ("SELECT + L1  R1", "another sound for this track"), ("SELECT", "silence the track in this part"),
+         ("On Sound: SELECT", "the picture's other kinds, corners or toys"),
+         ("On Player: SELECT + START", "put what the toy plays in the pattern"))
 
 
 @component
@@ -636,7 +640,10 @@ class Pad:
         if b == "START" and press:
             if d.select is not None:
                 d.select = True
-                d.play(True)
+                if d.page == SOUND and d.toying:
+                    d.write_toy()
+                else:
+                    d.play(True)
             else:
                 d.toggle()
             return True
@@ -688,7 +695,9 @@ class Pad:
         d = self.d
         x, y = MOVES.get(b, (0, 0))
         if b in ("L1", "R1"):
-            if d.col < 7:
+            if d.page == SOUND and d.view == "Blend" and not d.voice.drums:
+                d.step_corner(1 if b == "R1" else -1)
+            elif d.col < 7:
                 d.step_sound(1 if b == "R1" else -1)
         elif b in ("L2", "R2"):
             self.octave(1 if b == "R2" else -1)
@@ -903,7 +912,7 @@ def Main(d, pad):
 
 
 def make_app():
-    app = App("Prismo Tracks", HERE)
+    app = App("Prismo", HERE)
     app.undo_buttons = {}      # undo is SELECT+Y here, and in the menu
     desk = Desk(app)
     starter.write(desk)

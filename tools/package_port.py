@@ -76,23 +76,25 @@ def detect_layers(app: Path) -> list[str]:
 ENGINE_LIBS = {"pocketry", "pk_audio"}  # every audio app needs these
 
 
-def used_files(app: Path) -> list[Path]:
-    """Files the app shares with another one: named a line each in its
-    uses.txt, relative to its folder, and packed beside its own."""
+def uses(app: Path) -> list[Path]:
+    """What the app takes from outside its folder: a path a line in its
+    uses.txt, relative to it. A file is packed beside the app's own; a
+    folder is a whole app of its own, packed as demos/<its name>."""
     listed = app / "uses.txt"
     if not listed.is_file():
         return []
     names = [ln.strip() for ln in listed.read_text().splitlines() if ln.strip() and not ln.startswith("#")]
     found = [(app / n).resolve() for n in names]
     for p in found:
-        if not p.is_file():
+        if not p.exists():
             sys.exit(f"{listed} names {p}, which isn't there")
     return found
 
 
 def app_source(app: Path) -> str:
-    own = [p for p in app.rglob("*.py") if not any(part in SKIP_DIRS for part in p.relative_to(app).parts)]
-    return "\n".join(p.read_text(errors="replace") for p in own + [p for p in used_files(app) if p.suffix == ".py"])
+    folders = [app] + [p for p in uses(app) if p.is_dir()]
+    files = [p for f in folders for p in f.rglob("*.py") if not any(part in SKIP_DIRS for part in p.relative_to(f).parts)]
+    return "\n".join(p.read_text(errors="replace") for p in files + [p for p in uses(app) if p.suffix == ".py"])
 
 
 def detect_plugins(app: Path) -> set | None:
@@ -161,8 +163,11 @@ def main() -> None:
             info.compress_type = zipfile.ZIP_DEFLATED
             z.writestr(info, BENCH_LAUNCHER.format(name=args.name, slug=slug))
         add_tree(z, app, slug)
-        for p in used_files(app):
-            z.write(p, f"{slug}/{p.name}")
+        for p in uses(app):
+            if p.is_dir():
+                add_tree(z, p, f"{slug}/demos/{p.name}")
+            else:
+                z.write(p, f"{slug}/{p.name}")
 
         def wanted(rel: Path) -> bool:
             if len(rel.parts) == 1:                      # pocketry/__init__.py, bench.py
