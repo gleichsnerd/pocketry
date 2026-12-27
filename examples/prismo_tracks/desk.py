@@ -1,0 +1,1079 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 River Gleichsner and the Prismo contributors
+"""The song and the band that plays it: seven tracks (Prismo Kit and six
+Prisms), sixteen patterns each, and a song of parts that each say which
+pattern every track plays. There is always at least one part, and what's on
+screen is always a part's, so there is one answer to "what am I editing?".
+
+Drums are sixteen lanes, a pad each, so every hit has its own loudness,
+chance and repeats; a lane is one of Pocketry's sequencer tracks, and a
+Voice is a track of the song: one lane, or the drums' sixteen together.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import math
+import os
+import random
+import threading
+import time
+from pathlib import Path
+
+import kits
+from player import SCALES
+from studio import Dial, HUES, LIGHT, MOTION, SHAPE, SPACE, SURPRISE, WAVE, Studio, library, percent
+from waves import Waves
+
+from pocketry.audio import Audio, Music
+from pocketry.audio.host.mixer import fader_db, fader_position
+from pocketry.audio.sequencing.sequencer import PATTERN_NAMES, SongEntry, Step
+
+HERE = Path(__file__).resolve().parent
+NOTES = ("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
+SONG, GRID, CLOSE, SOUND, MIX = PAGES = ("Song", "Grid", "Notes", "Sound", "Mix")
+VIEWS = (WAVE, LIGHT, SHAPE, MOTION, SPACE)
+SYNTHS, PATTERNS, WINDOW = 6, 16, 16
+TINTS = ((0xff, 0xe6, 0x00), HUES[WAVE], HUES[SHAPE], HUES[MOTION], HUES[LIGHT], HUES[SPACE], (0xff, 0x4b, 0xe1))
+GROUPS = ("Yours", "Bass", "Keys", "Pad", "Lead", "Pluck", "Effect")
+FACTORY = {"Reese": ("Bass", "Growling bass"), "Wobble": ("Bass", "Wobble"), "Glass pad": ("Pad", "Glass pad"),
+           "Wide saws": ("Lead", "Wide saws"), "Pluck": ("Pluck", "Pluck"), "Comb bell": ("Keys", "Bell")}
+OCTAVES = {"Bass": 1, "Pad": 3, "Keys": 3, "Lead": 4, "Pluck": 3, "Effect": 3}
+START = (("Bass", "Round bass"), ("Pad", "Film strings"), ("Keys", "Glass keys"), ("Lead", "Soft flute"),
+         ("Pluck", "Echo pluck"), ("Pad", "Voices"))
+VOICES = 6                                  # notes at once a track may have, so one can't take the whole Brick
+LONGEST = 64.0                              # steps a note can last
+SPEEDS = ((.125, "Double"), (.25, "Sixteenths"), (.5, "Eighths"), (1.0, "Beats"))
+WAYS = (("FORWARD", "Forward"), ("REVERSE", "Backward"), ("PINGPONG", "There and back"), ("RANDOM", "Anyhow"))
+ECHO = ((3, "1/4 beat"), (6, "1/2 beat"), (8, "3/4 beat"), (9, "1 beat"), (11, "1.5 beats"), (12, "2 beats"))
+PUMP = 12.0
+
+
+def gate_of(x: float) -> float:
+    """A length dial's place as steps: finely under one, then whole ones."""
+    g = .1 * (LONGEST / .1) ** min(1.0, max(0.0, x))
+    return round(g, 2) if g < .95 else float(max(1, round(g)))
+
+
+def place_of(gate: float) -> float:
+    return min(1.0, max(0.0, math.log(max(.1, gate) / .1) / math.log(LONGEST / .1)))
+
+
+def steps_said(g: float) -> str:
+    return f"{g * 100:.0f}% of a step" if g < .95 else "1 step" if g < 1.5 else f"{g:.0f} steps"
+
+
+class Voice:
+    """One track of the song."""
+
+    def __init__(self, i: int, lanes: list, slots: tuple, strips: tuple):
+        self.i, self.lanes, self.slots, self.strips = i, lanes, slots, strips
+        self.drums = i == 0
+        self.tint = TINTS[i]
+        self.sound: dict = {}
+        self.name, self.group, self.edited = "", "", False
+        self.octave = 3
+        self.last = [57]         # the note or chord last put, for the next
+        self.pad = 0
+        self.lane = 0            # the drum lane the cursor's on
+
+    @property
+    def slot(self) -> str:
+        return self.slots[0]
+
+    @property
+    def length(self) -> int:
+        return self.lanes[0].length
+
+    def hits(self, p: int, step: int) -> list:
+        """[(lane, Step)] sounding at a step of a pattern."""
+        return [(n, t.pattern_steps(p)[step]) for n, t in enumerate(self.lanes) if t.pattern_steps(p)[step].on]
+
+    def used(self, p: int) -> bool:
+        return any(t.pattern_used(p) for t in self.lanes)
+
+
+class Desk:
+    def __init__(self, app):
+        self.app = app
+        self.audio = audio = Audio(app, status=None)
+        audio.load_plugin("pk_prism")
+        audio.load_plugin("pk_kit")
+        audio.load_plugin("pk_fx")
+        audio.load_plugin("pk_hall")
+        # seven channels on three cores, the fourth left for the screen; so each Prism keeps to one
+        if audio.engine.set_threads(min(2, (os.cpu_count() or 1) - 1)):
+            audio.profile = {**(audio.profile or {}), "prism": {**(audio.profile or {}).get("prism", {}), "threads": 0}}
+        with app.history.paused():
+            # the kick has a channel of its own, so the rest can make room for it
+            audio.add("kit", "kit", 0)
+            audio.add("kit", "kick", 7)
+            for n in range(SYNTHS):
+                audio.add("prism", f"t{n + 1}", n + 1)
+            audio.mixer.channel(0, "kit_ch")
+            audio.mixer.channel(7, "kick_ch")
+            for n in range(SYNTHS):
+                audio.mixer.channel(n + 1, f"t{n + 1}_ch")
+            audio.add("delay", "echo", "a")
+            audio.add("hall", "room", "b")
+            audio.mixer.bus("a", "echo_bus")
+            audio.mixer.bus("b", "room_bus")
+            audio.add("comp", "glue", "master")
+            audio.add("limiter", "ceiling", "master")
+            for n in range(SYNTHS):
+                audio.set_polyphony(f"t{n + 1}", VOICES)
+        self.params = audio.params
+        self.music = music = Music(app, bpm=104, status=None)
+        self.seq = seq = music.sequencer
+        self.voices = [Voice(0, [music.add_track(f"d{n}", "kick" if n == 0 else "kit", note=kits.FIRST + n, patterns=PATTERNS)
+                                 for n in range(16)], ("kit", "kick"), ("kit_ch", "kick_ch"))]
+        for t in seq.tracks:
+            t.follow = False
+        self.voices += [Voice(n + 1, [music.add_track(f"t{n + 1}", f"t{n + 1}", patterns=PATTERNS)], (f"t{n + 1}",),
+                              (f"t{n + 1}_ch",)) for n in range(SYNTHS)]
+        specs = {p.id: p for p in audio.engine.slot("t1").module.params}
+        self.kit_specs = {p.id: p for p in audio.engine.slot("kit").module.params}
+        self.studio = Studio(specs)
+        self.sounds = [(g, n, self.studio.clean(v)) for g, n, v in library()]
+        for p in audio.presets.list("prism"):
+            if p.factory and p.name in FACTORY:
+                self.sounds.append((*FACTORY[p.name], self.studio.clean(p.read()["values"])))
+        self.waves = Waves(self.studio)
+        # where we are
+        self.page, self.view, self.kitview = GRID, WAVE, 0
+        self.part, self.col, self.row = 0, 1, 0
+        self.pitch = 57
+        self.dialset = {GRID: 0, CLOSE: 0, MIX: 0}
+        self.mark = None              # where a selection began: a step
+        self.clip = None              # what was copied: ("drums" or "notes", rows, [lane steps])
+        self.hands = False            # the buttons play notes
+        self.writing = False          # and what they play is written
+        self.version = 0
+        self.scale, self.key, self.pump = 5, 9, .55
+        self.held: dict = {}
+        self.played: list = []        # [voice, key, when, until or None], for the pictures
+        self.level, self.swing, self.now = 0.0, 0.0, time.monotonic()
+        self.heads, self._now_part, self._sounding = [None] * len(self.voices), None, []
+        self.bottom = 0               # the roll's lowest row on screen
+        self._shapes: dict = {}
+        self.chord_at = None          # the step a chord is being put into, while its keys are down
+        self._turning: dict = {}
+        self._idle = 0.0
+        self.select = None            # SELECT is down: whether anything's been done with it
+        self._bent = (0.0, 0.0)
+        self._load_said, self._load_at = 0.0, 0.0
+        self._lock = threading.RLock()
+        self.fresh()
+        app.history.clear()
+        app.project_part("desk", self.to_dict, self.load)
+        app.on_frame(self.frame)
+        app.on_shutdown(self.waves.engine.close)
+
+    # -- where we are ------------------------------------------------------------------------
+    @property
+    def voice(self) -> Voice:
+        return self.voices[min(self.col, 6)]     # (the mixer has an eighth place: all of it)
+
+    @property
+    def entry(self) -> SongEntry:
+        self.part = min(self.part, len(self.seq.song) - 1)
+        return self.seq.song[self.part]
+
+    def pattern_of(self, voice: Voice, part: int | None = None) -> int:
+        e = self.entry if part is None else self.seq.song[part]
+        return min(PATTERNS - 1, e.patterns.get(voice.lanes[0].name, 0))
+
+    def muted(self, voice: Voice, part: int | None = None) -> bool:
+        e = self.entry if part is None else self.seq.song[part]
+        return bool(e.mutes.get(voice.lanes[0].name))
+
+    def sync(self) -> None:
+        """The part on screen is what the tracks show and, outside the song, play."""
+        with self.seq._lock:
+            if not self.seq.song:
+                self.seq.song = [SongEntry({}, 1)]
+            for v in self.voices:
+                p, m = self.pattern_of(v), self.muted(v)
+                for t in v.lanes:
+                    if t.pattern != p:
+                        t.pattern = p
+                    t.mute = m
+        self.row = min(self.row, self.voice.length - 1)
+
+    def touch(self) -> None:
+        self.version += 1
+        self.app.autosave.dirty = True
+
+    def change(self, label: str, get, put, value, merge=None) -> None:
+        """A setting that can be undone."""
+        was = get()
+        if was == value:
+            return
+
+        def go(v):
+            put(v)
+            self.touch()
+        go(value)
+        self.app.history.record(label, lambda: go(was), lambda: go(value), merge=merge)
+
+    def tint(self) -> tuple:
+        return self.voices[min(self.col, 6)].tint
+
+    def settle(self) -> None:
+        """After moving to another page or track: a pitch and a pad that make sense there."""
+        self.sync()
+        v = self.voices[min(self.col, 6)]
+        self._turning.clear()
+        self.row = min(self.row, v.length - 1)
+        if not v.drums:
+            st = v.lanes[0].steps[self.row]
+            used = [n for s in v.lanes[0].steps[:v.length] if s.on for n in s.notes]
+            self.pitch = st.notes[0] if st.on else self.near(min(used)) if used else self.near(v.last[0])
+            if used and not st.on:
+                v.last = list(next(s.notes for s in v.lanes[0].steps[:v.length] if s.on))
+        self.version += 1
+
+    def shape(self, v: Voice, p: int) -> list:
+        """A pattern as sixteen heights (0: nothing there), for the song page."""
+        got = self._shapes.get((v.i, p))
+        if got and got[0] == self.version:
+            return got[1]
+        n, out = v.lanes[0].pattern_length(p), [0.0] * 16
+        found = [(s * 16 // n, key) for s in range(n) for _l, st in v.hits(p, s) for key in st.notes]
+        if found:
+            lo, hi = min(k for _s, k in found), max(k for _s, k in found)
+            for s, key in found:
+                out[s] = max(out[s], .15 + .85 * (key - lo) / max(1, hi - lo)) if hi > lo else .5
+        self._shapes[(v.i, p)] = (self.version, out)
+        return out
+
+    def next_kind(self) -> None:
+        """SELECT on Sound: the next kit, or the picture's other kinds."""
+        v = self.voice
+        if v.drums:
+            self.step_sound(1)
+            return
+        names, now = self.studio.kinds(v.sound, self.view)
+        if names:
+            k = (now + 1) % len(names) if now is not None else 0
+            self.become(v, {**v.sound, **self.studio.choose(v.sound, self.view, k)}, names[k].lower())
+        self._turning.clear()
+
+    def kind(self) -> str:
+        if self.voice.drums:
+            return kits.PADS[self.voice.pad]
+        names, now = self.studio.kinds(self.voice.sound, self.view)
+        return names[now] if names and now is not None else ""
+
+    # -- the song's parts ------------------------------------------------------------------------
+    def song_edit(self, label: str, do, merge=None) -> None:
+        seq = self.seq
+
+        def state():
+            return copy.deepcopy(seq.song), self.part
+
+        def put(s):
+            with seq._lock:
+                seq.song = copy.deepcopy(s[0])
+                self.part = min(s[1], len(seq.song) - 1)
+                self.sync()
+            self.touch()
+        was = state()
+        with seq._lock:
+            do(seq.song)
+            self.part = max(0, min(self.part, len(seq.song) - 1))
+            self.sync()
+        to = state()
+        self.touch()
+        self.app.history.record(label, lambda: put(was), lambda: put(to), merge=merge)
+
+    def set_pattern(self, voice: Voice, p: int) -> None:
+        p = max(0, min(PATTERNS - 1, p))
+        if p == self.pattern_of(voice):
+            return
+        length = voice.length
+        for t in voice.lanes:            # a new pattern is as long as the one it's come from
+            if not voice.used(p):
+                t._lengths[p] = length
+        self.song_edit("pattern", lambda song: self.entry.patterns.update({t.name: p for t in voice.lanes}),
+                       merge=("pattern", self.part, voice.i))
+
+    def new_pattern(self, voice: Voice) -> int | None:
+        """The first pattern nothing uses."""
+        busy = {self.pattern_of(voice, i) for i in range(len(self.seq.song))}
+        return next((p for p in range(PATTERNS) if p not in busy and not voice.used(p)), None)
+
+    def set_mute(self, voice: Voice, on: bool) -> None:
+        def do(song):
+            for t in voice.lanes:
+                self.entry.mutes.pop(t.name, None)
+                if on:
+                    self.entry.mutes[t.name] = True
+        self.song_edit("silence" if on else "sound", do)
+
+    def add_part(self) -> None:
+        def do(song):
+            song.insert(self.part + 1, copy.deepcopy(song[self.part]))
+            self.part += 1
+        self.song_edit("add a part", do)
+
+    def drop_part(self) -> None:
+        if len(self.seq.song) == 1:
+            self.app.toast("A song needs one part")
+            return
+        self.song_edit("take a part out", lambda song: song.pop(self.part))
+
+    def move_part(self, by: int) -> None:
+        to = self.part + by
+        if 0 <= to < len(self.seq.song):
+            def do(song):
+                song.insert(to, song.pop(self.part))
+                self.part = to
+            self.song_edit("move a part", do)
+
+    # -- steps ----------------------------------------------------------------------------------------
+    def keys(self, voice: Voice, lo: int = 12, hi: int = 120) -> list:
+        """The notes of the key in a range."""
+        s = SCALES[self.scale][1]
+        return [n for n in range(lo, hi) if (n - self.key) % 12 in s]
+
+    def near(self, note: int, by: int = 0) -> int:
+        """A note of the key `by` places from this one."""
+        ks = self.keys(self.voice)
+        i = min(range(len(ks)), key=lambda k: (abs(ks[k] - note), ks[k]))
+        if by and ks[i] != note:                 # an odd one out goes to its neighbour first
+            i += (0 if (ks[i] > note) == (by > 0) else 1 if by > 0 else -1) - (1 if by > 0 else -1)
+        return ks[max(0, min(len(ks) - 1, i + by))]
+
+    def hand_keys(self, voice: Voice | None = None) -> list:
+        """What the eight buttons play."""
+        v = voice or self.voice
+        if v.drums:
+            return [kits.FIRST + n for n in kits.PLAY]
+        s, low = SCALES[self.scale][1], 12 * (v.octave + 1) + self.key
+        return [min(127, low + i // len(s) * 12 + s[i % len(s)]) for i in range(8)]
+
+    def lane(self, voice: Voice | None = None):
+        v = voice or self.voice
+        return v.lanes[v.lane if v.drums else 0]
+
+    def step(self) -> Step:
+        return self.lane().steps[self.row]
+
+    def rows(self) -> list:
+        """The steps an edit is for: the selection's, or the cursor's."""
+        if self.mark is None:
+            return [self.row]
+        a, b = sorted((self.mark, self.row))
+        return list(range(a, min(b, self.voice.length - 1) + 1))
+
+    def put(self, notes: list | None = None, row: int | None = None) -> None:
+        v, row = self.voice, self.row if row is None else row
+        t = self.lane()
+        notes = notes or ([kits.FIRST + v.lane] if v.drums else list(v.last))
+        old = t.steps[row]
+        t.edit(row, merge=False, on=True, notes=notes, velocity=old.velocity if old.on else .8,
+               gate=old.gate if old.on else 1.0)
+        if not v.drums:
+            v.last = list(notes)
+        self.hear(v, notes)
+        self.touch()
+
+    def take(self) -> None:
+        """Clear the steps under the cursor (every pad's, for drums seen from the grid)."""
+        v = self.voice
+        lanes = v.lanes if v.drums and self.page == GRID else [self.lane()]
+        with self.app.history.group("take away"):
+            for t in lanes:
+                for r in self.rows():
+                    if not t.steps[r].empty:
+                        t.clear(r)
+        self.mark = None
+        self.touch()
+
+    def toggle_note(self, key: int) -> None:
+        """The roll: a note on or off, others at the same step left alone."""
+        v = self.voice
+        if v.drums:
+            v.lane = key - kits.FIRST
+            t = self.lane()
+            if t.steps[self.row].on:
+                t.clear(self.row)
+                self.touch()
+            else:
+                self.put()
+            return
+        t = v.lanes[0]
+        st = t.steps[self.row]
+        if st.on and key in st.notes:
+            left = [n for n in st.notes if n != key]
+            if left:
+                t.edit(self.row, merge=False, notes=left)
+            else:
+                t.clear(self.row)
+            self.touch()
+        elif st.on:
+            t.edit(self.row, merge=False, notes=sorted(st.notes + [key]))
+            v.last = list(t.steps[self.row].notes)
+            self.hear(v, v.last)
+            self.touch()
+        else:
+            self.put([key])
+
+    def nudge(self, by: int, octave: bool = False) -> None:
+        """The notes under the cursor up or down the key."""
+        v = self.voice
+        if v.drums:                              # the hit goes to the pad above or below
+            was, to = v.lane, max(0, min(15, v.lane + by))
+            if was != to:
+                with self.app.history.group("move a hit"):
+                    for r in self.rows():
+                        st = v.lanes[was].steps[r]
+                        if st.on:
+                            v.lanes[to].edit(r, merge=False, on=True, notes=[kits.FIRST + to], velocity=st.velocity,
+                                             gate=st.gate, chance=st.chance, comps=st.comps)
+                            v.lanes[was].clear(r)
+                v.lane = to
+                self.hear(v, [kits.FIRST + to])
+                self.touch()
+            return
+        t = v.lanes[0]
+        with self.app.history.group("move notes"):
+            for r in self.rows():
+                st = t.steps[r]
+                if st.on:
+                    to = [max(12, min(119, n + 12 * by)) if octave else self.near(n, by) for n in st.notes]
+                    t.edit(r, merge=False, notes=sorted(set(to)))
+        st = t.steps[self.row]
+        if st.on:
+            v.last = list(st.notes)
+            if self.page == CLOSE:
+                self.pitch = st.notes[0] if len(st.notes) == 1 else self.near(self.pitch, by)
+            self.hear(v, v.last)
+        self.touch()
+
+    def stretch(self, by: int) -> None:
+        for r in self.rows():
+            st = self.lane().steps[r]
+            if st.on:
+                g = st.gate + by if st.gate >= 1 else 1.0 + (by if by > 0 else 0) if by > 0 else .5
+                self.lane().edit(r, gate=float(max(.5, min(LONGEST, g if g >= 1 else .5))))
+        self.touch()
+
+    def copy(self) -> None:
+        v, rows = self.voice, self.rows() if self.mark is not None else list(range(self.voice.length))
+        self.clip = ("drums" if v.drums else "notes", len(rows),
+                     [[copy.deepcopy(t.steps[r]) for r in rows] for t in v.lanes], self.mark is None)
+        self.mark = None
+        self.version += 1
+        self.app.toast(f"Copied {len(rows)} step{'s' * (len(rows) > 1)}")
+
+    def copy_quiet(self) -> None:
+        mark, toast = self.mark, self.app.toast
+        self.app.toast = lambda *a, **k: None
+        try:
+            self.copy()
+        finally:
+            self.app.toast = toast
+            self.mark = mark
+
+    def paste(self) -> None:
+        v = self.voice
+        if self.clip is None or (self.clip[0] == "drums") != v.drums:
+            self.app.toast("Nothing copied" if self.clip is None else "Drums and notes don't swap")
+            return
+        _kind, n, lanes, whole = self.clip
+        at = 0 if whole else self.row
+        with self.app.history.group("paste"):
+            if whole:
+                self.set_length(v, n)
+            for t, steps in zip(v.lanes, lanes):
+                t.paste(at, [self._rehomed(s, v) for s in steps[:v.length - at]])
+        self.touch()
+
+    def _rehomed(self, step: Step, v: Voice) -> Step:
+        """A step carried to another track: its own controls are that track's now."""
+        s = copy.deepcopy(step)
+        if not v.drums:
+            s.locks = {f"{v.slot}{'_ch' if k.partition('.')[0].endswith('_ch') else ''}.{k.partition('.')[2]}": x
+                       for k, x in s.locks.items()}
+        return s
+
+    def set_length(self, voice: Voice, n: int) -> None:
+        p = self.pattern_of(voice)
+
+        def put(x):
+            for t in voice.lanes:
+                t._lengths[p] = x
+        self.change("length", lambda: voice.lanes[0].pattern_length(p), put, max(1, min(64, n)), merge=("length", voice.i, p))
+        self.row = min(self.row, voice.length - 1)
+
+    # -- hearing and playing by hand -----------------------------------------------------------------------
+    def slot_for(self, voice: Voice, key: int) -> str:
+        return "kick" if voice.drums and key == kits.FIRST else voice.slot
+
+    def hear(self, voice: Voice, notes: list, seconds: float = .28) -> None:
+        """What was just put, while nothing plays."""
+        if self.music.playing:
+            return
+        e = self.audio.engine
+        for n in notes:
+            slot = e.slot(self.slot_for(voice, n)).index
+            e.note_on(n, .8, slot=slot)
+            e.note_off(n, slot=slot, when=e.frames + int(seconds * e.sample_rate))
+            self.played.append([voice.i, n, self.now, self.now + seconds])
+
+    def note(self, button: str, row: int, down: bool) -> None:
+        """One of the eight buttons, played."""
+        old = self.held.pop(button, None)
+        if old is not None:
+            v, key = old
+            if old not in self.held.values():
+                self.audio.note_off(key, slot=self.slot_for(v, key))
+            for n in self.played:
+                if n[0] == v.i and n[1] == key and n[3] is None:
+                    n[3] = self.now
+            if self.chord_at is not None and not self.held:      # the chord's whole: on to the next step
+                self.chord_at = None
+                self.row = (self.row + 1) % self.voice.length
+                self.version += 1
+        if not down:
+            return
+        v = self.voice
+        key = self.hand_keys()[row]
+        self.held[button] = (v, key)
+        self.audio.note_on(key, .85, slot=self.slot_for(v, key))
+        self.played.append([v.i, key, self.now, None])
+        if v.drums:
+            v.pad = v.lane = key - kits.FIRST
+            self.version += 1
+        if not (self.hands and self.writing):
+            return
+        t = self.lane()
+        if self.music.playing:
+            if self.seq.playing_entry is None or self.pattern_of(v, self.seq.playing_entry) == t.pattern:
+                self.seq.record_note(t, key, .85)
+        else:
+            joined = self.chord_at == self.row and t.steps[self.row].on and not v.drums
+            old = t.steps[self.row]
+            t.edit(self.row, merge=False, on=True, notes=sorted({*old.notes, key}) if joined else [key], velocity=.8,
+                   gate=old.gate if old.on else 1.0)
+            v.last = list(t.steps[self.row].notes)
+            self.chord_at = self.row
+        self.touch()
+
+    def let_go(self) -> None:
+        for b in list(self.held):
+            self.note(b, 0, False)
+
+    # -- play ----------------------------------------------------------------------------------------------------
+    @property
+    def whole(self) -> bool:
+        return self.music.playing and self.seq.song_mode
+
+    def play(self, song: bool) -> None:
+        self.stop()
+        self.sync()
+        self.seq.song_mode = song
+        if song:
+            self.seq.jump_to_part(self.part)
+        self.music.play(count_in=0)
+        self.version += 1
+
+    def stop(self) -> None:
+        if self.music.playing:
+            self.music.stop()
+        self.played = [n for n in self.played if n[3] is None]
+        self.version += 1
+
+    def toggle(self, song: bool | None = None) -> None:
+        self.stop() if self.music.playing else self.play(self.page == SONG if song is None else song)
+
+    def playhead(self, voice: Voice) -> int | None:
+        """The step a track is playing, when it's the pattern on screen's. (As of this frame.)"""
+        return self.heads[voice.i] if self.music.playing else None
+
+    @property
+    def now_part(self) -> int | None:
+        """The part of the song being heard, as of this frame."""
+        return self._now_part if self.whole else None
+
+    def _look(self) -> None:
+        """Where everything is, asked once a frame for every picture to share."""
+        self.heads, self._now_part, self._sounding = [None] * len(self.voices), None, []
+        if not self.music.playing:
+            return
+        with self.seq.steady() as seq:
+            pos = self.music.transport.position()
+            self._now_part = seq.playing_entry
+            if pos < 0:
+                return
+            if not seq.song_mode or self._now_part == self.part:
+                for v in self.voices:
+                    t = v.lanes[0]
+                    p, i = seq.locate(t, int(pos // t.rate))
+                    self.heads[v.i] = i if p == t.pattern else None
+            if (self.page == SOUND and not self.voice.drums) or self.hands:
+                self._sounding = self._playing(pos)
+
+    def _playing(self, pos: float) -> list:
+        v, spb, out = self.voice, 60 / self.music.transport.bpm, []
+        if self.muted(v, self._now_part):
+            return out
+        for t in v.lanes:
+            n = int(pos // t.rate)
+            for k in range(max(0, n - (1 if v.drums else 7)), n + 1):        # the last few steps, from the song itself
+                p, i = self.seq.locate(t, k)
+                st, age = t.pattern_steps(p)[i], (pos - self.seq.step_beat(t, k)) * spb
+                if st.on and age >= 0:
+                    out += [(key, age, min(age, st.gate * t.rate * spb)) for key in st.notes]
+        return out
+
+    # -- sounds ------------------------------------------------------------------------------------------------------
+    def shelves(self) -> list:
+        """Folders sounds of your own are in: this app's, and Prismo Pocket's beside it."""
+        return [d for d in (HERE.parent / "prismo-pocket" / "user" / "presets" / "prism",
+                            HERE.parent / "prismo_pocket" / "user" / "presets" / "prism") if d.is_dir()]
+
+    def all_sounds(self) -> list:
+        """[(group, name, values, a preset or a file)], yours first."""
+        yours = [("Yours", p.name, p) for p in self.audio.presets.list("prism") if not p.factory]
+        have = {y[1] for y in yours}
+        for d in self.shelves():
+            yours += [("Yours", f.stem, f) for f in sorted(d.glob("*.json")) if f.stem not in have]
+        return yours + sorted(self.sounds, key=lambda s: GROUPS.index(s[0]))
+
+    def values_of(self, entry) -> dict:
+        v = entry[2]
+        if isinstance(v, dict):
+            return v
+        try:
+            doc = json.loads(v.read_text()) if isinstance(v, Path) else v.read()
+            return self.studio.clean(doc.get("values", {}))
+        except (OSError, ValueError, AttributeError):
+            self.app.toast("That sound can't be read")
+            return {}
+
+    def put_sound(self, voice: Voice, sound: dict) -> None:
+        """Make this the track's sound: only what's different is sent."""
+        specs = self.kit_specs if voice.drums else self.studio.specs
+        with self.app.history.paused():
+            for pid in set(sound) | set(voice.sound):
+                x = sound.get(pid, specs[pid].default)
+                for slot in voice.slots:
+                    if self.params[f"{slot}.{pid}"].value != x:
+                        self.params.set(f"{slot}.{pid}", x)
+        voice.sound = dict(sound)
+        self.touch()
+
+    def become(self, voice: Voice, sound: dict, label: str, merge=None, name=None, group=None, edited=True) -> None:
+        if not voice.drums:
+            sound = self.studio.clean(sound)
+        else:
+            sound = {k: v for k, v in sound.items() if v != self.kit_specs[k].default}
+
+        def go(state):
+            self.put_sound(voice, state[0])
+            _s, voice.name, voice.group, voice.edited = state
+            self._turning.clear()
+        was = (dict(voice.sound), voice.name, voice.group, voice.edited)
+        to = (dict(sound), name or voice.name, group or voice.group, edited)
+        self.put_sound(voice, sound)
+        _s, voice.name, voice.group, voice.edited = to
+        self.app.history.record(label, lambda: go(was), lambda: go(to), merge=merge)
+
+    def use(self, voice: Voice, name: str, group: str | None = None) -> None:
+        self._turning.clear()
+        if voice.drums:
+            self.become(voice, kits.kit(name), f"to {name}", name=name, group="Drums", edited=False)
+            return
+        e = next(s for s in self.all_sounds() if s[1] == name and group in (None, s[0]))
+        voice.octave = OCTAVES.get(e[0], voice.octave)
+        self.become(voice, self.values_of(e), f"to {name}", name=name, group=e[0], edited=False)
+
+    def step_sound(self, by: int) -> None:
+        v = self.voice
+        if v.drums:
+            names = [k[0] for k in kits.KITS]
+            self.use(v, names[(names.index(v.name) + by) % len(names)] if v.name in names else names[0])
+        else:
+            names = [(s[0], s[1]) for s in self.all_sounds()]
+            here = names.index((v.group, v.name)) if (v.group, v.name) in names else 0
+            g, n = names[(here + by) % len(names)]
+            self.use(v, n, g)
+        self.hear(v, self.hand_keys()[:1], .6)
+        self.app.toast(v.name)
+
+    def surprise(self, seed: int | None = None) -> None:
+        """A cousin of the track's sound, as loud as it was."""
+        v, dice, at = self.voice, random.Random(seed), self.studio.at
+        if v.drums:
+            new = dict(v.sound)
+            for p in range(16):
+                for what, by in (("tune", 5), ("tone", .3), ("snap", .3)):
+                    s = self.kit_specs[f"p{p + 1}_{what}"]
+                    new[s.id] = min(s.max, max(s.min, new.get(s.id, s.default) + dice.uniform(-by, by)))
+            self.become(v, new, "surprise")
+            return
+        was = self.waves.loudness(v.sound)
+        for _ in range(4):
+            new = dict(v.sound)
+            for pid, octaves, part in SURPRISE:
+                s = self.studio.specs[pid]
+                x = at(v.sound, pid) * 2 ** (dice.uniform(-1, 1) * octaves) + dice.uniform(-1, 1) * part * (s.max - s.min)
+                new[pid] = min(s.max, max(s.min, x))
+            loud = self.waves.loudness(new)
+            if was < 1e-5 or loud > was * .05:
+                if was > 1e-5:
+                    new["out_gain"] = at(v.sound, "out_gain") + 20 * math.log10(was / loud)
+                self.become(v, new, "surprise")
+                return
+
+    def keep(self, name: str) -> None:
+        v = self.voice
+        p = self.audio.presets.save(v.slot, name)
+        v.name, v.group, v.edited = p.name, "Yours", False
+        self.touch()
+        self.app.toast(f"Kept {p.name}")
+
+    # -- the dials -----------------------------------------------------------------------------------------------------------
+    def _ch(self, voice: Voice, what: str) -> float:
+        return self.params[f"{voice.strips[0]}.{what}"].value
+
+    def _set_ch(self, voice: Voice, what: str, x: float) -> None:
+        with self.app.history.group(what):
+            for s in voice.strips:
+                if voice.drums and s == "kick_ch" and what in ("pan", "send_a"):
+                    continue             # the kick stays in the middle, and dry
+                self.params.set(f"{s}.{what}", x * .35 if s == "kick_ch" and what == "send_b" else x)
+
+    def set_names(self) -> list:
+        if self.page == MIX:
+            return ["All of it"] if self.col == 7 else ["Level", "Tone"]
+        return ["Step", "Moves", "Colour", "Pattern"]
+
+    def dials(self) -> list:
+        page, which = self.page, self.dialset.get(self.page, 0)
+        if page == SONG:
+            e = self.entry
+            return [Dial("Tempo", (self.music.transport.bpm - 60) / 120, f"{self.music.transport.bpm:.0f}"),
+                    Dial("Swing", (self.seq.swing - 50) / 25, "Straight" if self.seq.swing < 50.5 else f"{self.seq.swing:.0f}%"),
+                    Dial("This part", (e.repeats - 1) / 15, "Once" if e.repeats == 1 else f"{e.repeats} times"),
+                    Dial("Pump", self.pump, percent(self.pump))]
+        if page == SOUND:
+            v = self.voice
+            return kits.dials(self.kit_specs, v.sound, v.pad, self.kitview) if v.drums else self.studio.dials(v.sound, self.view)
+        if page == MIX:
+            return self._mix_dials(which)
+        return self._step_dials(which)
+
+    def _mix_dials(self, which: int) -> list:
+        val = lambda pid: self.params[pid].value                       # noqa: E731
+        if self.col == 7:
+            echo = min(range(len(ECHO)), key=lambda i: abs(ECHO[i][0] - val("echo.sync")))
+            return [Dial("Echo time", echo / 5, ECHO[echo][1]), Dial("Echo tail", val("echo.feedback") / .9, percent(val("echo.feedback") / .9)),
+                    Dial("Room size", val("room.size"), percent(val("room.size"))),
+                    Dial("Glue", val("glue.makeup") / 9, percent(val("glue.makeup") / 9))]
+        v = self.voices[self.col]
+        if which == 0:
+            db, pan = self._ch(v, "level"), self._ch(v, "pan")
+            return [Dial("Level", fader_position(db), "Silent" if db < -60 else f"{db:+.1f} dB"),
+                    Dial("Side", (pan + 1) / 2, "Middle" if abs(pan) < .02 else f"{'left' if pan < 0 else 'right'} {abs(pan) * 100:.0f}", True),
+                    Dial("Echo", self._ch(v, "send_a"), percent(self._ch(v, "send_a"))),
+                    Dial("Room", self._ch(v, "send_b"), percent(self._ch(v, "send_b")))]
+        eq = [(n, self._ch(v, k)) for n, k in (("Low", "eq_low"), ("Middle", "eq_mid"), ("High", "eq_high"))]
+        duck = self._ch(v, "duck") / PUMP if not v.drums else 0.0
+        return [Dial(n, (x + 15) / 30, "As it is" if abs(x) < .3 else f"{x:+.1f} dB", True) for n, x in eq] + [
+            Dial("Pumps", duck, "It's the kick" if v.drums else percent(duck))]
+
+    def _colours(self) -> list:
+        """[(name, control, whether it's added to, from, to)] a step can have its own of."""
+        v = self.voice
+        if v.drums:
+            s, n = ("kick" if v.lane == 0 else "kit"), v.lane + 1
+            return [("Tune", f"{s}.p{n}_tune", "add", 12), ("Length", f"{s}.p{n}_decay", "times", 3),
+                    ("Tone", f"{s}.p{n}_tone", "add", .5), ("Snap", f"{s}.p{n}_snap", "add", .5)]
+        return [("Brightness", f"{v.slot}.f1_cutoff", "times", 3), ("Wave", f"{v.slot}.a_position", "add", 1),
+                ("Echo", f"{v.strips[0]}.send_a", "add", 1), ("Room", f"{v.strips[0]}.send_b", "add", 1)]
+
+    def _step_dials(self, which: int) -> list:
+        v, st = self.voice, self.step()
+        c = st.comps
+        if which == 3:
+            t = v.lanes[0]
+            speed = min(range(4), key=lambda i: abs(SPEEDS[i][0] - t.rate))
+            way = next(i for i, w in enumerate(WAYS) if w[0] == t.direction)
+            return [Dial("Steps", (v.length - 1) / 63, str(v.length)), Dial("Speed", speed / 3, SPEEDS[speed][1]),
+                    Dial("Loose", t.humanize, percent(t.humanize)), Dial("Goes", way / 3, WAYS[way][1])]
+        if not st.on:
+            names = (("Loud", "Length", "Chance", "Repeat"), ("Slide", "Shake", "Strum", "Every"),
+                     tuple(x[0] for x in self._colours()))[which]
+            return [Dial(n, 0.0, "") for n in names]
+        if which == 0:
+            return [Dial("Loud", st.velocity, percent(st.velocity)), Dial("Length", place_of(st.gate), steps_said(st.gate)),
+                    Dial("Chance", st.chance, "Always" if st.chance > .995 else percent(st.chance)),
+                    Dial("Repeat", (c.get("repeat", 1) - 1) / 7, "Once" if c.get("repeat", 1) < 2 else f"{c['repeat']:.0f} times")]
+        if which == 1:
+            slide, every = c.get("bend", 0), c.get("every", 1)
+            return [Dial("Slide", (slide + 12) / 24, "None" if not slide else f"from {abs(slide):.0f} {'under' if slide < 0 else 'over'}", True),
+                    Dial("Shake", c.get("vibrato", 0) / 2, percent(c.get("vibrato", 0) / 2)),
+                    Dial("Strum", (c.get("strum", 0) + 1) / 2, "Together" if not c.get("strum") else "up" if c["strum"] > 0 else "down", True),
+                    Dial("Every", (every - 1) / 7, "Time" if every < 2 else f"{every:.0f} times")]
+        out = []
+        for name, pid, how, far in self._colours():
+            p = self.params[pid]
+            if pid not in st.locks:
+                out.append(Dial(name, .5, "The track's", True))
+                continue
+            d = math.log2(max(1e-6, st.locks[pid]) / max(1e-6, p.value)) if how == "times" else st.locks[pid] - p.value
+            says = f"{d * 12:+.0f} st" if pid.endswith("cutoff") else f"{d:+.0f} st" if pid.endswith("tune") else \
+                f"x{2 ** d:.1f}" if how == "times" else f"{d * 100:+.0f}%"
+            out.append(Dial(name, min(1.0, max(0.0, .5 + d / far / 2)), says, True))
+        return out
+
+    def turn(self, i: int, x: float) -> None:
+        page, which = self.page, self.dialset.get(self.page, 0)
+        x = min(1.0, max(0.0, x))
+        if page == SONG:
+            self._turn_song(i, x)
+        elif page == SOUND:
+            v = self.voice
+            if v.drums:
+                self.become(v, {**v.sound, **kits.turn(self.kit_specs, v.sound, v.pad, self.kitview, i, x)}, "drum",
+                            merge=("kit", v.pad, self.kitview, i))
+            else:
+                self.become(v, {**v.sound, **self.studio.turn(v.sound, self.view, i, x)}, "sound",
+                            merge=("sound", v.i, self.view, i))
+        elif page == MIX:
+            self._turn_mix(which, i, x)
+        else:
+            self._turn_step(which, i, x)
+        self.touch()
+
+    def _turn_song(self, i: int, x: float) -> None:
+        if i == 0:
+            self.change("tempo", lambda: self.music.transport.bpm, self.music.set_bpm, float(round(60 + x * 120)), ("tempo",))
+        elif i == 1:
+            self.change("swing", lambda: self.seq.swing, lambda s: setattr(self.seq, "swing", s), float(round(50 + x * 25)), ("swing",))
+        elif i == 2:
+            n = 1 + round(x * 15)
+            if n != self.entry.repeats:
+                self.song_edit("times", lambda song: setattr(self.entry, "repeats", n), merge=("times", self.part))
+        else:
+            self.change("pump", lambda: self.pump, self.set_pump, round(x, 3), ("pump",))
+
+    def set_pump(self, x: float) -> None:
+        """How far everything makes room for the kick: each by as much as it does."""
+        self.pump = x
+        with self.app.history.paused():
+            for v in self.voices[1:]:
+                self.params.set(f"{v.strips[0]}.duck", x * PUMP * (1.0 if v.group in ("Pad", "Bass") else .6))
+                self.params.set(f"{v.strips[0]}.duck_from", 8 if x > .01 else 0)
+                self.params.set(f"{v.strips[0]}.duck_release", 190)
+            self.params.set("room_bus.duck", x * PUMP * .7)
+            self.params.set("room_bus.duck_from", 8 if x > .01 else 0)
+
+    def _turn_mix(self, which: int, i: int, x: float) -> None:
+        if self.col == 7:
+            pid, value = (("echo.sync", ECHO[round(x * 5)][0]), ("echo.feedback", x * .9), ("room.size", x), ("glue.makeup", x * 9))[i]
+            self.params.set(pid, value)
+            if i == 3:                       # louder is also squeezed harder
+                self.params.set("glue.threshold", -10 - x * 14)
+            return
+        v = self.voices[self.col]
+        if which == 0:
+            what, value = (("level", fader_db(x)), ("pan", 0.0 if abs(x - .5) < .02 else x * 2 - 1), ("send_a", x), ("send_b", x))[i]
+        elif i < 3:
+            what, value = ("eq_low", "eq_mid", "eq_high")[i], 0.0 if abs(x - .5) < .015 else x * 30 - 15
+        elif v.drums:
+            return
+        else:
+            self.params.set(f"{v.strips[0]}.duck_from", 8)
+            what, value = "duck", x * PUMP
+        self._set_ch(v, what, value)
+
+    def _turn_step(self, which: int, i: int, x: float) -> None:
+        v = self.voice
+        if which == 3:
+            if i == 0:
+                self.set_length(v, 1 + round(x * 63))
+            else:
+                what, value = (("rate", SPEEDS[round(x * 3)][0]), ("humanize", round(x, 3)), ("direction", WAYS[round(x * 3)][0]))[i - 1]
+
+                def put(value):
+                    with self.seq._lock:
+                        for t in v.lanes:
+                            if what == "rate" and t.rate != value and self.music.playing:   # keep its place in time
+                                t._next = math.ceil(t._next * t.rate / value - 1e-9)
+                                t._origin = 0
+                            setattr(t, what, value)
+                self.change(what, lambda: getattr(v.lanes[0], what), put, value, (what, v.i))
+            return
+        t = self.lane()
+        for r in self.rows():
+            st = t.steps[r]
+            if not st.on:
+                continue
+            if which == 0:
+                if i == 3:
+                    n = 1 + round(x * 7)
+                    comps = {k: c for k, c in st.comps.items() if k != "repeat"}
+                    t.edit(r, comps={**comps, **({"repeat": float(n)} if n > 1 else {})})
+                else:
+                    t.edit(r, **({"velocity": max(.05, x)}, {"gate": gate_of(x)}, {"chance": max(.05, x)})[i])
+            elif which == 1:
+                name = ("bend", "vibrato", "strum", "every")[i]
+                value = (round(x * 24 - 12), x * 2 if x > .02 else 0, 0 if abs(x - .5) < .04 else x * 2 - 1, 1 + round(x * 7))[i]
+                comps = {k: c for k, c in st.comps.items() if k != name}
+                t.edit(r, comps={**comps, **({name: float(value)} if value and (name != "every" or value > 1) else {})})
+            else:
+                _n, pid, how, far = self._colours()[i]
+                p, d = self.params[pid], (x - .5) * 2 * far
+                locks = {k: y for k, y in st.locks.items() if k != pid}
+                if abs(x - .5) > .02:
+                    y = p.value * 2 ** d if how == "times" else p.value + d
+                    locks[pid] = min(p.spec.max, max(p.spec.min, y))
+                t.edit(r, locks=locks)
+
+    # -- every frame ------------------------------------------------------------------------------------------------------------
+    def heard(self) -> list:
+        """[(key, seconds since it started, seconds it was held)] on the track shown, for the pictures."""
+        out = [(n[1], self.now - n[2], (self.now if n[3] is None else min(self.now, n[3])) - n[2])
+               for n in self.played if n[0] == self.col and n[2] <= self.now]
+        out += self._sounding
+        return out[-24:]
+
+    def frame(self) -> None:
+        now = time.monotonic()
+        dt, self.now = min(.1, now - self.now), now
+        if self.now - self._load_at > .5:
+            self._load_at, self._load_said = self.now, self.audio.engine.load()
+        self.sync()
+        self._look()
+        self.level = max(min(1.0, max(self.audio.engine.peaks()) * 1.6), self.level * .88)
+        v = self.voices[min(self.col, 6)]
+        if not v.drums:
+            self.swing = (self.swing + dt * self.studio.speed(v.sound, self.music.transport.bpm)) % 1000
+        self.played = [n for n in self.played if n[3] is None or now - n[3] < 6][-40:]
+        inp = self.app.input
+        sticks = (*inp.stick("left"), *inp.stick("right"))
+        if self.select is not None:
+            self._perform(sticks)
+            return
+        if self._bent != (0.0, 0.0):
+            self._perform((0, 0, 0, 0))
+        for a in (0, 2):                          # a push that's nearly straight turns only the dial it's along
+            x, y = sticks[a], sticks[a + 1]
+            if abs(x) < abs(y) * .45:
+                sticks = sticks[:a] + (0.0, y) + sticks[a + 2:]
+            elif abs(y) < abs(x) * .45:
+                sticks = sticks[:a] + (x, 0.0) + sticks[a + 2:]
+        if not any(sticks):
+            self._idle += dt
+            if self._idle > .25:
+                self._turning.clear()
+            return
+        self._idle = 0.0
+        for i, s in enumerate(sticks):
+            if s:
+                x = self._turning.get(i)
+                x = min(1.0, max(0.0, (self.dials()[i].at if x is None else x) + s * abs(s) * .85 * dt))
+                self._turning[i] = x
+                self.turn(i, x)
+
+    def _perform(self, sticks) -> None:
+        """SELECT held on a synth's Sound page: the sticks play it."""
+        v = self.voices[min(self.col, 6)]
+        lx, _ly, _rx, ry = sticks if self.page == SOUND and not v.drums else (0, 0, 0, 0)
+        if lx or ry:
+            self.select = True
+        bent = (round(lx * 2, 2), round(ry, 2))
+        if bent != self._bent and not v.drums:
+            e = self.audio.engine
+            slot = e.slot(v.slot).index
+            e.bend(bent[0], slot=slot)
+            s = self.studio.specs["f1_cutoff"]
+            x = self.studio.at(v.sound, "f1_cutoff") * 2 ** (3 * bent[1])
+            e.set_param(slot, s.index, min(s.max, max(s.min, x)))
+            self._bent = bent
+
+    # -- what the Studio's pictures ask for -----------------------------------------------------------------------------------------
+    @property
+    def sound(self) -> dict:
+        return self.voice.sound
+
+    @property
+    def transport(self):
+        return self.music.transport
+
+    @property
+    def playing(self) -> bool:
+        return self.music.playing
+
+    def beat(self) -> float:
+        return self.music.transport.position()
+
+    def key_name(self, key: int) -> str:
+        return f"{NOTES[key % 12]}{key // 12 - 1}"
+
+    # -- songs ------------------------------------------------------------------------------------------------------------------------
+    def fresh(self) -> None:
+        """An empty song, with a band ready."""
+        self.stop()
+        with self.app.history.paused(), self.seq._lock:
+            for t in self.seq.tracks:
+                for p in range(PATTERNS):
+                    t._patterns[p] = [Step() for _ in range(64)]
+                t._lengths = [16] * PATTERNS
+                t.rate, t.humanize, t.direction, t.pattern, t.mute = .25, 0.0, "FORWARD", 0, False
+            self.seq.song = [SongEntry({t.name: 0 for t in self.seq.tracks}, 1)]
+            self.seq.swing = 50.0
+            self.part = self.row = 0
+            self.mark = None
+            for v in self.voices:
+                for s in v.strips:
+                    for what in ("level", "pan", "send_a", "send_b", "eq_low", "eq_mid", "eq_high", "mute", "solo"):
+                        self.params.set(f"{s}.{what}", 0.0)
+            for pid, x in {"echo.mix": 1, "echo.sync": 8, "echo.feedback": .45, "echo.tone": 2600, "echo.pingpong": 1,
+                           "room.mix": 1, "room.size": .72, "room.damp": .5, "room.predelay": 24, "glue.threshold": -12,
+                           "glue.ratio": 2, "glue.attack": 22, "glue.release": 160, "glue.makeup": 1.2, "ceiling.ceiling": -.8,
+                           "echo_bus.level": -5, "room_bus.level": -4}.items():
+                self.params.set(pid, x)
+            self.use(self.voices[0], "Deep")
+            for v, (g, n) in zip(self.voices[1:], START):
+                self.use(v, n, g)
+            self._set_ch(self.voices[0], "level", -4.0)
+            self._set_ch(self.voices[0], "send_b", .1)
+            for v, room, echo in zip(self.voices[1:], (0, .35, .25, .3, .2, .4), (0, 0, .2, .3, .3, 0)):
+                self.params.set(f"{v.strips[0]}.level", -6.0)
+                self.params.set(f"{v.strips[0]}.send_b", room)
+                self.params.set(f"{v.strips[0]}.send_a", echo)
+            self.set_pump(self.pump)
+        self.sync()
+        self.touch()
+
+    def to_dict(self) -> dict:
+        return {"voices": [{"sound": dict(v.sound), "name": v.name, "group": v.group, "edited": v.edited, "octave": v.octave}
+                           for v in self.voices], "key": self.key, "scale": self.scale, "pump": self.pump, "part": self.part,
+                "song": [e.to_dict() for e in self.seq.song]}
+
+    def load(self, d: dict) -> None:
+        for v, s in zip(self.voices, d.get("voices", ())):
+            v.name, v.group, v.edited = str(s.get("name", "")), str(s.get("group", "")), bool(s.get("edited"))
+            v.octave = min(6, max(0, int(s.get("octave", 3))))
+            v.sound = {}
+            got = s.get("sound") or {}
+            self.put_sound(v, self.studio.clean(got) if not v.drums else
+                           {k: float(x) for k, x in got.items() if k in self.kit_specs})
+        self.key, self.scale = int(d.get("key", 9)) % 12, min(len(SCALES) - 1, max(0, int(d.get("scale", 5))))
+        self.pump = min(1.0, max(0.0, float(d.get("pump", .55))))
+        if d.get("song"):
+            self.seq.song = [SongEntry.from_dict(e) for e in d["song"]]
+        self.part, self.row, self.mark = max(0, int(d.get("part", 0))), 0, None
+        self.seq.song_mode = False
+        self.sync()
+        self.touch()
+
+
+def letter(p: int) -> str:
+    return PATTERN_NAMES[p]

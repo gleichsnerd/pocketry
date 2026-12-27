@@ -46,7 +46,7 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 | Mixer | `native/src/host/engine.c`, `audio/host/mixer.py` | 8 channels and 2 send buses with strips (level, pan, mute, solo, sends, output), a master chain, and separate outputs for an external mixer |
 | Control surfaces | `audio/host/surface.py` | MIDI controllers drive the strips, with feedback to motor faders and lights: a generic 8-fader layout and Mackie Control |
 | Module ABI | `native/include/pocketry.h`, `pk_voice.h` | One C struct per module; any library exporting `pk_module_entry` plugs in. Notes arrive as timed events; `pk_voice.h` helps with voices and envelopes |
-| Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `string` (`pk_string`, 8-voice plucked-string model: TENSION, DECAY, DETUNE, IMPULSE), `fm` (`pk_fm`, 8-voice four-operator FM: AMOUNT, FREQUENCY, six TOPOLOGY wirings, DETUNE, FEEDBACK, FADE), `sampler` (`pk_sampler`, 8 voices: a sample across the keys with loops, or a kit of 16 pads), `multi` (`pk_multi`, the multisampler: many recordings across the keys and velocities), `wavetable` (`pk_wavetable`: wavetable WAVs, band-limited per octave, unison), `prism` (`pk_prism`: [Prismo Engine](prismo-engine), its own package, played through its public API by `native/src/prism/prism.c`: three wavetable/sample/granular/spectral oscillators, sub, noise, two filters, envelopes, LFOs, macros, a 64-route mod matrix and a twelve-slot effects rack; also usable on its own from C or Python), `drone` (`pk_drone`: four sources a key, grains and freeze, sixteen ambience beds, its own reverb), and nineteen more, listed under [More engines](#more-engines) |
+| Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `string` (`pk_string`, 8-voice plucked-string model: TENSION, DECAY, DETUNE, IMPULSE), `fm` (`pk_fm`, 8-voice four-operator FM: AMOUNT, FREQUENCY, six TOPOLOGY wirings, DETUNE, FEEDBACK, FADE), `sampler` (`pk_sampler`, 8 voices: a sample across the keys with loops, or a kit of 16 pads), `multi` (`pk_multi`, the multisampler: many recordings across the keys and velocities), `wavetable` (`pk_wavetable`: wavetable WAVs, band-limited per octave, unison), `prism` (`pk_prism`: [Prismo Engine](prismo-engine), its own package, played through its public API by `native/src/prism/prism.c`: three wavetable/sample/granular/spectral oscillators, sub, noise, two filters, envelopes, LFOs, macros, a 64-route mod matrix and a twelve-slot effects rack; also usable on its own from C or Python), `kit` (`pk_kit`: [Prismo Kit](prismo-kit)'s sixteen synthesized drum pads on notes 36 to 51, each with its tune, decay, tone, snap, filter, drive, level and pan, `p1_tune` to `p16_choke`), `drone` (`pk_drone`: four sources a key, grains and freeze, sixteen ambience beds, its own reverb), and nineteen more, listed under [More engines](#more-engines) |
 | Effects | `native/src/effects/` | `pk_fx`: `filter`, `delay`, `reverb`, `comp` (compressor), `drive` (SOFT, HARD, FOLD), `chorus`, `transient` (drum envelope: attack, gain, release, timing), `amp` (for an input), `master_out` (drive with release), `click` (the metronome), `limiter` (lookahead, for the master chain). `pk_fxbox`: nine character effects, listed under [More engines](#more-engines). `pk_tape`: the four-track tape. `pk_fxtime`: looper, harmonizer, shimmer, grain delay, and the punch-in effects |
 | Modulation | `native/include/pk_voice.h`, `native/src/host/engine.c`, `audio/host/modmatrix.py` | A shared ADSR envelope for every note engine, four engine LFOs that can move any control of any module or a note engine's pitch, and a 16-route mod matrix (velocity, key, pressure, random, bend, mod wheel, LFOs ... to any control) |
 | Audio in and out | `native/src/host/audio.c`, `audio/host/device.py` | The sound card's callback runs the engine in C (ALSA, PulseAudio, CoreAudio, WASAPI), with the input in the same callback. Python fallbacks, recording the output or the input |
@@ -76,7 +76,7 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 |---|---|---|
 | Benchmark | `pocketry/bench.py` | Measures startup, engine speed, the audio device and UI frame times on whatever it runs on |
 | Build | `tools/build_native.py` | Compiles the audio layer's libraries, with cross-compiling for the handheld and Windows |
-| Packager | `tools/package_port.py` | Bundles an app with only the layers it imports |
+| Packager | `tools/package_port.py` | Bundles an app with only the layers it imports, and any files of another app's it names in a `uses.txt` |
 
 No NumPy anywhere: an audio app packages to about half a megabyte, a
 core-only app to under 100 KB.
@@ -365,6 +365,7 @@ Open Font License, their licences beside them in `themes/fonts`).
 | `examples/strings` | The `string` module laid out as engine, envelope, effects and LFO pages, an animated picture of the string drawn with `Draw`, pads. `--render demo.wav` plays a demo without a screen |
 | `examples/fm` | The `fm` module in the same four-part layout, with a diagram of the operator wiring. `--render demo.wav` too |
 | `examples/pocketbox` | The sequencer with three tracks: an FM bass, a string lead, and ZOO, which plays whichever newer engine its ENGINE knob picks (chip, organ, struck, tube, bowed, wavedraw, goose, frogs, CHIMERA's critter and mouth, Prism and Drone with a page of their main controls, and the period instruments: brass, shawm, carnyx, pipes, positive, gurdy, harp, field, forge) with its face, through a harmonizer, grain delay, shimmer and looper; Z.ENV, Z.FX, LOOP and DRAW pages. Locks, swing, chance; a project keeps the ZOO engine. `--render demo.wav` plays the pattern |
+| `examples/prismo_tracks` | Whole songs in your hands: a tracker's grid with Prismo behind it. Prismo Kit's drums and six Prism tracks with sixteen patterns each, a song of parts, a roll for chords, steps with their own chance, repeats, slides and sounds, a mixer that pumps, and Prismo Pocket's Studio on every track; the sticks are four dials on every page. Makes a WAV, or a `.prismo` set that Prismo opens. GPL-3.0-or-later, as it builds in Prismo's engines |
 | `examples/prismo_pocket` | Prismo's Studio in your hands: 87 synth sounds, each shaped on pages of a living picture and four dials that the two sticks turn. A blend of any four sounds, surprises, six self-playing toys, and your own sounds kept. GPL-3.0-or-later, as it builds in Prismo Engine and takes its sounds from Prismo |
 | `examples/vesper` | A darkwave band that plays along: four Prism synths and sampled drums follow a chosen key, chords and patterns, while the buttons play a lead in the same key and the sticks bend it, open the filters and throw echoes. Its own screens and picture. `--render demo.wav` too |
 | `examples/checklist` | A core-only app with its own service |
@@ -1063,7 +1064,8 @@ half a step either way), and plays back there; its locks stay on the grid.
 `track.quantize(strength)` pulls a track's steps in afterwards (menu:
 "Quantize track"), as one undo step. Swing is part of the grid.
 
-**Patterns and the song.** Each track has eight patterns, A to H. A on a
+**Patterns and the song.** Each track has eight patterns, A to H (or
+as many as 26: `add_track(..., patterns=16)`). A on a
 pattern in `PatternRow` shows it; while playing, the switch waits for the
 playing pattern to come round, so it lands on the bar (`track.cue`); Y
 copies the shown pattern there first. A song is a list of parts, each
@@ -2006,13 +2008,23 @@ MIT, `native/rust/pk_chimera/CHIMERA-LICENSE.txt`), fetched by cargo at a
 pinned commit; `pocketry/audio/data/cmudict.txt.gz` is the CMU Pronouncing
 Dictionary with its licence beside it. Everything else is original.
 
+**More than one core.** `audio.engine.set_threads(2)` renders the mixer's
+channels side by side, on up to three threads beside the audio thread. The
+sound is the same to the bit; an app with several dear channels gets it
+sooner (Prismo Tracks' fullest bar takes about 60% of the time on two cores).
+Give Prism slots no workers of their own then (`"prism": {"threads": 0}` in
+the profile). When it doesn't pay, because other programs have the cores, the
+engine goes back to one for a while by itself. While a sound is streamed
+from disk everything stays on the one thread. `tools/race_channels.c` runs it
+under ThreadSanitizer.
+
 ## License
 
 MIT. See `LICENSE`.
 
 One exception: [`prismo-engine/`](prismo-engine), the Prism instrument's
 engine, is [Prismo Engine](https://github.com/gleichsnerd/prismo), licensed
-GPL-3.0-or-later. Builds that include `libpk_prism` are therefore covered by
+GPL-3.0-or-later. Builds that include `libpk_prism` or `libpk_kit` are therefore covered by
 the GPL as a whole; leave Prism out for a build under MIT alone. The engine's
-source of truth is the Prismo repo: `tools/sync_prismo_engine.sh` brings
+source of truth is the Prismo repo (as it is for [`prismo-kit/`](prismo-kit) and [`prismo-sampler/`](prismo-sampler), the drums, under the same licence): `tools/sync_prismo_engine.sh` brings
 changes across.
