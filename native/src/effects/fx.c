@@ -448,29 +448,40 @@ static void limiter_process(void *self, float *io, int frames) {
     if (la < 1) la = 1;
     if (la > LIM_MAX) la = LIM_MAX;
     const float rel = expf(-1.f / (m->p[LM_RELEASE] * 0.001f * m->sr));
+    /* the window's lowest need, and its average, kept as it moves on and not looked for afresh each frame: `line`
+     * holds the frames that could still be the lowest, each needing more than the one before it. The average
+     * is added up again at each start, so rounding never builds up in it. */
+    int line[LIM_MAX], first = 0, count = 0;
+    float sum = 0.f, g = 1.f;
+    for (int k = la - 1; k > 0; k--) { /* the window as it stands, oldest first */
+        const int at = (m->w - k + LIM_MAX) % LIM_MAX;
+        while (count && m->need[line[(first + count - 1) % LIM_MAX]] >= m->need[at]) count--;
+        line[(first + count++) % LIM_MAX] = at;
+        sum += m->sm[at];
+    }
     for (int i = 0; i < frames; i++) {
-        float l = io[2 * i], r = io[2 * i + 1];
-        float lvl = fmaxf(fabsf(l), fabsf(r));
-        int w = m->w;
-        m->buf[w][0] = l;
-        m->buf[w][1] = r;
+        const float l = io[2 * i], r = io[2 * i + 1], lvl = fmaxf(fabsf(l), fabsf(r));
+        const int w = m->w;
+        m->buf[w][0] = l, m->buf[w][1] = r;
         m->need[w] = lvl > ceil ? ceil / lvl : 1.f;
+        while (count && m->need[line[(first + count - 1) % LIM_MAX]] >= m->need[w]) count--;
+        line[(first + count++) % LIM_MAX] = w;
         /* the lowest gain the window needs, held, and let back up slowly */
-        float hold = 1.f;
-        for (int k = 0; k < la; k++) hold = fminf(hold, m->need[(w - k + LIM_MAX) % LIM_MAX]);
+        const float hold = m->need[line[first]];
         m->g = hold < m->g ? hold : hold + (m->g - hold) * rel;
         /* averaged over the window: a ramp that is all the way down when
          * the peak that asked for it comes out */
         m->sm[w] = m->g;
-        float sum = 0.f;
-        for (int k = 0; k < la; k++) sum += m->sm[(w - k + LIM_MAX) % LIM_MAX];
-        float g = sum / (float)la;
-        int rd = (w - la + 1 + LIM_MAX) % LIM_MAX;
+        sum += m->g;
+        g = sum / (float)la;
+        const int rd = (w - la + 1 + LIM_MAX) % LIM_MAX; /* the oldest: heard now, and gone from the window after */
         io[2 * i] = m->buf[rd][0] * g;
         io[2 * i + 1] = m->buf[rd][1] * g;
-        m->red = 20.f * log10f(fmaxf(g, 1e-6f));
+        sum -= m->sm[rd];
+        if (line[first] == rd) first = (first + 1) % LIM_MAX, count--;
         m->w = (w + 1) % LIM_MAX;
     }
+    if (frames > 0) m->red = 20.f * log10f(fmaxf(g, 1e-6f));
 }
 static float limiter_readout(void *self, int what) { return what == 0 ? ((limiter_mod *)self)->red : 0.f; }
 
