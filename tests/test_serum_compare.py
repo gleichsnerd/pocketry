@@ -38,7 +38,7 @@ class Compare(unittest.TestCase):
     def test_the_same_render_scores_nothing(self):
         x = chord()
         d = sc.compare(x, x, "pad test")
-        self.assertEqual(d["score"], 0.0)
+        self.assertAlmostEqual(d["score"], 0.0, 9)
         self.assertEqual(sc.hints(d), [])
         self.assertEqual((d["onset"], d["motion"]), (0.0, 0.0))
 

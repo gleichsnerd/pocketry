@@ -52,7 +52,11 @@ typedef struct plug {
 
 static _Atomic(plug *) table[PLUGINS]; /* opened, and not in a module yet */
 static _Atomic(plug *) done;
+#ifdef __linux__
 static _Thread_local plug *opening;
+#else /* nothing's ever opened, and a thread's own variable would need MinGW's thread library beside us */
+static plug *opening;
+#endif
 
 /* A plugin's library and its way in. NULL, with why, if there's none. */
 typedef struct AEffect *(*entry)(audioMasterCallback);

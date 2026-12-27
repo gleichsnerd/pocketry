@@ -767,6 +767,17 @@ class Tracks(unittest.TestCase):
         self.assertGreater(len(locks), 10)
         self.assertTrue(all("t3.f1_cutoff" in x for x in locks))
 
+    def test_a_set_saved_where_its_recordings_already_are(self):
+        d, here = self.d, Path(self.tmp.name)
+        d.col = 5
+        d.bring(self.wav("Beat", 180, 1.6, hits=4))
+        kept = here / "recordings" / "Beat.wav"
+        was = kept.read_bytes()
+        if not (here / "Recordings").exists():               # on a Mac or Windows they're one folder anyway
+            (here / "Recordings").symlink_to(here / "recordings", target_is_directory=True)
+        prismo_set.save(d, here / "There.prismo")
+        self.assertEqual(kept.read_bytes(), was)
+
     def test_prismos_own_example_opens(self):
         for bad in ("[]", "{}", '{"version": 9, "tracks": []}', '{"version": 2, "tracks": []}'):
             f = Path(self.tmp.name) / "bad.prismo"

@@ -206,8 +206,10 @@ def save(desk, path) -> tuple:
     folder = "Recordings"                # where Prismo looks, beside a set
     doc, lost, files = build(desk, folder)
     for f in files:
-        (path.parent / folder).mkdir(exist_ok=True)
-        shutil.copy2(f, path.parent / folder / f.name)
+        to = path.parent / folder / f.name
+        to.parent.mkdir(exist_ok=True)
+        if not (to.exists() and to.samefile(f)):     # on a Mac or Windows, "recordings" is the same folder
+            shutil.copy2(f, to)
     path.write_text(json.dumps(doc))
     return path, lost
 
