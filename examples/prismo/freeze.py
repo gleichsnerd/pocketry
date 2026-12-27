@@ -56,7 +56,10 @@ def play(voice, values: dict, zones, steps: dict, bpm: float, rate: float, said=
     out = []
     try:
         module = "sampled" if voice.source else "prism"
-        e.load_plugin(f"pk_{module}")
+        if voice.source:
+            e.load_plugin("pk_sampled")
+        else:
+            e.load_plugin("pk_prism")
         slot = e.add(module, voice.slot)
         if zones is not None:
             load_zones(e, voice.slot, zones)
