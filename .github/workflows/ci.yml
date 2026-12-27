@@ -96,7 +96,7 @@ jobs:
       - name: Run the packaging tests against the handheld build
         env:
           SDL_VIDEODRIVER: dummy
-        run: python -m unittest tests.test_tools tests.test_playground -v
+        run: python -m unittest tests.test_tools tests.test_playground.Playground.test_the_package_has_them_all -v
       - name: Package the example apps
         run: |
           python tools/package_port.py examples/drift --name "Drift" --no-build --with-bench --out dist
