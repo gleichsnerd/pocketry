@@ -1,0 +1,51 @@
+# Changelog
+
+What changed in Pocketry, for the apps built on it. The version is `__version__` in `pocketry/__init__.py`, and a
+release is the tag of the same name (`v0.26.0`). Until 1.0:
+
+- **0.26.0 to 0.26.1** only fixes things. An app moves up as it is.
+- **0.26 to 0.27** adds things, and may change or remove some. What an app has to do about it is under "Moving up".
+
+## 0.26.0 (2026-12-27)
+
+The first tagged release: everything since 0.25.0.
+
+### Moving up from 0.25
+
+- Nothing in `pocketry`'s Python was removed or renamed.
+- Build the native libraries again (`python3 tools/build_native.py`), your own modules too: controls per module went
+  from 192 to 1024, and there are new events and modulation sources in `pocketry.h`.
+- Python looks for `libpk_*` next to itself, so take Pocketry's Python and its libraries from the same version.
+- A package with `libpk_prism`, `libpk_kit` or `libpk_sampled` in it is under GPL-3.0-or-later as a whole. Without
+  them it stays MIT.
+
+### Added
+
+- **Instruments:** `prism` (Prismo Engine), `kit` (Prismo Kit's drums), `sampled` (Prismo Sampler), `drone`, and
+  period instruments: harp, carnyx, forge and positive organ. Ensemble, hall and stage effects.
+- **Other programs' sounds:** SoundFonts (`.sf2`, `.sf3`), `.sfz` and MPC programs (`.xpm`); `.ogg` files; sample packs
+  read by their names; Serum 2, Iona and theRiser presets converted for Prism.
+- **Akai MPC plugins** made with Akai's SDK, on 64-bit ARM Linux. Elsewhere the slots are there and stay empty.
+- **Sequencing:** the tracker, up to 26 patterns a track, chains, directions, grooves, humanize, the arranger, the
+  session grid, fills, count-in, MIDI files in and out, and songs to and from the browser tracker.
+- **Playing:** tunings, per-note expression (MPE), splits, layers and chord keys, macros, dice and morph.
+- **Mixing:** sidechain ducking, 64 slots, and channels rendered on several cores (`engine.set_threads`).
+- **Long samples** streamed from disk, and `autosample` to turn a sound into a multisample.
+- **Projects:** autosave with recovery, unsaved projects reopened, and bundles with every file a project uses.
+- **Handhelds:** the TrimUI Brick Pro known by name, analog sticks, Pocketry Check, device profiles, `Watch`
+  (`user/perf.csv`), and `FULL_SPEED` to hold the clocks up while an app runs.
+- **Themes:** font families, corner brackets, glow and backdrops, with the `dust` theme.
+- **Pocketry Playground:** the demos in one app.
+
+### Fixed
+
+- Helper threads could hold up the audio thread for a tenth of a second at a time. They now run just under it.
+- A note as long as its pattern, or longer, plays again each time the pattern comes round.
+- Decaying sounds no longer slow down as they reach silence (denormals are flushed while rendering).
+- What spills out of a box on screen is cut at its edge, in repaints and full redraws alike.
+- Apps with Akai plugin slots, such as Prismo, open on macOS and Windows.
+
+### Faster
+
+- Prism takes about half the work it did, and bypassed slots take none.
+- The step grid only draws what changed, and autosaves are written in the background.

@@ -16,9 +16,10 @@ core alone and runs on any processor, an instrument adds audio.
 
 An app is a folder plus a launcher script in the firmware's `ports` directory.
 
-Status: 0.25, written from scratch. Tested on desktop Linux (x86_64) with a
-headless display and a null audio device. **Not yet run on a handheld.** See
-"What has and hasn't been tested" below.
+Status: 0.26, written from scratch. Tested on desktop Linux with a headless
+display and a null audio device, and the Prismo app has been played on a
+TrimUI Brick Pro. See "What has and hasn't been tested" below, and
+[CHANGELOG.md](CHANGELOG.md) for what each version changed.
 
 ## What you get
 
@@ -76,6 +77,7 @@ headless display and a null audio device. **Not yet run on a handheld.** See
 |---|---|---|
 | Benchmark | `pocketry/bench.py` | Measures startup, engine speed, the audio device and UI frame times on whatever it runs on |
 | Build | `tools/build_native.py` | Compiles the audio layer's libraries, with cross-compiling for the handheld and Windows |
+| Releases | `tools/release.py` | Checks that the version, `CHANGELOG.md` and a tag agree; see [Versions](#versions) |
 | Packager | `tools/package_port.py` | Bundles an app with only the layers it imports, and what it names in a `uses.txt`: single files, or whole apps to carry as `demos/` |
 
 No NumPy anywhere: an audio app packages to about half a megabyte, a
@@ -187,6 +189,21 @@ An instrument attaches the audio service:
 START opens the main menu: save/load project, file manager, button setup,
 quit, plus whatever services add (audio adds load sample, record output and
 MIDI). SELECT on a parameter starts MIDI learn. SELECT+MENU quits from anywhere.
+
+## Versions
+
+An app of its own should build on a tagged version of Pocketry and move up when it chooses to:
+
+    git clone --depth 1 --branch v0.26.0 https://github.com/gleichsnerd/pocketry
+
+`pocketry.__version__` says which one it has. A last number going up (0.26.0 to 0.26.1) only fixes things. The
+middle one going up (0.26 to 0.27) adds things and may change some, and "Moving up" in
+[CHANGELOG.md](CHANGELOG.md) says what an app has to do.
+
+To make a release: set `__version__` in `pocketry/__init__.py`, write its entry at the top of `CHANGELOG.md`, and
+once CI passes on `main`, push the tag (`git tag -a v0.26.1 -m "Pocketry 0.26.1"`). CI then tests it again and makes
+the GitHub release, with the entry as its notes. It stops if the tag, the version and the changelog don't agree
+(`python3 tools/release.py --tag v0.26.1` asks the same beforehand).
 
 ## Services: how layers attach
 
@@ -1623,7 +1640,8 @@ envelopes are left out.
 They are ARM64 Linux libraries in a folder called `VST2 Plugins`, as on a 64-bit MPC. Each new one is first
 tried in a process of its own, and one that crashes, hangs or is only 32-bit is left out with the reason. After
 that it shares the app's memory, so this is a check and not a guarantee. The plugins Akai and others sell are
-locked to an MPC and don't run here. One pitch wheel, two semitones either way, is all the bending they get.
+locked to an MPC and don't run here. The library is built for every system, so an app with these slots opens
+anywhere, but only 64-bit ARM Linux can run a plugin. One pitch wheel, two semitones either way, is all the bending they get.
 
 ## When sound breaks up
 
@@ -1651,7 +1669,7 @@ The pieces are separable, so adoption can be gradual:
 
 ## What has and hasn't been tested
 
-Tested here (desktop Linux, x86_64, no sound card), 1027 automated tests; CI runs them on Linux, macOS and Windows:
+Tested here (desktop Linux, x86_64, no sound card), 1105 automated tests; CI runs them on Linux, macOS and Windows:
 
 - The engine and modules: level, clipping bounds, smoothing, echo, bypass.
 - The mixer, measured: levels in dB, the pan law, mute without a click,

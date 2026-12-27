@@ -1,7 +1,9 @@
 # Builds the native libraries and runs the tests on Linux, macOS and Windows,
 # then cross-builds the handheld libraries (CHIMERA included) and packages
-# the example apps, and builds the web playground. A tag (v0.23.0) makes a
-# release with the ports, the libraries for each platform and the page.
+# the example apps, and builds the web playground. A tag (v0.26.0) makes a
+# release with the ports, the libraries for each platform and the page, and
+# CHANGELOG.md's entry as its notes; tools/release.py stops one whose tag,
+# version and changelog don't agree.
 name: ci
 
 on:
@@ -12,6 +14,22 @@ on:
   workflow_dispatch:
 
 jobs:
+  version:
+    name: version and changelog agree
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check them, and the tag if there is one
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            python tools/release.py --tag "$GITHUB_REF_NAME"
+          else
+            python tools/release.py
+          fi
+
   test:
     name: test (${{ matrix.os }}, py${{ matrix.python }})
     runs-on: ${{ matrix.os }}
@@ -87,6 +105,7 @@ jobs:
           python tools/package_port.py examples/fm --name "FM" --no-build --out dist
           python tools/package_port.py examples/pocketbox --name "Pocketbox" --no-build --out dist
           python tools/package_port.py examples/scrapbook --name "Scrapbook" --no-build --out dist
+          python tools/package_port.py examples/playground --name "Pocketry Playground" --no-build --out dist
           python tools/package_port.py examples/check --name "Pocketry Check" --no-build --out dist
       - name: Render the demos
         run: |
@@ -145,10 +164,13 @@ jobs:
     name: release
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
-    needs: [handheld, web]
+    needs: [version, handheld, web]
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+      - name: This version's changelog entry
+        run: python3 tools/release.py --tag "$GITHUB_REF_NAME" --notes notes.md
       - uses: actions/download-artifact@v4
         with:
           path: out
@@ -159,6 +181,7 @@ jobs:
           zip -r ../pocketry-windows-x86_64-libraries.zip windows-x86_64-libraries
       - uses: softprops/action-gh-release@v2
         with:
+          body_path: notes.md
           files: |
             out/handheld-ports/*.zip
             out/handheld-ports/*.wav
