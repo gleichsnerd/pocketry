@@ -205,10 +205,10 @@ class Music:
         to its end ("AABC", or [0, 0, 1, 2]; up to 16; empty: just the pattern
         shown). Tracks with chains of different lengths drift against each
         other, as a tracker's do. One undo step."""
-        from .sequencer import CHAIN_MAX, PATTERN_NAMES, PATTERNS
+        from .sequencer import CHAIN_MAX, PATTERN_NAMES
         if isinstance(chain, str):
-            chain = [PATTERN_NAMES.index(ch) for ch in chain.upper() if ch in PATTERN_NAMES]
-        after = [max(0, min(PATTERNS - 1, int(x))) for x in chain][:CHAIN_MAX]
+            chain = [PATTERN_NAMES.index(ch) for ch in chain.upper() if ch in PATTERN_NAMES[:track.patterns]]
+        after = [max(0, min(track.patterns - 1, int(x))) for x in chain][:CHAIN_MAX]
         before = list(track.chain)
 
         def put(v):
@@ -604,10 +604,10 @@ class Music:
 
     def set_entry_pattern(self, index: int, track: str, pattern: int) -> None:
         """Which pattern `track` plays in song part `index`."""
-        from .sequencer import PATTERNS
+        most = self.sequencer.track(track).patterns - 1
 
         def change():
-            self.sequencer.song[index].patterns[track] = max(0, min(PATTERNS - 1, int(pattern)))
+            self.sequencer.song[index].patterns[track] = max(0, min(most, int(pattern)))
         self._song_edit("song pattern", change)
 
     def set_entry_mute(self, index: int, track: str, muted: bool) -> None:

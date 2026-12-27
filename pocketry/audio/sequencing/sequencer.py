@@ -23,6 +23,7 @@ import copy
 import math
 import random
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from ..host.native import SLOT_ALL
@@ -30,8 +31,9 @@ from .clock import Transport
 from .transpose import Transposer
 
 MAX_STEPS = 64
-PATTERNS = 8                   # per track: A .. H
-PATTERN_NAMES = "ABCDEFGH"
+PATTERNS = 8                   # per track: A .. H, unless a track is made with more
+MAX_PATTERNS = 26
+PATTERN_NAMES = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 SCENES = 16                    # stored arrangements: each track's pattern and mute
 MAX_OFFSET = 0.49  # a step may be nudged up to just under half a step either way
 RATES = {"1/4": 1.0, "1/8": 0.5, "1/16": 0.25, "1/32": 0.125}  # beats per step
@@ -139,7 +141,7 @@ class Scene:
 
     @classmethod
     def from_dict(cls, d: dict) -> "Scene":
-        return cls({str(k): max(0, min(PATTERNS - 1, int(v))) for k, v in d.get("patterns", {}).items()},
+        return cls({str(k): max(0, min(MAX_PATTERNS - 1, int(v))) for k, v in d.get("patterns", {}).items()},
                    {str(k): bool(v) for k, v in d.get("mutes", {}).items()})
 
 
@@ -147,11 +149,12 @@ class Track:
     """A row of steps for one engine slot (or every note engine, slot=None)."""
 
     def __init__(self, name: str, slot: str | None = None, length: int = 16, rate: float = 0.25,
-                 note: int = 60):
+                 note: int = 60, patterns: int = PATTERNS):
         self.name = name
+        self.patterns = max(1, min(MAX_PATTERNS, int(patterns)))   # how many it has
         self.slot = slot
-        self._patterns = [[Step() for _ in range(MAX_STEPS)] for _ in range(PATTERNS)]
-        self._lengths = [max(1, min(MAX_STEPS, int(length)))] * PATTERNS
+        self._patterns = [[Step() for _ in range(MAX_STEPS)] for _ in range(self.patterns)]
+        self._lengths = [max(1, min(MAX_STEPS, int(length)))] * self.patterns
         self.pattern = 0          # the pattern shown and edited (and played, outside song mode)
         self.cued = None          # a pattern to switch to when the playing one comes round
         self.cued_mute = None     # and a mute to take on then (from a scene)
@@ -209,14 +212,14 @@ class Track:
 
     def select(self, p: int) -> None:
         """Show, edit and (outside song mode) play pattern `p` from now."""
-        self.pattern = max(0, min(PATTERNS - 1, int(p)))
+        self.pattern = max(0, min(self.patterns - 1, int(p)))
         self.cued = None
         self.cued_mute = None
 
     def cue(self, p: int) -> None:
         """Switch to pattern `p` when the playing one next comes round to its
         first step, so a change lands on the bar."""
-        self.cued = max(0, min(PATTERNS - 1, int(p)))
+        self.cued = max(0, min(self.patterns - 1, int(p)))
 
     def copy_pattern(self, src: int, dst: int) -> None:
         def change():
@@ -390,7 +393,7 @@ class Track:
         d = {"name": self.name, "slot": self.slot, "length": self._lengths[0], "rate": self.rate,
              "note": self.note, "mute": self.mute, "steps": steps_of(0), "pattern": self.pattern,
              "patterns": {str(p): {"length": self._lengths[p], "steps": steps_of(p)}
-                          for p in range(1, PATTERNS) if self.pattern_used(p) or self._lengths[p] != 16}}
+                          for p in range(1, self.patterns) if self.pattern_used(p) or self._lengths[p] != 16}}
         if self.midi_channel:
             d["midi_channel"] = self.midi_channel
         if self.ccs:
@@ -424,24 +427,24 @@ class Track:
         self.ccs = {int(k): max(0.0, min(1.0, float(v))) for k, v in d.get("ccs", {}).items() if 0 <= int(k) < 128}
         self.cc_slots = [max(0, min(127, int(v))) for v in d.get("cc_slots", [74, 71, 73, 72, 1, 7, 10, 91])][:8]
         self.direction = d.get("direction", "FORWARD") if d.get("direction") in DIRECTIONS else "FORWARD"
-        self.chain = [max(0, min(PATTERNS - 1, int(x))) for x in d.get("chain", [])][:CHAIN_MAX]
+        self.chain = [max(0, min(self.patterns - 1, int(x))) for x in d.get("chain", [])][:CHAIN_MAX]
         self.humanize = max(0.0, min(1.0, float(d.get("humanize", 0.0))))
         g = d.get("groove")
         self.groove = [max(0.1, float(x)) for x in g] if g else None
         prog = d.get("program")
         self.program = max(0, min(127, int(prog))) if prog is not None else None
         self.follow = bool(d.get("follow", True))
-        self._patterns = [[Step() for _ in range(MAX_STEPS)] for _ in range(PATTERNS)]
-        self._lengths = [16] * PATTERNS
+        self._patterns = [[Step() for _ in range(MAX_STEPS)] for _ in range(self.patterns)]
+        self._lengths = [16] * self.patterns
         stored = {"0": {"length": d.get("length", 16), "steps": d.get("steps", {})}, **d.get("patterns", {})}
         for p, pd in stored.items():
-            if not 0 <= int(p) < PATTERNS:
+            if not 0 <= int(p) < self.patterns:
                 continue
             self._lengths[int(p)] = max(1, min(MAX_STEPS, int(pd.get("length", 16))))
             for i, sd in pd.get("steps", {}).items():
                 if 0 <= int(i) < MAX_STEPS:
                     self._patterns[int(p)][int(i)] = Step.from_dict(sd)
-        self.pattern = max(0, min(PATTERNS - 1, int(d.get("pattern", 0))))
+        self.pattern = max(0, min(self.patterns - 1, int(d.get("pattern", 0))))
         self.cued = None
 
 
@@ -460,6 +463,7 @@ class Sequencer:
         self.song: list[SongEntry] = []
         self.song_mode = False        # play the song (entries in turn) rather than each track's pattern
         self._jumps: list = []        # (beat, offset, part): from that beat on, the song is offset beats along
+        self._lengths_now = None      # each part's beats, inside steady()
         self._start_part = 0          # the part play() starts from in song mode
         self.scenes: list = [None] * SCENES   # Scene or None
         self.scene = None             # the scene last recalled (None after an edit by hand)
@@ -535,10 +539,25 @@ class Sequencer:
         self.song.append(entry)
         return entry
 
+    @contextmanager
+    def steady(self):
+        """While many questions are asked of the song at once (where every
+        track is, say), its parts are measured once instead of for each.
+        Holds the sequencer's lock: keep it short, and edit nothing inside."""
+        with self._lock:
+            was = self._lengths_now
+            if was is None and self.song_mode and self.song:
+                self._lengths_now = [self.entry_beats(e) for e in self.song]
+            try:
+                yield self
+            finally:
+                self._lengths_now = was
+
     def entry_at(self, beat: float):
         """(index, entry, beat within it) of the song at `beat` (beats since
         play, jumps included); the song loops."""
-        total = self.song_beats()
+        lengths = self._lengths_now or [self.entry_beats(e) for e in self.song]
+        total = sum(lengths)
         if not self.song or total <= 0:
             return None
         for at, offset, _part in reversed(self._jumps):
@@ -547,8 +566,7 @@ class Sequencer:
                 break
         beat %= total
         start = 0.0
-        for i, e in enumerate(self.song):
-            length = self.entry_beats(e)
+        for i, (e, length) in enumerate(zip(self.song, lengths)):
             if beat < start + length - 1e-9:
                 return i, e, beat - start
             start += length
@@ -751,7 +769,10 @@ class Sequencer:
                 self.player.advance(self, until)
         if not self.transport.playing:
             return 0
-        with self._lock:
+        if not any(self._due(t, until) for t in self.tracks) and self.click_slot is None:
+            self._horizon = max(self._horizon, until)
+            return 0
+        with self.steady():
             count = 0
             if self.click_slot is not None:   # the metronome: every beat, the bar's first louder and higher
                 while self.transport.frame_at(self._click_beat) < until:
@@ -766,7 +787,7 @@ class Sequencer:
                     self._send(self.engine.note_off(note, slot=self.click_slot, channel=15, when=at + 64))
                     self._click_beat += 1
             for track in self.tracks:
-                while True:
+                while self._due(track, until):
                     n = track._next
                     if track.cued is not None and not self.song_mode and (n - track._origin) % track.length == 0:
                         track.pattern, track.cued, track._origin = track.cued, None, n  # on the bar
@@ -789,6 +810,12 @@ class Sequencer:
                     count += 1
             self._horizon = max(self._horizon, until)
             return count
+
+    def _due(self, track: Track, until: int) -> bool:
+        """Whether a track's next step could start before frame `until`: a quick look, without finding which it is."""
+        n = track._next
+        frame, end = (self.transport.frame_at(self.step_beat(track, k)) for k in (n, n + 1))
+        return frame - math.ceil(MAX_OFFSET * max(0, end - frame)) - 1 < until
 
     def _slot_index(self, track: Track) -> int:
         return self.engine.slot(track.slot).index if track.slot else SLOT_ALL
@@ -981,7 +1008,7 @@ class Sequencer:
             copy.song_mode = self.song_mode
             copy.transposer.load_dict(self.transposer.to_dict())
             for t in self.tracks:
-                copy.add_track(t.name, t.slot).load_dict(t.to_dict())
+                copy.add_track(t.name, t.slot, patterns=t.patterns).load_dict(t.to_dict())
             pl = self.player
             if pl is not None and pl.kind in ("SKETCH",):   # the players that need no hands
                 from .players import make

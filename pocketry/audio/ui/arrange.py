@@ -19,7 +19,7 @@ import pygame
 
 from ...core import paint
 from ...core.ui import Box, Column, Draw, Text, component, use_ref, use_state, use_theme, use_watch
-from ..sequencing.sequencer import PATTERN_NAMES
+from ..sequencing.sequencer import PATTERN_NAMES, PATTERNS
 from .sequencing import use_music
 
 
@@ -284,11 +284,11 @@ def SessionGrid():
         rows = []
         for tr in seq.tracks:
             playing = seq.locate(tr, int(music.transport.position() // tr.rate))[0] if music.playing else tr.pattern
-            rows.append((tr.name, tuple(tr.pattern_used(p) for p in range(len(PATTERN_NAMES))), playing, tr.cued,
+            rows.append((tr.name, tuple(tr.pattern_used(p) for p in range(PATTERNS)), playing, tr.cued,
                          tr.mute))
         c = cur.current
         c["r"] = max(-1, min(c["r"], len(rows) - 1))
-        c["c"] = max(-1, min(c["c"], len(PATTERN_NAMES) - 1))
+        c["c"] = max(-1, min(c["c"], PATTERNS - 1))
         return tuple(rows), c["r"], c["c"], music.playing
 
     st = use_watch(state)
@@ -328,7 +328,7 @@ def SessionGrid():
             paint.label(surf, "no tracks", rect, "sm", "muted", align="center")
             return
         name_w, head = 70, 22
-        cols = len(PATTERN_NAMES)
+        cols = PATTERNS
         cw = (rect.width - name_w) / cols
         rh = max(18, min(42, (rect.height - head) // len(rows)))
         for p in range(cols):
