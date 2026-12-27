@@ -239,6 +239,9 @@ PK_EXPORT float pk_engine_load(pk_engine *e, int slot);
  * dear channels: a single one gains nothing. While any sound is streamed it stays on the one
  * thread. Returns how many run. Not from the audio thread. */
 PK_EXPORT int pk_engine_set_threads(pk_engine *e, int threads);
+/* How that's going: the time channels take side by side as a share of one after another (under 1: it pays);
+ * -1 while it's been given up for a while, 0 with no threads. For diagnostics. */
+PK_EXPORT float pk_engine_sharing(pk_engine *e);
 /* A tuning for a slot: 128 offsets from equal temperament in semitones,
  * one per key (NULL: back to equal temperament). It reaches the module as
  * PK_EV_TUNE events at the start of the next block. Control thread. */

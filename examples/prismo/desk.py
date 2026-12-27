@@ -22,6 +22,7 @@ import threading
 import time
 from pathlib import Path
 
+import akai
 import freeze
 import kits
 import tapes
@@ -31,7 +32,9 @@ from studio import BLEND, Dial, HUES, LIGHT, MOTION, PLAYER, SHAPE, SPACE, SURPR
 from waves import Waves
 
 from pocketry.audio import Audio, Music
+from pocketry.audio.host import profile
 from pocketry.audio.host.mixer import fader_db, fader_position
+from pocketry.audio.host.watch import Watch
 from pocketry.audio.host.recorded import load_layers, load_zones
 from pocketry.audio.sequencing.sequencer import PATTERN_NAMES, SongEntry, Step
 
@@ -46,13 +49,14 @@ CORNERS = ("Dark drone", "Glass keys", "Growling bass", "Voices")
 OLD = ("prismo-tracks", "prismo-pocket")     # the two apps this one was, whose things it takes in
 SYNTHS, PATTERNS, WINDOW = 6, 16, 16
 TINTS = ((0xff, 0xe6, 0x00), HUES[WAVE], HUES[SHAPE], HUES[MOTION], HUES[LIGHT], HUES[SPACE], (0xff, 0x4b, 0xe1))
-GROUPS = ("Yours", "Real", "Bass", "Keys", "Pad", "Lead", "Pluck", "Effect")
+GROUPS = ("Yours", "Real", "Akai", "Bass", "Keys", "Pad", "Lead", "Pluck", "Effect")
 FACTORY = {"Reese": ("Bass", "Growling bass"), "Wobble": ("Bass", "Wobble"), "Glass pad": ("Pad", "Glass pad"),
            "Wide saws": ("Lead", "Wide saws"), "Pluck": ("Pluck", "Pluck"), "Comb bell": ("Keys", "Bell")}
 LOW = ("Upright piano", "Grand piano", "Pipe organ", "Harp", "Saxophone", "Harmonica", "Marimba", "Vibraphone", "Strumstick")
-OCTAVES = {"Bass": 1, "Pad": 3, "Keys": 3, "Lead": 4, "Pluck": 3, "Effect": 3}
+OCTAVES = {"Bass": 1, "Pad": 3, "Keys": 3, "Lead": 4, "Pluck": 3, "Effect": 3, "Akai": 3}
 START = (("Bass", "Round bass"), ("Pad", "Film strings"), ("Keys", "Glass keys"), ("Lead", "Soft flute"),
          ("Pluck", "Echo pluck"), ("Pad", "Voices"))
+BLOCK = 512                                 # frames of sound made at a time
 VOICES = 6                                  # notes at once a track may have, so one can't take the whole Brick
 LONGEST = 64.0                              # steps a note can last
 SPEEDS = ((.125, "Double"), (.25, "Sixteenths"), (.5, "Eighths"), (1.0, "Beats"))
@@ -94,10 +98,20 @@ class Voice:
         self.frozen = False      # it's meant to be playing ready-made sound
         self.ready: dict = {}    # what's ready-made: {what a step asks: its note}
         self.freezing = None     # how far along that is, "3 of 20"
+        self.fx = None           # an Akai effect after it (akai.py)
+        self.fx_asked = 0
 
     @property
     def slot(self) -> str:
         return self.slots[0]
+
+    @property
+    def akai(self) -> bool:
+        return bool(self.source and self.source["kind"] == "akai")
+
+    def letter(self, source) -> str:
+        """Which of its slots a source plays on."""
+        return "t" if source is None else "m" if source["kind"] == "akai" else "r"
 
     @property
     def chopped(self) -> bool:
@@ -154,10 +168,14 @@ class ToyPlayer:
 class Desk:
     def __init__(self, app):
         self.app = app
-        self.audio = audio = Audio(app, status=None)
+        # Blocks of 512 at least, whatever this machine can do with less: a whole band's work comes in
+        # lumps, and sharing it over the cores only pays with time to get going. (A key's heard within 1/30 s.)
+        block = max(BLOCK, int(profile.load().get("audio", {}).get("block", 0)))
+        self.audio = audio = Audio(app, status=None, block=block)
         audio.load_plugin("pk_prism")
         audio.load_plugin("pk_kit")
         audio.load_plugin("pk_sampled")
+        audio.load_plugin("pk_mpc")
         audio.load_plugin("pk_fx")
         audio.load_plugin("pk_fxtime")
         audio.load_plugin("pk_hall")
@@ -172,8 +190,13 @@ class Desk:
                 audio.add("prism", f"t{n + 1}", n + 1)
                 audio.add("sampled", f"r{n + 1}", n + 1)      # a recording, when it has one
                 audio.add("sampled", f"f{n + 1}", n + 1)      # what's frozen
+                audio.add("mpc", f"m{n + 1}", n + 1)          # an Akai plugin, when it has one
+                audio.add("mpcfx", f"x{n + 1}", n + 1)        # and an effect, after whichever's playing
                 for pid, x in {"vel_amp": 0, "amp_attack": 0, "amp_release": .02, "polyphony": 24, "quality": 0}.items():
                     audio.params.set(f"f{n + 1}.{pid}", x)
+            for n in range(SYNTHS):                            # these are out of the way until they've something to play
+                for k in "rfmx":
+                    audio.engine.set_bypass(audio.engine.slot(f"{k}{n + 1}").index, True)
             audio.mixer.channel(0, "kit_ch")
             audio.mixer.channel(7, "kick_ch")
             for n in range(SYNTHS):
@@ -198,7 +221,11 @@ class Desk:
                               (f"t{n + 1}_ch",)) for n in range(SYNTHS)]
         specs = {p.id: p for p in audio.engine.slot("t1").module.params}
         self.tape_specs = {p.id: p for p in audio.engine.slot("r1").module.params}
+        self.akai_specs = {p.id: p for p in audio.engine.slot("m1").module.params}
         self.tapes = tapes.Tapes(app.user_dir / "cache")
+        self.rack = akai.Rack(app.user_dir)
+        for home in (self.shelf_dir, self.rack.places[0]):
+            home.mkdir(parents=True, exist_ok=True)
         self.kit_specs = {p.id: p for p in audio.engine.slot("kit").module.params}
         self.studio = Studio(specs)
         self.sounds = [(g, n, self.studio.clean(v)) for g, n, v in library()]
@@ -243,6 +270,9 @@ class Desk:
         self.fresh()
         app.history.clear()
         self.take_in()
+        self.look()
+        self.watch = Watch(app, audio, lambda: (f"{'song' if self.seq.song_mode else 'part'} {(self._now_part or 0) + 1}" if self.music.playing else "")
+                           + f" frozen {sum(bool(v.ready) for v in self.voices)}")
         app.project_part("desk", self.to_dict, self.load)
         app.on_frame(self.frame)
         app.on_shutdown(self.waves.engine.close)
@@ -346,7 +376,10 @@ class Desk:
             self.touch()
             return
         if v.source:
-            if v.source["kind"] == "mine":
+            plugin = self.plugin()
+            if plugin:
+                self.set_program(v, (v.source["program"] + 1) % len(plugin.programs))
+            elif v.source["kind"] == "mine":
                 self.set_way((tapes.way_of(v.source) + 1) % len(tapes.WAYS))
             else:
                 self.step_sound(1)
@@ -364,6 +397,11 @@ class Desk:
             return f"corner {self.corner + 1}"
         if self.view == PLAYER:
             return self.voice.toy.toy
+        if self.voice.akai:
+            p, n = self.plugin(), self.voice.source["program"]
+            return p.programs[n]["name"] if p and n < len(p.programs) else "" if self.rack.known.is_set() else "looking for it"
+        if self.voice.source and self.voice.source["kind"] == "font":
+            return Path(self.voice.source["path"]).suffix[1:].upper()
         if self.voice.source:
             return tapes.WAYS[tapes.way_of(self.voice.source)].lower() if self.voice.source["kind"] == "mine" else "a real one"
         names, now = self.studio.kinds(self.voice.sound, self.view)
@@ -779,27 +817,74 @@ class Desk:
         yours = [("Yours", p.name, p) for p in self.audio.presets.list("prism") if not p.factory]
         yours += [("Yours", f.stem, f) for f in sorted(self.tape_dir.glob("*.json"))]
         real = [("Real", n, {"source": {"kind": "real", "name": n}}) for n in self.tapes.real]
+        real += [("Akai", p.name, {"source": {"kind": "akai", "uid": p.uid, "name": p.name, "program": 0}}) for p in self.rack.all(False)]
+        real += [e for f, got in self.tapes.shelf for e in self.from_file(f, got, False)]
         return yours + real + sorted(self.sounds, key=lambda s: GROUPS.index(s[0]))
+
+    def from_file(self, path: Path, choices: list, drums: bool) -> list:
+        """What a file has for a track, as all_sounds has them. (An .sfz doesn't say if it's drums, so it's for both.)"""
+        return [(path.stem, c.name, {"source": {"kind": "font", "path": self.app.relative(path), "preset": c.id, "name": c.name}})
+                for c in choices if c.drums == drums or path.suffix.lower() == ".sfz"]
+
+    def all_kits(self) -> list:
+        return [("Drums", k[0], None) for k in kits.KITS] + [e for f, got in self.tapes.shelf for e in self.from_file(f, got, True)]
+
+    def look(self) -> None:
+        """See what instruments and plugins there are, beside whatever's going on. A new plugin's tried first."""
+        def go():
+            self.tapes.look(self.shelf_dir, [self.app.resolve(p) for p in self.app.settings.get("instruments") or []])
+            bad = self.rack.look()
+            for p in bad[:2]:
+                self.app.toast(f"{p.name} can't be used: {p.wrong}", 6)
+            self.version += 1
+        self._beside(go)
+
+    def plugin(self, voice: Voice | None = None):
+        v = voice or self.voice
+        return self.rack.get(v.source["uid"]) if v.akai else None
+
+    @property
+    def shelf_dir(self) -> Path:
+        return self.app.user_dir / "instruments"
 
     @property
     def tape_dir(self) -> Path:
         return self.app.user_dir / "presets" / "recorded"
 
     def specs_of(self, voice: Voice) -> dict:
-        return self.kit_specs if voice.drums else self.tape_specs if voice.source else self.studio.specs
+        return self._specs(voice, voice.source)
+
+    def _specs(self, voice: Voice, source) -> dict:
+        if voice.drums:
+            return self.kit_specs
+        return self.studio.specs if source is None else self.akai_specs if source["kind"] == "akai" else self.tape_specs
+
+    def base(self, source: dict) -> dict:
+        """A source's own settings."""
+        if source["kind"] == "akai":
+            p = self.rack.get(source["uid"])
+            return p.values(source.get("program", 0)) if p else {}
+        try:
+            return self.tapes.base(source, self.app.resolve)
+        except (OSError, ValueError):
+            return dict(tapes.BASE)                # (it'll be said when its sound's wanted)
 
     def sound_of(self, entry) -> tuple:
-        """(values, a recording or None) of one of all_sounds."""
+        """(values, a recording or None) of one of all_sounds or all_kits."""
         v = entry[2]
+        if v is None:
+            return kits.kit(entry[1]), None
+        if isinstance(v, dict) and "source" in v and entry in self.all_kits():
+            return kits.kit(kits.KITS[0][0]), v["source"]      # recordings, at the levels the real drums have
         if isinstance(v, Path):
             try:
                 doc = json.loads(v.read_text())
-                return {k: float(x) for k, x in doc["values"].items() if k in self.tape_specs}, doc["source"]
+                return {k: float(x) for k, x in doc["values"].items() if k in (self.akai_specs if doc["source"]["kind"] == "akai" else self.tape_specs)}, doc["source"]
             except (OSError, ValueError, KeyError):
                 self.app.toast("That sound can't be read")
                 return {}, None
         if isinstance(v, dict) and "source" in v:
-            return self.tapes.base(v["source"]), v["source"]
+            return self.base(v["source"]), v["source"]
         return self.values_of(entry), None
 
     def set_source(self, voice: Voice, source: dict | None) -> None:
@@ -808,20 +893,25 @@ class Desk:
             return
         was, voice.source = voice.source, copy.deepcopy(source)
         voice.asked += 1
+        if voice.drums:
+            return                                  # (put_sound has the kit read)
+        old, new = voice.letter(was), voice.letter(source)
         with self.app.history.paused():             # the slot it leaves goes back to plain, so nothing of it lingers
-            if bool(was) != bool(source):
-                specs = self.tape_specs if was else self.studio.specs
+            if old != new:
+                specs = self._specs(voice, was)
                 for pid in voice.sound:
                     self.params.set(f"{voice.slot}.{pid}", specs[pid].default)
                 voice.sound = {}
-        voice.slots = (f"{'r' if source else 't'}{voice.i}",)
+        voice.slots = (f"{new}{voice.i}",)
         with self.seq._lock:
             voice.lanes[0].slot = voice.slot
-        self.audio.engine.all_notes_off(slot=self.audio.engine.slot(f"{'r' if was else 't'}{voice.i}").index)
+        self.audio.engine.all_notes_off(slot=self.audio.engine.slot(f"{old}{voice.i}").index)
+        if old != new and old != "t":
+            self._empty(f"{old}{voice.i}", lambda: voice.letter(voice.source) != old)
         if source is None:
-            self._empty(f"r{voice.i}", lambda: voice.source is None)
             return
         asked, slot = voice.asked, voice.slot
+        self._wake(slot)
         self.audio.loading.add(slot)
 
         def get():
@@ -830,13 +920,19 @@ class Desk:
                     time.sleep(.12)                  # someone going down the list hasn't chosen this one
                 if voice.asked != asked:
                     return
-                zones = self.tapes.zones(source, self.app.resolve)
+                self.tapes.short = 0
+                zones = None if new == "m" else self.tapes.zones(source, self.app.resolve)
                 with self._handing:                  # one at a time, and only what's still wanted
                     if voice.asked == asked:
-                        load_zones(self.audio.engine, slot, zones)
+                        if new == "m":
+                            self.rack.put(self.audio.engine, slot, source)
+                        else:
+                            load_zones(self.audio.engine, slot, zones)
+                            if self.tapes.short:
+                                self.app.toast(f"{source['name']}: {self.tapes.short} of its recordings are missing or didn't fit", 5)
             except (OSError, ValueError, KeyError, EOFError) as exc:
                 log.warning("recording: %s", exc)
-                self.app.toast(f"{source.get('name') or Path(source['path']).name} can't be read")
+                self.app.toast(str(exc) if new == "m" else f"{source.get('name') or Path(source['path']).name} can't be read: {exc}", 5)
             finally:
                 if voice.asked == asked:
                     self.audio.loading.discard(slot)
@@ -846,12 +942,16 @@ class Desk:
                 self.version += 1
         self._beside(get)
 
+    def _wake(self, slot: str, on: bool = True) -> None:
+        self.audio.engine.set_bypass(self.audio.engine.slot(slot).index, not on)
+
     def _empty(self, slot: str, still) -> None:
         """Give back the memory a slot's recordings had, if nothing's come to want it since."""
         def go():
             with self._handing:
                 if still():
-                    load_zones(self.audio.engine, slot, [])
+                    self.rack.put(self.audio.engine, slot, None) if slot[0] in "mx" else load_zones(self.audio.engine, slot, [])
+                    self._wake(slot, False)
         self._beside(go)
 
     def _beside(self, fn) -> None:
@@ -867,6 +967,62 @@ class Desk:
         source = self.tapes.way(v.source, way, self.app.resolve(v.source["path"]))
         self.become(v, {**v.sound, "amp_release": self.tapes.base(source)["amp_release"]}, tapes.WAYS[way].lower(), source=source)
         self.settle()
+
+    def set_program(self, voice: Voice, n: int) -> None:
+        """Another of a plugin's own settings."""
+        source = {**voice.source, "program": n}
+        self.become(voice, self.base(source), "program", source=source, edited=False)
+
+    def bring_instrument(self, path: Path) -> list:
+        """A SoundFont, SFZ or MPC program, wherever it is: from now on it's among the sounds. It stays
+        where it is, being big. Returns what it has for this track."""
+        try:
+            got = self.from_file(path, self.tapes.inside(path), self.voice.drums)
+        except (OSError, ValueError) as exc:
+            self.app.toast(f"{path.name} can't be read: {exc}", 5)
+            return []
+        if not got:
+            self.app.toast("It has no drums" if self.voice.drums else "It's drums: it goes on the drum track", 4)
+            return []
+        others = list(self.app.settings.get("instruments") or [])
+        if self.shelf_dir not in path.parents and self.app.relative(path) not in others:
+            self.app.settings["instruments"] = [*others, self.app.relative(path)][-20:]
+        if path not in [f for f, _c in self.tapes.shelf]:
+            self.tapes.shelf.append((path, self.tapes.inside(path)))
+        return got
+
+    # -- an Akai effect after a track -------------------------------------------------------------------------
+    def set_fx(self, voice: Voice, fx: dict | None) -> None:
+        was, voice.fx = voice.fx, copy.deepcopy(fx)
+        slot, new = f"x{voice.i}", (fx or {}).get("values", {})
+        with self.app.history.paused():
+            for pid in {*new, *(was or {}).get("values", {})}:
+                self.params.set(f"{slot}.{pid}", new.get(pid, -1))
+        of = lambda f: f and (f["uid"], f["program"])                     # noqa: E731
+        self.dialset[MIX] = min(self.dialset[MIX], 1 + (akai.pages(self.rack.get(fx["uid"])) if fx else 0))
+        self.touch()
+        if of(was) == of(fx):
+            return
+        voice.fx_asked += 1
+        asked = voice.fx_asked
+
+        def go():
+            with self._handing:
+                if voice.fx_asked != asked:
+                    return
+                try:
+                    self.rack.put(self.audio.engine, slot, fx)
+                    self._wake(slot, fx is not None)
+                except (OSError, ValueError) as exc:
+                    self.rack.put(self.audio.engine, slot, None)
+                    self._wake(slot, False)
+                    self.app.toast(str(exc), 5)
+        self._beside(go)
+
+    def use_fx(self, voice: Voice, uid: str | None, program: int = 0) -> None:
+        p = self.rack.get(uid) if uid else None
+        fx = {"uid": uid, "name": p.name, "program": program, "values": p.values(program)} if p else None
+        self.change("effect", lambda: copy.deepcopy(voice.fx), lambda x: self.set_fx(voice, x), fx)
 
     def bring(self, path: Path) -> None:
         """A recording of yours onto the track: kept with the app, so a song never loses it."""
@@ -903,7 +1059,7 @@ class Desk:
             self.app.toast(f"Too many different notes to freeze ({len(steps)})")
             return
         voice.frozen, voice.freezing = True, "0"
-        values, asked, slot = dict(voice.sound), voice.asked, f"f{voice.i}"
+        values, asked, slot, source = dict(voice.sound), voice.asked, f"f{voice.i}", copy.deepcopy(voice.source)
         name = freeze.name_of(voice, steps, values)
         alone = not voice.source and self.studio.at(values, "play_mode") > .5
         folder = self.app.user_dir / "cache"
@@ -915,17 +1071,19 @@ class Desk:
             try:
                 clips = freeze.read(folder, name)
                 if clips is None:
-                    zones = self.tapes.zones(voice.source, self.app.resolve) if voice.source else None
+                    zones = self.tapes.zones(voice.source, self.app.resolve) if voice.source and not voice.akai else None
+                    plug = (lambda e, s: self.rack.put(e, s, source)) if voice.akai else None
 
                     def said(n, of):
                         voice.freezing = f"{n} of {of}"
                         self.version += 1
-                    clips = freeze.play(voice, values, zones, steps, bpm, t.rate, said, stale)
+                    clips = freeze.play(voice, values, zones, steps, bpm, t.rate, said, stale, plug)
                     if clips and not stale():
                         freeze.save(folder, name, clips)
                 if clips and not stale():
                     with self._handing:
                         ready = freeze.give(self.audio.engine, slot, clips, alone)
+                        self._wake(slot)
                     voice.ready = ready
                     t.stand_in = lambda step: ((slot, ready[k]) if (k := freeze.ask(step, voice.slot, self.music.transport.bpm, t.rate)) in ready
                                                else None)
@@ -979,22 +1137,33 @@ class Desk:
             self.thaw(voice)                  # what's frozen is another sound
         voice.sound = dict(sound)
         if voice.drums:
-            self.real_kit(voice.name)
+            self.real_kit(voice)
         self.touch()
 
-    def real_kit(self, name: str) -> None:
+    def real_kit(self, voice: Voice) -> None:
         """Give the drums a kit's recordings, or take them away."""
-        name = name if name in self.tapes.kits else ""
+        source = copy.deepcopy(voice.source)
+        name = json.dumps(source) if source else voice.name if voice.name in self.tapes.kits else ""
         if name == self._kit:
             return
         self._kit = name
 
         def get():
-            layers = self.tapes.layers(name) if name else []
+            try:
+                layers = self.tapes.pads(source, self.app.resolve) if source else self.tapes.layers(name) if name else []
+            except (OSError, ValueError, EOFError) as exc:
+                self.app.toast(f"{source['name'] if source else name} can't be read: {exc}", 5)
+                layers = []
             with self._handing:
                 if self._kit == name:
                     load_layers(self.audio.engine, "kit", layers)
                     load_layers(self.audio.engine, "kick", [x for x in layers if x[0] == 0])
+            self.audio.loading.discard("kit")
+            if self.when_in:
+                self.when_in()
+            self.when_in = None
+        if name:
+            self.audio.loading.add("kit")
         self._beside(get)
 
     def state_of(self, voice: Voice) -> tuple:
@@ -1011,7 +1180,8 @@ class Desk:
         if voice.drums:
             sound = {k: v for k, v in sound.items() if v != self.kit_specs[k].default}
         elif source:
-            sound = {k: min(self.tape_specs[k].max, max(self.tape_specs[k].min, v)) for k, v in sound.items() if k in self.tape_specs}
+            specs = self._specs(voice, source)
+            sound = {k: min(specs[k].max, max(specs[k].min, v)) for k, v in sound.items() if k in specs}
         else:
             sound = self.studio.clean(sound)
 
@@ -1027,7 +1197,9 @@ class Desk:
     def use(self, voice: Voice, name: str, group: str | None = None) -> None:
         self._turning.clear()
         if voice.drums:
-            self.become(voice, kits.kit(name), f"to {name}", name=name, group="Drums", edited=False)
+            e = next(k for k in self.all_kits() if k[1] == name and group in (None, k[0]))
+            values, source = self.sound_of(e)
+            self.become(voice, values, f"to {name}", name=name, group=e[0], edited=False, source=source)
             return
         e = next(s for s in self.all_sounds() if s[1] == name and group in (None, s[0]))
         values, source = self.sound_of(e)
@@ -1042,13 +1214,22 @@ class Desk:
 
     def views(self, voice: Voice | None = None) -> tuple:
         v = voice or self.voice
+        if v.akai:
+            return (*(f"{akai.PAGE} {i + 1}" for i in range(akai.pages(self.plugin(v)))), PLAYER)
         return TAPE_VIEWS if v.source else VIEWS
+
+    def knobs(self) -> int:
+        """Which four of a plugin's controls the dials are."""
+        views = self.views()
+        return views.index(self.view) if self.view in views[:-1] else 0
 
     def step_sound(self, by: int) -> None:
         v = self.voice
         if v.drums:
-            names = [k[0] for k in kits.KITS]
-            self.use(v, names[(names.index(v.name) + by) % len(names)] if v.name in names else names[0])
+            names = [(k[0], k[1]) for k in self.all_kits()]
+            here = names.index((v.group, v.name)) if (v.group, v.name) in names else -by
+            g, n = names[(here + by) % len(names)]
+            self.use(v, n, g)
         else:
             names = [(s[0], s[1]) for s in self.all_sounds()]
             here = names.index((v.group, v.name)) if (v.group, v.name) in names else 0
@@ -1093,7 +1274,10 @@ class Desk:
     def surprise(self, seed: int | None = None) -> None:
         """A cousin of the track's sound, as loud as it was."""
         v, dice, at = self.voice, random.Random(seed), self.studio.at
-        if v.source:
+        if v.akai:
+            self.become(v, akai.cousin(self.plugin(v), v.sound, dice), "surprise")
+            return
+        if v.source and not v.drums:
             new = {**v.sound, "tune": float(dice.choice((-12, -5, 0, 0, 7, 12))) if not v.chopped else float(dice.randint(-7, 7)),
                    "cutoff": 20000 * 2 ** -dice.uniform(0, 5), "resonance": dice.uniform(0, .4), "amp_attack": dice.choice((.001, .001, .08, .4))}
             self.become(v, new, "surprise")
@@ -1149,7 +1333,8 @@ class Desk:
 
     def set_names(self) -> list:
         if self.page == MIX:
-            return ["All of it"] if self.col == 7 else ["Level", "Tone"]
+            fx = self.voice.fx
+            return ["All of it"] if self.col == 7 else ["Level", "Tone", *([fx["name"]] * akai.pages(self.rack.get(fx["uid"])) if fx and self.col else [])]
         return ["Step", "Moves", "Colour", "Pattern"]
 
     def dials(self) -> list:
@@ -1166,7 +1351,9 @@ class Desk:
                 return [Dial(c[0], w, percent(w)) for c, w in zip(self.corners, shares(self.light))]
             if not v.drums and self.view == PLAYER:
                 return [Dial(n, x, says) for (n, says), x in zip(v.toy.words(), v.toy.at)]
-            if v.source:
+            if v.akai:
+                return akai.dials(self.plugin(v), v.sound, self.knobs())
+            if v.source and not v.drums:
                 return self._tape_dials(v)
             return kits.dials(self.kit_specs, v.sound, v.pad, self.kitview) if v.drums else self.studio.dials(v.sound, self.view)
         if page == MIX:
@@ -1211,6 +1398,8 @@ class Desk:
                     Dial("Room size", val("room.size"), percent(val("room.size"))),
                     Dial("Glue", val("glue.makeup") / 9, percent(val("glue.makeup") / 9))]
         v = self.voices[self.col]
+        if which > 1 and v.fx:
+            return akai.dials(self.rack.get(v.fx["uid"]), v.fx["values"], which - 2)
         if which == 0:
             db, pan = self._ch(v, "level"), self._ch(v, "pan")
             return [Dial("Level", fader_position(db), "Silent" if db < -60 else f"{db:+.1f} dB"),
@@ -1229,6 +1418,10 @@ class Desk:
             s, n = ("kick" if v.lane == 0 else "kit"), v.lane + 1
             return [("Tune", f"{s}.p{n}_tune", "add", 12), ("Length", f"{s}.p{n}_decay", "times", 3),
                     ("Tone", f"{s}.p{n}_tone", "add", .5), ("Snap", f"{s}.p{n}_snap", "add", .5)]
+        if v.akai:
+            p = self.plugin(v)
+            own = [(p.controls[i]["name"], f"{v.slot}.c{i}", "part", .5) for i in akai.first_two(p)] if p else []
+            return own + [("Echo", f"{v.strips[0]}.send_a", "add", 1), ("Room", f"{v.strips[0]}.send_b", "add", 1)]
         if v.source:
             return [("Brightness", f"{v.slot}.cutoff", "times", 3), ("Start", f"{v.slot}.start", "add", 1),
                     ("Echo", f"{v.strips[0]}.send_a", "add", 1), ("Room", f"{v.strips[0]}.send_b", "add", 1)]
@@ -1247,7 +1440,7 @@ class Desk:
         if not st.on:
             names = (("Loud", "Length", "Chance", "Repeat"), ("Slide", "Shake", "Strum", "Every"),
                      tuple(x[0] for x in self._colours()))[which]
-            return [Dial(n, 0.0, "") for n in names]
+            return [Dial(n, 0.0, "") for n in (*names, *[""] * 4)[:4]]
         if which == 0:
             return [Dial("Loud", st.velocity, percent(st.velocity)), Dial("Length", place_of(st.gate), steps_said(st.gate)),
                     Dial("Chance", st.chance, "Always" if st.chance > .995 else percent(st.chance)),
@@ -1264,11 +1457,11 @@ class Desk:
             if pid not in st.locks:
                 out.append(Dial(name, .5, "The track's", True))
                 continue
-            d = math.log2(max(1e-6, st.locks[pid]) / max(1e-6, p.value)) if how == "times" else st.locks[pid] - p.value
+            d = math.log2(max(1e-6, st.locks[pid]) / max(1e-6, p.value)) if how == "times" else (st.locks[pid] - p.value) / (akai.FULL if how == "part" else 1)
             says = f"{d * 12:+.0f} st" if pid.endswith("cutoff") else f"{d:+.0f} st" if pid.endswith("tune") else \
                 f"x{2 ** d:.1f}" if how == "times" else f"{d * 100:+.0f}%"
             out.append(Dial(name, min(1.0, max(0.0, .5 + d / far / 2)), says, True))
-        return out
+        return out + [Dial("", 0.0, "")] * (4 - len(out))
 
     def turn(self, i: int, x: float) -> None:
         page, which = self.page, self.dialset.get(self.page, 0)
@@ -1282,6 +1475,8 @@ class Desk:
                             merge=("kit", v.pad, self.kitview, i))
             elif self.view == PLAYER:
                 v.toy.turn(i, x)
+            elif v.akai:
+                self.become(v, akai.turn(self.plugin(v), v.sound, self.knobs(), i, x), "knob", merge=("akai", v.i, self.view, i))
             elif v.source:
                 self._turn_tape(v, i, x)
             else:
@@ -1324,6 +1519,12 @@ class Desk:
                 self.params.set("glue.threshold", -10 - x * 14)
             return
         v = self.voices[self.col]
+        if which > 1:
+            p = self.rack.get(v.fx["uid"]) if v.fx else None
+            if p:
+                self.change("effect", lambda: copy.deepcopy(v.fx), lambda x: self.set_fx(v, x),
+                            {**v.fx, "values": akai.turn(p, v.fx["values"], which - 2, i, x)}, ("fx", v.i, which, i))
+            return
         if which == 0:
             what, value = (("level", fader_db(x)), ("pan", 0.0 if abs(x - .5) < .02 else x * 2 - 1), ("send_a", x), ("send_b", x))[i]
         elif i < 3:
@@ -1370,11 +1571,14 @@ class Desk:
                 comps = {k: c for k, c in st.comps.items() if k != name}
                 t.edit(r, comps={**comps, **({name: float(value)} if value and (name != "every" or value > 1) else {})})
             else:
-                _n, pid, how, far = self._colours()[i]
+                colours = self._colours()
+                if i >= len(colours):
+                    return
+                _n, pid, how, far = colours[i]
                 p, d = self.params[pid], (x - .5) * 2 * far
                 locks = {k: y for k, y in st.locks.items() if k != pid}
                 if abs(x - .5) > .02:
-                    y = p.value * 2 ** d if how == "times" else p.value + d
+                    y = p.value * 2 ** d if how == "times" else p.value + d * (akai.FULL if how == "part" else 1)
                     locks[pid] = min(p.spec.max, max(p.spec.min, y))
                 t.edit(r, locks=locks)
 
@@ -1439,9 +1643,13 @@ class Desk:
             e = self.audio.engine
             slot = e.slot(v.slot).index
             e.bend(bent[0], slot=slot)
-            s = self.tape_specs["cutoff"] if v.source else self.studio.specs["f1_cutoff"]
-            x = v.sound.get(s.id, s.default) * 2 ** (3 * bent[1])
-            e.set_param(slot, s.index, min(s.max, max(s.min, x)))
+            if v.akai:
+                k = akai.opener(self.plugin(v))
+                if k is not None:
+                    e.set_param(slot, k, min(akai.FULL, max(0, v.sound.get(f"c{k}", 0) + bent[1] * akai.FULL * .4)))
+            else:
+                s = self.tape_specs["cutoff"] if v.source else self.studio.specs["f1_cutoff"]
+                e.set_param(slot, s.index, min(s.max, max(s.min, v.sound.get(s.id, s.default) * 2 ** (3 * bent[1]))))
             self._bent = bent
 
     @property
@@ -1486,6 +1694,7 @@ class Desk:
             self.live.clear()
             for v in self.voices:
                 self.thaw(v, say=False)
+                self.set_fx(v, None)
                 for s in v.strips:
                     for what in ("level", "pan", "send_a", "send_b", "eq_low", "eq_mid", "eq_high", "mute", "solo"):
                         self.params.set(f"{s}.{what}", 0.0)
@@ -1508,7 +1717,7 @@ class Desk:
         self.touch()
 
     def to_dict(self) -> dict:
-        return {"voices": [{"sound": dict(v.sound), "name": v.name, "group": v.group, "edited": v.edited, "octave": v.octave, "source": v.source, "frozen": v.frozen,
+        return {"voices": [{"sound": dict(v.sound), "name": v.name, "group": v.group, "edited": v.edited, "octave": v.octave, "source": v.source, "frozen": v.frozen, "fx": v.fx,
                             "toy": v.toy.to_dict()}
                            for v in self.voices], "key": self.key, "scale": self.scale, "pump": self.pump, "part": self.part,
                 "song": [e.to_dict() for e in self.seq.song], "light": list(self.light), "corners": [[n, x] for n, x in self.corners]}
@@ -1520,8 +1729,10 @@ class Desk:
             v.toy = Player()
             v.toy.load(s.get("toy") or {})
             self.thaw(v, say=False)
-            got, source = s.get("sound") or {}, s.get("source") if not v.drums else None
-            self.set_source(v, source if isinstance(source, dict) and source.get("kind") in ("real", "mine") else None)
+            got, source, fx = s.get("sound") or {}, s.get("source"), s.get("fx")
+            self.set_source(v, source if isinstance(source, dict) and source.get("kind") in (("font",) if v.drums else ("real", "mine", "font", "akai")) else None)
+            self.set_fx(v, {"uid": str(fx["uid"]), "name": str(fx["name"]), "program": int(fx.get("program", 0)),
+                            "values": {k: float(x) for k, x in fx["values"].items() if k in self.akai_specs}} if isinstance(fx, dict) and not v.drums else None)
             v.sound = {}
             specs = self.specs_of(v)
             self.put_sound(v, self.studio.clean(got) if not v.drums and not v.source else

@@ -202,6 +202,7 @@ def _load_core() -> C.CDLL:
         "pk_engine_mod_source": (C.c_float, [vp, C.c_int, C.c_int]),
         "pk_engine_set_tuning": (C.c_int, [vp, C.c_int, C.POINTER(C.c_float)]),
         "pk_engine_load": (C.c_float, [vp, C.c_int]),
+        "pk_engine_sharing": (C.c_float, [vp]),
         "pk_engine_set_threads": (C.c_int, [vp, C.c_int]),
         "pk_engine_lfo_phase": (C.c_float, [vp, C.c_int]),
         "pk_engine_set_tempo": (C.c_int, [vp, C.c_float, C.c_uint64, C.c_double]),
@@ -474,6 +475,10 @@ class Engine:
         dear to play. (Give Prism slots no workers of their own then.)
         Returns how many run."""
         return self.lib.pk_engine_set_threads(self._h, int(threads))
+
+    def sharing(self) -> float:
+        """Channels' time side by side as a share of one after another; -1 given up for now, 0 no threads."""
+        return float(self.lib.pk_engine_sharing(self._h))
 
     def load_peak(self) -> float:
         """The worst whole block of the last few seconds, as a share of its time."""

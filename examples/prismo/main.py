@@ -23,6 +23,7 @@ if str(HERE) not in sys.path:
 
 import pygame  # noqa: E402
 
+import akai  # noqa: E402
 import kits  # noqa: E402
 import pictures  # noqa: E402
 import prismo_set  # noqa: E402
@@ -33,6 +34,7 @@ from pictures import GREY, WHITE, dim  # noqa: E402
 from player import SCALES  # noqa: E402
 
 from pocketry.audio.host.mixer import fader_position  # noqa: E402
+from pocketry.audio.host import instruments  # noqa: E402
 from pocketry.core import App  # noqa: E402
 from pocketry.core.ui import (Column, Draw, List, Screen, TextEntry, component, use_app, use_state, use_theme,  # noqa: E402
                               use_watch)
@@ -309,15 +311,14 @@ def draw_tape(d, surf, r, t):
     """A recording: its shape along the middle, its pieces, and what's playing lit."""
     v, small, c = d.voice, t.font("xs"), d.tint()
     source = v.source
-    key = ("real", source["name"]) if source["kind"] == "real" else ("file", str(d.app.resolve(source["path"])))
-    kept = d.tapes.kept.get(key)
+    kept = d.tapes.kept.get(d.tapes.key(source, d.app.resolve))
     mid, high = r.centery - 6, r.h * .4
     on = [k for k, age, held in d.heard() if age <= held + .3]
     if kept is None:
         pygame.draw.line(surf, dim(c, .4), (r.x, mid), (r.right, mid))
         words(surf, small, "Getting it..." if v.slot in d.audio.loading else "", r.centerx, mid - 14, GREY, 0)
         return
-    if source["kind"] == "real":                     # the recording that's nearest what's playing
+    if source["kind"] != "mine":                     # the recording that's nearest what's playing
         note = on[-1] if on else 60
         zone = min(kept, key=lambda z: (not z.lo <= note <= z.hi, abs(z.root - note)))
         sound, said = zone.sound, f"{len(kept)} recordings   this one's {d.key_name(round(zone.root))}"
@@ -343,6 +344,30 @@ def draw_tape(d, surf, r, t):
             pygame.draw.line(surf, WHITE, (r.x + r.w * a, mid - high), (r.x + r.w * a, mid + high))
         words(surf, small, "goes round", r.x + r.w * .6, r.bottom - 26, GREY, 0)
     words(surf, small, said, r.x, r.bottom - 8, GREY)
+
+
+def draw_knobs(d, surf, r, t):
+    """An Akai plugin: all its controls, four to a row, the four the sticks turn lit."""
+    v, small, c = d.voice, t.font("xs"), d.tint()
+    p, at = d.plugin(), d.knobs()
+    if p is None:
+        words(surf, small, "It isn't on this machine" if d.rack.known.is_set() else "Looking for it...", r.centerx, r.centery, GREY, 0)
+        return
+    rows, high = max(1, r.h // 32), 32
+    top = max(0, min(len(p.pages) - rows, at - rows // 2))
+    for k, four in enumerate(p.pages[top:top + rows]):
+        y, on = r.y + k * high, top + k == at
+        if on:
+            pygame.draw.rect(surf, (14, 16, 27), (r.x, y, r.w, high - 3))
+            pygame.draw.line(surf, c, (r.x, y), (r.x, y + high - 4), 2)
+        for i, (n, dial) in enumerate(zip(four, akai.dials(p, v.sound, top + k))):
+            x, wide = r.x + 8 + i * r.w / 4, r.w / 4 - 18
+            clip = surf.get_clip()
+            surf.set_clip(pygame.Rect(x, y, wide, high).clip(clip))
+            words(surf, small, dial.name, x, y + 8, SOFT if on else dim(GREY, .9))
+            surf.set_clip(clip)
+            pygame.draw.line(surf, (38, 42, 56), (x, y + 21), (x + wide, y + 21), 3)
+            pygame.draw.line(surf, c if on else dim(c, .5), (x, y + 21), (x + wide * dial.at, y + 21), 3)
 
 
 def draw_mix(d, surf, r, t):
@@ -378,6 +403,8 @@ def draw_mix(d, surf, r, t):
             pygame.draw.line(surf, (38, 42, 56), (box.x + 6, r.bottom - 28), (box.right - 6, r.bottom - 28))
             pygame.draw.circle(surf, c, (mid + pan * (w / 2 - 9), r.bottom - 28), 3)
             say_ = "silent" if off else "alone" if solo else "frozen" if v.ready else ""
+            if v.fx:
+                words(surf, small, short(v.fx["name"], 8), box.right - 5, top + 18, SOFT, -1)
             for k, (what, tint) in enumerate((("send_a", pictures.HUES["Space"]), ("send_b", pictures.HUES["Light"]))):
                 pygame.draw.rect(surf, tint, (box.x + 6, r.bottom - 17 + k * 5, d._ch(v, what) * (w - 16) + 1, 3))
             if say_:
@@ -412,7 +439,9 @@ def Body(d):
     def painter(surf, r, states):
         clip = surf.get_clip()
         surf.set_clip(r.clip(clip))
-        if d.page == SOUND and d.voice.source and d.view != "Player":
+        if d.page == SOUND and d.voice.akai and d.view != "Player":
+            draw_knobs(d, surf, r, t)
+        elif d.page == SOUND and d.voice.source and not d.voice.drums and d.view != "Player":
             draw_tape(d, surf, r, t)
         elif d.page == SOUND and not d.voice.drums:
             pictures.draw(StudioView(d), surf, r, t.font("xs"))
@@ -502,7 +531,7 @@ def Foot(d):
                 words(surf, small, "Writing" if d.writing else "Playing", r.x, r.y + 7, PAGE_TINT[MIX] if d.writing else SOFT)
                 hint = "SELECT write or just play   SELECT+<> step   MENU done"
             else:
-                what = {"Blend": "corner   sticks move it", "Player": "toy   START play"}.get(d.view, "next one" if d.voice.source and d.voice.source["kind"] == "real" else "way to play it" if d.voice.source else "kind")
+                what = {"Blend": "corner   sticks move it", "Player": "toy   START play"}.get(d.view, "its next program" if d.voice.akai else "next one" if d.voice.source and d.voice.source["kind"] != "mine" else "way to play it" if d.voice.source else "kind")
                 hint = MORE.get(d.view, MORE[SOUND]) if d.select is not None else f"SELECT {what}   L2R2 picture   hold SELECT: more"
         elif d.page == SOUND:
             hint = "<>v^ pad   A hit   L2R2 dials   SELECT next kit   SELECT+<> track"
@@ -519,11 +548,11 @@ def Foot(d):
 
 # ---- MENU -----------------------------------------------------------------------------------------------
 @component
-def Sounds(d):
-    """Every sound, heard as you come to it. A keeps it, B goes back."""
+def Sounds(d, only=None):
+    """Every sound (or `only` some), heard as you come to it. A keeps it, B goes back."""
     app, v = use_app(), d.voice
-    rows = [("Drums", k[0], None) for k in kits.KITS] if v.drums else d.all_sounds()
-    here = next((i for i, s in enumerate(rows) if s[1] == v.name and s[0] in (v.group, "Drums")), 0)
+    rows, _ = use_state(lambda: only or (d.all_kits() if v.drums else d.all_sounds()))
+    here = next((i for i, s in enumerate(rows) if s[1] == v.name and s[0] == v.group), 0)
     at, set_at = use_state(here)
     before, _ = use_state(lambda: (d.state_of(v), v.octave, v.frozen))
 
@@ -531,7 +560,7 @@ def Sounds(d):
         set_at(i)
         g, n, _v = rows[i]
         d._turning.clear()
-        values, source = (kits.kit(n), None) if v.drums else d.sound_of(rows[i])
+        values, source = d.sound_of(rows[i])
         d.put_state(v, (values, n, g, False, source))
 
         def listen():
@@ -601,7 +630,7 @@ def Guide():
 
 def places(d) -> list:
     """Where to look for files: [(name, folder)]."""
-    found = [("What you've brought", d.app.user_dir / "recordings"), ("Sets from Prismo", d.app.user_dir / "prismo"),
+    found = [("What you've brought", d.app.user_dir / "recordings"), ("Instruments", d.shelf_dir), ("Sets from Prismo", d.app.user_dir / "prismo"),
              ("The Brick's card", Path("/userdata")), ("Home", Path.home())]
     return [(n, p) for n, p in found if p.is_dir()]
 
@@ -644,6 +673,20 @@ def Files(d, title, kinds, take):
         return False
     return Screen(List(rows or [("Nothing here it can use", "")], index=at, on_change=set_at, on_select=go), title=title,
                   hints="A open   B up", on_button=on_button)
+
+
+@component
+def Effects(d):
+    """Akai effects and their programs, one to go after this track."""
+    app, v = use_app(), d.voice
+    rows = [("None", "", None, 0)] + [(q["name"], p.name, p.uid, n) for p in d.rack.all(True) for n, q in enumerate(p.programs)]
+    here = next((i for i, x in enumerate(rows) if v.fx and x[2:] == (v.fx["uid"], v.fx["program"])), 0)
+
+    def go(i):
+        d.use_fx(v, rows[i][2], rows[i][3])
+        app.pop()
+    return Screen(List([(x[0], x[1]) for x in rows], index=here, on_select=go), title=f"An effect after track {v.i + 1}",
+                  hints="A put it there   B back   its dials are on Mix")
 
 
 @component
@@ -716,10 +759,29 @@ def Settings(d):
             d.col = v.i
             fn()
         return go
+
+    def instrument(path):
+        got = d.bring_instrument(path)
+        if len(got) > 1:
+            app.push(Sounds(d, got))
+        elif got:
+            if v.source != got[0][2]["source"]:
+                values, source = d.sound_of(got[0])
+                d.become(v, values, f"to {got[0][1]}", name=got[0][1], group=got[0][0], edited=False, source=source)
+                d.view = d.view if d.view in d.views(v) else d.views(v)[0]
+            app.pop()
+
+    def effects():
+        if d.rack.all(True):
+            app.push(Effects(d))
+        else:
+            app.toast("Put MPC plugins in user/VST2 Plugins" if d.rack.known.is_set() else "Still looking at the plugins", 5)
     rows = [("Sounds for this track", v.name, sound(lambda: app.push(Sounds(d))), None),
+            ("A SoundFont, SFZ or MPC kit" if v.drums else "A SoundFont, SFZ or MPC program", "", sound(lambda: app.push(Files(d, "An instrument", instruments.KINDS, instrument))), None),
             *([] if v.drums else [("A recording of yours", "WAV, FLAC, MP3 or OGG", sound(lambda: app.push(Files(d, "A recording", tapes.KINDS, d.bring))), None),
                                   ("Unfreeze this track" if v.frozen else "Freeze this track", "plays live again" if v.frozen else "for less work",
                                    sound(leave(lambda: d.thaw(v) if v.frozen else d.freeze(v))), None)]),
+            *([] if v.drums else [("An Akai effect", v.fx["name"] if v.fx else "none", sound(effects), None)]),
             ("Surprise me", "", sound(leave(d.surprise)), None),
             *([] if v.drums else [("Keep this sound", "", sound(lambda: app.push(TextEntry("Keep this sound", v.name if v.group == "Yours" else f"{v.name} 2", d.keep))), None)]),
             ("Undo", app.history.undo_label or "nothing", app.undo, None), ("Redo", app.history.redo_label or "nothing", app.redo, None),
@@ -950,7 +1012,7 @@ class Pad:
                 d.view = views[((views.index(d.view) if d.view in views else 0) + by) % len(views)]
             d._turning.clear()
         elif d.page == MIX:
-            d.dialset[MIX] = (d.dialset[MIX] + 1) % 2
+            d.dialset[MIX] = (d.dialset[MIX] + 1) % len(d.set_names())
         elif d.hands and d.page in (GRID, CLOSE):
             self.octave(by)
         else:
@@ -1102,6 +1164,7 @@ class Pad:
         x, y = MOVES.get(b, (0, 0))
         if x:
             d.col = (d.col + x) % 8
+            d.dialset[MIX] = min(d.dialset[MIX], len(d.set_names()) - 1)
             d._turning.clear()
         elif y and d.col < 7:
             db = d._ch(d.voice, "level")
@@ -1110,7 +1173,7 @@ class Pad:
             what = "solo" if b == "A" else "mute"
             d._set_ch(d.voice, what, 0.0 if d._ch(d.voice, what) > .5 else 1.0)
         elif press and b == "X":
-            d.dialset[MIX] = (d.dialset[MIX] + 1) % 2
+            d.dialset[MIX] = (d.dialset[MIX] + 1) % len(d.set_names())
             d._turning.clear()
         d.touch()
         return True
@@ -1121,6 +1184,9 @@ def Main(d, pad):
     use_watch(lambda: (d.page, d.hands, d.col == 0))
     return Column(Column(Top(d), Body(d), Dials(d), Foot(d), padding=[8, 10], gap="sm", flex=1), style="screen",
                   width=512, height=384, on_button=pad)
+
+
+FULL_SPEED = True          # (tools/package_port.py: the processor's clocks are held up while this runs)
 
 
 def make_app():

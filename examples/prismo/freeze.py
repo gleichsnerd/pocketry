@@ -50,13 +50,17 @@ def name_of(voice, keys, values: dict) -> str:
     return hashlib.sha1(json.dumps([sorted(keys), sorted(values.items()), voice.source], default=str).encode()).hexdigest()[:20]
 
 
-def play(voice, values: dict, zones, steps: dict, bpm: float, rate: float, said=None, stop=None) -> list:
-    """[(key, stereo floats)]: each step, played alone from silence to silence."""
+def play(voice, values: dict, zones, steps: dict, bpm: float, rate: float, said=None, stop=None, plug=None) -> list:
+    """[(key, stereo floats)]: each step, played alone from silence to silence.
+    `plug(engine, slot)` puts an Akai plugin there, for a track that has one."""
     e = Engine(RATE, 512)
     out = []
     try:
         module = "sampled" if voice.source else "prism"
-        if voice.source:
+        if plug:
+            module = "mpc"
+            e.load_plugin("pk_mpc")
+        elif voice.source:
             e.load_plugin("pk_sampled")
         else:
             e.load_plugin("pk_prism")
@@ -67,6 +71,8 @@ def play(voice, values: dict, zones, steps: dict, bpm: float, rate: float, said=
         params.register_slot(slot)
         for pid, v in values.items():
             params.set(f"{voice.slot}.{pid}", v)
+        if plug:
+            plug(e, voice.slot)
         e.set_polyphony(slot.index, 6)
         buf = (ctypes.c_float * 1024)()
         budget = ROOM * RATE

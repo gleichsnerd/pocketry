@@ -561,6 +561,91 @@ class Tracks(unittest.TestCase):
         self.app.undo()
         self.assertEqual(len(v.source["chops"]), 4)
 
+    # -- other programs' instruments, and Akai's plugins --------------------------------------------------
+    def test_instruments_on_a_track_and_on_the_drums(self):
+        import test_instruments as ti
+        d = self.d
+        f = d.shelf_dir / "Box.sf2"
+        ti.font(f)
+        d.look()
+        self.assertIn(("Box", "Two halves"), [(s[0], s[1]) for s in d.all_sounds()])
+        self.assertIn(("Box", "Kit"), [(s[0], s[1]) for s in d.all_kits()])
+        v = d.voices[2]
+        d.col, d.page = 2, pt.SOUND
+        d.use(v, "Two halves", "Box")
+        self.assertEqual((v.slot, v.group, d.views(v)[0]), ("r2", "Box", "Tape"))
+        self.engine.note_on(60, .9, slot=self.engine.slot("r2").index)
+        self.assertGreater(render(self.engine, 20), .02)
+        self.app.render() if hasattr(self.app, "render") else None
+        d.use(d.voices[0], "Kit", "Box")
+        self.engine.note_on(36, .9, slot=self.engine.slot("kick").index)
+        self.assertGreater(render(self.engine, 10), .02)
+        doc = json.loads(json.dumps(d.to_dict()))
+        d.fresh()
+        self.assertIsNone(d.voices[0].source)
+        d.load(doc)
+        self.assertEqual((d.voices[2].source["name"], d.voices[0].source["name"], d.voices[0].name), ("Two halves", "Kit", "Kit"))
+        self.app.undo()
+        out = prismo_set.build(d)
+        self.assertIn("Two halves's sound", out[1])
+        f.unlink()                                          # gone: it says so, and the song's still there
+        d.tapes.kept.clear()
+        d.fresh()
+        d.load(doc)
+        self.assertEqual(d.voices[2].source["name"], "Two halves")
+
+    def test_an_akai_plugin_and_an_effect(self):
+        import test_instruments as ti
+        if not hasattr(ti.Plugins, "setUpClass") or getattr(ti.Plugins, "__unittest_skip__", False):
+            self.skipTest("MPC plugins are ARM64 Linux's")
+        d = self.d
+        ti.Plugins.setUpClass()
+        self.addCleanup(ti.Plugins.tearDownClass)
+        d.rack.places = [ti.Plugins.dir / "VST2 Plugins"]
+        d.look()
+        v = d.voices[2]
+        d.col, d.page = 2, pt.SOUND
+        d.use(v, "Tone", "Akai")
+        self.assertEqual((v.slot, d.views(v), d.kind()), ("m2", ("Knobs 1", "Player"), "Loud"))
+        self.assertEqual([(x.name, x.says) for x in d.dials()[:2]], [("Volume", "50 %"), ("Tone", "0 %")])
+        e = self.engine
+        d.play(False)
+        d.stop()
+        render(e, 400)
+        e.note_on(69, .9, slot=e.slot("m2").index)
+        loud = render(e, 40)
+        self.assertGreater(loud, .02)
+        d.turn(0, .1)
+        render(e, 40)
+        self.assertLess(render(e, 10), loud * .5)
+        self.app.undo()
+        self.assertAlmostEqual(v.sound["c0"], .5 * 8192, delta=1)
+        d.next_kind()
+        self.assertEqual((d.kind(), v.sound["c0"]), ("Quiet", float(round(.1 * 8192))))
+        d.use_fx(v, "TsHf", 0)
+        d.page, d.dialset[pt.MIX] = pt.MIX, 2
+        self.assertEqual(d.set_names(), ["Level", "Tone", "Half"])
+        d.turn(0, .8)
+        self.assertEqual(v.fx["values"]["c0"], round(.8 * 8192))
+        d.page, d.col = pt.CLOSE, 2
+        t = v.lanes[0]
+        t.edit(0, merge=False, on=True, notes=[60], velocity=.8, gate=1.0)
+        d.row, d.dialset[pt.CLOSE] = 0, 2
+        d.turn(0, 1.0)
+        self.assertIn("m2.c1", t.steps[0].locks)            # what a step has its own of: the brightest first
+        doc = json.loads(json.dumps(d.to_dict()))
+        d.freeze(v)
+        self.assertTrue(v.ready)
+        d.fresh()
+        self.assertIsNone(v.fx)
+        d.load(doc)
+        self.assertEqual((v.source["uid"], v.source["program"], v.fx["name"]), ("TsTn", 1, "Half"))
+        self.assertTrue(e.readout(e.slot("m2").index, 0) and e.readout(e.slot("x2").index, 0))
+        self.assertTrue({"Tone's sound", "Half"} <= set(prismo_set.build(d)[1]))
+        d.surprise(3)
+        d.use(v, "Glass keys")
+        self.assertFalse(e.readout(e.slot("m2").index, 0))  # and it's gone when the track moves on
+
     # -- frozen ---------------------------------------------------------------------------------------
     def listen(self, slots, beats=16.0):
         """What the song sounds like from the top, and how hard some slots worked."""

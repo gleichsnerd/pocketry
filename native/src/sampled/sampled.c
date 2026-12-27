@@ -5,7 +5,8 @@
  * Its controls are the sampler's own, by the sampler's own ids (docs in prismo-sampler/).
  * load_sample takes a pack (pack.h, magic 7420) whose places are zones:
  *   sound, root, lowest key, highest, softest, hardest, first frame, last (0: its end), loop (0..3), loop from, loop
- *   to, loop fade, pitch follows the key (0..1), one shot, gain (dB), choke group
+ *   to, loop fade, pitch follows the key (0..1), one shot, gain (dB), choke group, pan, round robin group, its turn
+ *   in it (from 1), tuning (semitones)
  * or a plain mono sound, which plays across every key from middle C. An empty pack empties it.
  *
  * readouts: 0 voices sounding, 1 the zone last played, 2 the loudest sample of the last block.
@@ -68,6 +69,7 @@ static int sampled_load(void *self, const float *b, int n, float rate) {
         z.root = r[1], z.key_lo = r[2], z.key_hi = r[3], z.vel_lo = r[4], z.vel_hi = r[5];
         z.start = (int)r[6], z.end = (int)r[7], z.loop_mode = (int)r[8], z.loop_start = (int)r[9], z.loop_end = (int)r[10];
         z.loop_fade = (int)r[11], z.key_track = r[12], z.one_shot = (int)r[13], z.gain_db = r[14], z.choke_group = (int)r[15];
+        z.pan = r[16], z.rr_group = (int)r[17], z.rr_slot = (int)r[18], z.tune = r[19];
         if (prismo_sampler_add_zone(s, &z) < 0) return -1;
     }
     return 0;

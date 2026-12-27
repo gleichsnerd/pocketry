@@ -152,17 +152,25 @@ def build(desk, folder: str = "Recordings") -> tuple:
             auto = []
             for pid, m in moves.items():
                 slot, _, what = pid.partition(".")
+                if v.akai and slot == v.slot:
+                    continue
                 if what in ("send_a", "send_b"):
                     auto.append(_lane({"of": "send", "to": ECHO if what == "send_a" else ROOM}, _db(prm[pid].value), [(a, b, _db(x)) for a, b, x in m]))
                 else:
                     target = f"pad{what[1:].replace('_', '.', 1)}" if v.drums else what
                     auto.append(_lane({"of": "instrument", "id": target}, prm[pid].value, m))
+            if v.fx:
+                lost.add(v.fx["name"])
             if v.drums:
+                if v.source:
+                    lost.add(f"{v.name}'s recordings")
                 values = [[k if k == "volume" else f"pad{k[1:].replace('_', '.', 1)}", x] for k, x in sorted(v.sound.items())]
                 instrument = {"kind": "kit", "values": values, **({"name": v.name} if v.name in desk.tapes.kits else {})}
             elif v.source:
-                values = [[k, x] for k, x in sorted(v.sound.items())]
-                instrument = {"kind": "sampler", "instrument": v.source.get("name") or v.name, "values": values}
+                values = [] if v.akai else [[k, x] for k, x in sorted(v.sound.items())]
+                if v.source["kind"] in ("font", "akai"):          # not something Prismo has: its notes go, to a piano of its own
+                    lost.add(f"{v.name}'s sound")
+                instrument = {"kind": "sampler", "instrument": "Keys" if v.source["kind"] in ("font", "akai") else v.source.get("name") or v.name, "values": values}
                 if v.source["kind"] == "mine":
                     path = desk.app.resolve(v.source["path"])
                     files.append(path)

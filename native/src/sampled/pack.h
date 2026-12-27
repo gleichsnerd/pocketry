@@ -10,7 +10,7 @@
 #define PK_PACK_H
 
 #define PACK_SOUND 5
-#define PACK_PLACE 16
+#define PACK_PLACE 20
 typedef struct {
     const float *data;
     int frames, channels;

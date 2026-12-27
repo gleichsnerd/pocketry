@@ -12,7 +12,7 @@ from __future__ import annotations
 import ctypes as C
 from dataclasses import dataclass
 
-ZONES, LAYERS = 7420.0, 7421.0
+ZONES, LAYERS, PLACE = 7420.0, 7421.0, 20       # PLACE: PACK_PLACE in pack.h
 OFF, FORWARD, PINGPONG, SUSTAIN = range(4)
 
 
@@ -34,11 +34,15 @@ class Zone:
     one_shot: bool = False        # it plays to its end however short the press
     gain: float = 0.0             # dB
     choke: int = 0
+    pan: float = 0.0              # -1 left .. 1 right
+    robin: int = 0                # zones of one round robin take turns; turn: this one's, from 1
+    turn: int = 0
+    tune: float = 0.0             # semitones, whether or not its pitch follows the key
 
 
 def pack(magic: float, sounds: list, places: list) -> tuple:
     """(buffer, how many floats): see native/src/sampled/pack.h."""
-    head = 3 + 5 * len(sounds) + 16 * len(places)
+    head = 3 + 5 * len(sounds) + PLACE * len(places)
     counts = [s.frames * max(1, min(2, _channels(s))) for s in sounds]
     total = head + sum(counts)
     buf = (C.c_float * max(4, total))()
@@ -50,8 +54,8 @@ def pack(magic: float, sounds: list, places: list) -> tuple:
         C.memmove(C.byref(buf, 4 * (head + at)), s.data, 4 * n)
         at += n
     for i, p in enumerate(places):
-        k = 3 + 5 * len(sounds) + 16 * i
-        buf[k:k + 16] = [float(x) for x in p] + [0.0] * (16 - len(p))
+        k = 3 + 5 * len(sounds) + PLACE * i
+        buf[k:k + PLACE] = [float(x) for x in p] + [0.0] * (PLACE - len(p))
     return buf, len(buf)
 
 
@@ -73,7 +77,7 @@ def load_zones(engine, slot_key: str, zones: list) -> None:
     """Give a "sampled" slot its recordings, in place of what it had. None: silence."""
     sounds, index = _once(z.sound for z in zones)
     places = [(index[id(z.sound)], z.root, z.lo, z.hi, z.soft, z.hard, z.start, z.end, z.loop, z.loop_start, z.loop_end,
-               z.loop_fade, z.follow, z.one_shot, z.gain, z.choke) for z in zones]
+               z.loop_fade, z.follow, z.one_shot, z.gain, z.choke, z.pan, z.robin, z.turn, z.tune) for z in zones]
     buf, n = pack(ZONES, sounds, places)
     engine.load_sample(engine.slot(slot_key).index, buf, n, float(engine.sample_rate))
 

@@ -1612,6 +1612,27 @@ A stepped control can name its steps in its unit, separated by `|`
 If the audio thread ever finds the engine locked it outputs one silent block
 and counts it (`engine.dropped`) instead of waiting.
 
+## Other programs' instruments, and Akai's plugins
+
+`host/instruments.py` reads SoundFonts (`.sf2`, `.sf3`), `.sfz` and Akai MPC programs (`.xpm`, keygroups and
+drums) as zones for `sampled` or pads for `kit`; `contents(file)` lists what's in one, `read(file, id)` and
+`read_pads(file, id)` fetch it. A SoundFont's own LFOs and modulators, `.sfz` effects and an MPC program's
+envelopes are left out.
+
+`pk_mpc` (`host/mpc.py`) runs plugins made with Akai's MPC Plugin SDK: `mpc` is an instrument, `mpcfx` an effect.
+They are ARM64 Linux libraries in a folder called `VST2 Plugins`, as on a 64-bit MPC. Each new one is first
+tried in a process of its own, and one that crashes, hangs or is only 32-bit is left out with the reason. After
+that it shares the app's memory, so this is a check and not a guarantee. The plugins Akai and others sell are
+locked to an MPC and don't run here. One pitch wheel, two semitones either way, is all the bending they get.
+
+## When sound breaks up
+
+`Watch(app, audio)` (`host/watch.py`) keeps `user/perf.csv`: a line a second while there's sound, with CPU, late
+blocks, clocks, temperature, whether spreading channels over cores paid, and the dearest slots. An app with a lot
+to play should open `Audio` with `block=512` or so, bypass slots it isn't using (they then cost nothing), and say
+`FULL_SPEED = True` in its source: `package_port.py` then has the launcher hold the processor's clocks up while
+it runs, and put them back after.
+
 ## For an existing app (such as GrainBrick)
 
 The pieces are separable, so adoption can be gradual:
