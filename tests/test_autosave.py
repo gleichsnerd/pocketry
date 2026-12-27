@@ -54,6 +54,7 @@ class Saves(unittest.TestCase):
         self.change(a, 1)
         self.assertFalse(auto.tick(auto.last + 5))           # not yet
         self.assertTrue(auto.tick(auto.last + 11))
+        auto.settle()
         self.assertTrue(auto.path().is_file())
         self.assertFalse(auto.tick(auto.last + 30))          # nothing new since
         self.change(a, 2)
@@ -71,6 +72,20 @@ class Saves(unittest.TestCase):
         b.save()                                             # saved for real: the autosave goes
         self.assertFalse(b.autosave.path().is_file())
         b.close()
+
+    def test_written_beside_the_picture(self):
+        a = self.app()
+        a.autosave.dirty = True
+        a.autosave.every = 1
+        a.autosave.last -= 5
+        self.assertTrue(a.autosave.tick())
+        a.autosave.settle()
+        self.assertTrue(a.autosave.path().is_file())
+        a.autosave.dirty = True
+        a.autosave.last -= 5
+        a.autosave.tick()
+        a.autosave.clear()                                    # one still being written doesn't come back after
+        self.assertFalse(a.autosave.path().is_file())
 
     def test_older_autosave_ignored_and_menu(self):
         a = self.app()

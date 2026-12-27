@@ -13,6 +13,9 @@ so. A project that was never saved comes back too, if it was the one open
 app closes is autosaved first. "Recover autosave" in the main menu loads it by hand, and the autosave
 is kept until the next real save, so nothing is lost by recovering.
 
+The regular one is written on a thread of its own: only taking the project down holds up the picture,
+not the card.
+
 Battery: `battery()` reads Linux's power-supply class (handhelds), returning
 (percent, charging) or None on a machine without one; `BatteryStatus` shows
 it in the header.
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
 from pathlib import Path
 
@@ -38,6 +42,7 @@ class Autosave:
         self.dirty = False
         self.last = time.monotonic()
         self.saved_at = None      # wall time of the last autosave written
+        self._writing = None      # the thread writing one now
         self.recovered = False    # the project open now came from an autosave
         app.history.on_change(self._changed)
 
@@ -52,16 +57,33 @@ class Autosave:
         now = time.monotonic() if now is None else now
         if self.every <= 0 or not self.dirty or now - self.last < self.every:
             return False
-        return self.save(now)
+        return self.save(now, beside=True)
 
-    def save(self, now: float | None = None) -> bool:
+    def settle(self) -> None:
+        """Wait for one that's being written."""
+        t, self._writing = self._writing, None
+        if t is not None:
+            t.join()
+
+    def save(self, now: float | None = None, beside: bool = False) -> bool:
+        """Autosave now if anything changed. `beside`: written on a thread; otherwise it's written on return."""
+        self.settle()
         if not self.app._project_parts or not self.dirty:
             return False
-        try:
-            self.dir.mkdir(parents=True, exist_ok=True)
-            write_json_atomic(self.path(), self.app._doc())
-        except OSError as exc:
-            log.warning("autosave: %s", exc)
+        path, doc = self.path(), self.app._doc()
+
+        def write() -> bool:
+            try:
+                write_json_atomic(path, doc, None)
+                return True
+            except OSError as exc:
+                log.warning("autosave: %s", exc)
+                self.dirty = True
+                return False
+        if beside:
+            self._writing = threading.Thread(target=write, name="pk-autosave", daemon=True)
+            self._writing.start()
+        elif not write():
             return False
         self.app.settings["open_unsaved"] = self.app.project_name
         self.dirty = False
@@ -71,6 +93,7 @@ class Autosave:
 
     def clear(self, name: str | None = None) -> None:
         """A real save happened: the autosave is behind it now."""
+        self.settle()
         self.dirty = False
         if self.app.settings.get("open_unsaved"):
             self.app.settings["open_unsaved"] = None
@@ -92,6 +115,7 @@ class Autosave:
     def recover(self, auto: Path | None = None) -> bool:
         """Load the autosave of the project open now (or `auto`), keeping the
         project's name. False when there is none."""
+        self.settle()
         auto = auto or self.path()
         if not auto.is_file():
             return False

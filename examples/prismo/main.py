@@ -172,48 +172,67 @@ def short(name: str, n: int) -> str:
     return name if len(name) <= n else name[:n - 1].rstrip() + "."
 
 
+_grid: dict = {"key": None, "layer": None, "bars": []}
+
+
 def draw_grid(d, surf, r, t):
-    small, mono = t.font("xs"), t.font("sm", "mono")
-    x0, w = r.x + 24, (r.w - 24) / 7
-    top, h = r.y + 16, (r.h - 16) / WINDOW
+    """The tracks side by side. What doesn't move is drawn once and kept: each step, only where the music has got to is new."""
     win = d.row // WINDOW * WINDOW
+    heads = [d.playhead(v) for v in d.voices]
+    # the others go by as they play; the one being worked on stays where the cursor is
+    bases = [h // WINDOW * WINDOW if h is not None and v.i != d.col else win if win < v.length else 0 for v, h in zip(d.voices, heads)]
+    x0, w, top, h = r.x + 24, (r.w - 24) / 7, r.y + 16, (r.h - 16) / WINDOW
     sel = set(d.rows()) if d.mark is not None else ()
-    for i in range(WINDOW):
-        y = top + i * h
-        if i % 4 == 0:
-            pygame.draw.rect(surf, (12, 14, 23), (r.x, y, r.w, h - 1))
-        words(surf, small, str(win + i + 1), x0 - 6, y + h / 2, SOFT if win + i == d.row else dim(GREY, .75 if i % 4 == 0 else .45), -1)
-    for v in d.voices:
-        x, p, here = x0 + v.i * w, d.pattern_of(v), v.i == d.col
-        quiet, n = d.muted(v), v.length
-        words(surf, small, short(v.name, 8), x + 2, r.y + 6, v.tint if here else dim(v.tint, .6))
-        words(surf, small, letter(p), x + w - 6, r.y + 6, WHITE if here else GREY, -1)
-        head = d.playhead(v)
-        off = head // WINDOW * WINDOW if head is not None and not here else win       # the others go by as they play
-        base = off if not here and head is not None else win if win < n else 0
-        if head is not None and base <= head < base + WINDOW:
-            pygame.draw.rect(surf, dim(v.tint, .2), (x, top + (head - base) * h, w - 3, h - 1))
+    small, mono = t.font("xs"), t.font("sm", "mono")
+
+    def cell(v, i):
+        """One step's words, and a bar down its side for as long as it lasts: (top, bottom, colour) or None."""
+        x, p, s, y, here, bar = x0 + v.i * w, d.pattern_of(v), bases[v.i] + i, top + i * h, v.i == d.col, None
+        hits = v.hits(p, s)
+        if here and s in sel:
+            pygame.draw.rect(surf, dim(v.tint, .24), (x, y, w - 3, h))
+        if hits:
+            loud = max(st.velocity * (.55 + .45 * st.chance) for _n, st in hits)
+            c = dim(GREY, .7) if d.muted(v) else dim(v.tint, .35 + .65 * loud)
+            words(surf, small if v.drums else mono, cell_text(d, v, hits), x + 5, y + h / 2, c)
+            if not v.drums:
+                bar = (y + 2, y + min(WINDOW - i, max(.4, hits[0][1].gate)) * h - 2, dim(c, .6))
+            if any(st.comps or st.locks or st.chance < 1 for _n, st in hits):
+                pygame.draw.rect(surf, c, (x + w - 8, y + h / 2 - 1, 3, 3))
+        else:
+            words(surf, mono, "\u00b7", x + 5, y + h / 2, dim(GREY, .35))
+        return bar
+
+    key = (d.version, d.row, d.col, d.part, d.mark, tuple(bases), tuple(r), id(t))
+    if _grid["key"] != key:
         for i in range(WINDOW):
-            s, y = base + i, top + i * h
-            if s >= n:
-                break
-            hits = v.hits(p, s)
-            if here and s in sel:
-                pygame.draw.rect(surf, dim(v.tint, .24), (x, y, w - 3, h))
-            if hits:
-                loud = max(st.velocity * (.55 + .45 * st.chance) for _n, st in hits)
-                c = dim(GREY, .7) if quiet else dim(v.tint, .35 + .65 * loud)
-                words(surf, small if v.drums else mono, cell_text(d, v, hits), x + 5, y + h / 2, c)
-                if not v.drums:                                      # how long it lasts, down its side
-                    long = min(WINDOW - i, max(.4, hits[0][1].gate))
-                    pygame.draw.line(surf, dim(c, .6), (x + 1, y + 2), (x + 1, y + long * h - 2), 2)
-                marks = sum(1 for _n, st in hits if st.comps or st.locks or st.chance < 1)
-                if marks:
-                    pygame.draw.rect(surf, c, (x + w - 8, y + h / 2 - 1, 3, 3))
-            else:
-                words(surf, mono, "\u00b7", x + 5, y + h / 2, dim(GREY, .35))
-            if here and s == d.row:
-                pygame.draw.rect(surf, (0xff, 0x2d, 0x78) if d.hands and d.writing else WHITE, (x - 1, y - 1, w - 2, h + 1), 1)
+            y = top + i * h
+            if i % 4 == 0:
+                pygame.draw.rect(surf, (12, 14, 23), (r.x, y, r.w, h - 1))
+            words(surf, small, str(win + i + 1), x0 - 6, y + h / 2, SOFT if win + i == d.row else dim(GREY, .75 if i % 4 == 0 else .45), -1)
+        bars = []
+        for v in d.voices:
+            x, here = x0 + v.i * w, v.i == d.col
+            words(surf, small, short(v.name, 8), x + 2, r.y + 6, v.tint if here else dim(v.tint, .6))
+            words(surf, small, letter(d.pattern_of(v)), x + w - 6, r.y + 6, WHITE if here else GREY, -1)
+            bars.append([b for i in range(min(WINDOW, v.length - bases[v.i])) if (b := cell(v, i))])
+            for a, b, c in bars[-1]:
+                pygame.draw.line(surf, c, (x + 1, a), (x + 1, b), 2)
+        _grid.update(key=key, layer=surf.subsurface(r).copy(), bars=bars)
+    else:
+        surf.blit(_grid["layer"], r)
+    for v, head in zip(d.voices, heads):
+        i = -1 if head is None else head - bases[v.i]
+        if 0 <= i < WINDOW:
+            x, y = x0 + v.i * w, top + i * h
+            pygame.draw.rect(surf, dim(v.tint, .2), (x, y, w - 3, h - 1))
+            cell(v, i)
+            for a, b, c in _grid["bars"][v.i]:                   # those that go on past it
+                if a < y + h and b > y:
+                    pygame.draw.line(surf, c, (x + 1, max(a, y)), (x + 1, min(b, y + h - 1)), 2)
+    i = d.row - bases[min(d.col, 6)]
+    if 0 <= i < WINDOW:
+        pygame.draw.rect(surf, (0xff, 0x2d, 0x78) if d.hands and d.writing else WHITE, (x0 + min(d.col, 6) * w - 1, top + i * h - 1, w - 2, h + 1), 1)
 
 
 def note_rows(d) -> list:

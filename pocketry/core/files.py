@@ -195,14 +195,14 @@ class FileStore:
         return n
 
 
-def write_json_atomic(path, doc) -> None:
+def write_json_atomic(path, doc, indent: int | None = 2) -> None:
     """Write JSON so that a crash or power cut leaves either the old file or
     the new one, never half of one. SD cards and sudden power-off are a bad mix."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(doc, f, indent=2)
+        f.write(json.dumps(doc, indent=indent))
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)

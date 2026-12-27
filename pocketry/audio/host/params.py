@@ -147,6 +147,8 @@ class ParamStore:
     def __init__(self, engine: Engine):
         self.engine = engine
         self._params: dict[str, Param] = {}
+        self._order = None
+        self.unsaved: set = set()     # slots whose controls an app keeps in its projects itself
         self._listeners = []
         self.lfos: list[str] = []  # keys: "lfo1", ...
         self.history = None         # a core History: changes are recorded into it
@@ -284,7 +286,9 @@ class ParamStore:
         self._listeners.append(fn)
 
     def to_dict(self) -> dict:
-        return {pid: p.saved() for pid, p in sorted(self._params.items())}
+        if self._order is None or self._order[0] != len(self._params):         # (this is asked while the music plays)
+            self._order = len(self._params), [(pid, p) for pid, p in sorted(self._params.items()) if pid.partition(".")[0] not in self.unsaved]
+        return {pid: p.saved() for pid, p in self._order[1]}
 
     def load_dict(self, values: dict) -> list[str]:
         """Apply saved values. Unknown ids are returned, not treated as errors,

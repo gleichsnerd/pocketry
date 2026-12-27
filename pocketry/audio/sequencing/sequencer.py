@@ -392,11 +392,13 @@ class Track:
 
     def to_dict(self) -> dict:
         def steps_of(p):
-            return {str(i): s.to_dict() for i, s in enumerate(self._patterns[p]) if not s.empty}
+            # (Step.empty, written out: a song has twenty thousand steps, and this is asked while it plays)
+            return {str(i): s.to_dict() for i, s in enumerate(self._patterns[p]) if s.on or s.notes or s.locks or s.comps or s.preset}
+        steps = [steps_of(p) for p in range(self.patterns)]
         d = {"name": self.name, "slot": self.slot, "length": self._lengths[0], "rate": self.rate,
-             "note": self.note, "mute": self.mute, "steps": steps_of(0), "pattern": self.pattern,
-             "patterns": {str(p): {"length": self._lengths[p], "steps": steps_of(p)}
-                          for p in range(1, self.patterns) if self.pattern_used(p) or self._lengths[p] != 16}}
+             "note": self.note, "mute": self.mute, "steps": steps[0], "pattern": self.pattern,
+             "patterns": {str(p): {"length": self._lengths[p], "steps": steps[p]}
+                          for p in range(1, self.patterns) if steps[p] or self._lengths[p] != 16}}
         if self.midi_channel:
             d["midi_channel"] = self.midi_channel
         if self.ccs:
@@ -774,7 +776,8 @@ class Sequencer:
                 self.player.advance(self, until)
         if not self.transport.playing:
             return 0
-        if not any(self._due(t, until) for t in self.tracks) and self.click_slot is None:
+        near: dict = {}      # tracks in step with each other are looked at once between them
+        if not any(self._due(t, until, near) for t in self.tracks) and self.click_slot is None:
             self._horizon = max(self._horizon, until)
             return 0
         with self.steady():
@@ -792,7 +795,7 @@ class Sequencer:
                     self._send(self.engine.note_off(note, slot=self.click_slot, channel=15, when=at + 64))
                     self._click_beat += 1
             for track in self.tracks:
-                while self._due(track, until):
+                while self._due(track, until, near):
                     n = track._next
                     if track.cued is not None and not self.song_mode and (n - track._origin) % track.length == 0:
                         track.pattern, track.cued, track._origin = track.cued, None, n  # on the bar
@@ -816,11 +819,15 @@ class Sequencer:
             self._horizon = max(self._horizon, until)
             return count
 
-    def _due(self, track: Track, until: int) -> bool:
+    def _due(self, track: Track, until: int, near: dict) -> bool:
         """Whether a track's next step could start before frame `until`: a quick look, without finding which it is."""
         n = track._next
-        frame, end = (self.transport.frame_at(self.step_beat(track, k)) for k in (n, n + 1))
-        return frame - math.ceil(MAX_OFFSET * max(0, end - frame)) - 1 < until
+        key = (n, track.rate) if not track.groove else track
+        got = near.get(key)
+        if got is None or got[0] != n:
+            frame, end = (self.transport.frame_at(self.step_beat(track, k)) for k in (n, n + 1))
+            got = near[key] = (n, frame - math.ceil(MAX_OFFSET * max(0, end - frame)) - 1 < until)
+        return got[1]
 
     def _slot_index(self, track: Track) -> int:
         return self.engine.slot(track.slot).index if track.slot else SLOT_ALL

@@ -211,6 +211,7 @@ class Desk:
             for n in range(SYNTHS):
                 audio.set_polyphony(f"t{n + 1}", VOICES)
         self.params = audio.params
+        self.params.unsaved |= {f"{k}{n + 1}" for k in "mxf" for n in range(SYNTHS)}      # (to_dict has what's in them)
         self.music = music = Music(app, bpm=104, status=None)
         self.seq = seq = music.sequencer
         self.voices = [Voice(0, [music.add_track(f"d{n}", "kick" if n == 0 else "kit", note=kits.FIRST + n, patterns=PATTERNS)
@@ -272,7 +273,7 @@ class Desk:
         self.take_in()
         self.look()
         self.watch = Watch(app, audio, lambda: (f"{'song' if self.seq.song_mode else 'part'} {(self._now_part or 0) + 1}" if self.music.playing else "")
-                           + f" frozen {sum(bool(v.ready) for v in self.voices)}")
+                           + f" {self.page} frozen {sum(bool(v.ready) for v in self.voices)}")
         app.project_part("desk", self.to_dict, self.load)
         app.on_frame(self.frame)
         app.on_shutdown(self.waves.engine.close)

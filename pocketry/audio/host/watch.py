@@ -4,7 +4,8 @@
 
 A line has: the time; CPU (the share of real time spent making sound, mean and worst); blocks that were
 late, calls that came late, and blocks dropped, each in that second; whether spreading channels over cores
-paid (under 1: yes; -1: it had been given up); the clocks (MHz) and temperature; the picture's frames; and
+paid (under 1: yes; -1: it had been given up); the clocks (MHz) and temperature; the picture's frames, and
+the longest wait between two of them (ms); what the app says it was doing; and
 the slots that cost most. It's kept to the last few thousand lines. Costs a file write a second.
 """
 from __future__ import annotations
@@ -12,7 +13,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-HEAD = "time,cpu,worst,late,gaps,dropped,sharing,mhz,temp,fps,what,dearest\n"
+HEAD = "time,cpu,worst,late,gaps,dropped,sharing,mhz,temp,fps,hitch,what,dearest\n"
 MOST = 400_000                     # bytes, then the older half goes
 
 
@@ -26,6 +27,7 @@ def _read(path, scale: float = 1.0) -> float:
 class Watch:
     def __init__(self, app, audio, what=lambda: ""):
         self.app, self.audio, self.what = app, audio, what
+        self.hitch, self.seen = 0.0, time.monotonic()
         self.late = 0                          # blocks that broke up in the last second, for the screen
         self.path = app.user_dir / "perf.csv"
         self.at, self.frames, self.was = time.monotonic(), 0, self._counts()
@@ -57,9 +59,11 @@ class Watch:
     def frame(self) -> None:
         self.frames += 1
         now = time.monotonic()
+        self.hitch, self.seen = max(self.hitch, now - self.seen), now
         if now - self.at < 1.0:
             return
         fps, self.frames, self.at = self.frames / (now - self.at), 0, now
+        hitch, self.hitch = self.hitch * 1000, 0.0
         e, counts = self.audio.engine, self._counts()
         new, self.was = [a - b for a, b in zip(counts, self.was)], counts
         self.late = max(new)
@@ -70,7 +74,7 @@ class Watch:
         mhz = "/".join(f"{_read(c, 1000):.0f}" for c in self.clocks) or "0"
         try:
             self._write(f"{time.strftime('%H:%M:%S')},{load:.3f},{e.load_peak():.3f},{new[0]},{new[1]},{new[2]},{e.sharing():.2f},{mhz},"
-                        f"{_read(self.heat, 1000) if self.heat else 0:.0f},{fps:.0f},{self.what()},{' '.join(f'{k}={x:.3f}' for x, k in dear)}\n")
+                        f"{_read(self.heat, 1000) if self.heat else 0:.0f},{fps:.0f},{hitch:.0f},{self.what()},{' '.join(f'{k}={x:.3f}' for x, k in dear)}\n")
         except OSError:
             self.path = None                   # a full card: nothing's worth stopping the music for
 
