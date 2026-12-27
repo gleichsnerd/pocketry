@@ -38,7 +38,32 @@ export PYTHONPATH="$APPDIR${{PYTHONPATH:+:$PYTHONPATH}}"
 # Compiled Python is kept in the app's own writable folder, so only the
 # first launch pays for compiling.
 export PYTHONPYCACHEPREFIX="$APPDIR/user/pycache"
-exec python3 "$APPDIR/main.py" > "$APPDIR/user/launch.log" 2>&1
+{run}"""
+
+RUN = """exec python3 "$APPDIR/main.py" > "$APPDIR/user/launch.log" 2>&1
+"""
+# For an app that says FULL_SPEED = True: a handheld's processor idles along slower than it can go until
+# it sees work, and sound is due before it has. The clocks are held up while the app runs, and put back
+# as they were when it ends, however it ends. (Where that isn't allowed, nothing changes.)
+RUN_FULL_SPEED = """GOVERNORS=""
+for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do
+  [ -w "$g" ] || continue
+  was="$(cat "$g")"
+  grep -qw performance "${{g%governor}}available_governors" 2>/dev/null || continue
+  GOVERNORS="$GOVERNORS $g=$was"
+  echo performance > "$g" 2>/dev/null
+done
+restore() {{
+  for x in $GOVERNORS; do echo "${{x#*=}}" > "${{x%%=*}}" 2>/dev/null; done
+  GOVERNORS=""
+}}
+python3 "$APPDIR/main.py" > "$APPDIR/user/launch.log" 2>&1 &
+APP=$!
+trap 'kill $APP 2>/dev/null; wait $APP; restore; exit 143' INT TERM HUP
+wait $APP
+STATUS=$?
+restore
+exit $STATUS
 """
 
 BENCH_LAUNCHER = """#!/bin/sh
@@ -145,6 +170,8 @@ def main() -> None:
     if plugins is not None and args.with_bench:
         plugins |= {"pk_grain", "pk_osc", "pk_fx"}  # what the benchmark plays
 
+    run = RUN_FULL_SPEED if re.search(r"^FULL_SPEED = True", app_source(app), re.M) else RUN
+
     sys.path.insert(0, str(ROOT))
     from pocketry import __version__
 
@@ -156,7 +183,7 @@ def main() -> None:
         info = zipfile.ZipInfo(f"{args.name}.sh")
         info.external_attr = 0o755 << 16
         info.compress_type = zipfile.ZIP_DEFLATED
-        z.writestr(info, LAUNCHER.format(name=args.name, slug=slug, version=__version__))
+        z.writestr(info, LAUNCHER.format(name=args.name, slug=slug, version=__version__, run=run.format()))
         if args.with_bench:
             info = zipfile.ZipInfo(f"{args.name} Benchmark.sh")
             info.external_attr = 0o755 << 16

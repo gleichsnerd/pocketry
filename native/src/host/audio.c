@@ -50,6 +50,8 @@ typedef struct pk_audio {
     int rate;
     int channels; /* what the engine renders; main is the first two */
     int in_channels; /* 0 when the device was opened for playback only */
+    atomic_uint late, gaps; /* blocks that took longer to make than they last; calls that came more than two blocks late */
+    double last;            /* when the last call began (audio thread) */
     _Atomic float load; /* share of each period spent rendering, smoothed */
     atomic_uint callbacks;
     /* recording taps, [0] the main output and [1] the input: single-producer,
@@ -104,6 +106,9 @@ static void on_data(ma_device *dev, void *out, const void *in, ma_uint32 frames)
     float load = atomic_load_explicit(&a->load, memory_order_relaxed);
     atomic_store_explicit(&a->load, load + ((float)frac - load) * 0.1f, memory_order_relaxed);
     atomic_fetch_add_explicit(&a->callbacks, 1, memory_order_relaxed);
+    if (frac > 1.0) atomic_fetch_add_explicit(&a->late, 1, memory_order_relaxed);
+    if (a->last > 0 && t0 - a->last > 3.0 * (double)frames / (double)a->rate) atomic_fetch_add_explicit(&a->gaps, 1, memory_order_relaxed);
+    a->last = t0;
 
     tap_write(a, 0, (const float *)out, a->channels, frames); /* the main pair */
     tap_write(a, 1, (const float *)in, a->in_channels, frames);
@@ -240,6 +245,10 @@ PK_EXPORT void pk_audio_close(pk_audio *a) {
 PK_EXPORT float pk_audio_load(pk_audio *a) { return a ? atomic_load(&a->load) : 0.f; }
 PK_EXPORT unsigned pk_audio_callbacks(pk_audio *a) { return a ? atomic_load(&a->callbacks) : 0; }
 PK_EXPORT int pk_audio_rate(pk_audio *a) { return a ? a->rate : 0; }
+/* Since it was opened: 0 blocks that took longer to make than they last, 1 calls more than two blocks late */
+PK_EXPORT unsigned pk_audio_trouble(pk_audio *a, int what) {
+    return a ? atomic_load_explicit(what ? &a->gaps : &a->late, memory_order_relaxed) : 0u;
+}
 PK_EXPORT int pk_audio_period(pk_audio *a) {
     return a && a->opened ? (int)a->device.playback.internalPeriodSizeInFrames : 0;
 }

@@ -1315,11 +1315,13 @@ static void run_chain(pk_engine *e, int where, int strip, float *io, int n) {
         pk_slot *s = &e->slots[si];
         if (s->where != where || si == strip) continue;
         if (atomic_load_explicit(&s->loading, memory_order_acquire)) continue;
-        if (!atomic_load_explicit(&s->bypass, memory_order_relaxed)) {
-            double t0 = pk_seconds();
-            s->desc->process(s->self, io, n);
-            s->busy += pk_seconds() - t0;
+        if (atomic_load_explicit(&s->bypass, memory_order_relaxed)) { /* out of the way altogether: an app can keep many modules by */
+            s->level = 0.f;
+            continue;
         }
+        double t0 = pk_seconds();
+        s->desc->process(s->self, io, n);
+        s->busy += pk_seconds() - t0;
         float pk = 0.f;
         for (int i = 0; i < 2 * n; i++) pk = fmaxf(pk, fabsf(io[i]));
         s->level = pk;
@@ -1416,6 +1418,10 @@ static void crew_stop(pk_engine *e) {
     pk_unlock(&c->mu);
     for (int i = 0; i < c->n; i++) pk_thread_join(c->th[i]);
     c->n = 0, c->quit = 0;
+}
+float pk_engine_sharing(pk_engine *e) {
+    if (!e || !e->crew.n) return 0.f;
+    return e->crew.rest > 0 ? -1.f : e->crew.worth;
 }
 int pk_engine_set_threads(pk_engine *e, int n) {
     if (!e) return -1;

@@ -155,7 +155,7 @@ class NativeBackend(Backend):
                     "pk_audio_start": (C.c_int, [vp]), "pk_audio_stop": (None, [vp]),
                     "pk_audio_close": (None, [vp]), "pk_audio_load": (C.c_float, [vp]),
                     "pk_audio_callbacks": (C.c_uint, [vp]), "pk_audio_rate": (C.c_int, [vp]),
-                    "pk_audio_period": (C.c_int, [vp]), "pk_audio_backend": (C.c_char_p, [vp]),
+                    "pk_audio_trouble": (C.c_uint, [vp, C.c_int]), "pk_audio_period": (C.c_int, [vp]), "pk_audio_backend": (C.c_char_p, [vp]),
                     "pk_audio_tap": (None, [vp, C.c_int, C.c_int]),
                     "pk_audio_tap_read": (C.c_int, [vp, C.c_int, i16p, C.c_int]),
                     "pk_audio_tap_dropped": (C.c_uint, [vp, C.c_int])}
@@ -202,6 +202,10 @@ class NativeBackend(Backend):
     @load.setter
     def load(self, value) -> None:
         pass  # measured in C
+
+    def trouble(self) -> tuple:
+        """(blocks that took longer to make than they last, calls more than two blocks late) since it opened."""
+        return (self._lib.pk_audio_trouble(self._h, 0), self._lib.pk_audio_trouble(self._h, 1)) if self._h else (0, 0)
 
     @property
     def callbacks(self) -> int:
