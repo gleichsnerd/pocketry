@@ -5,10 +5,15 @@
  * p1_level, p1_tune ... p16_choke, in the engine's own units and at its starting kit's
  * values. Pocketry has its own sequencer and mixer, so the kit's are left alone.
  *
+ * load_sample takes a pack of recordings (../sampled/pack.h, magic 7421), whose places are a pad's
+ * layers: sound, pad (0..15), softest, hardest (0..1), its turn among those as hard (0: none). A pad
+ * with recordings plays them in place of its own sound; an empty pack gives every pad its own back.
+ *
  * readouts: 0..15 how hard a pad was last hit, falling away over a quarter second.
  */
 #include "pocketry.h"
 #include "prismo_kit.h"
+#include "../sampled/pack.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +36,7 @@ static const struct {
 
 static pk_param_info table[COUNT];
 static char ids[COUNT][16], labels[COUNT][20];
+static int own_model[PADS]; /* what each pad plays when it has no recordings */
 static int engine_index[sizeof(pad_params) / sizeof(pad_params[0])];
 
 static void *kit_create(const pk_ctx *ctx) { return prismo_kit_new(ctx->sample_rate, ctx->max_block); }
@@ -50,12 +56,32 @@ static void kit_event(void *self, const pk_event *ev) {
     else if (ev->type == PK_EV_NOTE_OFF) prismo_kit_note_off(k, ev->note);
 }
 
+static int kit_load(void *self, const float *b, int n, float rate) {
+    prismo_kit *k = (prismo_kit *)self;
+    int sounds, places;
+    (void)rate;
+    if (pack_check(b, n, 7421.f, &sounds, &places)) return -1;
+    prismo_kit_reset(k);
+    for (int p = 0; p < PADS; p++) {
+        prismo_kit_pad_clear_layers(k, p);
+        if (prismo_kit_pad_model(k, p) != own_model[p]) prismo_kit_pad_set_model(k, p, own_model[p]);
+    }
+    for (int i = 0; i < places; i++) {
+        const float *r = pack_place(b, sounds, i);
+        if (r[0] < 0.f || (int)r[0] >= sounds) return -1;
+        const pack_sound s = pack_get(b, sounds, places, (int)r[0]);
+        if (prismo_kit_pad_add_layer(k, (int)r[1], s.data, s.frames, s.channels, s.rate, r[2], r[3], (int)r[4]) < 0) return -1;
+    }
+    return 0;
+}
+
 static int fill_table(void) {
     prismo_kit *k = prismo_kit_new(48000.f, 64); /* the starting kit's values are each control's default */
     if (!k) return -1;
     const prismo_kit_param *v = prismo_kit_param_info(prismo_kit_param_find("volume"));
     table[0] = (pk_param_info){"volume", "VOLUME", v->unit, v->min, v->max, v->def, 0};
     for (int j = 0; j < EACH; j++) engine_index[j] = prismo_kit_pad_param_find(pad_params[j].id);
+    for (int p = 0; p < PADS; p++) own_model[p] = prismo_kit_pad_model(k, p);
     for (int p = 0; p < PADS; p++)
         for (int j = 0; j < EACH; j++) {
             int i = 1 + p * EACH + j;
@@ -75,7 +101,7 @@ const pk_module_desc *pk_module_entry(int index) {
     if (!d.abi) {
         if (fill_table()) return NULL;
         d = (pk_module_desc){PK_ABI_VERSION, "kit", "Prismo Kit", PK_SOURCE, COUNT, table, kit_create, kit_destroy,
-                             kit_reset, kit_set_param, kit_process, NULL, kit_readout, kit_event};
+                             kit_reset, kit_set_param, kit_process, kit_load, kit_readout, kit_event};
     }
     return &d;
 }

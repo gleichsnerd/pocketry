@@ -241,6 +241,8 @@ class App:
                     load(doc[key])
         self.history.clear()
         self.autosave.dirty = False   # just loaded: nothing to keep yet
+        if self.settings.get("open_unsaved"):
+            self.settings["open_unsaved"] = None
         self.project_name = Path(path).stem
         self.settings["last_project"] = self.relative(path)
         self.toast(f"Loaded {self.project_name}")
@@ -249,6 +251,15 @@ class App:
         """Load the project last saved or loaded, if it is still there. `run`
         does this at start unless the app was made with reopen_last=False."""
         last = self.settings.get("last_project")
+        name = self.settings.get("open_unsaved")
+        if name and self._project_parts and not (last and self.resolve(last).stem == name and self.resolve(last).is_file()):
+            try:       # one that was never saved, or not the one saved last
+                if self.autosave.recover(self.autosave.path(name)):
+                    self.project_name = name
+                    self.toast(f"{name}, as you left it (not saved yet)", 4.0)
+                    return True
+            except (OSError, ValueError) as exc:
+                log.warning("autosave of %s: %s", name, exc)
         if last and self._project_parts and self.resolve(last).is_file():
             path = self.resolve(last)
             self._load_guarded(path)
@@ -451,6 +462,8 @@ class App:
 
     def close(self) -> None:
         """Close screens and stop services, leaving pygame running."""
+        if self.reopen_last:
+            self.autosave.save()     # what's not been saved is there next time
         while self.screens:
             self.pop()
         hooks, self._shutdown_hooks = self._shutdown_hooks, []

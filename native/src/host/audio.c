@@ -15,7 +15,15 @@
 #define MA_NO_NODE_GRAPH
 #define MA_NO_ENGINE
 #define MINIAUDIO_IMPLEMENTATION
+/* Ogg Vorbis: its declarations before miniaudio, which then reads .ogg too; its code after */
+#define STB_VORBIS_HEADER_ONLY
+#include "../../third_party/stb_vorbis.c"
 #include "../../third_party/miniaudio.h"
+#undef STB_VORBIS_HEADER_ONLY
+#include "../../third_party/stb_vorbis.c"
+#undef L
+#undef C
+#undef R
 
 #include <stdatomic.h>
 #include <stdint.h>

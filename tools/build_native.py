@@ -15,6 +15,7 @@ Libraries built, one per instrument so an app ships only what it plays:
   libpk_audio   the audio device (optional: without it apps fall back to a
                 slower Python-driven backend)
   libpk_grain   the granular instrument      (native/src/instruments)
+  libpk_sampled Prismo's sampler             (native/src/sampled over prismo-sampler/)
   libpk_kit     Prismo's drums               (native/src/kit over prismo-kit/ and prismo-sampler/)
   libpk_prism   the Prism synth              (native/src/prism over prismo-engine/, its own package)
   libpk_osc     the oscillator instrument
@@ -132,6 +133,8 @@ def main() -> None:
               ["-I", str(pe / "include"), "-I", str(pe / "src")], math + threads, True)]
     # and its drums are Prismo Kit, which plays recordings with Prismo Sampler (native/src/kit/kit.c)
     pk, ps = ROOT / "prismo-kit", ROOT / "prismo-sampler"
+    jobs += [("pk_sampled", [src / "sampled" / "sampled.c"] + sorted((ps / "src").glob("*.c")),
+              ["-I", str(ps / "include")], math + threads, True)]
     jobs += [("pk_kit", [src / "kit" / "kit.c"] + sorted((pk / "src").glob("*.c")) + sorted((ps / "src").glob("*.c")),
               ["-I", str(pk / "include"), "-I", str(ps / "include")], math + threads, True)]
     jobs += [(f"pk_{c.stem}", c, [], math, True) for c in sorted((src / "effects").glob("*.c"))]

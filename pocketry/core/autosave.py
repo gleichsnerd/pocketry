@@ -8,7 +8,9 @@ Every `every` seconds, if anything was changed (anything undoable), the
 project is written to user/autosave/<project>.json. Saving the project for
 real clears it. When the app starts and reopens its last project, an
 autosave newer than that project file is loaded over it, and a toast says
-so; "Recover autosave" in the main menu loads it by hand, and the autosave
+so. A project that was never saved comes back too, if it was the one open
+(the setting "open_unsaved" remembers its name), and what's unsaved when the
+app closes is autosaved first. "Recover autosave" in the main menu loads it by hand, and the autosave
 is kept until the next real save, so nothing is lost by recovering.
 
 Battery: `battery()` reads Linux's power-supply class (handhelds), returning
@@ -61,6 +63,7 @@ class Autosave:
         except OSError as exc:
             log.warning("autosave: %s", exc)
             return False
+        self.app.settings["open_unsaved"] = self.app.project_name
         self.dirty = False
         self.last = time.monotonic() if now is None else now
         self.saved_at = time.time()
@@ -69,6 +72,8 @@ class Autosave:
     def clear(self, name: str | None = None) -> None:
         """A real save happened: the autosave is behind it now."""
         self.dirty = False
+        if self.app.settings.get("open_unsaved"):
+            self.app.settings["open_unsaved"] = None
         try:
             self.path(name).unlink()
         except OSError:

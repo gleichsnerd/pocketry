@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from .native import engine_lib
 
 MAX_SECONDS = 300  # five minutes is about 58 MB as mono floats: plenty, on a 1 GB handheld
-EXTENSIONS = {".wav", ".flac", ".mp3"}
+EXTENSIONS = {".wav", ".flac", ".mp3", ".ogg"}
 
 
 @dataclass
@@ -69,13 +69,13 @@ def load_sample(path, max_seconds: float = MAX_SECONDS, stereo: bool = False) ->
     if lib is None:
         if str(path).lower().endswith(".wav"):
             return load_wav(path)
-        raise ValueError("FLAC and MP3 need the native device library (libpk_audio)")
+        raise ValueError("FLAC, MP3 and OGG need the native device library (libpk_audio)")
     frames, channels, rate, cut = C.c_int(), C.c_int(), C.c_int(), C.c_int()
     max_frames = int(max_seconds * 192000)  # the rate is not known until the file is open: cut below
     ptr = lib.pk_decode(str(path).encode(), max_frames, C.byref(frames), C.byref(channels), C.byref(rate),
                         C.byref(cut))
     if not ptr:
-        raise ValueError(f"cannot read {path}: not a WAV, FLAC or MP3 file, or damaged")
+        raise ValueError(f"cannot read {path}: not a WAV, FLAC, MP3 or OGG file, or damaged")
     try:
         n = min(frames.value, int(max_seconds * rate.value))
         ch = channels.value
@@ -103,7 +103,7 @@ def decode_to_raw(path, out_path, max_seconds: float = 3 * 3600) -> tuple[int, i
         n = lib.pk_decode_to_raw(str(path).encode(), str(out_path).encode(), int(max_seconds * 192000),
                                  C.byref(rate), C.byref(cut))
         if n <= 0:
-            raise ValueError(f"cannot read {path}: not a WAV, FLAC or MP3 file, or damaged")
+            raise ValueError(f"cannot read {path}: not a WAV, FLAC, MP3 or OGG file, or damaged")
         return n, rate.value
     sample = load_sample(path, max_seconds)  # no device library: whole, the slow way
     with open(out_path, "wb") as f:

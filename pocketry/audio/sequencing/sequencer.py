@@ -151,6 +151,9 @@ class Track:
     def __init__(self, name: str, slot: str | None = None, length: int = 16, rate: float = 0.25,
                  note: int = 60, patterns: int = PATTERNS):
         self.name = name
+        self.stand_in = None     # stand_in(step) -> (slot, note) that plays a step's sound ready made, or None
+        self.live_mute = None    # by hand, over the song's own mutes: True, False, or None to leave them
+        self.live_cue = None     # (beat, what live_mute becomes there)
         self.patterns = max(1, min(MAX_PATTERNS, int(patterns)))   # how many it has
         self.slot = slot
         self._patterns = [[Step() for _ in range(MAX_STEPS)] for _ in range(self.patterns)]
@@ -668,7 +671,9 @@ class Sequencer:
                     when = ahead
             else:
                 when = math.ceil(ahead / 4.0 - 1e-9) * 4.0
-            self._jumps = [j for j in self._jumps if j[0] < when] + [(when, self.part_start(index) - when, index)]
+            now = self.transport.position()
+            gone = [j for j in self._jumps if j[0] <= now][:-1]          # only the last one passed still counts
+            self._jumps = [j for j in self._jumps if j[0] < when and j not in gone] + [(when, self.part_start(index) - when, index)]
             return when
 
     @property
@@ -862,6 +867,10 @@ class Sequencer:
             found = self.entry_at(n * track.rate)
             if found and track.name in found[1].mutes:
                 muted = found[1].mutes[track.name]
+        if track.live_cue is not None and self.step_beat(track, n) >= track.live_cue[0] - 1e-6:
+            track.live_mute, track.live_cue = track.live_cue[1], None
+        if track.live_mute is not None:
+            muted = track.live_mute
         if not step.on or muted or n in track._skip:
             return
         if c:
@@ -898,6 +907,11 @@ class Sequencer:
             velocity *= 1.0 + (self._rng.random() - 0.5) * 0.5 * track.humanize
         notes = [max(0, min(127, n_)) for n_ in notes]
         velocity = max(0.05, min(1.0, velocity))
+        ready = track.stand_in(step) if track.stand_in is not None else None
+        if ready is not None:     # its sound, made beforehand: repeats, slides and all are in it
+            self._send(self.engine.note_on(ready[1], 1.0, slot=self.engine.slot(ready[0]).index, when=at))
+            self._send(self.engine.note_off(ready[1], slot=self.engine.slot(ready[0]).index, when=at + length))
+            return
         repeats = int(c.get("repeat", 1))
         each = max(1, length // repeats)
         hold = max(1, int((each if repeats > 1 else length) * min(step.gate, 0.95 if repeats > 1 else step.gate)))
