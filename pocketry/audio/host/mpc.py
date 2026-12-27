@@ -87,8 +87,8 @@ def _says(folder: Path) -> dict:
 
 def _library(folder: Path, doc: dict) -> Path:
     """Its library for this machine. ValueError: why there's none."""
-    if platform.machine().lower() not in ("aarch64", "arm64"):
-        raise ValueError("MPC plugins need a 64-bit ARM machine")
+    if sys.platform != "linux" or platform.machine().lower() not in ("aarch64", "arm64"):
+        raise ValueError("MPC plugins need 64-bit ARM Linux")
     where = doc.get("file64") or (doc.get("file") if not doc.get("file32") else None)
     if not where:
         raise ValueError("it's only made for the 32-bit MPCs")

@@ -26,20 +26,26 @@ class Drone(unittest.TestCase):
         n = len(x) // k
         return [rms(x[i * n:(i + 1) * n]) for i in range(k)]
 
+    def quickest(self, s, tries=5):
+        """(seconds, sound) of the quickest of a few renders: a busy machine only ever makes one slower."""
+        best, sound = math.inf, []
+        for _ in range(tries):
+            t = time.perf_counter()
+            x = s.render(SR)
+            best = min(best, time.perf_counter() - t)
+            sound.extend(x)
+        return best, sound
+
     def test_with_nothing_playing_it_does_no_work_until_a_key(self):
         s = self.synth(reverb_mix=0.4)     # a tail to ring out first
         self.hold(s, n=SR // 4)
         s.e.note_off(57)
         s.render(SR * 12)                  # the reverb dies away, then a second of quiet
-        t = time.perf_counter()
-        quiet = s.render(SR * 4)
-        idle = time.perf_counter() - t
+        idle, quiet = self.quickest(s)
         self.assertEqual(max(abs(v) for v in quiet), 0.0)
         s.e.note_on(60, 0.9)
         self.assertGreater(rms(s.left(SR // 2)[SR // 8:]), 0.005)   # wakes at once
-        t = time.perf_counter()
-        s.render(SR * 4)
-        busy = time.perf_counter() - t
+        busy, _ = self.quickest(s)
         self.assertLess(idle, busy / 3)
         s.e.note_off(60)
         s2 = self.synth(bed1_level=0.6)    # a bed plays without keys: never idle

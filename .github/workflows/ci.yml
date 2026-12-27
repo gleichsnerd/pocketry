@@ -34,7 +34,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Install dependencies
-        run: python -m pip install pygame ziglang
+        run: python -m pip install pygame ziglang numpy
       - name: Build native libraries for this machine
         run: python tools/build_native.py
       - name: CHIMERA built (the runners have cargo)
@@ -78,7 +78,7 @@ jobs:
       - name: Run the packaging tests against the handheld build
         env:
           SDL_VIDEODRIVER: dummy
-        run: python -m unittest tests.test_tools -v
+        run: python -m unittest tests.test_tools tests.test_playground -v
       - name: Package the example apps
         run: |
           python tools/package_port.py examples/drift --name "Drift" --no-build --with-bench --out dist

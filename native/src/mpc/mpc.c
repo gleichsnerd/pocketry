@@ -2,7 +2,9 @@
  *
  * A plugin for a standalone MPC is a Linux library in a folder with a plugin.json, speaking the
  * VST 2.4 binary interface as Akai's MPC Plugin SDK sets it out (third_party/mpc_vst2_abi.h, MIT).
- * The newer MPCs are 64-bit ARM, as handhelds are, so those builds run here as they are.
+ * The newer MPCs are 64-bit ARM, as handhelds are, so those builds run here as they are. The
+ * library is built for every system, so that an app with these slots opens on all of them; away
+ * from Linux there's nothing it can open, and pk_mpc_open says so.
  *
  *   "mpc"    an instrument (a source)        "mpcfx"  an effect, in place
  *
@@ -21,7 +23,9 @@
 #include "../../third_party/mpc_vst2_abi.h"
 #include "pocketry.h"
 
+#ifdef __linux__
 #include <dlfcn.h>
+#endif
 #include <math.h>
 #include <stdatomic.h>
 #include <stdio.h>
@@ -49,6 +53,24 @@ typedef struct plug {
 static _Atomic(plug *) table[PLUGINS]; /* opened, and not in a module yet */
 static _Atomic(plug *) done;
 static _Thread_local plug *opening;
+
+/* A plugin's library and its way in. NULL, with why, if there's none. */
+typedef struct AEffect *(*entry)(audioMasterCallback);
+#ifdef __linux__
+static entry way_in(const char *path, void **lib, const char **why) {
+    entry start = NULL;
+    *lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (!*lib) *why = dlerror();
+    else if (!(*(void **)&start = dlsym(*lib, "VSTPluginMain"))) *why = "it has no way in (VSTPluginMain)";
+    return start;
+}
+#else
+static entry way_in(const char *path, void **lib, const char **why) {
+    (void)path;
+    *lib = NULL, *why = "MPC plugins need Linux";
+    return NULL;
+}
+#endif
 
 static plug *plug_of(struct AEffect *fx) { return fx && fx->user ? (plug *)fx->user : opening; }
 
@@ -108,13 +130,10 @@ PK_EXPORT int pk_mpc_open(const char *path, int program, float rate, int block, 
     if (!p) return -1;
     p->rate = rate, p->block = block < 128 ? 128 : block, p->bpm = 120.f;
     moment(p, 120.f, 0);
-    void *lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-    if (!lib) FAIL("%s", dlerror());
-    typedef struct AEffect *(*entry)(audioMasterCallback);
-    entry start;
-    *(void **)&start = dlsym(lib, "VSTPluginMain");
-    if (!start) FAIL("it has no way in (VSTPluginMain)");
-    opening = p, p->lib = lib;
+    const char *wrong = NULL;
+    const entry start = way_in(path, &p->lib, &wrong);
+    if (!start) FAIL("%s", wrong ? wrong : "it can't be opened");
+    opening = p;
     struct AEffect *fx = start(host);
     if (!fx || fx->magic != kEffectMagic || !fx->dispatcher || !fx->processReplacing || !fx->setParameter || !fx->getParameter)
         FAIL("it didn't start");

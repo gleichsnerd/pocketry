@@ -86,6 +86,7 @@ class Saves(unittest.TestCase):
         a.autosave.tick()
         a.autosave.clear()                                    # one still being written doesn't come back after
         self.assertFalse(a.autosave.path().is_file())
+        a.close()                                             # Windows keeps the folder while the log is open
 
     def test_older_autosave_ignored_and_menu(self):
         a = self.app()

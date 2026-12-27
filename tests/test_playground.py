@@ -17,6 +17,7 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("PK_AUDIO", "null")
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "examples" / "playground"
+HANDHELD = ROOT / "pocketry" / "audio" / "_native" / "linux-aarch64"
 sys.path.insert(0, str(ROOT))
 spec = importlib.util.spec_from_file_location("playground_main", APP / "main.py")
 pg = importlib.util.module_from_spec(spec)
@@ -58,6 +59,7 @@ class Playground(unittest.TestCase):
         self.assertEqual(seen[0], "")
         self.assertIn("Vesper stopped", seen[1])
 
+    @unittest.skipUnless(HANDHELD.is_dir(), "no handheld build present (python3 tools/build_native.py --target linux-aarch64)")
     def test_the_package_has_them_all(self):
         with tempfile.TemporaryDirectory() as tmp:
             subprocess.run([sys.executable, str(ROOT / "tools" / "package_port.py"), str(APP), "--name", "Pocketry Playground",

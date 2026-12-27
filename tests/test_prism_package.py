@@ -2,6 +2,7 @@
 adapter (native/src/prism/prism.c) over its public API. These keep the two in step."""
 import shutil
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -28,6 +29,7 @@ class PrismPackageTest(unittest.TestCase):
         theirs = {p.name for p in (PKG / "presets").glob("*.json")}
         self.assertEqual(ours, theirs)
 
+    @unittest.skipIf(sys.platform == "win32", "the engine's Makefile is for Linux and macOS")
     @unittest.skipUnless(shutil.which("cc") and shutil.which("make"), "needs a C compiler and make")
     def test_package_builds_on_its_own(self):
         build = subprocess.run(["make", "-s", "-C", str(PKG), "BUILD=/tmp/prismo-pkg-test", "/tmp/prismo-pkg-test/test_prismo_engine"],
