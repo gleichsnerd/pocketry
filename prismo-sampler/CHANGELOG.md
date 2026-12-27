@@ -1,0 +1,37 @@
+# Changelog
+
+## Unreleased
+
+- `prismo_sampler_share_samples`: play another sampler's samples without a copy of them.
+- Loading is over twice as fast again: the band-limited copies are built a tap at a time over
+  runs of frames, which compilers turn into vector instructions. The sound is the same.
+- `prismo_sampler_tune`: each key's distance from equal temperament, for other tunings.
+- Sample rates up to 4 MHz (was 1 MHz): plugin hosts and validators ask for odd ones.
+- The public symbols are exported only from shared builds (`PRISMO_SAMPLER_SHARED`).
+
+## 0.2.0
+
+- `prismo_sampler_cut`: fade every voice out over 5 ms, for chokes from
+  outside (Prismo Kit's pads) and stops without a click.
+- `prismo_sampler_voice_zones`: which zones are sounding, for zone maps that
+  light up.
+- Loading is about twice as fast: building the band-limited copies shares
+  one multiply between each pair of symmetric filter taps.
+- A playable web demo in `web/`.
+
+## 0.1.0
+
+First release: Prismo Sampler, the multisampling instrument beside Prismo Engine.
+
+- Samples in memory (mono or stereo, any rate), with band-limited copies at
+  1/2 to 1/16 of their rate so pitching up doesn't alias, or read block by
+  block from the host's streams.
+- Zones by key and velocity, with equal-power crossfades at their edges; any
+  number of layers per note.
+- Round robin groups (cycle, random, random never twice), choke groups,
+  one-shots, release triggers that get quieter the longer the key was held.
+- Loops: forward, ping-pong, and sustain (loop while held, then play to the
+  end), with a crossfade into the loop.
+- Amp and filter envelopes, a filter (low pass 12 and 24, high pass, band
+  pass, notch), glide, start offset by velocity, sustain pedal, pitch bend.
+- Polyphony up to 256 with voice stealing that fades rather than clicks.

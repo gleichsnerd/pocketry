@@ -234,6 +234,11 @@ PK_EXPORT float pk_engine_mod_source(pk_engine *e, int slot, int source);    /* 
 #define PK_LOAD_ALL (-1)
 #define PK_LOAD_PEAK (-2)
 PK_EXPORT float pk_engine_load(pk_engine *e, int slot);
+/* Render the mixer's channels on up to 3 threads beside the audio thread (0, as made: none).
+ * The sound is the same to the bit; only the time it takes changes. For an app with several
+ * dear channels: a single one gains nothing. While any sound is streamed it stays on the one
+ * thread. Returns how many run. Not from the audio thread. */
+PK_EXPORT int pk_engine_set_threads(pk_engine *e, int threads);
 /* A tuning for a slot: 128 offsets from equal temperament in semitones,
  * one per key (NULL: back to equal temperament). It reaches the module as
  * PK_EV_TUNE events at the start of the next block. Control thread. */

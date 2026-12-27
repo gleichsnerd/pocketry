@@ -202,6 +202,7 @@ def _load_core() -> C.CDLL:
         "pk_engine_mod_source": (C.c_float, [vp, C.c_int, C.c_int]),
         "pk_engine_set_tuning": (C.c_int, [vp, C.c_int, C.POINTER(C.c_float)]),
         "pk_engine_load": (C.c_float, [vp, C.c_int]),
+        "pk_engine_set_threads": (C.c_int, [vp, C.c_int]),
         "pk_engine_lfo_phase": (C.c_float, [vp, C.c_int]),
         "pk_engine_set_tempo": (C.c_int, [vp, C.c_float, C.c_uint64, C.c_double]),
         "pk_engine_beat": (C.c_double, [vp]),
@@ -466,6 +467,13 @@ class Engine:
         """CPU: the share of real time spent making sound, smoothed (1.0 =
         all of it). One slot's own work, or with None the whole render."""
         return self.lib.pk_engine_load(self._h, -1 if slot_index is None else int(slot_index))
+
+    def set_threads(self, threads: int) -> int:
+        """Render the mixer's channels on up to 3 threads beside the audio
+        thread: the same sound to the bit, sooner, when several channels are
+        dear to play. (Give Prism slots no workers of their own then.)
+        Returns how many run."""
+        return self.lib.pk_engine_set_threads(self._h, int(threads))
 
     def load_peak(self) -> float:
         """The worst whole block of the last few seconds, as a share of its time."""

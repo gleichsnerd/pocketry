@@ -15,6 +15,7 @@ Libraries built, one per instrument so an app ships only what it plays:
   libpk_audio   the audio device (optional: without it apps fall back to a
                 slower Python-driven backend)
   libpk_grain   the granular instrument      (native/src/instruments)
+  libpk_kit     Prismo's drums               (native/src/kit over prismo-kit/ and prismo-sampler/)
   libpk_prism   the Prism synth              (native/src/prism over prismo-engine/, its own package)
   libpk_osc     the oscillator instrument
   libpk_string  the plucked-string instrument
@@ -122,13 +123,17 @@ def main() -> None:
     math = [] if windows else ["-lm"]
     src = ROOT / "native" / "src"
     # (name, source or sources, extra flags, libraries, required)
-    jobs = [("pocketry", src / "host" / "engine.c", [], math, True)]
-    threads = [] if windows else ["-lpthread"]  # prism plays its voices on worker threads
+    threads = [] if windows else ["-lpthread"]  # the engine spreads channels over cores, prism its voices
+    jobs = [("pocketry", src / "host" / "engine.c", [], math + threads, True)]
     jobs += [(f"pk_{c.stem}", c, [], math, True) for c in sorted((src / "instruments").glob("*.c"))]
     # Prism is Prismo Engine (prismo-engine/, its own package) behind a small adapter (native/src/prism/prism.c)
     pe = ROOT / "prismo-engine"
     jobs += [("pk_prism", [src / "prism" / "prism.c"] + sorted((pe / "src").rglob("*.c")),
               ["-I", str(pe / "include"), "-I", str(pe / "src")], math + threads, True)]
+    # and its drums are Prismo Kit, which plays recordings with Prismo Sampler (native/src/kit/kit.c)
+    pk, ps = ROOT / "prismo-kit", ROOT / "prismo-sampler"
+    jobs += [("pk_kit", [src / "kit" / "kit.c"] + sorted((pk / "src").glob("*.c")) + sorted((ps / "src").glob("*.c")),
+              ["-I", str(pk / "include"), "-I", str(ps / "include")], math + threads, True)]
     jobs += [(f"pk_{c.stem}", c, [], math, True) for c in sorted((src / "effects").glob("*.c"))]
     jobs += [("pk_audio", src / "host" / "audio.c", ["-w", "-std=gnu11"],  # third-party header: quiet, and needs POSIX
              [] if windows or args.target.startswith("darwin") else ["-ldl", "-lpthread", "-lm"], False)]

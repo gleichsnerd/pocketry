@@ -3,6 +3,7 @@
 #endif
 /* engine.c -- module host: parameter queue, smoothing, mixing, output stage. */
 #include "pocketry.h"
+#include "pk_threads.h"
 
 #include <math.h>
 #include <stdatomic.h>
@@ -65,6 +66,7 @@ typedef struct {
      * last chunk (so a parameter is put back when its LFO lets go) */
     float mod[PK_MAX_PARAMS];
     unsigned char modded[PK_MAX_PARAMS], was_modded[PK_MAX_PARAMS];
+    int settled; /* every parameter where it's going and none modulated: nothing to do until one is told to move */
     float wheel, pitch_mod; /* semitones: from bend events, from LFOs */
     int where;              /* channel, PK_WHERE_BUS(i) or PK_WHERE_MASTER */
     unsigned char pitch_modded, pitch_was;
@@ -104,6 +106,30 @@ typedef struct {
 } pk_audition;
 
 struct st_pool_s;
+/* Spreading the channels over cores (pk_engine_set_threads). The audio thread wakes the workers
+ * once a block; until its end they wait for each chunk's channels and take them in turn with it.
+ * A worker that wakes late just finds less to do: nothing ever waits for one that has not begun. */
+#define PK_WORKERS 3
+typedef struct {
+    pk_thread th[PK_WORKERS];
+    int n;                 /* running */
+    pk_mutex mu;
+    pk_cond go;
+    unsigned block;        /* under mu: counts blocks shared, what a sleeping worker waits on */
+    int quit;              /* under mu */
+    atomic_int open;       /* a shared block is being rendered */
+    atomic_uint ticket;    /* the chunk's round << 16 | how many channels << 8 | the next to take */
+    atomic_uint finished;  /* channels done this round */
+    unsigned round;        /* audio thread */
+    int list[PK_CHANNELS], frames;             /* the round's channels, the dearest first */
+    float cost[PK_CHANNELS];                   /* audio thread reads between rounds: seconds, smoothed */
+    float buf[PK_CHANNELS][2 * PK_CHUNK];
+    /* does it pay? the chunks' time against the channels' own, smoothed; with the cores taken by
+     * others a worker can be stopped half way, and then one thread is the quicker */
+    float worth;
+    int rest;              /* blocks to do without before trying again */
+} pk_crew;
+
 struct pk_engine {
     pk_ctx ctx;
     pk_host host;                  /* streams: ctx.host points here */
@@ -145,6 +171,7 @@ struct pk_engine {
     _Atomic float lfo_out[PK_MAX_LFOS], lfo_phase[PK_MAX_LFOS];
 
     int strip_of[PK_CHANNELS + PK_BUSES]; /* slot of each channel's and bus's strip, or -1 */
+    pk_crew crew;
 
     /* Audition: a sample played straight to main, outside the mixer, for
      * browsing. The control thread posts a request under aud_lock; the
@@ -693,6 +720,8 @@ pk_engine *pk_engine_create(float sample_rate, int max_block) {
         return NULL;
     }
     for (int i = 0; i < PK_CHANNELS + PK_BUSES; i++) e->strip_of[i] = -1;
+    pk_mutex_init(&e->crew.mu);
+    pk_cond_init(&e->crew.go);
     /* ~20 ms time constant, evaluated once per chunk */
     e->coef = 1.f - expf(-(float)PK_CHUNK / (0.02f * sample_rate));
     e->gain_cur = e->gain_target = e->gain_shadow = 1.f;
@@ -708,9 +737,13 @@ pk_engine *pk_engine_create(float sample_rate, int max_block) {
     return e;
 }
 
+static void crew_stop(pk_engine *e);
 void pk_engine_destroy(pk_engine *e) {
     if (!e) return;
     lock_wait(e);
+    crew_stop(e);
+    pk_mutex_free(&e->crew.mu);
+    pk_cond_free(&e->crew.go);
     for (int s = 0; s < e->num_slots; s++)
         if (e->slots[s].desc && e->slots[s].self) e->slots[s].desc->destroy(e->slots[s].self);
     e->num_slots = 0;
@@ -741,6 +774,7 @@ int pk_engine_add_to(pk_engine *e, const pk_module_desc *d, int where) {
     for (int p = 0; p < d->num_params; p++) {
         float v = clampf(d->params[p].def, d->params[p].min, d->params[p].max);
         s->cur[p] = s->target[p] = s->shadow[p] = v;
+        s->settled = 0;
         atomic_store_explicit(&s->live[p], v, memory_order_relaxed);
         d->set_param(self, p, v);
     }
@@ -804,6 +838,7 @@ void pk_engine_reset(pk_engine *e) {
         pk_slot *sl = &e->slots[s];
         for (int p = 0; p < sl->desc->num_params; p++) { /* values first: a reset may start from them */
             sl->cur[p] = sl->target[p];
+            sl->settled = 0;
             sl->mod[p] = 0.f;
             sl->modded[p] = sl->was_modded[p] = 0;
             atomic_store_explicit(&sl->live[p], sl->cur[p], memory_order_relaxed);
@@ -956,6 +991,7 @@ static void drain(pk_engine *e) {
         else if (m.slot >= 0 && m.slot < e->num_slots && m.param >= 0 && m.param < PK_MAX_PARAMS) {
             pk_slot *s = &e->slots[m.slot];
             s->target[m.param] = m.value;
+            s->settled = 0;
             /* a stepped or toggle value never glides: hand it over now, so a key
              * pressed straight after the change (this block's events) hears it */
             if (m.param < s->desc->num_params && !s->modded[m.param] &&
@@ -980,6 +1016,7 @@ static void apply_param_at(pk_engine *e, const pk_timed *t) {
     if (t->slot < 0 || t->slot >= e->num_slots) return;
     pk_slot *s = &e->slots[t->slot];
     s->target[p] = t->ev.value;
+    s->settled = 0;
     if (!t->ev.channel) { /* jump: the module hears it from this chunk on */
         s->cur[p] = t->ev.value;
         if (!s->modded[p]) {
@@ -1120,6 +1157,7 @@ static void lfo_apply(pk_engine *e, int ts, int tp, float amount) {
         if (!s->modded[tp]) s->mod[tp] = 0.f;
         s->mod[tp] += amount;
         s->modded[tp] = 1;
+        s->settled = 0;
     }
 }
 
@@ -1149,7 +1187,7 @@ static float mod_source(pk_engine *e, int slot, int src) {
 static void run_lfos(pk_engine *e, int n) {
     for (int si = 0; si < e->num_slots; si++) {
         pk_slot *s = &e->slots[si];
-        memset(s->modded, 0, sizeof(s->modded));
+        if (!s->settled) memset(s->modded, 0, sizeof(s->modded));
         s->pitch_mod = 0.f;
         s->pitch_modded = 0;
     }
@@ -1243,11 +1281,13 @@ static inline float soft_clip(float x) {
 static void update_params(pk_engine *e, pk_slot *s) {
     const pk_module_desc *d = s->desc;
     if (atomic_load_explicit(&s->loading, memory_order_acquire)) return; /* catches up when loaded */
-    for (int p = 0; p < d->num_params; p++) {
+    int moving = 0;
+    for (int p = 0; p < d->num_params && !s->settled; p++) {
         float diff = s->target[p] - s->cur[p];
         int modded = s->modded[p], was = s->was_modded[p];
         s->was_modded[p] = (unsigned char)modded;
         if (diff == 0.f && !modded && !was) continue;
+        moving = 1;
         const pk_param_info *pi = &d->params[p];
         if ((pi->flags & (PK_PARAM_STEPPED | PK_PARAM_TOGGLE)) || fabsf(diff) < 1e-4f * (pi->max - pi->min))
             s->cur[p] = s->target[p];
@@ -1261,6 +1301,7 @@ static void update_params(pk_engine *e, pk_slot *s) {
         atomic_store_explicit(&s->live[p], v, memory_order_relaxed);
         d->set_param(s->self, p, v);
     }
+    if (!moving) s->settled = 1;
     if ((s->pitch_modded || s->pitch_was) && d->event) {
         pk_event ev = {PK_EV_BEND, 0, 0, s->wheel + s->pitch_mod};
         d->event(s->self, &ev);
@@ -1283,6 +1324,157 @@ static void run_chain(pk_engine *e, int where, int strip, float *io, int n) {
         for (int i = 0; i < 2 * n; i++) pk = fmaxf(pk, fabsf(io[i]));
         s->level = pk;
     }
+}
+
+/* Flush denormals to zero while rendering: a decaying value that drifts into the subnormal range
+ * costs tens of times more per operation on most processors, and a module that forgets to flush
+ * one (a mallet's push, a feedback tail) would otherwise cost the whole set its headroom. The
+ * caller's floating-point mode is put back afterwards. */
+#if defined(__x86_64__) || defined(_M_X64) || defined(__SSE__)
+#include <xmmintrin.h>
+typedef unsigned pk_fpmode;
+static pk_fpmode fp_flush(void) {
+    pk_fpmode old = _mm_getcsr();
+    _mm_setcsr(old | 0x8040u); /* FTZ | DAZ */
+    return old;
+}
+static void fp_restore(pk_fpmode old) { _mm_setcsr(old); }
+#elif defined(__aarch64__) && !defined(_MSC_VER)
+typedef unsigned long long pk_fpmode;
+static pk_fpmode fp_flush(void) {
+    pk_fpmode old;
+    __asm__ volatile("mrs %0, fpcr" : "=r"(old));
+    __asm__ volatile("msr fpcr, %0" ::"r"(old | (1ull << 24))); /* FZ */
+    return old;
+}
+static void fp_restore(pk_fpmode old) { __asm__ volatile("msr fpcr, %0" ::"r"(old)); }
+#elif defined(__arm__) && defined(__ARM_FP)
+typedef unsigned int pk_fpmode;
+static pk_fpmode fp_flush(void) {
+    pk_fpmode old;
+    __asm__ volatile("vmrs %0, fpscr" : "=r"(old));
+    __asm__ volatile("vmsr fpscr, %0" ::"r"(old | (1u << 24))); /* FZ */
+    return old;
+}
+static void fp_restore(pk_fpmode old) { __asm__ volatile("vmsr fpscr, %0" ::"r"(old)); }
+#else
+typedef int pk_fpmode;
+static pk_fpmode fp_flush(void) { return 0; }
+static void fp_restore(pk_fpmode old) { (void)old; }
+#endif
+
+/* ---- the crew: channels on more than one core ---- */
+static void crew_take(pk_engine *e, unsigned round) {
+    pk_crew *c = &e->crew;
+    for (;;) {
+        unsigned t = atomic_load_explicit(&c->ticket, memory_order_acquire);
+        /* the ticket names its round, so one late from an earlier round takes nothing of this one's */
+        if ((t >> 16) != round || (t & 0xffu) >= ((t >> 8) & 0xffu)) return;
+        if (!atomic_compare_exchange_weak_explicit(&c->ticket, &t, t + 1u, memory_order_acq_rel, memory_order_relaxed)) continue;
+        const int w = c->list[t & 0xffu];
+        const double t0 = pk_seconds();
+        memset(c->buf[w], 0, sizeof(c->buf[w]));
+        run_chain(e, w, e->strip_of[w], c->buf[w], c->frames);
+        c->cost[w] += ((float)(pk_seconds() - t0) - c->cost[w]) * 0.05f;
+        atomic_fetch_add_explicit(&c->finished, 1u, memory_order_acq_rel);
+    }
+}
+static inline void crew_pause(void) {
+#if defined(__aarch64__) || defined(__arm__)
+    __asm__ volatile("yield");
+#elif defined(__x86_64__) || defined(__i386__)
+    __builtin_ia32_pause();
+#endif
+}
+static void *crew_main(void *arg) {
+    pk_engine *e = (pk_engine *)arg;
+    pk_crew *c = &e->crew;
+    pk_thread_rt();
+    pk_fpmode mode = fp_flush();
+    unsigned seen = 0;
+    for (;;) {
+        pk_lock(&c->mu);
+        while (!c->quit && c->block == seen) pk_cond_wait(&c->go, &c->mu);
+        const int quit = c->quit;
+        seen = c->block;
+        pk_unlock(&c->mu);
+        if (quit) break;
+        while (atomic_load_explicit(&c->open, memory_order_acquire)) {
+            crew_take(e, atomic_load_explicit(&c->ticket, memory_order_acquire) >> 16);
+            crew_pause();
+        }
+    }
+    fp_restore(mode);
+    return NULL;
+}
+static void crew_stop(pk_engine *e) {
+    pk_crew *c = &e->crew;
+    if (!c->n) return;
+    pk_lock(&c->mu);
+    c->quit = 1;
+    pk_cond_wake_all(&c->go);
+    pk_unlock(&c->mu);
+    for (int i = 0; i < c->n; i++) pk_thread_join(c->th[i]);
+    c->n = 0, c->quit = 0;
+}
+int pk_engine_set_threads(pk_engine *e, int n) {
+    if (!e) return -1;
+    lock_wait(e);
+    crew_stop(e);
+    for (int i = 0; i < n && i < PK_WORKERS; i++) {
+        if (pk_thread_start(&e->crew.th[i], crew_main, e) != 0) break;
+        e->crew.n = i + 1;
+    }
+    n = e->crew.n;
+    e->crew.worth = 0.7f, e->crew.rest = 0;
+    unlock(e);
+    return n;
+}
+/* Whether this block is worth sharing. Not when sounds are streamed: the pool is the audio thread's alone. */
+static int crew_begin(pk_engine *e) {
+    pk_crew *c = &e->crew;
+    if (!c->n || atomic_load(&e->streams)) return 0;
+    if (c->rest > 0) {
+        if (--c->rest == 0) c->worth = 0.7f;
+        return 0;
+    }
+    int places = 0;
+    for (int w = 0; w < PK_CHANNELS; w++)
+        for (int si = 0; si < e->num_slots; si++)
+            if (e->slots[si].where == w && si != e->strip_of[w]) {
+                places++;
+                break;
+            }
+    if (places < 2) return 0;
+    atomic_store_explicit(&c->open, 1, memory_order_release);
+    pk_lock(&c->mu);
+    c->block++;
+    pk_cond_wake_all(&c->go);
+    pk_unlock(&c->mu);
+    return 1;
+}
+static void crew_chunk(pk_engine *e, int n) {
+    pk_crew *c = &e->crew;
+    const double t0 = pk_seconds();
+    int count = 0;
+    for (int w = 0; w < PK_CHANNELS; w++) {
+        int used = 0;
+        for (int si = 0; si < e->num_slots && !used; si++) used = e->slots[si].where == w && si != e->strip_of[w];
+        if (!used) continue;
+        int at = count++;
+        while (at > 0 && c->cost[c->list[at - 1]] < c->cost[w]) c->list[at] = c->list[at - 1], at--;
+        c->list[at] = w;
+    }
+    c->frames = n;
+    c->round = (c->round + 1u) & 0xffffu;
+    atomic_store_explicit(&c->finished, 0u, memory_order_relaxed);
+    atomic_store_explicit(&c->ticket, c->round << 16 | (unsigned)count << 8, memory_order_release);
+    crew_take(e, c->round);
+    while ((int)atomic_load_explicit(&c->finished, memory_order_acquire) < count) crew_pause(); /* only what's under way */
+    float alone = 1e-7f;
+    for (int i = 0; i < count; i++) alone += c->cost[c->list[i]];
+    const float ratio = (float)(pk_seconds() - t0) / alone;
+    c->worth += ((ratio < 4.f ? ratio : 4.f) - c->worth) * 0.004f; /* over a third of a second or so */
 }
 
 static inline void add_into(float *dst, const float *src, int n) {
@@ -1397,43 +1589,6 @@ static void measure_load(pk_engine *e, double took, int frames) {
 
 /* Render `frames` (<= max_block) frames of `nch` interleaved channels,
  * with `in` (in_ch channels, or NULL) as the device input for those frames. */
-/* Flush denormals to zero while rendering: a decaying value that drifts into the subnormal range
- * costs tens of times more per operation on most processors, and a module that forgets to flush
- * one (a mallet's push, a feedback tail) would otherwise cost the whole set its headroom. The
- * caller's floating-point mode is put back afterwards. */
-#if defined(__x86_64__) || defined(_M_X64) || defined(__SSE__)
-#include <xmmintrin.h>
-typedef unsigned pk_fpmode;
-static pk_fpmode fp_flush(void) {
-    pk_fpmode old = _mm_getcsr();
-    _mm_setcsr(old | 0x8040u); /* FTZ | DAZ */
-    return old;
-}
-static void fp_restore(pk_fpmode old) { _mm_setcsr(old); }
-#elif defined(__aarch64__) && !defined(_MSC_VER)
-typedef unsigned long long pk_fpmode;
-static pk_fpmode fp_flush(void) {
-    pk_fpmode old;
-    __asm__ volatile("mrs %0, fpcr" : "=r"(old));
-    __asm__ volatile("msr fpcr, %0" ::"r"(old | (1ull << 24))); /* FZ */
-    return old;
-}
-static void fp_restore(pk_fpmode old) { __asm__ volatile("msr fpcr, %0" ::"r"(old)); }
-#elif defined(__arm__) && defined(__ARM_FP)
-typedef unsigned int pk_fpmode;
-static pk_fpmode fp_flush(void) {
-    pk_fpmode old;
-    __asm__ volatile("vmrs %0, fpscr" : "=r"(old));
-    __asm__ volatile("vmsr fpscr, %0" ::"r"(old | (1u << 24))); /* FZ */
-    return old;
-}
-static void fp_restore(pk_fpmode old) { __asm__ volatile("vmsr fpscr, %0" ::"r"(old)); }
-#else
-typedef int pk_fpmode;
-static pk_fpmode fp_flush(void) { return 0; }
-static void fp_restore(pk_fpmode old) { (void)old; }
-#endif
-
 static void render_block_now(pk_engine *e, float *out, int frames, int nch, const float *in, int in_ch);
 static void render_block(pk_engine *e, float *out, int frames, int nch, const float *in, int in_ch) {
     pk_fpmode mode = fp_flush();
@@ -1460,6 +1615,7 @@ static void render_block_now(pk_engine *e, float *out, int frames, int nch, cons
     memcpy(key, e->chan_key, sizeof(key));
     float pair[PK_MAX_OUTPUTS / 2][2 * PK_CHUNK]; /* [0] is main */
     float bus[PK_BUSES][2 * PK_CHUNK], ch[2 * PK_CHUNK];
+    const int shared = crew_begin(e);
     for (int off = 0; off < frames; off += PK_CHUNK) {
         int n = frames - off < PK_CHUNK ? frames - off : PK_CHUNK;
         const size_t bytes = sizeof(float) * 2 * (size_t)n;
@@ -1487,15 +1643,23 @@ static void render_block_now(pk_engine *e, float *out, int frames, int nch, cons
             if (e->strip_of[c] >= 0 && ((pk_strip *)e->slots[e->strip_of[c]].self)->p[PK_STRIP_SOLO] > 0.5f)
                 any_solo = 1;
 
+        if (shared) crew_chunk(e, n); /* every channel's modules, side by side; the strips come after, in order */
+
         /* channels, then buses */
         for (int w = 0; w < PK_CHANNELS + PK_BUSES; w++) {
             int where = w < PK_CHANNELS ? w : PK_WHERE_BUS(w - PK_CHANNELS);
             int strip = e->strip_of[w], used = strip >= 0 || w >= PK_CHANNELS; /* a bus always returns */
             for (int si = 0; si < e->num_slots && !used; si++) used = e->slots[si].where == where;
             if (!used) continue;
-            float *io = w < PK_CHANNELS ? ch : bus[w - PK_CHANNELS];
-            if (w < PK_CHANNELS) memset(ch, 0, bytes);
-            run_chain(e, where, strip, io, n);
+            float *io = w >= PK_CHANNELS ? bus[w - PK_CHANNELS] : shared ? e->crew.buf[w] : ch;
+            if (!shared || w >= PK_CHANNELS) {
+                if (w < PK_CHANNELS) memset(ch, 0, bytes);
+                run_chain(e, where, strip, io, n);
+            } else {
+                int any = 0;
+                for (int si = 0; si < e->num_slots && !any; si++) any = e->slots[si].where == w && si != strip;
+                if (!any) memset(io, 0, bytes); /* a strip with nothing on it: silence, not what was last there */
+            }
             if (w < PK_CHANNELS) {
                 float kp = 0.f;
                 for (int i = 0; i < 2 * n; i++) kp = fmaxf(kp, fabsf(io[i]));
@@ -1537,6 +1701,10 @@ static void render_block_now(pk_engine *e, float *out, int frames, int nch, cons
                     if (k == 0 && fabsf(x) > pk[c]) pk[c] = fabsf(x);
                 }
         }
+    }
+    if (shared) {
+        atomic_store_explicit(&e->crew.open, 0, memory_order_release);
+        if (e->crew.worth > 1.05f) e->crew.rest = 1000;
     }
     atomic_store(&e->peak[0], pk[0]);
     atomic_store(&e->peak[1], pk[1]);
