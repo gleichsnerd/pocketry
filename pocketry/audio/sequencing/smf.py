@@ -239,6 +239,7 @@ def capture(seq, beats: float, seed: int = 1) -> tuple[float, list]:
     copy.midi_out = midi_out
     copy.play(seed=seed)
     copy.advance(int(end))
+    copy.end_notes()
     copy.stop()
     tracks = []
     for t in copy.tracks:

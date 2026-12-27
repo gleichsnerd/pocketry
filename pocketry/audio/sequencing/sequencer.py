@@ -486,6 +486,7 @@ class Sequencer:
         self._horizon = 0
         self._lock = threading.RLock()
         self._rng = random.Random(seed)
+        self._ends: dict = {}         # (where, note) -> [its start, its end]: long notes whose end isn't sent yet
         self._held_locks: dict = {}   # param id -> frame its lock ends, to put back on stop
 
     # -- tracks ----------------------------------------------------------------
@@ -744,6 +745,7 @@ class Sequencer:
             if pl is not None and pl.kind != "HOLD":
                 slots.add(self.engine.slot(pl.slot).index if pl.slot else SLOT_ALL)
                 pl.stop(self)
+            self._ends.clear()
             for slot in ([SLOT_ALL] if SLOT_ALL in slots else sorted(slots)):
                 self.engine.clear_events(slot)
             for slot in slots:
@@ -779,6 +781,8 @@ class Sequencer:
         near: dict = {}      # tracks in step with each other are looked at once between them
         if not any(self._due(t, until, near) for t in self.tracks) and self.click_slot is None:
             self._horizon = max(self._horizon, until)
+            with self._lock:
+                self.end_notes(until)
             return 0
         with self.steady():
             count = 0
@@ -816,8 +820,43 @@ class Sequencer:
                     self._emit(track, track._next, frame, max(1, end - frame), nudge)
                     track._next += 1
                     count += 1
+            self.end_notes(until)
             self._horizon = max(self._horizon, until)
             return count
+
+    # A note that lasts into later steps may meet itself: a whole pattern's note, when the pattern comes round.
+    # The engine can't be told to forget an end it's been sent, so a long note's is kept here until it's due,
+    # and comes sooner, just before, when the same note starts again. (Otherwise the old one's end, there or
+    # a few frames on, would silence the new.)
+    def _note(self, where: tuple, note: int, velocity: float, start: int, end: int, soon: int) -> None:
+        """Send a note. `soon`: the earliest its track's next step could start; an end before that is sent now."""
+        held = self._ends.get((*where, note))
+        if held is not None:
+            if start >= held[0]:
+                self._note_end(where, note, min(held[1], start))
+                del self._ends[(*where, note)]
+            elif end > held[0]:                   # (two tracks on one sound, the later note sent first)
+                end = held[0]
+        if where[0] == "midi":
+            self.midi_out("on", where[1], note, velocity, start)
+        else:
+            self._send(self.engine.note_on(note, velocity, slot=where[1], when=start))
+        if end > soon and (*where, note) not in self._ends:
+            self._ends[(*where, note)] = [start, end]
+        else:
+            self._note_end(where, note, end)
+
+    def _note_end(self, where: tuple, note: int, end: int) -> None:
+        if where[0] == "midi":
+            if self.midi_out:
+                self.midi_out("off", where[1], note, 0.0, end)
+        else:
+            self._send(self.engine.note_off(note, slot=where[1], when=end))
+
+    def end_notes(self, until: int | None = None) -> None:
+        """Send the ends of long notes due before a frame (None: all of them, when nothing more will be scheduled)."""
+        for key in [k for k, (_s, end) in self._ends.items() if until is None or end < until]:
+            self._note_end(key[:2], key[2], self._ends.pop(key)[1])
 
     def _due(self, track: Track, until: int, near: dict) -> bool:
         """Whether a track's next step could start before frame `until`: a quick look, without finding which it is."""
@@ -944,12 +983,11 @@ class Sequencer:
                     start = at + r * each + (int(spread * j / (len(order) - 1)) if len(order) > 1 else 0)
                     played.append((note, start, start + hold, v))
         for note, start, off, v in played:
+            soon = frame + int((1 - MAX_OFFSET) * length)
             if track.local:
-                self._send(self.engine.note_on(note, v, slot=slot, when=start))
-                self._send(self.engine.note_off(note, slot=slot, when=off))
+                self._note(("slot", slot), note, v, start, off, soon)
             if track.midi_channel and self.midi_out:
-                self.midi_out("on", track.midi_channel, note, v, start)
-                self.midi_out("off", track.midi_channel, note, 0.0, off)
+                self._note(("midi", track.midi_channel), note, v, start, off, soon)
         if track.local and ("vibrato" in c or "sweep" in c):
             self._pitch_moves(c, played, slot)
 

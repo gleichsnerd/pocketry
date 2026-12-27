@@ -92,6 +92,7 @@ def play(voice, values: dict, zones, steps: dict, bpm: float, rate: float, said=
             seq.play()
             first = seq.transport.frame_at(0.0)
             seq.advance(first + 1)
+            seq.end_notes()
             held = int(rate * 60 / bpm * max(1.0, st.gate) * RATE)
             most = min(held + TAIL * RATE, budget / (len(steps) - n))
             got, quiet = array.array("f"), 0

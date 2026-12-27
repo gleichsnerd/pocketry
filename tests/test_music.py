@@ -240,6 +240,7 @@ class ScheduleTests(unittest.TestCase):
         self.seq.play()
         self.seq.advance(24000)
         self.assertEqual([w for _, w in self.ons()], [0, 9000, 12000, 21000])
+        self.seq.end_notes()                                      # (the last is kept back until it's due)
         self.assertEqual([w for *_, w in self.e.of("off")], [9000, 12000, 21000, 24000])  # long, short, ...
 
     def test_scheduling_a_little_at_a_time_matches_all_at_once(self):

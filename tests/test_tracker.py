@@ -54,7 +54,7 @@ class Schedule(unittest.TestCase):
         on = self.run_bar()
         self.assertEqual(on[:6], [(60, 0), (64, 1000), (67, 2000), (60, 3000), (64, 4000), (67, 5000)])
         self.assertEqual(on[6:], [(50, 12000), (62, 13500), (50, 15000), (62, 16500)])   # a note and its octave
-        offs = [w for _, n, _s, w in self.e.of("off")]
+        offs = sorted(w for _, n, _s, w in self.e.of("off"))
         self.assertTrue(all(b - a == 999 for (_, a), b in zip(on[:6], offs[:6])))     # one at a time
 
     def test_vibrato_and_sweep(self):
