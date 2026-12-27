@@ -151,7 +151,8 @@ typedef struct engine {
     /* voices over cores (pe_set_limits' worker threads): each round the audio thread posts
      * the voices to play; whoever is free takes the next by ticket (round << 8 | index), the
      * audio thread too, so it only ever waits for a voice already being played */
-    int nworkers, quit;
+    int nworkers, quit, placed;
+    pe_thread_id under; /* the thread the workers run just under: whichever's rendering */
     pworker wk[MAX_WORKERS];
     pe_mutex mu;
     pe_cond go;

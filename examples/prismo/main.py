@@ -505,11 +505,13 @@ def Foot(d):
 
     def watch():
         pos = int(d.music.transport.position() * 4) if d.music.playing else -1
-        return d.version, d.select is not None, pos, round(d._load_said, 2), sounding()
+        return d.version, d.select is not None, pos, round(d._load_said, 2), d.watch.late, sounding()
 
     def painter(surf, r, states):
         small = t.font("xs")
-        words(surf, small, f"{d._load_said * 100:.0f}%", r.right, r.bottom - 6, (0xff, 0x2d, 0x78) if d._load_said > .75 else dim(GREY, .8), -1)
+        late = d.watch.late                      # blocks that came late in the last second: what's heard as a crackle
+        words(surf, small, f"{late} late" if late else f"{d._load_said * 100:.0f}%", r.right, r.bottom - 6,
+              (0xff, 0x2d, 0x78) if late or d._load_said > .75 else dim(GREY, .8), -1)
         x, y = r.x, r.bottom - 6
         if d.music.playing:
             pygame.draw.polygon(surf, PAGE_TINT[MIX] if d.writing and d.hands else PAGE_TINT[CLOSE], [(x, y - 5), (x + 8, y), (x, y + 5)])

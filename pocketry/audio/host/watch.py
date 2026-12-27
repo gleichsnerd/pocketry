@@ -26,6 +26,7 @@ def _read(path, scale: float = 1.0) -> float:
 class Watch:
     def __init__(self, app, audio, what=lambda: ""):
         self.app, self.audio, self.what = app, audio, what
+        self.late = 0                          # blocks that broke up in the last second, for the screen
         self.path = app.user_dir / "perf.csv"
         self.at, self.frames, self.was = time.monotonic(), 0, self._counts()
         self.clocks = sorted(Path("/sys/devices/system/cpu/cpufreq").glob("policy*/scaling_cur_freq"))
@@ -56,13 +57,14 @@ class Watch:
     def frame(self) -> None:
         self.frames += 1
         now = time.monotonic()
-        if now - self.at < 1.0 or self.path is None:
+        if now - self.at < 1.0:
             return
         fps, self.frames, self.at = self.frames / (now - self.at), 0, now
         e, counts = self.audio.engine, self._counts()
         new, self.was = [a - b for a, b in zip(counts, self.was)], counts
+        self.late = max(new)
         load = e.load()
-        if load < .02 and not any(new):
+        if self.path is None or (load < .02 and not any(new)):
             return
         dear = sorted(((e.load(s.index), s.key) for s in e.slots), reverse=True)[:5]
         mhz = "/".join(f"{_read(c, 1000):.0f}" for c in self.clocks) or "0"

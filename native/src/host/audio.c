@@ -25,6 +25,8 @@
 #undef C
 #undef R
 
+#include "pk_threads.h"
+
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -51,6 +53,7 @@ typedef struct pk_audio {
     int channels; /* what the engine renders; main is the first two */
     int in_channels; /* 0 when the device was opened for playback only */
     atomic_uint late, gaps; /* blocks that took longer to make than they last; calls that came more than two blocks late */
+    int raised;             /* its thread has asked to be real-time */
     double last;            /* when the last call began (audio thread) */
     _Atomic float load; /* share of each period spent rendering, smoothed */
     atomic_uint callbacks;
@@ -99,6 +102,7 @@ static void tap_write(pk_audio *a, int k, const float *src, int nc, ma_uint32 fr
 
 static void on_data(ma_device *dev, void *out, const void *in, ma_uint32 frames) {
     pk_audio *a = (pk_audio *)dev->pUserData;
+    if (!a->raised) a->raised = 1, pk_thread_rt(); /* (miniaudio leaves it an ordinary thread, that anything may hold up) */
     if (!a->in_channels) in = NULL;
     double t0 = now_seconds();
     a->render(a->engine, (float *)out, (int)frames, a->channels, (const float *)in, a->in_channels);

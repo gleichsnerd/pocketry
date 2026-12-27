@@ -113,6 +113,8 @@ struct st_pool_s;
 typedef struct {
     pk_thread th[PK_WORKERS];
     int n;                 /* running */
+    pk_thread_id under;    /* the thread they run just under: whichever's rendering */
+    int placed;
     pk_mutex mu;
     pk_cond go;
     unsigned block;        /* under mu: counts blocks shared, what a sleeping worker waits on */
@@ -1391,7 +1393,6 @@ static inline void crew_pause(void) {
 static void *crew_main(void *arg) {
     pk_engine *e = (pk_engine *)arg;
     pk_crew *c = &e->crew;
-    pk_thread_rt();
     pk_fpmode mode = fp_flush();
     unsigned seen = 0;
     for (;;) {
@@ -1401,9 +1402,10 @@ static void *crew_main(void *arg) {
         seen = c->block;
         pk_unlock(&c->mu);
         if (quit) break;
-        while (atomic_load_explicit(&c->open, memory_order_acquire)) {
+        for (unsigned spins = 0; atomic_load_explicit(&c->open, memory_order_acquire);) {
             crew_take(e, atomic_load_explicit(&c->ticket, memory_order_acquire) >> 16);
             crew_pause();
+            if ((++spins & 1023u) == 0) pk_thread_yield(); /* in case it's this core the others are waiting for */
         }
     }
     fp_restore(mode);
@@ -1417,7 +1419,7 @@ static void crew_stop(pk_engine *e) {
     pk_cond_wake_all(&c->go);
     pk_unlock(&c->mu);
     for (int i = 0; i < c->n; i++) pk_thread_join(c->th[i]);
-    c->n = 0, c->quit = 0;
+    c->n = 0, c->quit = 0, c->placed = 0;
 }
 float pk_engine_sharing(pk_engine *e) {
     if (!e || !e->crew.n) return 0.f;
@@ -1452,6 +1454,7 @@ static int crew_begin(pk_engine *e) {
                 break;
             }
     if (places < 2) return 0;
+    if (!c->placed || !pk_thread_same(c->under, pk_thread_me())) c->under = pk_thread_me(), c->placed = 1, pk_thread_under(c->th, c->n);
     atomic_store_explicit(&c->open, 1, memory_order_release);
     pk_lock(&c->mu);
     c->block++;
@@ -1476,7 +1479,10 @@ static void crew_chunk(pk_engine *e, int n) {
     atomic_store_explicit(&c->finished, 0u, memory_order_relaxed);
     atomic_store_explicit(&c->ticket, c->round << 16 | (unsigned)count << 8, memory_order_release);
     crew_take(e, c->round);
-    while ((int)atomic_load_explicit(&c->finished, memory_order_acquire) < count) crew_pause(); /* only what's under way */
+    for (unsigned spins = 0; (int)atomic_load_explicit(&c->finished, memory_order_acquire) < count;) { /* only what's under way */
+        crew_pause();
+        if ((++spins & 1023u) == 0) pk_thread_yield();
+    }
     float alone = 1e-7f;
     for (int i = 0; i < count; i++) alone += c->cost[c->list[i]];
     const float ratio = (float)(pk_seconds() - t0) / alone;
