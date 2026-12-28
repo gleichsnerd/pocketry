@@ -10,7 +10,7 @@ from pathlib import Path
 from test_screens import AppCase
 from test_views import texts
 
-from pocketry.audio.ui.deep import DroneFace, DronePages, drone_pages
+from pocketry.prismo.drone_ui import DroneFace, DronePages, drone_pages
 from pocketry.core.input import InputEvent
 from pocketry.prismo import Prismo, PrismPages, prism_pages
 
@@ -21,7 +21,7 @@ class DeepViews(AppCase):
     def setUp(self):
         super().setUp()
         Prismo(self.audio)
-        for lib in ("pk_drone", "pk_prism"):
+        for lib in ("pk_prismo_instruments", "pk_prism"):
             self.audio.load_plugin(lib)
         self.audio.add("drone", "dr")
         self.audio.add("prism", "pr")
@@ -92,7 +92,7 @@ class DeepViews(AppCase):
             pick = pushed[0].props["on_pick"]
             pick(str(path))
             self.draw()
-            self.assertEqual(self.audio.drone_samples["dr:2"][1], 48)       # C3, from its name
+            self.assertEqual(self.app.service("prismo").drone.samples["dr:2"][1], 48)       # C3, from its name
             self.app.pop()
             self.draw()
             self.assertTrue(any("SAMPLE 2: C3 HUM" in t for t in texts(self.app.top.root)))
@@ -169,7 +169,8 @@ class Overflow(AppCase):
         that holds it. A repaint that misses the box must agree with a full
         redraw (self.draw checks), so both cut the spill at the box."""
         from pocketry.audio import ParamPages
-        for lib in ("pk_drone",):
+        Prismo(self.audio)
+        for lib in ("pk_prismo_instruments",):
             self.audio.load_plugin(lib)
         self.audio.add("drone", "dr")
         self.audio.backend.stop()

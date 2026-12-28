@@ -41,7 +41,7 @@ class BounceCase(unittest.TestCase):
         self.dir = Path(self._tmp.name)
         self.app = App("Test", self.dir / "app")
         a = self.audio = Audio(self.app, backend="null")
-        a.load_plugin("pk_string")
+        a.load_plugin("pk_prismo_instruments")
         for _lib in ("pk_grain", "pk_osc", "pk_fx"):
             a.load_plugin(_lib)
         a.add("string", "low", 0)

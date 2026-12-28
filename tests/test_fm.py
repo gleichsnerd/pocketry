@@ -1,4 +1,4 @@
-"""The `fm` module (native/src/pk_fm.c), tested by measuring what it plays:
+"""The `fm` module (prismo-instruments/src/fm.c), tested by measuring what it plays:
 pitch, harmonic and inharmonic ratios, brightness against AMOUNT, the six
 topologies, FADE, DETUNE, velocity, stability. No NumPy.
 python3 -m unittest discover -s tests -v
@@ -27,7 +27,7 @@ TOPOLOGIES = ("STACK", "TWIN", "FAN", "BRANCH", "ORGAN", "LOOP")
 
 def fm(**controls):
     e = Engine(SR, 1024)
-    e.load_plugin("pk_fm")
+    e.load_plugin("pk_prismo_instruments")
     store = ParamStore(e)
     store.register_slot(e.add("fm"))
     base = {"detune": 0.0, "feedback": 0.0, "fade": 20000.0}
@@ -65,7 +65,7 @@ def note(velocity=1.0, **controls):
 class FmTests(unittest.TestCase):
     def test_listed_with_named_topologies(self):
         e = Engine(SR)
-        self.assertEqual(e.load_plugin("pk_fm"), ["fm"])
+        self.assertIn("fm", e.load_plugin("pk_prismo_instruments"))
         spec = e.modules["fm"]
         self.assertTrue(spec.accepts_notes)
         topo = next(p for p in spec.params if p.id == "topology")

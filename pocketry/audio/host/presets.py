@@ -12,9 +12,9 @@ into any slot of that module, whatever the slot is called), the module's
 id, and for wavedraw its four drawings. It may also name a player to
 play it with ("player": {"kind": "ARPEGGIO", "type": "UPDOWN", ...}, as
 Prismo's preset converters write): the music service, if there is one, makes
-that the active player when the preset loads. Factory presets ship in
-pocketry/audio/presets/<module>/, or with the Binding that looks after the
-module (host/binding.py), and are read only; saving one under the
+that the active player when the preset loads. Factory presets come with
+the Binding that looks after the module (host/binding.py; Prismo's are in
+pocketry/prismo/presets/<module>/), and are read only; saving one under the
 same name makes your own copy, which is listed in its place.
 """
 from __future__ import annotations
@@ -28,7 +28,6 @@ from pathlib import Path
 
 from ...core.files import write_json_atomic
 
-FACTORY = Path(__file__).resolve().parent.parent / "presets"
 VERSION = 1
 
 
@@ -52,7 +51,7 @@ class Presets:
     def __init__(self, audio):
         self.audio = audio
         self.dir = audio.app.files.add_root("presets", audio.app.user_dir / "presets")
-        self.factory = [FACTORY]  # folders of presets that ship, each with a folder a module
+        self.factory = []  # folders of presets that ship, each with a folder a module
         self.version = 0          # bumps on save and delete, for views to watch
         self.snapshots: dict = {}  # slot key -> {"A": values, "B": values}: SoundLab's two sounds to morph
         # f(slot_key, doc) after each load: the music service starts a preset's "player" (an arpeggio ...)

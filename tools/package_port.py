@@ -123,7 +123,7 @@ def app_source(app: Path) -> str:
 
 
 def detect_plugins(app: Path) -> set | None:
-    """Module libraries the app loads by name, such as {"pk_fm"}. None if a
+    """Module libraries the app loads by name, such as {"pk_osc"}. None if a
     load_plugin call is given something other than a plain string: then the
     package carries them all, to be safe."""
     text = app_source(app)

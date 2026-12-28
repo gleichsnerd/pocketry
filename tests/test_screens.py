@@ -115,6 +115,14 @@ class AppCase(unittest.TestCase):
         return out
 
 
+class PrismoCase(AppCase):
+    """The same, with Prismo in it: its instruments, their presets and the drone's samples."""
+    def setUp(self):
+        super().setUp()
+        from pocketry.prismo import Prismo
+        self.prismo = Prismo(self.audio)
+
+
 class ParamPagesTests(AppCase):
     def test_bars_adjust_move_reset_and_fine(self):
         app = self.app

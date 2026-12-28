@@ -20,12 +20,11 @@ Libraries built, one per instrument so an app ships only what it plays:
   libpk_kit     Prismo's drums               (native/src/prismo over prismo-kit/ and prismo-sampler/)
   libpk_prism   the Prism synth              (native/src/prismo over prismo-engine/, its own package)
   libpk_osc     the oscillator instrument
-  libpk_string  the plucked-string instrument
-  libpk_fm      the FM instrument
   libpk_fx      filter, delay and reverb     (native/src/effects)
   libpk_prismo_fx  Prismo's effects          (native/src/prismo over prismo-engine/)
+  libpk_prismo_instruments  harp, hurdy-gurdy, drone, FM ... (native/src/prismo over prismo-instruments/)
 
-The four over Prismo's engines (pk_prism, pk_prismo_fx, pk_sampled, pk_kit) are
+The five over Prismo's engines (pk_prism, pk_prismo_fx, pk_prismo_instruments, pk_sampled, pk_kit) are
 GPL-3.0-or-later; --without-prismo leaves them out.
 """
 from __future__ import annotations
@@ -145,6 +144,10 @@ def main() -> None:
     pk, ps = ROOT / "prismo-kit", ROOT / "prismo-sampler"
     prismo += [("pk_sampled", [src / "prismo" / "sampled.c"] + sorted((ps / "src").glob("*.c")),
               ["-I", str(ps / "include")], math + threads, True)]
+    # the harp, the hurdy-gurdy, the drone and the rest are Prismo Instruments
+    pi = ROOT / "prismo-instruments"
+    prismo += [("pk_prismo_instruments", [src / "prismo" / "instruments.c"] + sorted((pi / "src").glob("*.c")),
+              ["-I", str(pi / "include")], math, True)]
     jobs += [("pk_mpc", [src / "mpc" / "mpc.c"], ["-std=gnu11"], math + (["-ldl"] if args.target.startswith("linux") else []), True)]
     prismo += [("pk_kit", [src / "prismo" / "kit.c"] + sorted((pk / "src").glob("*.c")) + sorted((ps / "src").glob("*.c")),
               ["-I", str(pk / "include"), "-I", str(ps / "include")], math + threads, True)]

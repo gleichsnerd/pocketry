@@ -41,7 +41,7 @@ def rig(*modules, **params):
     e = Engine(SR, 1024)
     for _lib in ("pk_grain", "pk_osc", "pk_fx"):
         e.load_plugin(_lib)
-    e.load_plugin("pk_string")
+    e.load_plugin("pk_prismo_instruments")
     store = ParamStore(e)
     for m in modules:
         store.register_slot(e.add(m))

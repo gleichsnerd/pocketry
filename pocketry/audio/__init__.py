@@ -6,13 +6,14 @@
   sequencing/   the transport, the step sequencer and the Music service
   ui/           the components that show and play all of the above
 
-The instruments and effects themselves are C modules, one library each
-(native/src/instruments, native/src/effects), loaded by name:
+The instruments and effects themselves are C modules in libraries of their
+own (native/src/instruments, native/src/effects), loaded by name. Prismo's
+are in pocketry.prismo.
 
     from pocketry.audio import Audio, Music
     audio = Audio(app)
-    audio.load_plugin("pk_fm")
-    audio.add("fm")
+    audio.load_plugin("pk_osc")
+    audio.add("osc")
     music = Music(app)                    # only if the app wants a sequencer
 
 Needs the native libraries (python3 tools/build_native.py). Builds on
@@ -36,12 +37,11 @@ from .host.kit import build_kit, chop, pad_id  # noqa: F401
 from .ui.browser import SampleBrowser, SampleOverview  # noqa: F401
 from .ui.tape import TapeDeck, TapeKnobs, TapeView  # noqa: F401
 from .ui.players import PlayerKnobs, PlayerView, SketchPad, TunerView  # noqa: F401
-from .ui.faces import MooView, VoiceHead  # noqa: F401
+from .ui.faces import VoiceHead  # noqa: F401
 from .ui.presets import PresetBrowser, SoundLab  # noqa: F401
 from .ui.tracker import TrackerView  # noqa: F401
 from .host.packs import Pack, PackItem  # noqa: F401
-from .ui.packs import PackBrowser, set_song_from, use_in_drone, use_loop, use_midi, use_oneshot, use_starter  # noqa: F401
-from .ui.deep import DroneFace, DronePages, drone_pages  # noqa: F401
+from .ui.packs import PackBrowser, set_song_from, use_loop, use_midi, use_oneshot, use_starter  # noqa: F401
 from .ui.arrange import LockLane, SessionGrid, SongTimeline  # noqa: F401
 from .ui.perform import CpuView, KeysView, PunchPads, ScaleLockView, TuningView  # noqa: F401
 from .host.tuning import Mapping, Tuning  # noqa: F401
@@ -49,8 +49,7 @@ from .ui.modmatrix import MacroKnobs, ModMatrixView  # noqa: F401
 from .host.modmatrix import ModMatrix, Route  # noqa: F401
 from .host.native import MOD_SOURCES  # noqa: F401
 from .host.presets import Preset, Presets  # noqa: F401
-from .ui.creatures import (ChipFace, CritterView, FrogsView, GooseView, OrganView, StruckView,  # noqa: F401
-                           WaveDrawEditor, WavetableView)
+from .ui.creatures import CritterView, WaveDrawEditor, WavetableView  # noqa: F401
 from .host.wavetables import factory_tables  # noqa: F401
 from .ui.sampler import KitPads, MultiSampleView, PadKnobs, SamplerView, pick_pad, picked_pad  # noqa: F401
 from .host.multisample import Zone, root_from_name  # noqa: F401
@@ -70,7 +69,7 @@ __all__ = ["Audio", "Engine", "NativeError", "ParamStore", "Mixer", "Strip", "fa
            "dice_velocity", "dice_rhythm", "COMPONENTS", "DIRECTIONS", "GROOVES", "PATTERNS",
            "SongEntry", "Pitch", "Tuner", "detect", "Tape", "TAPE_STYLES",
            "PLAYERS", "Arpeggio", "Endless", "Finger", "Hold", "Sketch", "Tombola",
-           "TapeDeck", "TapeKnobs", "TapeView", "PlayerKnobs", "PlayerView", "SketchPad", "TunerView", "MooView", "VoiceHead",
-           "GooseView", "FrogsView", "ChipFace", "CritterView", "OrganView", "StruckView", "WaveDrawEditor", "PresetBrowser", "Preset", "Presets", "PunchPads", "MultiSampleView", "Zone", "root_from_name",
+           "TapeDeck", "TapeKnobs", "TapeView", "PlayerKnobs", "PlayerView", "SketchPad", "TunerView", "VoiceHead",
+           "CritterView", "WaveDrawEditor", "PresetBrowser", "Preset", "Presets", "PunchPads", "MultiSampleView", "Zone", "root_from_name",
            "ModMatrixView", "ModMatrix", "Route", "MOD_SOURCES", "WavetableView", "factory_tables",
            "ScaleLockView", "TuningView", "CpuView", "TrackerView", "SoundLab", "KeysView", "SongTimeline", "FillPad", "MacroKnobs", "ChainRow", "LockLane", "SessionGrid", "Tuning", "Mapping", "snap", "fold", "scale_notes"]

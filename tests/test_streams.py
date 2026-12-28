@@ -32,7 +32,7 @@ class Rig:
         test.addCleanup(self.e.close)
         if pool:
             self.e.stream_pool(pool)
-        self.e.load_plugin("pk_drone")
+        self.e.load_plugin("pk_prismo_instruments")
         self.p = ParamStore(self.e)
         self.slot = self.e.add("drone", "d")
         self.p.register_slot(self.slot)
@@ -151,10 +151,10 @@ class EngineStreams(unittest.TestCase):
             e.stream_add(Path(self.tmp.name) / "missing.f32", 100, 0)
 
 
-from test_screens import AppCase  # noqa: E402
+from test_screens import PrismoCase  # noqa: E402
 
 
-class AppStreams(AppCase):
+class AppStreams(PrismoCase):
     def wav(self, d, name, seconds, stereo=False, hz=220.0):
         path = Path(d) / name
         n = int(seconds * SR)
@@ -180,38 +180,38 @@ class AppStreams(AppCase):
             self.assertAlmostEqual(raw[i], want, places=3)          # the two sides mixed
 
     def test_long_sounds_stream_short_ones_dont(self):
-        self.audio.load_plugin("pk_drone")
+        self.audio.load_plugin("pk_prismo_instruments")
         self.audio.add("drone", "dr")
         with tempfile.TemporaryDirectory() as d:
             short = self.wav(d, "short.wav", 2.0)
             long = self.wav(d, "long.wav", 12.0)
-            self.audio.load_drone_sample("dr", short, 1)
-            self.assertNotIn("dr:1", self.audio._drone_streams)
-            self.assertEqual(self.audio.load_drone_sample("dr", long, 2), 57)   # root by ear, from the start
-            sid = self.audio._drone_streams["dr:2"]
+            self.prismo.drone.load_sample("dr", short, 1)
+            self.assertNotIn("dr:1", self.prismo.drone.streams)
+            self.assertEqual(self.prismo.drone.load_sample("dr", long, 2), 57)   # root by ear, from the start
+            sid = self.prismo.drone.streams["dr:2"]
             self.assertIn(sid, self.audio.streams.open_streams)
             cache = self.audio.streams.cache_path(long)
             self.assertTrue(cache.exists())
             self.assertEqual(cache.stat().st_size, 12 * SR * 4)
             slot = self.audio.engine.slot("dr").index
             self.assertAlmostEqual(self.audio.engine.readout(slot, 11), 12.0, places=2)
-            self.audio.load_drone_sample("dr", long, 2)             # again: the old stream goes
-            self.assertNotIn(sid, self.audio.streams.open_streams) if self.audio._drone_streams["dr:2"] != sid else None
+            self.prismo.drone.load_sample("dr", long, 2)             # again: the old stream goes
+            self.assertNotIn(sid, self.audio.streams.open_streams) if self.prismo.drone.streams["dr:2"] != sid else None
             self.assertEqual(len(self.audio.streams.open_streams), 1)
-            self.audio.load_drone_sample("dr", short, 2)            # a short one in its place: no streams left
+            self.prismo.drone.load_sample("dr", short, 2)            # a short one in its place: no streams left
             self.assertEqual(self.audio.streams.open_streams, {})
-            self.audio.load_drone_sample("dr", short, 3, stream=True)
-            self.assertIn("dr:3", self.audio._drone_streams)
-            dumped = self.audio._dump_drone_samples()
-            self.audio._load_drone_samples(dumped)                  # the project, again
-            self.assertIn("dr:3", self.audio._drone_streams)
+            self.prismo.drone.load_sample("dr", short, 3, stream=True)
+            self.assertIn("dr:3", self.prismo.drone.streams)
+            dumped = self.prismo.drone.dump()
+            self.prismo.drone.load(dumped)                  # the project, again
+            self.assertIn("dr:3", self.prismo.drone.streams)
 
 
 if __name__ == "__main__":
     unittest.main()
 
 
-class SamplerStreams(AppCase):
+class SamplerStreams(PrismoCase):
     """The sampler and the multisampler streaming long sounds."""
 
     def setUp(self):

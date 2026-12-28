@@ -18,13 +18,13 @@ sys.path.insert(0, str(HERE))
 from pocketry.audio import SoundLab  # noqa: E402
 from pocketry.core.input import InputEvent  # noqa: E402
 from pocketry.core.ui import Screen  # noqa: E402
-from test_screens import AppCase  # noqa: E402
+from test_screens import PrismoCase  # noqa: E402
 
 
-class Lab(AppCase):
+class Lab(PrismoCase):
     def setUp(self):
         super().setUp()
-        self.audio.load_plugin("pk_chip")
+        self.audio.load_plugin("pk_prismo_instruments")
         self.audio.add("chip", "chip")
         self.p = self.audio.params
         self.pre = self.audio.presets

@@ -10,13 +10,13 @@ import unittest
 import wave
 from pathlib import Path
 
-from test_screens import AppCase
+from test_screens import PrismoCase
 from test_views import texts
 
 from pocketry.audio import Music
 from pocketry.audio.host.packs import Pack, key_fits, parse_bpm, parse_key
 from pocketry.audio.sequencing import smf
-from pocketry.audio.ui.packs import (PackBrowser, set_song_from, use_in_drone, use_loop, use_midi, use_oneshot,
+from pocketry.audio.ui.packs import (PackBrowser, set_song_from, use_loop, use_midi, use_oneshot,
                                      use_starter)
 
 SR = 48000
@@ -97,7 +97,7 @@ class Names(unittest.TestCase):
             self.assertEqual(pack.query(text="rain")[0].name, "NB Rain Room")
 
 
-class Using(AppCase):
+class Using(PrismoCase):
     def setUp(self):
         super().setUp()
         self.music = Music(self.app)
@@ -115,16 +115,16 @@ class Using(AppCase):
         self.assertEqual(self.audio.params[f"{track.slot}.mode"].value, 1)    # sliced onto pads
         self.assertEqual(len(made), 2)                                        # and its MIDI, on a synth
         midi_track = made[1]
-        self.assertEqual(self.audio.engine.slot(midi_track.slot).module.id, "osc")
+        self.assertEqual(self.audio.engine.slot(midi_track.slot).module.id, "prism")
         self.assertGreater(sum(1 for s in midi_track.steps if s.on), 4)
 
     def test_oneshot_texture_midi(self):
         slot = use_oneshot(self.audio, self.by["NB Keys OneShot C3"])
         self.assertEqual(self.audio.params[f"{slot}.root"].value, 48)          # C3 from its name
         self.assertEqual(self.audio.params[f"{slot}.mode"].value, 0)
-        dr = use_in_drone(self.audio, self.by["NB Rain Room"], which=2)
+        dr = self.prismo.drone.play(self.by["NB Rain Room"].path, which=2)
         self.assertEqual(self.audio.params[f"{dr}.s2_type"].value, 8)        # SAMPLE 2
-        self.assertIn(f"{dr}:2", self.audio.drone_samples)
+        self.assertIn(f"{dr}:2", self.prismo.drone.samples)
         tracks = use_midi(self.music, self.by["NB Chord Loop Am 90bpm"].midi)
         self.assertTrue(tracks)
 

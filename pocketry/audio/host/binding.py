@@ -28,6 +28,7 @@ from pathlib import Path
 
 class Binding:
     modules: tuple = ()                 # the module ids it looks after
+    libraries: dict = {}                # others it can supply: module id -> the library it's in (Audio.need)
     project_part: str | None = None     # its name in project files; None: it keeps nothing there
     presets: Path | None = None         # a folder of factory presets, with a folder for each module
 
@@ -51,6 +52,11 @@ class Binding:
     def send_wavetable(self, slot, osc: str, buf, count: int, rate: float) -> None:
         """Give oscillator `osc` a table packed by host/wavetables.py."""
         self.audio.engine.load_sample(slot.index, buf, count, rate)
+
+    def uses_for(self, path) -> list:
+        """What its modules could do with a sound file, for a menu (PackBrowser's):
+        pairs of a label and a function that does it and says what it did."""
+        return []
 
     def held_samples(self) -> list:
         """The Samples its slots play, to be let go when Audio closes."""

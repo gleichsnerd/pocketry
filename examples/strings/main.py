@@ -111,7 +111,7 @@ def StringView(height: int = 96):
 def build(engine, params):
     """The instrument, on any engine: the app's, or an offline one."""
     engine.load_plugin("pk_fx")
-    engine.load_plugin("pk_string")
+    engine.load_plugin("pk_prismo_instruments")
     for module in CHAIN:
         params.register_slot(engine.add(module)) if params else engine.add(module)
 

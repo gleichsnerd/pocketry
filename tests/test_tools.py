@@ -46,13 +46,13 @@ class PackageTests(unittest.TestCase):
 
     def test_only_the_module_libraries_an_app_loads_are_shipped(self):
         native = ROOT / "pocketry" / "audio" / "_native" / "linux-aarch64"
-        if not any(native.glob("libpk_string.*")):
+        if not any(native.glob("libpk_prismo_instruments.*")):
             self.skipTest("no handheld build present (python3 tools/build_native.py --target linux-aarch64)")
         path, log = package("strings", "Strings")
-        self.assertIn("modules: pk_fx, pk_string", log)
+        self.assertIn("modules: pk_fx, pk_prismo_instruments", log)
         with zipfile.ZipFile(path) as z:
             libs = sorted(n.rsplit("/", 1)[1] for n in z.namelist() if "_native" in n)
-        self.assertEqual(libs, ["libpk_audio.so", "libpk_fx.so", "libpk_string.so", "libpocketry.so"])
+        self.assertEqual(libs, ["libpk_audio.so", "libpk_fx.so", "libpk_prismo_instruments.so", "libpocketry.so"])
         with tempfile.TemporaryDirectory() as d:  # a name the packager cannot read: ship them all
             app = Path(d) / "dyn"
             app.mkdir()

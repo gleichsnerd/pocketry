@@ -12,7 +12,8 @@ with it:
              song's tempo (`use_loop`); its MIDI onto a track too
   ONE-SHOTS  onto the keys of a new sampler (`use_oneshot`)
   MIDI       onto a track (`use_midi`)
-  TEXTURES   and any sound: into a drone's SAMPLE 1-4 (`use_in_drone`)
+  TEXTURES   and any sound: what the app's Bindings offer (Prismo's: into
+             a drone)
   STARTERS   the lot: every stem sliced onto its track, the MIDI onto
              tracks of their own, the song at its tempo (`use_starter`)
 
@@ -22,7 +23,6 @@ The `use_*` functions work without the screen.
 """
 from __future__ import annotations
 
-
 from ...core.ui import List, Menu, Screen, Tabs, Text, component, use_app, use_effect, use_ref, use_state
 from ..host.packs import SHARP_NAMES, Pack
 from .views import use_audio
@@ -31,17 +31,8 @@ KINDS = [("ALL", None), ("LOOPS", "loop"), ("ONE-SHOTS", "oneshot"), ("MIDI", "m
          ("STARTERS", "starter")]
 
 
-def _ensure(audio, lib: str) -> None:
-    if lib not in getattr(audio, "_loaded_plugins", set()):
-        try:
-            audio.load_plugin(lib)
-        except Exception:  # noqa: BLE001 -- already loaded
-            pass
-        audio.__dict__.setdefault("_loaded_plugins", set()).add(lib)
-
-
 def _new_slot(audio, module: str, base: str) -> str:
-    _ensure(audio, f"pk_{module}")
+    audio.need(module)
     taken = {s.key for s in audio.engine.slots}
     key, n = base, 2
     while key in taken:
@@ -92,18 +83,6 @@ def use_oneshot(audio, item, slot: str | None = None) -> str:
         root = found.nearest if found is not None else 60
     audio.params.set(f"{slot}.mode", 0)
     audio.params.set(f"{slot}.root", root)
-    return slot
-
-
-def use_in_drone(audio, item, slot: str | None = None, which: int = 1) -> str:
-    """Any sound into a drone's SAMPLE `which`, that source set to play it."""
-    if slot is None:
-        drones = [s.key for s in audio.engine.slots if s.module.id == "drone"]
-        slot = drones[0] if drones else _new_slot(audio, "drone", "drone")
-    audio.load_drone_sample(slot, item.path, which)
-    audio.params.set(f"{slot}.s{which}_type", 6 + which)
-    if audio.params[f"{slot}.s{which}_level"].value <= 0:
-        audio.params.set(f"{slot}.s{which}_level", 0.6)
     return slot
 
 
@@ -194,7 +173,7 @@ def PackBrowser(folder):
         if was is not None and was[0] == it.path:
             return  # A again: stopped
         if "_preview" not in {s.key for s in audio.engine.slots}:
-            _ensure(audio, "pk_sampler")
+            audio.need("sampler")
             audio.add("sampler", "_preview")
         audio.load_sample("_preview", it.path)
         p = audio.params
@@ -226,8 +205,8 @@ def PackBrowser(folder):
                 choices.append(("Onto a track", lambda: done(_tracks(use_midi(music, it.path)), music)))
             if it.kind in ("oneshot", "texture", "loop", "starter"):
                 choices.append(("Across the keys", lambda: done(f"in {use_oneshot(audio, it)}")))
-                choices += [(f"Into the drone (sample {k})", lambda k=k: done(f"in {use_in_drone(audio, it, which=k)}"))
-                            for k in (1, 2)]
+                for binding in {id(b): b for b in audio.bindings.values()}.values():
+                    choices += [(label, lambda use=use: done(use())) for label, use in binding.uses_for(it.path)]
             if (it.bpm or it.key) and music:
                 choices.append(("Set the song from it", lambda: done(set_song_from(music, it))))
         app.push(Menu("Use it", choices, dismiss="before"))

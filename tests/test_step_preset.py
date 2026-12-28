@@ -19,13 +19,13 @@ from pocketry.audio import Music, StepPreset  # noqa: E402
 from pocketry.audio.sequencing.sequencer import Step  # noqa: E402
 from pocketry.core.input import InputEvent  # noqa: E402
 from pocketry.core.ui import Screen  # noqa: E402
-from test_screens import AppCase  # noqa: E402
+from test_screens import PrismoCase  # noqa: E402
 
 
-class StepPresetTests(AppCase):
+class StepPresetTests(PrismoCase):
     def setUp(self):
         super().setUp()
-        self.audio.load_plugin("pk_struck")
+        self.audio.load_plugin("pk_prismo_instruments")
         self.audio.add("struck", "bars")
         self.music = Music(self.app, bpm=120.0)
         self.track = self.music.add_track("bars", slot="bars", note=72)

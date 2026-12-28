@@ -76,7 +76,8 @@ class DependencyTests(unittest.TestCase):
 
     def test_audio_names_none_of_prismos_modules(self):
         """The audio layer is anyone's: what Prismo's need of it goes through a Binding."""
-        ids = {"prism", "sampled", "pk_prism", "pk_kit", "pk_sampled", "pk_prismo_fx"}
+        ids = {"prism", "sampled", "pk_prism", "pk_kit", "pk_sampled", "pk_prismo_fx", "pk_prismo_instruments", "drone_samples",
+               "gurdy", "carnyx", "shawm", "positive", "goose", "frogs", "moo", "struck"}
         for path in sorted((ROOT / "pocketry" / "audio").rglob("*.py")):
             said = {n.value for n in ast.walk(ast.parse(path.read_text())) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
             self.assertEqual(said & ids, set(), path.relative_to(ROOT))

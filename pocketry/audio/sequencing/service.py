@@ -367,11 +367,10 @@ class Music:
             for k, td in enumerate(song["tracks"]):
                 engine = td.get("engine", "chip")
                 key = td["name"].lower()
-                if engine not in audio.engine.modules:
-                    try:
-                        audio.load_plugin(f"pk_{engine}")
-                    except Exception as exc:  # noqa: BLE001 - a library this build lacks
-                        raise ValueError(f"no {engine} engine here: {exc}") from None
+                try:
+                    audio.need(engine)
+                except Exception as exc:  # noqa: BLE001 - a library this build lacks
+                    raise ValueError(f"no {engine} engine here: {exc}") from None
                 if not audio.engine.has_slot(key):
                     audio.add(engine, key, k % 8)
                 elif audio.engine.slot(key).module.id != engine:

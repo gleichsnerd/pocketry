@@ -6,6 +6,38 @@ release is the tag of the same name (`v0.26.0`). Until 1.0:
 - **0.26.0 to 0.26.1** only fixes things. An app moves up as it is.
 - **0.26 to 0.27** adds things, and may change or remove some. What an app has to do about it is under "Moving up".
 
+## 0.28.0 (2026-12-28)
+
+Twenty-two of Pocketry's instruments are Prismo's now. They live in Prismo as [Prismo
+Instruments](prismo-instruments), sound exactly as they did, and are played through `pocketry.prismo`.
+
+### Moving up from 0.27
+
+For an app that plays `bowed`, `brass`, `carnyx`, `chip`, `digital`, `drone`, `field`, `fm`, `forge`, `frogs`, `goose`,
+`gurdy`, `harp`, `moo`, `organ`, `pipes`, `positive`, `shawm`, `string`, `struck`, `tube` or `vocoder`:
+
+- One library has them all: `load_plugin("pk_fm")` and the others become `load_plugin("pk_prismo_instruments")`. The
+  modules' own names and controls are the same, so projects and presets open as they were.
+- Their factory presets come with a `Prismo(audio)`, and so do the drone's samples: `audio.load_drone_sample` is
+  `prismo.drone.load_sample`, and `use_in_drone(audio, item)` is `prismo.drone.play(item.path)`.
+- `MooView`, `GooseView`, `FrogsView`, `ChipFace`, `OrganView`, `StruckView`, `DroneFace`, `DronePages` and
+  `drone_pages` come from `pocketry.prismo`.
+- They are GPL-3.0-or-later, and so is a package with `libpk_prismo_instruments` in it. A build
+  `--without-prismo` doesn't have them.
+
+Build the native libraries again.
+
+### Added
+
+- `audio.need(module)` loads the library a module is in, if it isn't loaded.
+- `Binding.libraries`, the modules a layer can supply and where they are, and `Binding.uses_for`, what it can do with a
+  sound file, for the pack browser's menu.
+
+### Removed
+
+- `pk_wave.h`, the waveguide pieces only those instruments used (`prismo-instruments/src/wave.h`), and
+  `tools/make_factory_presets.py`: the presets are kept in Prismo, as files.
+
 ## 0.27.0 (2026-12-28)
 
 Prismo has a layer of its own. `pocketry.audio` is the sound card, the mixer, modules, MIDI, samples and sequencing,

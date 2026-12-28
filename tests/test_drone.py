@@ -1,4 +1,4 @@
-"""Drone: the drone maker (pk_drone) -- its sources, grains and freeze,
+"""Drone: the drone maker (prismo-instruments/src/drone.c) -- its sources, grains and freeze,
 comb, LFOs, sixteen beds, tape, delay and reverb."""
 import ctypes as C
 import math
@@ -177,30 +177,30 @@ if __name__ == "__main__":
     unittest.main()
 
 
-from test_screens import AppCase  # noqa: E402
+from test_screens import PrismoCase  # noqa: E402
 
 
-class DroneInTheApp(AppCase):
+class DroneInTheApp(PrismoCase):
     def test_a_sample_found_by_ear_kept_with_the_project(self):
         import tempfile
         import wave
         import array
         from pathlib import Path
-        self.audio.load_plugin("pk_drone")
+        self.audio.load_plugin("pk_prismo_instruments")
         self.audio.add("drone", "dr")
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "hum.wav"
             pcm = array.array("h", (int(12000 * math.sin(2 * math.pi * 220.0 * i / SR)) for i in range(SR)))
             with wave.open(str(path), "wb") as w:
                 w.setnchannels(1), w.setsampwidth(2), w.setframerate(SR), w.writeframes(pcm.tobytes())
-            self.assertEqual(self.audio.load_drone_sample("dr", path, 2), 57)          # heard: A3
-            self.assertEqual(self.audio.load_drone_sample("dr", path, 3, root=60), 60)
+            self.assertEqual(self.prismo.drone.load_sample("dr", path, 2), 57)          # heard: A3
+            self.assertEqual(self.prismo.drone.load_sample("dr", path, 3, root=60), 60)
             with self.assertRaises(ValueError):
-                self.audio.load_drone_sample("dr", path, 5)
-            dumped = self.audio._dump_drone_samples()
+                self.prismo.drone.load_sample("dr", path, 5)
+            dumped = self.prismo.drone.dump()
             self.assertEqual(sorted(dumped), ["dr:2", "dr:3"])
-            self.audio.drone_samples.clear()
-            self.audio._load_drone_samples({"dr:2": {"path": str(path), "root": 57}})
-            self.assertEqual(self.audio.drone_samples["dr:2"][1], 57)
+            self.prismo.drone.samples.clear()
+            self.prismo.drone.load({"dr:2": {"path": str(path), "root": 57}})
+            self.assertEqual(self.prismo.drone.samples["dr:2"][1], 57)
             slot = self.audio.engine.slot("dr").index
             self.assertAlmostEqual(self.audio.engine.readout(slot, 11), 1.0, places=2)

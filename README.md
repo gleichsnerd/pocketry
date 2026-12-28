@@ -48,7 +48,7 @@ TrimUI Brick Pro. See "What has and hasn't been tested" below, and
 | Mixer | `native/src/host/engine.c`, `audio/host/mixer.py` | 8 channels and 2 send buses with strips (level, pan, mute, solo, sends, output), a master chain, and separate outputs for an external mixer |
 | Control surfaces | `audio/host/surface.py` | MIDI controllers drive the strips, with feedback to motor faders and lights: a generic 8-fader layout and Mackie Control |
 | Module ABI | `native/include/pocketry.h`, `pk_voice.h` | One C struct per module; any library exporting `pk_module_entry` plugs in. Notes arrive as timed events; `pk_voice.h` helps with voices and envelopes |
-| Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `string` (`pk_string`, 8-voice plucked-string model: TENSION, DECAY, DETUNE, IMPULSE), `fm` (`pk_fm`, 8-voice four-operator FM: AMOUNT, FREQUENCY, six TOPOLOGY wirings, DETUNE, FEEDBACK, FADE), `sampler` (`pk_sampler`, 8 voices: a sample across the keys with loops, or a kit of 16 pads), `multi` (`pk_multi`, the multisampler: many recordings across the keys and velocities), `wavetable` (`pk_wavetable`: wavetable WAVs, band-limited per octave, unison), `prism` (`pk_prism`: [Prismo Engine](prismo-engine), its own package, played through its public API by `native/src/prismo/prism.c`: three wavetable/sample/granular/spectral oscillators, sub, noise, two filters, envelopes, LFOs, macros, a 64-route mod matrix and a twelve-slot effects rack; also usable on its own from C or Python), `kit` (`pk_kit`: [Prismo Kit](prismo-kit)'s sixteen synthesized drum pads on notes 36 to 51, each with its tune, decay, tone, snap, filter, drive, level and pan, `p1_tune` to `p16_choke`), `sampled` (`pk_sampled`: [Prismo Sampler](prismo-sampler), recordings mono or stereo by key and strength, given with `pocketry.prismo.recorded.load_zones`; `load_layers` gives `kit` recordings of its own), `drone` (`pk_drone`: four sources a key, grains and freeze, sixteen ambience beds, its own reverb), and nineteen more, listed under [More engines](#more-engines) |
+| Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `sampler` (`pk_sampler`, 8 voices: a sample across the keys with loops, or a kit of 16 pads), `multi` (`pk_multi`, the multisampler: many recordings across the keys and velocities), `wavetable` (`pk_wavetable`: wavetable WAVs, band-limited per octave, unison), `prism` (`pk_prism`: [Prismo Engine](prismo-engine), its own package, played through its public API by `native/src/prismo/prism.c`: three wavetable/sample/granular/spectral oscillators, sub, noise, two filters, envelopes, LFOs, macros, a 64-route mod matrix and a twelve-slot effects rack; also usable on its own from C or Python), `kit` (`pk_kit`: [Prismo Kit](prismo-kit)'s sixteen synthesized drum pads on notes 36 to 51, each with its tune, decay, tone, snap, filter, drive, level and pan, `p1_tune` to `p16_choke`), `sampled` (`pk_sampled`: [Prismo Sampler](prismo-sampler), recordings mono or stereo by key and strength, given with `pocketry.prismo.recorded.load_zones`; `load_layers` gives `kit` recordings of its own), [Prismo Instruments](prismo-instruments)' twenty-two, all in `pk_prismo_instruments` (`string`, a plucked string; `fm`, four operators; `drone`; harp, hurdy-gurdy, horns, organs, drums and animals), and the rest of [More engines](#more-engines) |
 | Effects | `native/src/effects/` | `pk_fx`: `filter`, `delay`, `reverb`, `comp` (compressor), `drive` (SOFT, HARD, FOLD), `chorus`, `transient` (drum envelope: attack, gain, release, timing), `amp` (for an input), `master_out` (drive with release), `click` (the metronome), `limiter` (lookahead, for the master chain). `pk_fxbox`: nine character effects, listed under [More engines](#more-engines). `pk_tape`: the four-track tape. `pk_fxtime`: looper, harmonizer, shimmer, grain delay, and the punch-in effects |
 | Modulation | `native/include/pk_voice.h`, `native/src/host/engine.c`, `audio/host/modmatrix.py` | A shared ADSR envelope for every note engine, four engine LFOs that can move any control of any module or a note engine's pitch, and a 16-route mod matrix (velocity, key, pressure, random, bend, mod wheel, LFOs ... to any control) |
 | Audio in and out | `native/src/host/audio.c`, `audio/host/device.py` | The sound card's callback runs the engine in C (ALSA, PulseAudio, CoreAudio, WASAPI), with the input in the same callback. Python fallbacks, recording the output or the input |
@@ -83,10 +83,12 @@ prismo.load_sample("lead", "b", "samples/choir.wav")
 | Area | Module | What it does |
 |---|---|---|
 | Service | `prismo/service.py` | `Prismo(audio)`: a Prism's samples, noise, drawn LFOs and impulse responses, kept with projects and presets, and the device profile's limits |
-| Adapters | `native/src/prismo/` | `prism` (`pk_prism`), `kit` (`pk_kit`), `sampled` (`pk_sampled`) and the effects (`pk_prismo_fx`), each over the package it plays |
+| Drone | `prismo/drone.py` | `prismo.drone`: the samples a `drone` plays, kept with projects |
+| Adapters | `native/src/prismo/` | `prism` (`pk_prism`), `kit` (`pk_kit`), `sampled` (`pk_sampled`), the instruments (`pk_prismo_instruments`) and the effects (`pk_prismo_fx`), each over the package it plays |
 | Effects | `native/src/prismo/fx.c` | The fifteen of Prismo's rack, the same code the DAW's tracks play: `prismo_reverb`, `_hall`, `_delay`, `_chorus`, `_flanger`, `_phaser`, `_dimension`, `_freqshift`, `_convolve`, `_comp` (the DAW's Glue), `_multiband`, `_eq`, `_distortion`, `_filter`, `_utility`, and `prismo_limiter`. Times in ms, pitches in Hz and levels in dB, then MIX, LO CUT and HI CUT |
 | Recordings | `prismo/recorded.py`, `prismo/instruments.py` | Zones for `sampled` and layers for `kit`; SoundFonts, SFZ and MPC programs |
-| Components | `prismo/ui.py` | PrismFace, PrismPages |
+| Components | `prismo/ui.py`, `prismo/drone_ui.py`, `prismo/faces.py` | PrismFace, PrismPages, DroneFace, DronePages; MooView, GooseView, FrogsView, ChipFace, OrganView, StruckView |
+| Presets | `prismo/presets/` | Factory sounds, a folder a module |
 
 A layer of your own that looks after modules the same way subclasses `Binding` (`audio/host/binding.py`): it names
 its modules, and says what to load into one when it's added, saved or opened again.
@@ -225,7 +227,7 @@ MIDI). SELECT on a parameter starts MIDI learn. SELECT+MENU quits from anywhere.
 
 An app of its own should build on a tagged version of Pocketry and move up when it chooses to:
 
-    git clone --depth 1 --branch v0.27.0 https://github.com/gleichsnerd/pocketry
+    git clone --depth 1 --branch v0.28.0 https://github.com/gleichsnerd/pocketry
 
 `pocketry.__version__` says which one it has. A last number going up (0.26.0 to 0.26.1) only fixes things. The
 middle one going up (0.26 to 0.27) adds things and may change some, and "Moving up" in
@@ -479,14 +481,15 @@ modulators feed back on themselves).
 Every engine, drum engine, effect, LFO kind and sequencer named in the
 OP-1 field guide now has a counterpart here, with the guide's control
 names and original insides (the guide describes controls, not workings).
-Each engine is its own library except the effects pack. The tape, the
+Each engine is its own library except the effects pack and those that are
+Prismo Instruments. The tape, the
 players (its sequencers), the input amp, master out and the tuner are
 described below the table.
 
 | Module | Library | Controls |
 |---|---|---|
 | `cluster` | `pk_cluster` | NUMBER of detuned saws, WAVE ENV, SPREAD, UNITOR |
-| `digital` | `pk_digital` | SHAPER, OCTAVE, RING, DIGITALNESS |
+| `digital` | `pk_prismo_instruments` | SHAPER, OCTAVE, RING, DIGITALNESS |
 | `dimension` | `pk_dimension` | WAVEFORM, MODULATION, CUTOFF, RESONANCE |
 | `dna` | `pk_dna` | FILTER, NUMBER, MODIFIER, NOISE |
 | `drwave` | `pk_drwave` | TYPE, FILTER, PHASE, CHORUS |
@@ -495,8 +498,8 @@ described below the table.
 | `phase` | `pk_phase` | SHIFT, AMOUNT, FILTER, TILT |
 | `pulse` | `pk_pulse` | FILTER, AMPLITUDE, SECOND, MODULATION |
 | `voltage` | `pk_voltage` | MODULATION, GROUND, FILTER, DETUNE |
-| `vocoder` | `pk_vocoder` | WAVEFORM, FORMANT, BANDS, MIX; whatever reaches its channel is the voice |
-| `moo` | `pk_moo` | LOWING (how far each moo sags), CUD (a slow, uneven wobble), HERD (1-4 cows, detuned, late, spread), PASTURE (far-off reflections). Not in the guide: it was asked for |
+| `vocoder` | `pk_prismo_instruments` | WAVEFORM, FORMANT, BANDS, MIX; whatever reaches its channel is the voice |
+| `moo` | `pk_prismo_instruments` | LOWING (how far each moo sags), CUD (a slow, uneven wobble), HERD (1-4 cows, detuned, late, spread), PASTURE (far-off reflections). Not in the guide: it was asked for |
 | `cwo` | `pk_fxbox` | FREQUENCY, DELAY, FEEDBACK, SIDEBAND (frequency shift in a feedback delay) |
 | `fazer` | `pk_fxbox` | FREQUENCY, FEEDBACK, SPEED, DEPTH |
 | `grid` | `pk_fxbox` | X SIZE, Y SIZE, Z FEEDBACK, MIX |
@@ -511,18 +514,18 @@ described below the table.
 | `master_out` | `pk_fx` | LEFT, RIGHT, STEREO LINK, DRIVE, RELEASE (long releases pump): last on the master chain |
 | `tape` | `pk_tape` | four tracks: see below |
 
-Beyond the guide, more engines of our own design, one library each:
+Beyond the guide, more engines of our own design:
 
 | Module | Library | Controls |
 |---|---|---|
-| `chip` | `pk_chip` | WAVE (THIN, PULSE, SQUARE, TRI, NOISE, SHORT noise), ARP (OFF, OCT, MAJ, MIN, PWR, 7TH) and ARP SPEED, SWEEP and SWEEP TIME (a pitch slide into each note), CRUNCH (fewer levels, lower rate) |
-| `struck` | `pk_struck` | MATERIAL (wood, metal, glass: eight modes each), HARDNESS of the mallet, SIZE (how long it rings), POSITION (centre to edge changes which modes sound). Metal and glass are cast: each note's overtones sit a little off ideal, the same every stroke, and beat slowly like a real bell; no two strokes land on quite the same spot |
-| `tube` | `pk_tube` | MOUTHPIECE (REED, a clarinet-like bore; JET, a flute-like one), BREATH, STIFFNESS, NOISE |
-| `bowed` | `pk_bowed` | BOW PRESSURE, BOW SPEED, POSITION, BODY: a stick-slip string that sustains while held |
+| `chip` | `pk_prismo_instruments` | WAVE (THIN, PULSE, SQUARE, TRI, NOISE, SHORT noise), ARP (OFF, OCT, MAJ, MIN, PWR, 7TH) and ARP SPEED, SWEEP and SWEEP TIME (a pitch slide into each note), CRUNCH (fewer levels, lower rate) |
+| `struck` | `pk_prismo_instruments` | MATERIAL (wood, metal, glass: eight modes each), HARDNESS of the mallet, SIZE (how long it rings), POSITION (centre to edge changes which modes sound). Metal and glass are cast: each note's overtones sit a little off ideal, the same every stroke, and beat slowly like a real bell; no two strokes land on quite the same spot |
+| `tube` | `pk_prismo_instruments` | MOUTHPIECE (REED, a clarinet-like bore; JET, a flute-like one), BREATH, STIFFNESS, NOISE |
+| `bowed` | `pk_prismo_instruments` | BOW PRESSURE, BOW SPEED, POSITION, BODY: a stick-slip string that sustains while held |
 | `wavedraw` | `pk_wavedraw` | four drawn single-cycle waves: MORPH between them, SMOOTH (lines between the 256 points, or down to 8 hard steps), DETUNE, FILTER. Draw them with `WaveDrawEditor` |
-| `organ` | `pk_organ` | nine drawbars (`bar1`-`bar9`, 16' to 1', 0-8), PERCUSSION (2ND, 3RD), CLICK, ROTARY (OFF, SLOW, FAST, speeding up and down like a real one), DRIVE |
-| `goose` | `pk_goose` | HONK, ANGER, HONKS (it honks that many times and stops, key held or not), FLAP |
-| `frogs` | `pk_frogs` | SIZE, CROAK RATE, CHORUS (one to three frogs a key), SWAMP (a night hush and a cricket, fading with the frogs) |
+| `organ` | `pk_prismo_instruments` | nine drawbars (`bar1`-`bar9`, 16' to 1', 0-8), PERCUSSION (2ND, 3RD), CLICK, ROTARY (OFF, SLOW, FAST, speeding up and down like a real one), DRIVE |
+| `goose` | `pk_prismo_instruments` | HONK, ANGER, HONKS (it honks that many times and stops, key held or not), FLAP |
+| `frogs` | `pk_prismo_instruments` | SIZE, CROAK RATE, CHORUS (one to three frogs a key), SWAMP (a night hush and a cricket, fading with the frogs) |
 | `critter` | `pk_chimera` | SPECIES (seal, elephant, alligator, songbird: CHIMERA's animal bodies), CALL (four each), LEVEL |
 | `mouth` | `pk_chimera` | a beatbox kit from CHIMERA's mouth: kick, hi-hat, open hat, snare, rimshot, inward snare, tongue click, lip pop, crash from C2 up; keys from HUM FROM up hum their note |
 | `looper` | `pk_fxtime` | RECORD (the first take sets the length, then it overdubs), PLAY, OVERDUB (how much stays each pass), SPEED (HALF, NORMAL, DOUBLE), REVERSE, BARS (FREE, or 1, 2, 4 at the tempo), CLEAR, LOOP LEVEL |
@@ -638,8 +641,9 @@ as often as the screen wants. It shares the input with a recording.
 ### Period engines
 
 Instruments from before the microphone: a medieval band, a 1916
-regiment, an elven court and a dwarven forge. Each is its own library; all
-of them are original designs. The winds are waveguides (`pk_wave.h`): the
+regiment, an elven court and a dwarven forge, all of them original designs
+and all part of [Prismo Instruments](prismo-instruments), whose README and
+source files say more about each. The winds are waveguides: the
 shawm, crumhorn and pipes are reeds on bores (after STK's Saxofony and
 Clarinet), and the bugle and carnyx are lips buzzing into tubes that ring
 and bloom. Every one has a player's drift and vibrato, and the drums vary a
@@ -647,15 +651,15 @@ little from stroke to stroke.
 
 | Module | Library | Controls |
 |---|---|---|
-| `gurdy` | `pk_gurdy` | WHEEL, ROSIN, DRONES, DRONE NOTE, BUZZ, COUP, ACTION. A hurdy-gurdy: friction strings on a wheel (the bowed engine's stick and slip), a bourdon and mouche droning while any key is held, and the trompette's buzzing bridge, jerked in time (COUP follows the tempo), and the machine itself: rosin hiss under a not-quite-round wheel and the tangents clacking onto the string (ACTION) |
-| `pipes` | `pk_pipes` | CHANTER, DRONES, DRONE NOTE, GRACE, BAG. War pipes: a double-reed chanter over three cylinder drones (two tenors beating slowly), a high-G gracenote cutting each new note, the bag's wavering pressure and the drones groaning up into tune. LEGATO by default. Striking in from an empty bag, the first note squeals an octave high before the pressure settles (longer with a looser BAG) |
-| `shawm` | `pk_shawm` | BORE (SHAWM, CRUMHORN), BITE, SIZE, BREATH, TONGUE. The double reeds: an open cone (every harmonic, loud) or a capped cylinder (odd harmonics, a soft buzz), brighter as they're played harder. TONGUE: each note begun with the tongue's release, a push and a spit (slurred LEGATO notes are not tongued) |
-| `brass` | `pk_brass` | PITCHES (BUGLE, VALVES), KEY, LIPS, BLAT, MUTE. A lip reed. BUGLE holds every key to the natural harmonics of KEY, as nature tunes them (the 7th well flat); louder is much brighter; BLAT scoops up into the note with a splat of air |
-| `field` | `pk_field` | DRUM (SNARE, TABOR, BASS, TIMPANI, FRAME, KIT), TENSION, SNARES, MUFFLE, ROLL, FLAM, ACTION. Membranes at their modal ratios with stick noise and snare wires. A held key ROLLs (alternating hands); FLAM adds a grace stroke; MUFFLE is the cloth of a funeral march. KIT: C2 bass, C#2 frame, D2 and E2 snare, D#2 tabor, F2 to G3 timpani at pitch, frame above. ACTION: the stick's click as it lands (wood, felt or palm) and the snares buzzing in sympathy with the other drums |
-| `harp` | `pk_harp` | TONE, DECAY, BODY, SHIMMER, RUN, ACTION. Gut strings plucked over a soundboard; SHIMMER lets the open fifth and octaves ring along, RUN sweeps a pentatonic glissando up into each note. ACTION: the finger's snap leaving the string (flesh or nail, with TONE) and the palm stopping a string let go |
-| `carnyx` | `pk_carnyx` | GROWL, RATTLE, HEAD, BLARE, TONGUE. A bronze war horn with a beast's-head bell: the lips falling into the octave below (GROWL), the loose tongue buzzing in the jaws (RATTLE). TONGUE: each blast begun on the tongue, a harder push with air and spit (slurs untongued). The bugle's own BLAT does that job for brass |
-| `forge` | `pk_forge` | STRIKE (ANVIL, HAMMER, CHAIN, QUENCH, BELLOWS, KIT), METAL, WEIGHT, DAMP. The smithy as a kit: an anvil's inharmonic clang tuned by the keys, a sledge on stone, a dropped chain's links, a quench's hiss and crackle, the bellows' breath. An anvil's modes beat as it rings (the same anvil the same way each time), and each blow lands on a different spot of the face |
-| `positive` | `pk_positive` | STOPS (FLUTE, PRINCIPAL, REGAL, PLENUM), CHIFF, WIND, TREMULANT, ACTION. A carried chamber organ: flue pipes that spit as they speak (their upper harmonics first), bellows that hiss and sag under many notes, every pipe tuned a hair from its neighbours. ACTION: the keys knocking down and ticking up, and the wind chest's thump as a pallet opens |
+| `gurdy` | `pk_prismo_instruments` | WHEEL, ROSIN, DRONES, DRONE NOTE, BUZZ, COUP, ACTION. A hurdy-gurdy: friction strings on a wheel (the bowed engine's stick and slip), a bourdon and mouche droning while any key is held, and the trompette's buzzing bridge, jerked in time (COUP follows the tempo), and the machine itself: rosin hiss under a not-quite-round wheel and the tangents clacking onto the string (ACTION) |
+| `pipes` | `pk_prismo_instruments` | CHANTER, DRONES, DRONE NOTE, GRACE, BAG. War pipes: a double-reed chanter over three cylinder drones (two tenors beating slowly), a high-G gracenote cutting each new note, the bag's wavering pressure and the drones groaning up into tune. LEGATO by default. Striking in from an empty bag, the first note squeals an octave high before the pressure settles (longer with a looser BAG) |
+| `shawm` | `pk_prismo_instruments` | BORE (SHAWM, CRUMHORN), BITE, SIZE, BREATH, TONGUE. The double reeds: an open cone (every harmonic, loud) or a capped cylinder (odd harmonics, a soft buzz), brighter as they're played harder. TONGUE: each note begun with the tongue's release, a push and a spit (slurred LEGATO notes are not tongued) |
+| `brass` | `pk_prismo_instruments` | PITCHES (BUGLE, VALVES), KEY, LIPS, BLAT, MUTE. A lip reed. BUGLE holds every key to the natural harmonics of KEY, as nature tunes them (the 7th well flat); louder is much brighter; BLAT scoops up into the note with a splat of air |
+| `field` | `pk_prismo_instruments` | DRUM (SNARE, TABOR, BASS, TIMPANI, FRAME, KIT), TENSION, SNARES, MUFFLE, ROLL, FLAM, ACTION. Membranes at their modal ratios with stick noise and snare wires. A held key ROLLs (alternating hands); FLAM adds a grace stroke; MUFFLE is the cloth of a funeral march. KIT: C2 bass, C#2 frame, D2 and E2 snare, D#2 tabor, F2 to G3 timpani at pitch, frame above. ACTION: the stick's click as it lands (wood, felt or palm) and the snares buzzing in sympathy with the other drums |
+| `harp` | `pk_prismo_instruments` | TONE, DECAY, BODY, SHIMMER, RUN, ACTION. Gut strings plucked over a soundboard; SHIMMER lets the open fifth and octaves ring along, RUN sweeps a pentatonic glissando up into each note. ACTION: the finger's snap leaving the string (flesh or nail, with TONE) and the palm stopping a string let go |
+| `carnyx` | `pk_prismo_instruments` | GROWL, RATTLE, HEAD, BLARE, TONGUE. A bronze war horn with a beast's-head bell: the lips falling into the octave below (GROWL), the loose tongue buzzing in the jaws (RATTLE). TONGUE: each blast begun on the tongue, a harder push with air and spit (slurs untongued). The bugle's own BLAT does that job for brass |
+| `forge` | `pk_prismo_instruments` | STRIKE (ANVIL, HAMMER, CHAIN, QUENCH, BELLOWS, KIT), METAL, WEIGHT, DAMP. The smithy as a kit: an anvil's inharmonic clang tuned by the keys, a sledge on stone, a dropped chain's links, a quench's hiss and crackle, the bellows' breath. An anvil's modes beat as it rings (the same anvil the same way each time), and each blow lands on a different spot of the face |
+| `positive` | `pk_prismo_instruments` | STOPS (FLUTE, PRINCIPAL, REGAL, PLENUM), CHIFF, WIND, TREMULANT, ACTION. A carried chamber organ: flue pipes that spit as they speak (their upper harmonics first), bellows that hiss and sag under many notes, every pipe tuned a hair from its neighbours. ACTION: the keys knocking down and ticking up, and the wind chest's thump as a pallet opens |
 | `gramophone` | `pk_gramophone` | MEDIUM (CYLINDER, DISC, WIRELESS), WEAR, WOW, HORN, MIX. An acoustic recording: the narrow band, mono, the horn's honk, hiss, crackle and the scratch once a turn, the motor wavering; WIRELESS fades and whistles |
 | `stage` | `pk_stage` | DISTANCE, SIDE, WALLS. Where a player stands in the hall, on a channel after its instrument: further back is quieter, duller and narrower, with the first echoes off floor and walls arriving sooner and nearly as loud; SIDE places by the arrival time and level at each ear; the direct sound is never delayed, so players at different distances stay in time |
 | `ensemble` | `pk_ensemble` | PLAYERS, SPREAD, LOOSE. One voice made a section: each extra player comes in a few milliseconds early or late, sits a few cents off and wanders, plays a little louder or softer, brighter or duller, and stands elsewhere across the stage. No regular sweep, so not a chorus. Balanced to sound as loud as the soloist; PLAYERS 1 passes the voice through untouched |
@@ -882,7 +886,7 @@ key (the same key or its relative), A plays an item (a loop stretched to
 the song's tempo) and X uses it: a loop onto a new track, sliced on its
 own grid so it follows the song's tempo (`use_loop`, its MIDI onto a
 prism too), a one-shot across the keys (`use_oneshot`), MIDI onto a track
-(`use_midi`), any sound into the drone (`use_in_drone`), a whole song
+(`use_midi`), any sound into the drone (`prismo.drone.play`), a whole song
 starter made into tracks at its tempo (`use_starter`), or the song's tempo
 and key from the name (`set_song_from`). `slice_to_track(...,
 loop_bpm=90)` is the slicing underneath.
@@ -915,7 +919,7 @@ is fine), plus the pinned starts; `audio.streams.stats()` says how full it
 is, how many reads came too late (they play as silence: never a click of
 garbage) and how many blocks were read. The drone and the sampler stream
 any sound longer than eight seconds by themselves (`stream=True` on
-`load_drone_sample` or `load_sample` forces it), so neither has a length
+`prismo.drone.load_sample` or `load_sample` forces it), so neither has a length
 limit; the sampler's `samples[slot]` is then a `StreamedSample`, whose
 `data` is a memory map of the cached file (overviews and chops read it
 from disk through the page cache). A multisample whose files add up to
@@ -1253,10 +1257,10 @@ sixth of a second it is convolved in long blocks, a share at a time, which
 costs a sixth of what four seconds used to). Six factory presets: Wide saws, Glass pad, Reese, Pluck,
 Wobble, Comb bell.
 
-**Drone** (`pk_drone`) makes drones. Each key held sounds up to four
+**Drone** (in `pk_prismo_instruments`) makes drones. Each key held sounds up to four
 sources: built-in voices (CHOIR with a vowel by TONE, ORGAN ranks from 16'
 to 1', REED, BOWED with a wandering bow, GLASS, AIR rung at the pitch) or
-samples (SAMPLE 1-4, `audio.load_drone_sample(slot, path, which)`, root
+samples (SAMPLE 1-4, `prismo.drone.load_sample(slot, path, which)`, root
 note from the name or by ear, kept with the project). Each has LEVEL,
 OCTAVE, INTERVAL, BEAT (three copies a few cents apart), SPREAD and TONE,
 and a MODE: PLAY, GRAIN (grains of its own last 0.7 s: SIZE, DENSITY,
@@ -2025,7 +2029,7 @@ MIT. See `LICENSE`.
 
 One exception: [`prismo-engine/`](prismo-engine), the Prism instrument's
 engine, is [Prismo Engine](https://github.com/gleichsnerd/prismo), licensed
-GPL-3.0-or-later. Builds that include `libpk_prism`, `libpk_prismo_fx`, `libpk_kit` or `libpk_sampled` are therefore covered by
-the GPL as a whole; `tools/build_native.py --without-prismo` leaves all four out, for a build under MIT alone. The engine's
-source of truth is the Prismo repo (as it is for [`prismo-kit/`](prismo-kit) and [`prismo-sampler/`](prismo-sampler), the drums, under the same licence): `tools/sync_prismo_engine.sh` brings
+GPL-3.0-or-later. Builds that include `libpk_prism`, `libpk_prismo_fx`, `libpk_prismo_instruments`, `libpk_kit` or `libpk_sampled` are therefore covered by
+the GPL as a whole; `tools/build_native.py --without-prismo` leaves all five out, for a build under MIT alone. The engine's
+source of truth is the Prismo repo (as it is for [`prismo-kit/`](prismo-kit) and [`prismo-sampler/`](prismo-sampler), the drums, and [`prismo-instruments/`](prismo-instruments), under the same licence): `tools/sync_prismo_engine.sh` brings
 changes across.

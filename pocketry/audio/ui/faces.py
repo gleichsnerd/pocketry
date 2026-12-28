@@ -1,17 +1,12 @@
-"""Views with a face: engines drawn as the creature that makes the sound.
+"""A view with a face: the voice drawn as what makes the sound.
 
-    MooView("moo")        the moo engine's cows: as many as HERD, the main one's
-                          mouth opening from "mmm" to "ooo", its head sagging
-                          with LOWING, its jaw chewing with CUD, the field
-                          widening with PASTURE, and a speech balloon as loud
-                          as it is
     VoiceHead("voice")    the CHIMERA voice as a head in profile, cut open:
                           its real tongue, lips, teeth, jaw and soft palate
                           as the simulation has them, an eyebrow that rises
                           with the pitch, an eye that blinks, and what it is
                           saying in a balloon
 
-Both repaint only while something moves. Built from public pieces only.
+It repaints only while something moves. Built from public pieces only.
 """
 from __future__ import annotations
 
@@ -23,100 +18,6 @@ from ...core import paint
 from ...core.ui import Draw, component, use_app, use_theme
 from ..host import speech
 from .views import note_name, use_audio
-
-
-# ---------------------------------------------------------------------------
-# moo
-# ---------------------------------------------------------------------------
-def _cow(surf, t, cx, cy, s, mouth=0.0, sag=0.0, chew=0.0, blink=False, main=True) -> None:
-    """One cow's head, facing us, at (cx, cy), `s` pixels to a unit."""
-    white, dark = t.color("text"), t.color("bg")
-    pink = t.color("accent_alt")
-    cy += sag * 0.35 * s                      # a long moo hangs its head
-    tilt = sag * 0.12
-    # ears and horns
-    for side in (-1, 1):
-        ex, ey = cx + side * 1.05 * s, cy - 0.55 * s + side * tilt * s
-        pygame.draw.ellipse(surf, white, (ex - 0.42 * s, ey - 0.16 * s, 0.84 * s, 0.34 * s))
-        pygame.draw.ellipse(surf, pink, (ex - 0.3 * s, ey - 0.08 * s, 0.6 * s, 0.18 * s))
-        hx = cx + side * 0.55 * s
-        pygame.draw.polygon(surf, t.color("muted"), [(hx, cy - 0.85 * s), (hx + side * 0.18 * s, cy - 0.85 * s),
-                                                    (hx + side * 0.3 * s, cy - 1.2 * s)])
-    # head, with a patch
-    head = pygame.Rect(0, 0, 1.5 * s, 1.75 * s)
-    head.center = (cx, cy)
-    pygame.draw.ellipse(surf, white, head)
-    pygame.draw.ellipse(surf, dark, (cx - 0.7 * s, cy - 0.82 * s, 0.65 * s, 0.55 * s))
-    # eyes: they shut while it blinks, and droop as it sags
-    for side in (-1, 1):
-        ex, ey = cx + side * 0.36 * s, cy - 0.2 * s + side * tilt * s
-        if blink:
-            pygame.draw.line(surf, dark, (ex - 0.1 * s, ey), (ex + 0.1 * s, ey), max(1, int(s * 0.05)))
-        else:
-            pygame.draw.circle(surf, dark, (int(ex), int(ey)), max(2, int(0.1 * s)))
-            pygame.draw.circle(surf, white, (int(ex + 0.03 * s), int(ey - 0.03 * s)), max(1, int(0.03 * s)))
-        # brows: worried in the middle of a long moo
-        pygame.draw.line(surf, dark, (ex - 0.13 * s, ey - 0.2 * s - side * sag * 0.06 * s),
-                         (ex + 0.13 * s, ey - 0.2 * s + side * sag * 0.06 * s), max(1, int(s * 0.04)))
-    # muzzle, chewing sideways
-    mx = cx + chew * 0.08 * s
-    muzzle = pygame.Rect(0, 0, 1.25 * s, 0.75 * s + mouth * 0.12 * s)
-    muzzle.center = (mx, cy + 0.6 * s)
-    pygame.draw.ellipse(surf, pink, muzzle)
-    for side in (-1, 1):
-        pygame.draw.ellipse(surf, dark, (mx + side * 0.3 * s - 0.08 * s, cy + 0.42 * s, 0.16 * s, 0.11 * s))
-    # the mouth: a line when shut, an "o" when open
-    if mouth < 0.15:
-        pygame.draw.line(surf, dark, (mx - 0.22 * s, cy + 0.78 * s), (mx + 0.22 * s, cy + 0.78 * s),
-                         max(1, int(s * 0.04)))
-    else:
-        h = min(1.0, mouth) * 0.32 * s + max(0.0, mouth - 1.0) * 0.1 * s
-        w = (0.22 - 0.06 * min(1.0, mouth) + 0.12 * max(0.0, mouth - 1.0)) * s
-        pygame.draw.ellipse(surf, dark, (mx - w, cy + 0.78 * s - h / 2, 2 * w, max(2, h)))
-
-
-@component
-def MooView(slot_key: str, height: int = 170):
-    """The moo engine's herd (see the module's doc)."""
-    audio, t, app = use_audio(), use_theme(), use_app()
-    p = audio.params
-    idx = audio.engine.slot(slot_key).index
-
-    def state():
-        r = [audio.engine.readout(idx, i) for i in range(5)]
-        moving = r[4] > 0 or r[2] > 0.01
-        blink = (app.frame_no // 6) % 23 == 0
-        return (round(r[0], 2), round(r[1], 2), round(r[2], 2), round(r[3], 2), int(r[4]),
-                int(p[f"{slot_key}.herd"].value), round(p[f"{slot_key}.pasture"].value, 2),
-                round(p[f"{slot_key}.lowing"].value, 2), blink, app.frame_no if moving else 0)
-
-    def painter(surf, rect, states) -> None:
-        mouth, sag, loud, chew, keys, herd, pasture, lowing, blink, _ = state()
-        pygame.draw.rect(surf, t.color("surface"), rect, border_radius=t.radius("lg"))
-        inner = pygame.Rect(rect).inflate(-2 * t.dim("sm"), -2 * t.dim("sm"))
-        # the field: the wider the pasture, the lower and further the horizon
-        horizon = inner.top + int(inner.height * (0.62 - 0.22 * pasture))
-        pygame.draw.line(surf, t.color("track"), (inner.left, horizon), (inner.right, horizon), 2)
-        for k in range(int(4 + 14 * pasture)):
-            gx = inner.left + (k * 53 + 17) % max(1, inner.width)
-            gy = horizon + 6 + (k * 29) % max(1, inner.bottom - horizon - 8)
-            pygame.draw.line(surf, t.color("track"), (gx, gy), (gx - 3, gy - 6), 1)
-            pygame.draw.line(surf, t.color("track"), (gx, gy), (gx + 3, gy - 6), 1)
-        s = inner.height * 0.36
-        cx, cy = inner.centerx, inner.top + inner.height * 0.52
-        # the rest of the herd, behind and smaller, further away in a bigger field
-        others = [(-1.55, 0.75), (1.55, 0.75), (0.0, 0.6)][:max(0, herd - 1)]
-        for k, (dx, scale) in enumerate(others):
-            far = scale * (1.0 - 0.25 * pasture)
-            _cow(surf, t, cx + dx * s * (1.0 + 0.3 * pasture), cy - s * (0.25 + 0.2 * pasture) * (1 if dx else 1.4),
-                 s * far, mouth * (0.8 if k % 2 else 1.0), sag, -chew, blink and k == 1, False)
-        _cow(surf, t, cx, cy, s, mouth, sag / max(0.01, lowing) if lowing > 0 else 0.0, chew, blink)
-        if loud > 0.08 and mouth > 0.2:
-            word = "M" + "O" * (2 + int(4 * min(1.0, loud * 2)))
-            paint.balloon(surf, int(cx + s * 0.9), int(cy - s * 0.9), word + ("!" if keys > 1 else ""))
-        paint.label(surf, f"HERD {herd}", (inner.left + 4, inner.bottom - 14, 80, 12), "xs", "muted")
-
-    return Draw(painter, watch=state, height=height)
 
 
 # ---------------------------------------------------------------------------

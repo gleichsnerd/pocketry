@@ -1,4 +1,4 @@
-"""The `string` module (native/src/pk_string.c), tested by measuring what it
+"""The `string` module (prismo-instruments/src/string.c), tested by measuring what it
 plays: pitch, partial stretch, decay, damping, stereo width, brightness and
 stability. No NumPy: frequencies are found with single-bin transforms.
 python3 -m unittest discover -s tests -v
@@ -26,7 +26,7 @@ SR = 48000
 
 def string(**controls):
     e = Engine(SR, 1024)
-    e.load_plugin("pk_string")
+    e.load_plugin("pk_prismo_instruments")
     store = ParamStore(e)
     store.register_slot(e.add("string"))
     for name, value in controls.items():
@@ -86,7 +86,7 @@ def hz(note):
 class StringTests(unittest.TestCase):
     def test_listed_and_plays_notes(self):
         e = Engine(SR)
-        self.assertEqual(e.load_plugin("pk_string"), ["string"])
+        self.assertIn("string", e.load_plugin("pk_prismo_instruments"))
         spec = e.modules["string"]
         self.assertTrue(spec.accepts_notes)
         self.assertEqual([p.id for p in spec.params], ["tension", "decay", "detune", "impulse", "damp", "level",

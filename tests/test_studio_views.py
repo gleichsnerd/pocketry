@@ -22,12 +22,12 @@ from pocketry.audio import (Music, PlayerKnobs, PlayerView, SketchPad, TapeDeck,
                             TunerView)
 from pocketry.core.input import InputEvent  # noqa: E402
 from pocketry.core.ui import Column, Screen  # noqa: E402
-from test_screens import AppCase  # noqa: E402
+from test_screens import PrismoCase  # noqa: E402
 
 SR = 48000
 
 
-class StudioCase(AppCase):
+class StudioCase(PrismoCase):
     def setUp(self):
         super().setUp()
         self.audio.load_plugin("pk_osc")
@@ -188,14 +188,14 @@ class SketchViews(StudioCase):
         self.assertEqual(sk.drawn, [])
 
 
-class FaceViews(AppCase):
+class FaceViews(PrismoCase):
     def render(self, frames):
         buf = (C.c_float * (2 * frames))()
         self.audio.engine.render_f32(buf, frames)
 
     def test_the_herd_moves_only_while_it_moos(self):
-        from pocketry.audio import MooView
-        self.audio.load_plugin("pk_moo")
+        from pocketry.prismo import MooView
+        self.audio.load_plugin("pk_prismo_instruments")
         self.audio.add("moo", "moo", 1)
         self.audio.params.set("moo.herd", 3)
         self.app.push(Screen(MooView("moo")))
@@ -237,7 +237,7 @@ class FaceViews(AppCase):
         self.assertEqual(self.audio.told["voice"], "Hello there.")
 
 
-class CreatureViews(AppCase):
+class CreatureViews(PrismoCase):
     """Each newer engine's face: drawn the same as from scratch, still while
     silent, moving while it plays."""
     def render(self, frames):
@@ -265,10 +265,10 @@ class CreatureViews(AppCase):
         self.assertGreater(self.app.top.stats.get("painted", 0), before + 1, module)  # playing: it moves
 
     def test_each_face(self):
-        from pocketry.audio import ChipFace, FrogsView, GooseView, OrganView, StruckView
-        cases = (("pk_goose", "goose", GooseView, {}), ("pk_frogs", "frogs", FrogsView, {"swamp": 0.6}),
-                 ("pk_chip", "chip", ChipFace, {"arp": 2}), ("pk_organ", "organ", OrganView, {"rotary": 0}),
-                 ("pk_struck", "struck", StruckView, {}))
+        from pocketry.prismo import ChipFace, FrogsView, GooseView, OrganView, StruckView
+        cases = (("pk_prismo_instruments", "goose", GooseView, {}), ("pk_prismo_instruments", "frogs", FrogsView, {"swamp": 0.6}),
+                 ("pk_prismo_instruments", "chip", ChipFace, {"arp": 2}), ("pk_prismo_instruments", "organ", OrganView, {"rotary": 0}),
+                 ("pk_prismo_instruments", "struck", StruckView, {}))
         for lib, module, view, params in cases:
             with self.subTest(module):
                 self.tearDown()
@@ -285,8 +285,8 @@ class CreatureViews(AppCase):
                 self.moves_only_while_playing("pk_chimera", "critter", CritterView, note=60, species=species)
 
     def test_organ_drawbars_follow_their_knobs(self):
-        from pocketry.audio import OrganView
-        self.audio.load_plugin("pk_organ")
+        from pocketry.prismo import OrganView
+        self.audio.load_plugin("pk_prismo_instruments")
         self.audio.add("organ", "m", 1)
         self.app.push(Screen(OrganView("m")))
         self.draw()
@@ -296,7 +296,7 @@ class CreatureViews(AppCase):
         self.assertGreater(self.app.top.stats.get("painted", 0), before)
 
 
-class WaveDrawing(AppCase):
+class WaveDrawing(PrismoCase):
     def setUp(self):
         super().setUp()
         from pocketry.audio import WaveDrawEditor

@@ -17,16 +17,18 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
 from pocketry.audio import PresetBrowser  # noqa: E402
-from pocketry.audio.host.presets import FACTORY  # noqa: E402
 from pocketry.core.input import InputEvent  # noqa: E402
 from pocketry.core.ui import Screen  # noqa: E402
-from test_screens import AppCase  # noqa: E402
+from pocketry.prismo.service import Prismo  # noqa: E402
+from test_screens import PrismoCase  # noqa: E402
 
 
-class PresetTests(AppCase):
+FACTORY = Prismo.presets
+
+
+class PresetTests(PrismoCase):
     def add(self, module, key):
-        if module not in self.audio.engine.modules:
-            self.audio.load_plugin(f"pk_{module}")
+        self.audio.need(module)
         self.audio.add(module, key)
 
     def test_every_factory_preset_loads(self):

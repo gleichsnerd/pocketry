@@ -76,7 +76,7 @@ class GlideTests(unittest.TestCase):
             e.close()
 
     def test_fm(self):
-        e = self.synth("fm", "pk_fm", glide=300.0, amount=0.0, detune=0.0, env_release=20.0)
+        e = self.synth("fm", "pk_prismo_instruments", glide=300.0, amount=0.0, detune=0.0, env_release=20.0)
         try:
             self.check(e)
         finally:

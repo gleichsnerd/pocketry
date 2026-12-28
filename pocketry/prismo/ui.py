@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pygame
 
-from ..audio.ui.deep import _frame, _ids
+from .drone_ui import _frame, _ids
 from ..audio.ui.views import ParamKnob, ParamPages, use_audio
 from ..core import paint
 from ..core.ui import Box, Column, Draw, Grid, Text, component, use_theme, use_watch

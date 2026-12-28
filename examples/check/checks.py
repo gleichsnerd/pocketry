@@ -210,7 +210,7 @@ def _busy_engine(block: int):
     from pocketry.audio.host.native import Engine
     from pocketry.audio.host.params import ParamStore
     e = Engine(SR, max(block, 1024))
-    for lib in ("pk_fm", "pk_osc", "pk_fx"):
+    for lib in ("pk_prismo_instruments", "pk_osc", "pk_fx"):
         e.load_plugin(lib)
     store = ParamStore(e)
     for m in ("fm", "osc", "delay", "reverb"):
@@ -387,9 +387,9 @@ def check_heavy(run: Run) -> Result:
              "tape_wow": 0.5, "tape_drive": 0.4}
     drone.update({f"bed{b}_level": 0.4 for b in range(1, 17)})
     run.say("Heavy patches: drone")
-    rows["drone, everything on, 4 notes"] = patch("pk_drone", "drone", drone, (45, 52, 57, 64))
+    rows["drone, everything on, 4 notes"] = patch("pk_prismo_instruments", "drone", drone, (45, 52, 57, 64))
     rows["drone, a preset's worth (2 sources, 3 beds), 2 notes"] = patch(
-        "pk_drone", "drone", {"s1_type": 1, "s2_type": 2, "bed1_level": 0.4, "bed6_level": 0.3, "bed13_level": 0.3},
+        "pk_prismo_instruments", "drone", {"s1_type": 1, "s2_type": 2, "bed1_level": 0.4, "bed6_level": 0.3, "bed13_level": 0.3},
         (45, 52))
     run.say("Heavy patches: prism")
     rows["prism, all on, 8 notes"] = patch("pk_prism", "prism", {
@@ -421,7 +421,7 @@ def check_streams(run: Run) -> Result:
         run.say(f"Streams: {count} at once")
         e = Engine(SR, 1024)
         e.stream_pool(512)
-        e.load_plugin("pk_drone")
+        e.load_plugin("pk_prismo_instruments")
         store = ParamStore(e)
         st = Streams(e, run.scratch)
         drones = []
@@ -472,7 +472,7 @@ def check_streams(run: Run) -> Result:
 # ---- held load: heat and clocks ---------------------------------------------------------------
 def check_sustained(run: Run) -> Result:
     e = _busy_engine(256)
-    e.load_plugin("pk_drone")
+    e.load_plugin("pk_prismo_instruments")
     e.add("drone")
     for n in (45, 52, 57):
         e.note_on(n, 0.8)
@@ -512,7 +512,7 @@ def check_memory(run: Run) -> Result:
     from pocketry.audio.host.native import Engine
     before = rss_mb()
     e = Engine(SR, 1024)
-    for lib in ("pk_drone", "pk_prism", "pk_fm", "pk_grain", "pk_fx"):
+    for lib in ("pk_prismo_instruments", "pk_prism", "pk_grain", "pk_fx"):
         e.load_plugin(lib)
     for i, m in enumerate(("drone", "drone", "prism", "prism", "fm", "grain", "delay", "reverb")):
         e.add(m, f"{m}{i}")

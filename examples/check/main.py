@@ -84,7 +84,7 @@ def build(app, run: checks.Run):
         if holder.current is None:
             own = "audio" not in app.services  # silent: it's the drawing being timed, not the sound
             audio = Audio(app, backend="null", midi=False, status=None) if own else app.service("audio")
-            audio.load_plugin("pk_chip")
+            audio.load_plugin("pk_prismo_instruments")
             audio.add("chip", "c")
             music = Music(app, bpm=140.0)
             for k in range(4):

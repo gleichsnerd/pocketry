@@ -18,12 +18,12 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
 from pocketry.audio import Music  # noqa: E402
-from test_screens import AppCase  # noqa: E402
+from test_screens import PrismoCase  # noqa: E402
 
 SONG = HERE / "data" / "web-tracker-song.json"
 
 
-class WebSong(AppCase):
+class WebSong(PrismoCase):
     def setUp(self):
         super().setUp()
         self.music = Music(self.app, bpm=100.0)
@@ -84,7 +84,7 @@ class WebSong(AppCase):
         doc["tracks"][0]["engine"] = "nope"
         with self.assertRaises(ValueError):
             self.music.import_tracker_song(doc)
-        self.audio.load_plugin("pk_fm")
+        self.audio.load_plugin("pk_prismo_instruments")
         self.audio.add("fm", "drums")
         with self.assertRaises(ValueError):
             self.music.import_tracker_song(SONG)                              # drums is fm here, not chip

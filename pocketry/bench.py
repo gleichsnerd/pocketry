@@ -256,11 +256,11 @@ def _bench_tracker(app, audio, frames: int, run) -> list:
     """The tracker with four 64-step tracks playing: the busiest page there is."""
     from .audio import Music, TrackerView
     from .core.ui import Screen
-    audio.load_plugin("pk_chip")
-    audio.add("chip", "bench_chip")
+    audio.load_plugin("pk_osc")
+    audio.add("osc", "bench_osc")
     music = Music(app, bpm=140.0)
     for k in range(4):
-        t = music.add_track(f"t{k}", slot="bench_chip", length=64)
+        t = music.add_track(f"t{k}", slot="bench_osc", length=64)
         for i in range(0, 64, 3):
             t.set(i, 48 + i % 24)
     app.push(Screen(TrackerView()))

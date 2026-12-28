@@ -36,10 +36,9 @@ from pocketry.core.ui import Column, Grid, KnobCard, Row, Text, component, use_w
 from pocketry.audio import (RATES, GenerateView, MidiTrackView, Music, PatternRow, SceneRow, SongList, StepGrid, TransportBar,  # noqa: E402
                             TransposeView, use_music)
 from pocketry.audio import PlayerKnobs, PlayerView, SketchPad, TapeDeck, TapeKnobs  # noqa: E402
-from pocketry.audio import (ChipFace, CritterView, FrogsView, GooseView, OrganView, StruckView,  # noqa: E402
-                            PresetBrowser, PunchPads, ScaleLockView, VoiceHead, WaveDrawEditor, ModMatrixView, MacroKnobs, WavetableView,
-                            TuningView, CpuView, TrackerView, SoundLab, KeysView, SongTimeline, FillPad, ChainRow, LockLane, SessionGrid, DroneFace)
-from pocketry.prismo import PrismFace, Prismo  # noqa: E402
+from pocketry.audio import (CritterView, PresetBrowser, PunchPads, ScaleLockView, VoiceHead, WaveDrawEditor, ModMatrixView, MacroKnobs, WavetableView,
+                            TuningView, CpuView, TrackerView, SoundLab, KeysView, SongTimeline, FillPad, ChainRow, LockLane, SessionGrid)
+from pocketry.prismo import ChipFace, DroneFace, FrogsView, GooseView, OrganView, PrismFace, Prismo, StruckView  # noqa: E402
 
 KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
 
@@ -142,16 +141,18 @@ def tempo_page(title: str = "TEMPO"):
 CHAIN = (("fm", "fm", 0), ("string", "string", 1), ("delay", "delay", "a"), ("reverb", "reverb", "b"))
 STRIPS = ((0, "bass"), (1, "lead"), (2, "zoo"), ("a", "echo"), ("b", "room"))
 
+INSTRUMENTS = "pk_prismo_instruments"
+
 # the ZOO track's engines, all on channel 2 (only the chosen one gets notes): module,
 # library, face. The time effects follow them on that channel, in this order.
-ZOO = (("chip", "pk_chip", ChipFace), ("organ", "pk_organ", OrganView), ("struck", "pk_struck", StruckView),
-       ("wavetable", "pk_wavetable", WavetableView), ("tube", "pk_tube", None), ("bowed", "pk_bowed", None), ("wavedraw", "pk_wavedraw", None),
-       ("goose", "pk_goose", GooseView), ("frogs", "pk_frogs", FrogsView),
+ZOO = (("chip", INSTRUMENTS, ChipFace), ("organ", INSTRUMENTS, OrganView), ("struck", INSTRUMENTS, StruckView),
+       ("wavetable", "pk_wavetable", WavetableView), ("tube", INSTRUMENTS, None), ("bowed", INSTRUMENTS, None), ("wavedraw", "pk_wavedraw", None),
+       ("goose", INSTRUMENTS, GooseView), ("frogs", INSTRUMENTS, FrogsView),
        ("critter", "pk_chimera", CritterView), ("mouth", "pk_chimera", VoiceHead),
-       ("prism", "pk_prism", PrismFace), ("drone", "pk_drone", DroneFace),
-       ("brass", "pk_brass", None), ("shawm", "pk_shawm", None), ("carnyx", "pk_carnyx", None),
-       ("pipes", "pk_pipes", None), ("positive", "pk_positive", None), ("gurdy", "pk_gurdy", None),
-       ("harp", "pk_harp", None), ("field", "pk_field", None), ("forge", "pk_forge", None))
+       ("prism", "pk_prism", PrismFace), ("drone", INSTRUMENTS, DroneFace),
+       ("brass", INSTRUMENTS, None), ("shawm", INSTRUMENTS, None), ("carnyx", INSTRUMENTS, None),
+       ("pipes", INSTRUMENTS, None), ("positive", INSTRUMENTS, None), ("gurdy", INSTRUMENTS, None),
+       ("harp", INSTRUMENTS, None), ("field", INSTRUMENTS, None), ("forge", INSTRUMENTS, None))
 # engines with more controls than a page holds show these on ZOO (the app's own pages show all)
 ZOO_KNOBS = {"prism": ("macro1", "macro2", "macro3", "macro4", "a_position", "a_warp", "b_position",
                        "f1_cutoff", "f1_reso", "f1_drive", "lfo1_rate", "a_unison", "a_detune", "noise_level"),
@@ -179,7 +180,7 @@ def build(engine, params, make_strip=None):
     """The instrument on any engine. `make_strip(place, name)` gives a
     channel or bus its strip: the app's mixer, or the engine directly when
     rendering offline."""
-    for lib in ("pk_fx", "pk_fm", "pk_string"):
+    for lib in ("pk_fx", "pk_prismo_instruments"):
         engine.load_plugin(lib)
     for module, key, place in CHAIN:
         params.register_slot(engine.add(module, key, place))

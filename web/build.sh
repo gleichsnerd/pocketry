@@ -9,8 +9,8 @@
 set -e
 cd "$(dirname "$0")"
 ROOT=..
-MODS="bowed chip cluster dbox digital dimension dna drwave dsynth fm frogs goose grain moo organ osc phase pulse
-      sampler string struck tube vocoder voltage wavedraw wavetable prism drone gurdy pipes shawm brass field harp carnyx forge positive fx fxbox fxtime gramophone stage ensemble hall"
+MODS="cluster dbox dimension dna drwave dsynth grain osc phase pulse sampler voltage wavedraw wavetable prism
+      instruments fx fxbox fxtime gramophone stage ensemble hall"
 SYSROOT=${WASI_SYSROOT:-/usr}
 INC=${WASI_INCLUDE:-/usr/include/wasm32-wasi}
 LIBDIR=${WASI_LIBDIR:-/usr/lib/wasm32-wasi}
@@ -26,6 +26,14 @@ for m in $MODS; do
     for s in $(find $PE/src -name '*.c'); do
       o=build/obj/prismo_$(echo ${s#$PE/src/} | tr / _ | sed 's/\.c$//').o
       $CC -I$PE/include -I$PE/src -c $s -o $o
+    done
+    continue
+  fi
+  if [ $m = instruments ]; then   # Prismo Instruments, all in one
+    PI=$ROOT/prismo-instruments
+    $CC -I$PI/include -Dpk_module_entry=pk_entry_instruments -c $ROOT/native/src/prismo/instruments.c -o build/obj/instruments.o
+    for s in $PI/src/*.c; do
+      $CC -I$PI/include -c $s -o build/obj/pi_$(basename $s .c).o
     done
     continue
   fi
@@ -59,7 +67,7 @@ import base64, json, sys
 from pathlib import Path
 root = Path(sys.argv[1])
 presets = {}
-for folder in sorted((root / "pocketry/audio/presets").iterdir()) + [root / "pocketry/prismo/presets/prism"]:
+for folder in sorted((root / "pocketry/prismo/presets").iterdir()):
     if folder.is_dir():
         docs = [json.loads(p.read_text()) for p in sorted(folder.glob("*.json"))]
         presets[folder.name] = [{"name": d["name"], "values": d["values"]} for d in docs]

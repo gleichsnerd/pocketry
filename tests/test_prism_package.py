@@ -21,7 +21,8 @@ class PrismPackageTest(unittest.TestCase):
 
     def test_adapter_uses_the_public_api_only(self):
         import re
-        for name, theirs in (("prism", "prismo_engine.h"), ("fx", "prismo_engine.h"), ("sampled", "prismo_sampler.h"), ("kit", "prismo_kit.h")):
+        for name, theirs in (("prism", "prismo_engine.h"), ("fx", "prismo_engine.h"), ("sampled", "prismo_sampler.h"), ("kit", "prismo_kit.h"),
+                             ("instruments", "prismo_instruments.h")):
             adapter = (ROOT / "native" / "src" / "prismo" / f"{name}.c").read_text()
             self.assertEqual(set(re.findall(r'#include "([^"]+)"', adapter)) - {"pack.h"}, {"pocketry.h", theirs}, name)
 

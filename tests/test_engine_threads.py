@@ -16,7 +16,7 @@ from pocketry.audio.host.native import Engine  # noqa: E402
 
 def band():
     e = Engine(48000, 512)
-    for lib in ("pk_fm", "pk_string", "pk_osc", "pk_fx", "pk_kit"):
+    for lib in ("pk_prismo_instruments", "pk_prismo_instruments", "pk_osc", "pk_fx", "pk_kit"):
         e.load_plugin(lib)
     parts = [e.add(m, f"p{i}", i) for i, m in enumerate(("fm", "string", "osc", "fm", "kit"))]
     strips = [e.add_strip(i, f"s{i}") for i in range(6)]      # the last with nothing on it

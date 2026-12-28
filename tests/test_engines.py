@@ -22,6 +22,7 @@ sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
 from pocketry.audio import Engine, ParamStore  # noqa: E402
+from pocketry.prismo.service import INSTRUMENTS  # noqa: E402
 from test_string import cents, magnitude, peak_hz, rms  # noqa: E402
 
 SR = 48000
@@ -44,10 +45,14 @@ ENGINES = {
 LIVELY = {"dsynth": {"env2": 3000.0, "crossfader": 0.5}}
 
 
+def library(module: str) -> str:
+    return "pk_prismo_instruments" if module in INSTRUMENTS or module == "drone" else f"pk_{module}"
+
+
 class Synth:
     def __init__(self, module, **params):
         self.e = Engine(SR, 1024)
-        self.e.load_plugin(f"pk_{module}")
+        self.e.load_plugin(library(module))
         self.p = ParamStore(self.e)
         self.slot = self.e.add(module, "m")
         self.p.register_slot(self.slot)
@@ -309,7 +314,7 @@ class PlayModeTests(unittest.TestCase):
 class VocoderTests(unittest.TestCase):
     def setUp(self):
         self.e = Engine(SR, 1024)
-        self.e.load_plugin("pk_vocoder")
+        self.e.load_plugin("pk_prismo_instruments")
         self.p = ParamStore(self.e)
         self.p.register_slot(self.e.add_input(0, "in"))
         self.slot = self.e.add("vocoder", "voc", 0)

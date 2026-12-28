@@ -30,7 +30,7 @@ SR = 48000
 class Matrix(AppCase):
     def setUp(self):
         super().setUp()
-        self.audio.load_plugin("pk_chip")
+        self.audio.load_plugin("pk_prismo_instruments")
         self.audio.add("chip", "lead")
         self.audio.add("osc", "pad")
         self.idx = self.audio.engine.slot("lead").index

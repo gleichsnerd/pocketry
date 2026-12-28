@@ -106,8 +106,6 @@ class Audio:
         self.wave_drawings: dict = {}  # wavedraw slot -> Drawings
         self.multisamples: dict = {}   # multi slot -> its zones (host/multisample.py)
         self.wavetables: dict = {}     # wavetable slot -> the table's path
-        self.drone_samples: dict = {}  # "<drone slot>:<n>" -> (path, root)
-        self._drone_streams: dict = {}  # "<drone slot>:<n>" -> the stream it plays
         self._sample_streams: dict = {}  # slot -> the stream its sampler or multisample plays
         self._start_pins: dict = {}      # slot -> the frames pinned where its START and pads begin
         self._streams = None
@@ -135,7 +133,6 @@ class Audio:
         app.project_part("multisamples", self._dump_multisamples, self._load_multisamples)
         app.project_part("modmatrix", lambda: self.mod.to_dict(), lambda d: self.mod.load(d))
         app.project_part("wavetables", self._dump_wavetables, self._load_wavetables)
-        app.project_part("drone_samples", self._dump_drone_samples, self._load_drone_samples)
         app.project_part("tunings", self._dump_tunings, self._load_tunings)
         app.project_part("keys", lambda: {"zones": [dict(z) for z in self.key_zones], "chord": self.chord_keys},
                          self._load_keys)
@@ -193,12 +190,20 @@ class Audio:
             binding.added(slot)
         return slot
 
+    def need(self, module_id: str) -> None:
+        """See that a module can be added: load the library it is in, which
+        is what a Binding says, or else pk_<its id>, unless it's there."""
+        if module_id not in self.engine.modules:
+            binding = self.bindings.get(module_id)
+            libraries = binding.libraries if binding is not None else {}
+            self.load_plugin(libraries.get(module_id, f"pk_{module_id}"))
+
     def bind(self, binding) -> None:
         """Let a Binding (host/binding.py) look after the modules it names:
         what they're told when they're added, and the sounds and drawings
         they hold besides their controls, in presets and projects. Bind it
         before adding them; pocketry.prismo's is one."""
-        for module_id in binding.modules:
+        for module_id in (*binding.modules, *binding.libraries):
             self.bindings[module_id] = binding
         if binding.presets is not None:
             self.presets.factory.append(Path(binding.presets))
@@ -565,71 +570,6 @@ class Audio:
     def _start_moved(self, p) -> None:
         if p.spec.id.endswith(("start", "end")) and p.slot.key in self._sample_streams and p.slot.key in self._start_pins:
             self._pin_starts(p.slot.key)
-
-    # -- the drone's samples ------------------------------------------------------------
-    def load_drone_sample(self, slot_key: str, path, which: int = 1, root: int | None = None,
-                          stream: bool | None = None) -> int:
-        """Give a "drone" slot a sound for its SAMPLE `which` (1-4) source.
-        Its root note is `root`, else from its name ("C3", "_60"), else
-        heard, else middle C. Sounds longer than STREAM_SECONDS (or any,
-        with `stream`) play from disk, a few blocks in memory at a time,
-        and may be hours long. Returns the root."""
-        import ctypes as C
-        from . import multisample as ms
-        from .pitch import detect
-        if not 1 <= which <= 4:
-            raise ValueError("which is 1 to 4")
-        key = f"{slot_key}:{which}"
-        index = self.engine.slot(slot_key).index
-        if root is None:
-            root = ms.root_from_name(str(path))
-        if stream is None:
-            from .samples import load_sample as probe
-            head = probe(path, self.STREAM_SECONDS + 0.5)  # no more than that read to decide
-            stream = head.truncated
-        else:
-            head = None
-        old = self._drone_streams.pop(key, None)
-        if stream:
-            sid, frames, rate = self.streams.open(path)
-            if root is None:
-                head = head or load_sample(path, 10.0)
-                found = detect(head)
-                root = found.nearest if found is not None else 60
-            buf = (C.c_float * 6)(7300.0, float(which - 1), float(root), float(rate), -7301.0, float(sid))
-            try:
-                self.engine.load_sample(index, buf, 6, float(rate))
-            except Exception:
-                self.streams.close(sid)
-                raise
-            self._drone_streams[key] = sid
-        else:
-            sample = head if head is not None and not head.truncated else load_sample(path)
-            if root is None:
-                found = detect(sample)
-                root = found.nearest if found is not None else 60
-            buf = (C.c_float * (4 + sample.frames))()
-            buf[0], buf[1], buf[2], buf[3] = 7300.0, float(which - 1), float(root), float(sample.sample_rate)
-            C.memmove(C.addressof(buf) + 16, sample.data, 4 * sample.frames)
-            self.engine.load_sample(index, buf, 4 + sample.frames, float(sample.sample_rate))
-        if old is not None:  # the module has let go of it: load_sample returned
-            self.streams.close(old)
-        self.drone_samples[key] = (str(path), int(root))
-        return int(root)
-
-    def _dump_drone_samples(self) -> dict:
-        return {k: {"path": self.app.relative(p), "root": r, "stream": k in self._drone_streams}
-                for k, (p, r) in self.drone_samples.items()}
-
-    def _load_drone_samples(self, stored) -> None:
-        for key, d in (stored or {}).items():
-            slot, _, which = key.rpartition(":")
-            try:
-                self.load_drone_sample(slot, self.app.resolve(d["path"]), int(which), int(d["root"]),
-                                       stream=d.get("stream"))
-            except (OSError, ValueError, KeyError, EOFError) as exc:
-                self.app.toast(f"Missing drone sample for {slot}")
-                log.warning("drone sample %s: %s", key, exc)
 
     def add_punch_in(self, key: str = "punch_in") -> str:
         """Performance effects held for a moment, last on the master chain

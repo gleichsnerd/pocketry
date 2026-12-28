@@ -36,6 +36,7 @@ import time
 from pathlib import Path
 
 from ..audio.host.binding import Binding
+from .drone import Drone
 
 MAGIC_COMMIT, MAGIC_LATER = 7196.0, {"a": 7197.0, "b": 7198.0, "c": 7199.0}
 MAGIC_SAMPLE, MAGIC_NOISE, MAGIC_LFO, MAGIC_IR, MAGIC_LIMITS = 7191.0, 7192.0, 7193.0, 7194.0, 7195.0
@@ -69,10 +70,17 @@ def side_of(path, frames: int):
     return out
 
 
+# Prismo Instruments, all in one library. The drone has samples to look after: see drone.py
+INSTRUMENTS = ("harp", "string", "bowed", "gurdy", "brass", "carnyx", "shawm", "pipes", "tube", "positive", "organ", "struck",
+               "field", "forge", "moo", "goose", "frogs", "vocoder", "fm", "chip", "digital")
+
+
 class Prismo(Binding):
-    """Looks after every Prism in an Audio, and Prismo's convolution."""
+    """Looks after every Prism in an Audio, and Prismo's convolution. `drone`
+    looks after the drones' samples."""
 
     modules = ("prism", "prismo_convolve")
+    libraries = {m: "pk_prismo_instruments" for m in INSTRUMENTS}
     project_part = "prism"
     presets = Path(__file__).resolve().parent / "presets"
 
@@ -80,6 +88,7 @@ class Prismo(Binding):
         super().__init__(audio)  # held: slot -> {"samples": {osc: [zone dicts]}, "noise": path, "lfo": {n: points}, "irs": {n: path}}
         self.live: dict = {}     # (slot, osc) -> the Zones playing, their samples held (streamed ones map files)
         audio.bind(self)
+        self.drone = Drone(audio)
         audio.synth = "prism"
         audio.app.provide("prismo", self)
 

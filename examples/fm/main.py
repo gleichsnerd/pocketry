@@ -41,7 +41,7 @@ CHAIN = ("fm", "delay", "reverb")
 DEFAULTS = {"delay.mix": 0.15, "delay.time": 330.0, "delay.feedback": 0.3, "reverb.mix": 0.25}
 
 # Where each operator sits, as (column, lane), and who modulates whom, for
-# each topology in pk_fm.c. Lanes: 0 top, 1 middle, 2 bottom. Carriers are
+# each topology in fm.c (prismo-instruments/src). Lanes: 0 top, 1 middle, 2 bottom. Carriers are
 # the operators that also connect to the output on the right.
 LAYOUT = {
     "STACK": ({4: (0, 1), 3: (1, 1), 2: (2, 1), 1: (3, 1)}, [(4, 3), (3, 2), (2, 1)], [1], [4]),
@@ -109,7 +109,7 @@ def pages():
 
 def build(engine, params):
     engine.load_plugin("pk_fx")
-    engine.load_plugin("pk_fm")
+    engine.load_plugin("pk_prismo_instruments")
     for module in CHAIN:
         params.register_slot(engine.add(module))
 

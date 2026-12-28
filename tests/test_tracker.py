@@ -452,7 +452,9 @@ class Service(AppCase):
         self.assertEqual(self.bass.steps[8].notes, [60])
 
     def test_instrument_column(self):
-        self.audio.load_plugin("pk_chip")
+        from pocketry.prismo import Prismo
+        Prismo(self.audio)                      # chip's own presets
+        self.audio.need("chip")
         self.audio.add("chip", "chip")
         kit = self.music.add_track("kit", slot="chip", note=48)
         names = [p.name for p in self.audio.presets.list("chip")]
