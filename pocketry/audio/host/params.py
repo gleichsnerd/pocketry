@@ -226,6 +226,8 @@ class ParamStore:
     def refresh_targets(self) -> None:
         """Keep every LFO's list of targets current as modules are added,
         without changing what each one is aimed at."""
+        if not self.lfos:                   # (each looks when it's made)
+            return
         targets = self.targets()
         labels = tuple(label for _id, label in targets)
         ids = [tid for tid, _label in targets]

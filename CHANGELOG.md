@@ -18,6 +18,10 @@ An app on 0.29 moves up as it is.
 - `Engine.reset_slot(index)`: one slot silent while the rest play on. A slot bypassed as it played carried on from
   there when it came back.
 
+### Changed
+
+- Adding many modules is quicker while there are no LFOs.
+
 ## 0.29.0 (2026-12-28)
 
 Nine of Pocketry's synths are gone. Prism plays their sounds.
