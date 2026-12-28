@@ -149,6 +149,28 @@ class EngineTests(unittest.TestCase):
         self.assertGreater(rms(render(e, 4800)), 0.0)
         e.close()
 
+    def test_a_slot_brought_back_starts_silent(self):
+        e, _store = make_engine("osc")
+        e.note_on(60, 1.0)
+        self.assertGreater(rms(render(e, 4800)), 0.0)
+        e.set_bypass(0, True)
+        render(e, 4800)
+        self.assertTrue(e.reset_slot(0))
+        e.set_bypass(0, False)
+        self.assertEqual(rms(render(e, 4800)), 0.0)
+        e.note_on(60, 1.0)
+        self.assertGreater(rms(render(e, 4800)), 0.0)
+        self.assertFalse(e.reset_slot(1))
+        e.close()
+
+    def test_room_for_a_choice_of_instruments_a_track(self):
+        e, _store = make_engine("osc")
+        for n in range(200):
+            e.set_bypass(e.add("osc", f"more{n}", n % 8).index, True)
+        e.note_on(60, 1.0, slot=0)
+        self.assertGreater(rms(render(e, 4800)), 0.0)
+        e.close()
+
     def test_delay_produces_echo(self):
         e, store = make_engine("osc", "delay")
         store.set("delay.time", 100.0)

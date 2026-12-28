@@ -31,7 +31,7 @@ static double pk_seconds(void) {
 }
 #endif
 
-#define PK_MAX_SLOTS 64
+#define PK_MAX_SLOTS 256 /* most of them out of the way (bypassed) in an app with a choice of instruments a track */
 #define PK_RING 1024 /* power of two */
 #define PK_CHUNK 64  /* control-rate granularity in frames */
 
@@ -818,6 +818,19 @@ int pk_engine_load_sample(pk_engine *e, int slot, const float *mono, int frames,
     int r = s->desc->load_sample(s->self, mono, frames, sr);
     atomic_store(&s->loading, 0);
     return r;
+}
+
+/* One module silent, for one that's been out of the way: it
+ * would carry on with what it was playing when it was put there. As above, only this slot is skipped. */
+int pk_engine_reset_slot(pk_engine *e, int slot) {
+    if (!e || slot < 0 || slot >= e->num_slots) return -1;
+    pk_slot *s = &e->slots[slot];
+    atomic_store(&s->loading, 1);
+    lock_wait(e);
+    unlock(e);
+    if (s->desc->reset) s->desc->reset(s->self);
+    atomic_store(&s->loading, 0);
+    return 0;
 }
 
 static void drain(pk_engine *e);

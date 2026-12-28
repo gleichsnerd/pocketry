@@ -302,6 +302,9 @@ PK_EXPORT void pk_engine_stream_stats(pk_engine *e, int *out4);
 PK_EXPORT int pk_engine_load_sample(pk_engine *e, int slot, const float *mono,
                                     int frames, float sample_rate);
 PK_EXPORT void pk_engine_reset(pk_engine *e);
+/* One slot silent, the rest playing on: before bringing back a module that was bypassed as it played.
+ * Its parameters stay. Returns 0, or <0 if there's no such slot. */
+PK_EXPORT int pk_engine_reset_slot(pk_engine *e, int slot);
 /* Audition: play a mono buffer once, straight to main (after the master
  * chain, at the master volume), replacing whatever was auditioning with a
  * short fade; NULL stops. Returns a request number. The buffer must stay

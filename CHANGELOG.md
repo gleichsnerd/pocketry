@@ -6,6 +6,18 @@ release is the tag of the same name (`v0.26.0`). Until 1.0:
 - **0.26.0 to 0.26.1** only fixes things. An app moves up as it is.
 - **0.26 to 0.27** adds things, and may change or remove some. What an app has to do about it is under "Moving up".
 
+## 0.30.0 (2026-12-28)
+
+Room for an app that keeps a choice of instruments ready on every track.
+
+An app on 0.29 moves up as it is.
+
+### Added
+
+- An engine holds 256 slots, up from 64. Bypassed ones cost next to nothing.
+- `Engine.reset_slot(index)`: one slot silent while the rest play on. A slot bypassed as it played carried on from
+  there when it came back.
+
 ## 0.29.0 (2026-12-28)
 
 Nine of Pocketry's synths are gone. Prism plays their sounds.

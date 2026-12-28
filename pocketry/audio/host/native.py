@@ -171,6 +171,7 @@ def _load_core() -> C.CDLL:
         "pk_engine_render_multi": (None, [vp, vp, C.c_int, C.c_int]),
         "pk_engine_load_sample": (C.c_int, [vp, C.c_int, f32p, C.c_int, C.c_float]),
         "pk_engine_reset": (None, [vp]),
+        "pk_engine_reset_slot": (C.c_int, [vp, C.c_int]),
         "pk_engine_audition": (C.c_uint, [vp, vp, C.c_int, C.c_float, C.c_float]),
         "pk_engine_audition_done": (C.c_uint, [vp]),
         "pk_engine_audition_where": (C.c_float, [vp]),
@@ -578,6 +579,11 @@ class Engine:
 
     def reset(self) -> None:
         self.lib.pk_engine_reset(self._h)
+
+    def reset_slot(self, slot_index: int) -> bool:
+        """One slot silent, the rest playing on: a slot bypassed as it played
+        would carry on from there when it's brought back."""
+        return self.lib.pk_engine_reset_slot(self._h, slot_index) == 0
 
     # -- audition ----------------------------------------------------------
     def audition(self, data, frames: int, sample_rate: float, gain: float = 0.7) -> bool:

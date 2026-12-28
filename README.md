@@ -17,7 +17,7 @@ core alone and runs on any processor, an instrument adds audio.
 
 An app is a folder plus a launcher script in the firmware's `ports` directory.
 
-Status: 0.29, written from scratch. Tested on desktop Linux with a headless
+Status: 0.30, written from scratch. Tested on desktop Linux with a headless
 display and a null audio device, and the Prismo app has been played on a
 TrimUI Brick Pro. See "What has and hasn't been tested" below, and
 [CHANGELOG.md](CHANGELOG.md) for what each version changed.
@@ -227,7 +227,7 @@ MIDI). SELECT on a parameter starts MIDI learn. SELECT+MENU quits from anywhere.
 
 An app of its own should build on a tagged version of Pocketry and move up when it chooses to:
 
-    git clone --depth 1 --branch v0.29.0 https://github.com/gleichsnerd/pocketry
+    git clone --depth 1 --branch v0.30.0 https://github.com/gleichsnerd/pocketry
 
 `pocketry.__version__` says which one it has. A last number going up (0.26.0 to 0.26.1) only fixes things. The
 middle one going up (0.26 to 0.27) adds things and may change some, and "Moving up" in
