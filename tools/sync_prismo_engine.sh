@@ -6,7 +6,7 @@
 #   tools/sync_prismo_engine.sh <ref>      a tag (engine-v1.1.0) or commit
 #   PRISMO_REPO=/path/to/prismo tools/sync_prismo_engine.sh   from a local checkout
 #
-# Copies engine/ over prismo-engine/ (deleting what's gone there), rebuilds the
+# Copies engine/ over prismo-engine/ (deleting what's gone there, and leaving out the preset converters), rebuilds the
 # native libraries, runs the engine tests, and commits. See docs/pocketry.md in Prismo.
 set -eu
 cd "$(dirname "$0")/.."
@@ -23,6 +23,10 @@ git clone -q --depth 1 --branch "$REF" "$REPO" "$TMP/prismo" 2>/dev/null ||
 SHA=$(git -C "$TMP/prismo" rev-parse --short HEAD)
 rm -rf prismo-engine
 cp -R "$TMP/prismo/engine" prismo-engine
+# the preset converters stay in Prismo
+rm -rf prismo-engine/tools/*_convert.py prismo-engine/tools/serum_compare.py prismo-engine/tools/sounds.py prismo-engine/tools/reaper \
+  prismo-engine/tests/test_*_convert.py prismo-engine/tests/test_serum_compare.py prismo-engine/docs/converting.md
+grep -v 'docs/converting.md' "$TMP/prismo/engine/README.md" > prismo-engine/README.md
 for part in kit sampler; do   # only what the drums are built from
   rm -rf "prismo-$part/include" "prismo-$part/src"
   cp -R "$TMP/prismo/$part/include" "$TMP/prismo/$part/src" "$TMP/prismo/$part/README.md" "$TMP/prismo/$part/CHANGELOG.md" "prismo-$part/"

@@ -11,7 +11,7 @@ A preset holds every control of one module by its own name (so it loads
 into any slot of that module, whatever the slot is called), the module's
 id, and for wavedraw its four drawings. It may also name a player to
 play it with ("player": {"kind": "ARPEGGIO", "type": "UPDOWN", ...}, as
-tools/iona_convert.py writes): the music service, if there is one, makes
+Prismo's preset converters write): the music service, if there is one, makes
 that the active player when the preset loads. Factory presets ship in
 pocketry/audio/presets/<module>/, or with the Binding that looks after the
 module (host/binding.py), and are read only; saving one under the
@@ -141,7 +141,7 @@ class Presets:
                 if "/" not in table and "\\" not in table:
                     path = table                                    # a factory table, by name
                 elif (preset.path.parent / table).is_file():
-                    path = preset.path.parent / table               # beside the preset (tools/serum_convert.py)
+                    path = preset.path.parent / table               # beside the preset (a converted one's are)
                 else:
                     path = self.audio.app.resolve(table)
                 self.audio.load_wavetable(slot_key, path, osc=osc)

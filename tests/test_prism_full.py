@@ -19,7 +19,7 @@ from test_string import peak_hz, rms
 
 from pocketry.prismo import Prismo
 
-SRC = "OFF|ENV 1|ENV 2|ENV 3|LFO 1|LFO 2|LFO 3|LFO 4|VELOCITY|KEY|MACRO 1|MACRO 2|MACRO 3|MACRO 4|NOTE RANDOM|ENV 4|LFO 5|LFO 6|LFO 7|LFO 8|LFO 9|LFO 10|MACRO 5|MACRO 6|MACRO 7|MACRO 8|PRESSURE|PITCH BEND|NOTE RANDOM 2|SLIDE".split("|")
+SRC = "OFF|ENV 1|ENV 2|ENV 3|LFO 1|LFO 2|LFO 3|LFO 4|VELOCITY|KEY|MACRO 1|MACRO 2|MACRO 3|MACRO 4|NOTE RANDOM|ENV 4|LFO 5|LFO 6|LFO 7|LFO 8|LFO 9|LFO 10|MACRO 5|MACRO 6|MACRO 7|MACRO 8|PRESSURE|PITCH BEND|NOTE RANDOM 2|SLIDE|RISE|FALL|MOD WHEEL|ALTERNATE|ONE".split("|")
 FX = "OFF|REVERB|DELAY|CHORUS|FLANGER|PHASER|COMP|MULTIBAND|EQ|DISTORTION|FILTER|DIMENSION|FREQ SHIFT|UTILITY|CONVOLVE|HALL".split("|")
 WARPS = "OFF|BEND|SYNC|PWM|ASYM|MIRROR|FLIP|QUANTIZE|PHASE DIST|SELF FM|FM|AM|RING|FOLD|DRIVE|LOW-PASS|HIGH-PASS|EVEN/ODD|DEEP FM".split("|")
 FILTERS = "OFF|LOW 12|LOW 24|HIGH 12|HIGH 24|BAND|NOTCH|COMB|LOW 6|LOW 18|BAND 24|PEAK|ALLPASS|FORMANT|LADDER|COMB-|DIFFUSE|RING".split("|")
@@ -660,8 +660,7 @@ class Full(unittest.TestCase):
 
     def test_alternate_source(self):
         """ALTERNATE is 1 on the first note, 0 on the next, 1 on the one after."""
-        import sys; sys.path.insert(0, "tools"); import serum_convert as sc
-        s = self.synth(**QUIET_FX, f1_type=0, mod1_source=float(sc.P_SOURCES.index("ALTERNATE")),
+        s = self.synth(**QUIET_FX, f1_type=0, mod1_source=float(SRC.index("ALTERNATE")),
                        mod1_dest=float(dest("A PITCH")), mod1_amount=12.0 / 48)
         hz0 = 440 * 2 ** ((57 - 69) / 12)
         got = []
@@ -684,8 +683,7 @@ class Full(unittest.TestCase):
 
     def test_mod_wheel_source(self):
         """MOD WHEEL is a held 0..1 source: with the wheel up a pitch route bends the note."""
-        import sys; sys.path.insert(0, "tools"); import serum_convert as sc
-        k = {**QUIET_FX, "f1_type": 0, "mod1_source": float(sc.P_SOURCES.index("MOD WHEEL")),
+        k = {**QUIET_FX, "f1_type": 0, "mod1_source": float(SRC.index("MOD WHEEL")),
              "mod1_dest": float(dest("A PITCH")), "mod1_amount": 12.0 / 48}
         hz0 = 440 * 2 ** ((57 - 69) / 12)
         down = peak_hz(self.play(self.synth(**k), 57, SR // 2), hz0 * 0.8, hz0 * 2.5)
@@ -695,9 +693,8 @@ class Full(unittest.TestCase):
 
     def test_route_to_the_wet_band(self):
         """FX n WET HI is a route destination: a macro closing it darkens only the effect's wet."""
-        import sys; sys.path.insert(0, "tools"); import serum_convert as sc
         base = {**QUIET_FX, "f1_type": 0, "fx1_type": FX.index("DISTORTION"), "fx1_mix": 1.0, "fx1_a": 0.6,
-                "mod1_source": float(SRC.index("MACRO 1")), "mod1_dest": float(sc.P_DESTS.index("FX 1 WET HI")),
+                "mod1_source": float(SRC.index("MACRO 1")), "mod1_dest": float(self.synth().p["m.mod1_dest"].spec.choices.index("FX 1 WET HI")),
                 "mod1_amount": -0.8}
         hi = lambda x: rms([x[i] - x[i - 1] for i in range(1, len(x))])
         open_ = self.play(self.synth(**base, macro1=0.0), 45, SR // 2)

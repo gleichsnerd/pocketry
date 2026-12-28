@@ -7,8 +7,9 @@ Anbernic RG series and similar) running KNULLI-style firmware, in layers:
 |---|---|---|
 | `pocketry.core` | The general app toolkit: app shell, React-style UI, themes, input, files, projects | pygame. Pure Python, no native code |
 | `pocketry.audio` | Everything that makes sound: the engine host, instruments and effects, the device, mixer, samples, MIDI, and musical time (transport and step sequencer) | core, plus the native libraries |
+| `pocketry.prismo` | [Prismo](https://github.com/gleichsnerd/prismo)'s synth, sampler, drums and effects, as modules for audio | audio. GPL-3.0-or-later, where the rest is MIT |
 
-Audio may use core, never the reverse; a test enforces this. Inside audio,
+Each may use those above it, never the reverse; a test enforces this. Inside audio,
 `host/` (engine, device, mixer, parameters, MIDI, samples) never imports
 `sequencing/` (transport, sequencer), also enforced, so the host can serve
 an app with its own sequencer. Take only what an app needs: a reader or a file manager uses
@@ -16,7 +17,7 @@ core alone and runs on any processor, an instrument adds audio.
 
 An app is a folder plus a launcher script in the firmware's `ports` directory.
 
-Status: 0.26, written from scratch. Tested on desktop Linux with a headless
+Status: 0.27, written from scratch. Tested on desktop Linux with a headless
 display and a null audio device, and the Prismo app has been played on a
 TrimUI Brick Pro. See "What has and hasn't been tested" below, and
 [CHANGELOG.md](CHANGELOG.md) for what each version changed.
@@ -47,7 +48,7 @@ TrimUI Brick Pro. See "What has and hasn't been tested" below, and
 | Mixer | `native/src/host/engine.c`, `audio/host/mixer.py` | 8 channels and 2 send buses with strips (level, pan, mute, solo, sends, output), a master chain, and separate outputs for an external mixer |
 | Control surfaces | `audio/host/surface.py` | MIDI controllers drive the strips, with feedback to motor faders and lights: a generic 8-fader layout and Mackie Control |
 | Module ABI | `native/include/pocketry.h`, `pk_voice.h` | One C struct per module; any library exporting `pk_module_entry` plugs in. Notes arrive as timed events; `pk_voice.h` helps with voices and envelopes |
-| Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `string` (`pk_string`, 8-voice plucked-string model: TENSION, DECAY, DETUNE, IMPULSE), `fm` (`pk_fm`, 8-voice four-operator FM: AMOUNT, FREQUENCY, six TOPOLOGY wirings, DETUNE, FEEDBACK, FADE), `sampler` (`pk_sampler`, 8 voices: a sample across the keys with loops, or a kit of 16 pads), `multi` (`pk_multi`, the multisampler: many recordings across the keys and velocities), `wavetable` (`pk_wavetable`: wavetable WAVs, band-limited per octave, unison), `prism` (`pk_prism`: [Prismo Engine](prismo-engine), its own package, played through its public API by `native/src/prism/prism.c`: three wavetable/sample/granular/spectral oscillators, sub, noise, two filters, envelopes, LFOs, macros, a 64-route mod matrix and a twelve-slot effects rack; also usable on its own from C or Python), `kit` (`pk_kit`: [Prismo Kit](prismo-kit)'s sixteen synthesized drum pads on notes 36 to 51, each with its tune, decay, tone, snap, filter, drive, level and pan, `p1_tune` to `p16_choke`), `sampled` (`pk_sampled`: [Prismo Sampler](prismo-sampler), recordings mono or stereo by key and strength, given with `pocketry.audio.host.recorded.load_zones`; `load_layers` gives `kit` recordings of its own), `drone` (`pk_drone`: four sources a key, grains and freeze, sixteen ambience beds, its own reverb), and nineteen more, listed under [More engines](#more-engines) |
+| Instruments | `native/src/instruments/` | One library each, so an app ships only what it plays: `grain` (`pk_grain`, granular; notes transpose it), `osc` (`pk_osc`, 8-voice synth with an optional drone), `string` (`pk_string`, 8-voice plucked-string model: TENSION, DECAY, DETUNE, IMPULSE), `fm` (`pk_fm`, 8-voice four-operator FM: AMOUNT, FREQUENCY, six TOPOLOGY wirings, DETUNE, FEEDBACK, FADE), `sampler` (`pk_sampler`, 8 voices: a sample across the keys with loops, or a kit of 16 pads), `multi` (`pk_multi`, the multisampler: many recordings across the keys and velocities), `wavetable` (`pk_wavetable`: wavetable WAVs, band-limited per octave, unison), `prism` (`pk_prism`: [Prismo Engine](prismo-engine), its own package, played through its public API by `native/src/prismo/prism.c`: three wavetable/sample/granular/spectral oscillators, sub, noise, two filters, envelopes, LFOs, macros, a 64-route mod matrix and a twelve-slot effects rack; also usable on its own from C or Python), `kit` (`pk_kit`: [Prismo Kit](prismo-kit)'s sixteen synthesized drum pads on notes 36 to 51, each with its tune, decay, tone, snap, filter, drive, level and pan, `p1_tune` to `p16_choke`), `sampled` (`pk_sampled`: [Prismo Sampler](prismo-sampler), recordings mono or stereo by key and strength, given with `pocketry.prismo.recorded.load_zones`; `load_layers` gives `kit` recordings of its own), `drone` (`pk_drone`: four sources a key, grains and freeze, sixteen ambience beds, its own reverb), and nineteen more, listed under [More engines](#more-engines) |
 | Effects | `native/src/effects/` | `pk_fx`: `filter`, `delay`, `reverb`, `comp` (compressor), `drive` (SOFT, HARD, FOLD), `chorus`, `transient` (drum envelope: attack, gain, release, timing), `amp` (for an input), `master_out` (drive with release), `click` (the metronome), `limiter` (lookahead, for the master chain). `pk_fxbox`: nine character effects, listed under [More engines](#more-engines). `pk_tape`: the four-track tape. `pk_fxtime`: looper, harmonizer, shimmer, grain delay, and the punch-in effects |
 | Modulation | `native/include/pk_voice.h`, `native/src/host/engine.c`, `audio/host/modmatrix.py` | A shared ADSR envelope for every note engine, four engine LFOs that can move any control of any module or a note engine's pitch, and a 16-route mod matrix (velocity, key, pressure, random, bend, mod wheel, LFOs ... to any control) |
 | Audio in and out | `native/src/host/audio.c`, `audio/host/device.py` | The sound card's callback runs the engine in C (ALSA, PulseAudio, CoreAudio, WASAPI), with the input in the same callback. Python fallbacks, recording the output or the input |
@@ -59,6 +60,36 @@ TrimUI Brick Pro. See "What has and hasn't been tested" below, and
 | MIDI | `audio/host/midi.py`, `audio/host/blemidi.py` | Wired MIDI in/out (raw device nodes on the handheld with hot-plug, PortMidi on desktops), CC learn, clock in and out; Bluetooth MIDI codec and BlueZ connection (experimental) |
 | Notes | `audio/host/service.py` | `audio.note_on/off`, sustain, pitch bend; MIDI keyboards play straight away (handled on the MIDI thread) |
 | Components | `audio/ui/views.py` | ParamRow, ParamKnob (with a live dot while an LFO moves it), ParamPages, NotePads, SampleView, EnvelopeView, LfoView, ChannelStrip, Fader, Toggle, MiniParam, and the header's lights and meters |
+
+**pocketry.prismo**
+
+Prismo's engines and effects, played from Pocketry. An app that wants them makes a `Prismo(audio)` after its
+`Audio(app)`; nothing in `pocketry.audio` needs it, and a package that uses it is under the GPL (see
+[License](#license)).
+
+```python
+from pocketry.audio import Audio
+from pocketry.prismo import Prismo
+
+audio = Audio(app)
+prismo = Prismo(audio)
+audio.load_plugin("pk_prism")
+audio.load_plugin("pk_prismo_fx")
+audio.add("prism", "lead", place=0)
+audio.add("prismo_hall", "room", place="a")
+prismo.load_sample("lead", "b", "samples/choir.wav")
+```
+
+| Area | Module | What it does |
+|---|---|---|
+| Service | `prismo/service.py` | `Prismo(audio)`: a Prism's samples, noise, drawn LFOs and impulse responses, kept with projects and presets, and the device profile's limits |
+| Adapters | `native/src/prismo/` | `prism` (`pk_prism`), `kit` (`pk_kit`), `sampled` (`pk_sampled`) and the effects (`pk_prismo_fx`), each over the package it plays |
+| Effects | `native/src/prismo/fx.c` | The fifteen of Prismo's rack, the same code the DAW's tracks play: `prismo_reverb`, `_hall`, `_delay`, `_chorus`, `_flanger`, `_phaser`, `_dimension`, `_freqshift`, `_convolve`, `_comp` (the DAW's Glue), `_multiband`, `_eq`, `_distortion`, `_filter`, `_utility`, and `prismo_limiter`. Times in ms, pitches in Hz and levels in dB, then MIX, LO CUT and HI CUT |
+| Recordings | `prismo/recorded.py`, `prismo/instruments.py` | Zones for `sampled` and layers for `kit`; SoundFonts, SFZ and MPC programs |
+| Components | `prismo/ui.py` | PrismFace, PrismPages |
+
+A layer of your own that looks after modules the same way subclasses `Binding` (`audio/host/binding.py`): it names
+its modules, and says what to load into one when it's added, saved or opened again.
 
 **pocketry.audio, sequencing**
 
@@ -194,7 +225,7 @@ MIDI). SELECT on a parameter starts MIDI learn. SELECT+MENU quits from anywhere.
 
 An app of its own should build on a tagged version of Pocketry and move up when it chooses to:
 
-    git clone --depth 1 --branch v0.26.0 https://github.com/gleichsnerd/pocketry
+    git clone --depth 1 --branch v0.27.0 https://github.com/gleichsnerd/pocketry
 
 `pocketry.__version__` says which one it has. A last number going up (0.26.0 to 0.26.1) only fixes things. The
 middle one going up (0.26 to 0.27) adds things and may change some, and "Moving up" in
@@ -382,7 +413,6 @@ Open Font License, their licences beside them in `themes/fonts`).
 | `examples/strings` | The `string` module laid out as engine, envelope, effects and LFO pages, an animated picture of the string drawn with `Draw`, pads. `--render demo.wav` plays a demo without a screen |
 | `examples/fm` | The `fm` module in the same four-part layout, with a diagram of the operator wiring. `--render demo.wav` too |
 | `examples/pocketbox` | The sequencer with three tracks: an FM bass, a string lead, and ZOO, which plays whichever newer engine its ENGINE knob picks (chip, organ, struck, tube, bowed, wavedraw, goose, frogs, CHIMERA's critter and mouth, Prism and Drone with a page of their main controls, and the period instruments: brass, shawm, carnyx, pipes, positive, gurdy, harp, field, forge) with its face, through a harmonizer, grain delay, shimmer and looper; Z.ENV, Z.FX, LOOP and DRAW pages. Locks, swing, chance; a project keeps the ZOO engine. `--render demo.wav` plays the pattern |
-| `examples/prismo` | Prismo on a handheld, in one app: sounds and whole songs. 87 synth sounds shaped on living pictures and four dials the sticks turn, a blend of any four, self-playing toys whose tunes can be put in a pattern, Prismo Kit's drums, a tracker's grid and a roll, a song of parts, and a mixer that pumps. A track can be a recording instead: one of Prismo's 17 real instruments or two real kits (CC0), or a file of yours, across the notes or cut at its hits. Tracks freeze to save work, parts and tracks can be played live on the bar, and unsaved songs come back. Makes a WAV, and opens and saves `.prismo` sets. GPL-3.0-or-later, as it builds in Prismo's engines |
 | `examples/playground` | Pocketry Playground: a menu of the demos below, packed as one port. Each runs as a program of its own and comes back to the menu when it quits |
 | `examples/vesper` | A darkwave band that plays along: four Prism synths and sampled drums follow a chosen key, chords and patterns, while the buttons play a lead in the same key and the sticks bend it, open the filters and throw echoes. Its own screens and picture. `--render demo.wav` too |
 | `examples/checklist` | A core-only app with its own service |
@@ -869,78 +899,10 @@ SAMPLE source. Presets come from files the plugin loads (`--presets
 preset there, close it, name the take). What you render is yours, and
 stays on your devices.
 
-**Converting Serum 2 presets.** `tools/serum_convert.py` reads
-`.SerumPreset` files (a JSON header, then the whole state as zstd-packed
-CBOR: `pip install zstandard`) and writes Prism presets with all of it:
-the three oscillators (wavetables, samples, multisamples from their
-embedded SFZ, granular and spectral) with their pitch, unison, warps
-(from the other oscillators, the sub or the noise, which drive a warp
-even when silent), key zones and routing; sub and noise
-(sampled ones too); both filters (key tracking included); the four
-envelopes with hold and curves; ten LFOs (drawn shapes kept as drawn);
-eight macros (named, in "macro_names"); all 64 routes with their aux
-sources; and the effects rack, in order: Serum's FX buses on Prism's
-buses (sent what the sources and filters send them, at the bus's volume;
-a bus nothing sends to stays quiet, as it does in Serum), and the band
-splitter's modules on the LOW, MID and HIGH bands.
-Then it evens out how loud each plays by its LEVEL. What a preset plays
-comes from the preset when it embeds it, else from your Serum 2 folder
-(`--serum`: tables, noises, samples and impulse responses, by path, then
-by name), else another preset of the batch, else (a table) a stand-in
-drawn from its name; all of it is copied beside the presets ("tables",
-"samples", "irs"), where `presets.load` finds it. What doesn't come across
-(effects past twelve or of kinds Prism lacks, warps of kinds it lacks,
-routes from sources it lacks or to controls it hasn't; a route into a
-macro becomes routes to what that macro moves) is listed in the preset's "converted_from" notes and
-printed as it goes. Like renders, conversions are yours and stay on
-your devices.
-
-**Converting theRiser presets.** `tools/riser_convert.py` reads theRiser's
-`.tfx` files (its 130 controls as 0..1 doubles, named as the plugin names
-them) and writes Prism presets that build the riser the same way: RISE
-carries every control from its BEGIN to its CLOSE over RISE SYNC bars
-(`--bars`, two by default, as theRiser rises at 120 BPM), each route's CURVE
-fitted to the control's own and to how its knob reads (levels are
-12 + 40 log10(x) dB, frequencies even in octaves); the sweep is oscillator A
-with KEYTRACK off, gliding in Hz, its mode a saw or square with SYNC, XMOD,
-PWM or MULTI; the chord is B, STACKed into its chord type and gliding with
-the sweep when it copies it; noise and sweep run through F1 when their
-filter switches are on, the chord through its BRIGHTNESS on F2; distortion,
-reverb, delay, the pumper and the master low cut follow; ENV 2 lets the
-riser die away after the rise and FALL drops filter and pitch once the key
-is let go. Against theRiser's own renders the seven factory sweeps score
-6.6-10.7 on `serum_compare`'s scale (they were 21-30).
-
-**Measuring a conversion.** `tools/serum_compare.py --serum <renders>
---prism <converted>` plays each converted preset through Prism with the
-same notes as a reference render of the Serum original (`<name>.wav`,
-48 kHz) and lists them worst first: level, brightness (spectral centroid,
-in octaves), third-octave spectrum and loudness-over-time differences
-with levels evened, attack and tail times, noisiness, how alike the
-notes are, and stereo width, with what to listen for. Needs numpy.
-`--dry` plays Prism with its effects off, and `--core` also bypasses its
-filters and routes. Use those for references from a Serum that plays less:
-a headless Serum 2 demo (as loaded by pedalboard) applies only its
-oscillators and amp envelope, so its renders check those and nothing else.
-That is how Serum's decay and release curves were measured: they fall as
-(1 - t)^p, cubic at the default, and the converter now fits Prism's curves
-to them.
-
-For full references (filters, routes and effects included), render inside a DAW
-with Serum's window open: `tools/reaper/serum_reference.lua` sets REAPER up for
-that and renders each preset you load in Serum's browser, with the same notes
-`serum_compare` plays.
-
-**Converting AIR Iona presets.** `tools/iona_convert.py` reads Iona's
-`.xpl` files (XML around JUCE-base64 state: the plugin's 484 controls as
-0..1 floats) and writes Prism presets: saw and pulse on oscillators A and
-B (pulse width by hand, LFO or envelope as B's position past the square),
-sub and noise, a ladder filter with its envelope, LFO and keyboard
-amounts, MONO or LEGATO play with glide, and lo-fi, delay, reverb and EQ
-in the rack. Iona's arpeggiator goes in as the preset's "player"; a
-preset that names one makes it the active player when it loads
-(`music.preset_players = False` to keep yours). Not carried: the step
-sequence, the LFO-triggered envelope, the mod wheel's vibrato.
+**Other synths' presets.** The converters for Serum 2, theRiser and AIR Iona
+write patches for Prism, so they live with it, in the Prismo repo
+(`engine/tools/`, described in `engine/docs/converting.md`). What they write goes
+in an app's user folder, under `presets/prism/`.
 
 **Streams.** A long sound needn't sit in memory. `audio.streams.open(path)`
 decodes it once, a piece at a time, into a raw file in the user folder's
@@ -1262,7 +1224,7 @@ its highs fade sooner as DAMP rises, its lows under LO-DAMP sooner still), each 
 for the effect chosen; the REVERB's G is BLOOM, how long the sound keeps
 going in, so the tail holds its first level before it falls). 840 controls. A wavetable loaded with
 `audio.load_wavetable` is made ready on a thread of its own while the
-old one plays on, then swapped in. `tools/race_prism.c` runs Prism
+old one plays on, then swapped in. `make race` in the Prismo repo's `engine/` runs it
 under ThreadSanitizer (workers, views reading while it plays, tables
 swapped between blocks): clean. Built to fit a handheld: tables are
 read in fixed point (a shift, a mask and a lerp), each oscillator runs a
@@ -1274,15 +1236,15 @@ profile's `"threads"`, else one less than the cores, up to three). On one
 desktop core, eight notes: a held chord about 1.4%, three oscillators at
 sixteen-fold unison 7%, with FM, a fold, a ladder and four effects 20%
 (13% with one worker beside it); the twenty Serum presets converted here
-3% on average, 7% at most. `tools/bench_prism.py` measures any patch or
-folder of presets, with `--threads` and an estimate for a Cortex-A53
+3% on average, 7% at most. `prismo-engine/tools/bench_patches.py` measures any patch or
+folder of them, with `--threads` and an estimate for a Cortex-A53
 (`--a53`: about 4.5x a desktop core); Pocketry Check measures Prism on
 the device itself and writes the threads and unison it can carry into
 the profile. The extras go in with
-`audio.load_wavetable(slot, table, osc="c")`, `audio.load_prism_sample(slot,
-"b", file_or_folder)`, `audio.load_prism_noise(slot, path)`,
-`audio.set_prism_lfo_shape(slot, lfo, points)` and `audio.load_prism_ir(slot,
-fx, path)` (host/prism_parts.py); projects keep them, and so do presets
+`audio.load_wavetable(slot, table, osc="c")` and, with `prismo = Prismo(audio)`,
+`prismo.load_sample(slot, "b", file_or_folder)`, `prismo.load_noise(slot, path)`,
+`prismo.set_lfo_shape(slot, lfo, points)` and `prismo.load_impulse(slot, path,
+fx=2)` (pocketry/prismo/service.py); projects keep them, and so do presets
 saved from the slot (`"wavetables"`, `"samples"`, `"noise"`, `"lfo_shapes"`,
 `"irs"`, by path, beside the preset or not). The device profile's
 `{"prism": {"max_unison": 6, "max_ir_seconds": 1.5}}` holds a handheld to
@@ -2063,7 +2025,7 @@ MIT. See `LICENSE`.
 
 One exception: [`prismo-engine/`](prismo-engine), the Prism instrument's
 engine, is [Prismo Engine](https://github.com/gleichsnerd/prismo), licensed
-GPL-3.0-or-later. Builds that include `libpk_prism`, `libpk_kit` or `libpk_sampled` are therefore covered by
-the GPL as a whole; leave Prism out for a build under MIT alone. The engine's
+GPL-3.0-or-later. Builds that include `libpk_prism`, `libpk_prismo_fx`, `libpk_kit` or `libpk_sampled` are therefore covered by
+the GPL as a whole; `tools/build_native.py --without-prismo` leaves all four out, for a build under MIT alone. The engine's
 source of truth is the Prismo repo (as it is for [`prismo-kit/`](prismo-kit) and [`prismo-sampler/`](prismo-sampler), the drums, under the same licence): `tools/sync_prismo_engine.sh` brings
 changes across.

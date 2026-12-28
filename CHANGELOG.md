@@ -6,6 +6,38 @@ release is the tag of the same name (`v0.26.0`). Until 1.0:
 - **0.26.0 to 0.26.1** only fixes things. An app moves up as it is.
 - **0.26 to 0.27** adds things, and may change or remove some. What an app has to do about it is under "Moving up".
 
+## 0.27.0 (2026-12-28)
+
+Prismo has a layer of its own. `pocketry.audio` is the sound card, the mixer, modules, MIDI, samples and sequencing,
+and `pocketry.prismo` is everything that plays Prismo's engines and effects.
+
+### Moving up from 0.26
+
+An app that doesn't use Prism, `kit` or `sampled` moves up as it is. One that does:
+
+- makes a `Prismo(audio)` right after its `Audio(app)`: `from pocketry.prismo import Prismo`. Without it a Prism
+  still plays, but its samples, noise, drawn LFOs and impulse responses aren't loaded or saved.
+- calls that for what was on `Audio`: `load_prism_sample` is `prismo.load_sample`, `load_prism_noise` is
+  `prismo.load_noise`, `set_prism_lfo_shape` is `prismo.set_lfo_shape`, and `load_prism_ir(slot, fx, path)` is
+  `prismo.load_impulse(slot, path, fx)`. `load_wavetable` stays on `Audio`.
+- imports `PrismFace`, `PrismPages` and `prism_pages` from `pocketry.prismo`, and `recorded` and `instruments` from
+  there too, not from `pocketry.audio.host`.
+
+Projects and presets made with 0.26 open as they were. Build the native libraries again.
+
+### Added
+
+- **Prismo's effects** (`pk_prismo_fx`): the fifteen of its rack and its limiter, as modules.
+- `Binding` (`pocketry/audio/host/binding.py`), for a layer that gives its modules data of their own and keeps it
+  with projects and presets.
+- `tools/build_native.py --without-prismo`, for a build under MIT alone.
+
+### Moved to Prismo
+
+- The preset converters for Serum 2, theRiser and AIR Iona, `serum_compare`, Prism's benchmark and its thread check:
+  `engine/tools/` there.
+- `examples/prismo`, the Prismo app for handhelds: `pocket/` there.
+
 ## 0.26.0 (2026-12-27)
 
 The first tagged release: everything since 0.25.0.
