@@ -42,6 +42,7 @@ MAGIC_COMMIT, MAGIC_LATER = 7196.0, {"a": 7197.0, "b": 7198.0, "c": 7199.0}
 MAGIC_SAMPLE, MAGIC_NOISE, MAGIC_LFO, MAGIC_IR, MAGIC_LIMITS = 7191.0, 7192.0, 7193.0, 7194.0, 7195.0
 MAGIC_NOISE_SIDE = 7201.0
 MAGIC_SIDE = 7200.0
+MAGIC_BUILTIN = 7202.0
 OSCS = ("a", "b", "c")
 PIN_SECONDS = 0.5
 READ_PENDING = 25  # PRISMO_READ_PENDING: wavetables still being made
@@ -82,6 +83,7 @@ class Prismo(Binding):
     modules = ("prism", "prismo_convolve")
     libraries = {m: "pk_prismo_instruments" for m in INSTRUMENTS}
     project_part = "prism"
+    whole_presets = ("prism",)
     presets = Path(__file__).resolve().parent / "presets"
 
     def __init__(self, audio):
@@ -115,6 +117,11 @@ class Prismo(Binding):
         while engine.readout(slot.index, READ_PENDING) > 0 and time.monotonic() < deadline:
             time.sleep(0.002)
         engine.load_sample(slot.index, (C.c_float * 2)(MAGIC_COMMIT, 0.0), 2, rate)
+
+    def clear_wavetable(self, slot, osc: str) -> None:
+        """The oscillator's built-in table again."""
+        self.audio.engine.load_sample(slot.index, (C.c_float * 2)(MAGIC_BUILTIN, float(OSCS.index(osc))), 2,
+                                      float(self.audio.engine.sample_rate))
 
     def _part(self, slot_key: str) -> dict:
         return self.held.setdefault(slot_key, {})

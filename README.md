@@ -17,7 +17,7 @@ core alone and runs on any processor, an instrument adds audio.
 
 An app is a folder plus a launcher script in the firmware's `ports` directory.
 
-Status: 0.27, written from scratch. Tested on desktop Linux with a headless
+Status: 0.28, written from scratch. Tested on desktop Linux with a headless
 display and a null audio device, and the Prismo app has been played on a
 TrimUI Brick Pro. See "What has and hasn't been tested" below, and
 [CHANGELOG.md](CHANGELOG.md) for what each version changed.
@@ -513,6 +513,21 @@ described below the table.
 | `amp` | `pk_fx` | VOLUME, COMPRESSOR, TONE, OVERDRIVE: for straight after an input |
 | `master_out` | `pk_fx` | LEFT, RIGHT, STEREO LINK, DRIVE, RELEASE (long releases pump): last on the master chain |
 | `tape` | `pk_tape` | four tracks: see below |
+
+Ten of the modules here have a Prism preset that starts from the same sound, for an app that plays `prism` anyway:
+
+| Module | Prism preset |
+|---|---|
+| `osc` | Twin sines |
+| `pulse` | Slow pulse |
+| `dsynth` | Two decays |
+| `voltage` | Drifting saws |
+| `drwave` | Squeezed saw |
+| `cluster` | Saw cluster |
+| `dimension` | Wide trio |
+| `phase` | Bent sine |
+| `dna` | Strand seven (POSITION is the wave number, out of 99) |
+| `dbox` | Drum box (without the small differences from key to key) |
 
 Beyond the guide, more engines of our own design:
 

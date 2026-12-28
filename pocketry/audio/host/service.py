@@ -529,6 +529,13 @@ class Audio:
         self.wavetables[slot_key if osc == "a" else f"{slot_key}:{osc}"] = str(path)
         return count
 
+    def clear_wavetable(self, slot_key: str, osc: str = "a") -> None:
+        """Back to the table a module's oscillator came with, if load_wavetable gave it another."""
+        slot = self.engine.slot(slot_key)
+        binding = self.bindings.get(slot.module.id)
+        if self.wavetables.pop(slot_key if osc == "a" else f"{slot_key}:{osc}", None) and binding is not None:
+            binding.clear_wavetable(slot, osc)
+
     @property
     def streams(self):
         """Long samples played from disk (host/streams.py), made when first used."""

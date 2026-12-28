@@ -1,7 +1,8 @@
 #!/bin/sh
 # Bring Prismo Engine across from the Prismo monorepo (its source of truth) into prismo-engine/,
 # its drums (Prismo Kit and the Prismo Sampler it uses) into prismo-kit/ and prismo-sampler/, and Prismo Instruments
-# into prismo-instruments/, with their presets into pocketry/prismo/presets/.
+# into prismo-instruments/. Their presets go into pocketry/prismo/presets/, and the wavetables into
+# pocketry/audio/wavetables/.
 #
 #   tools/sync_prismo_engine.sh            the newest main
 #   tools/sync_prismo_engine.sh <ref>      a tag (engine-v1.1.0) or commit
@@ -37,9 +38,13 @@ for folder in "$TMP"/prismo/instruments/presets/*/; do
   rm -rf "pocketry/prismo/presets/$(basename "$folder")"
   cp -R "$folder" "pocketry/prismo/presets/$(basename "$folder")"
 done
+rm -rf pocketry/prismo/presets/prism
+cp -R "$TMP/prismo/engine/presets" pocketry/prismo/presets/prism
+cp "$TMP"/prismo/engine/wavetables/*.wav pocketry/audio/wavetables/
 python3 tools/build_native.py >/dev/null
 python3 -m pytest -q tests/test_prism_package.py
-git add -A prismo-engine prismo-kit prismo-sampler prismo-instruments pocketry/prismo/presets
+git add -A prismo-engine prismo-kit prismo-sampler prismo-instruments pocketry/prismo/presets \
+  pocketry/audio/wavetables
 if git diff --cached --quiet; then
   echo "prismo-engine/ already matches prismo@$SHA"
 else

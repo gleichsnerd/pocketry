@@ -159,6 +159,18 @@ class PrismInTheApp(AppCase):
         self.assertEqual(sorted(self.audio.wavetables), ["pad", "pad:b"])
         self.assertEqual(self.audio.params["pad.a_level"].value, 0.5)
 
+    def test_a_preset_starts_from_the_defaults(self):
+        # a patch names only what differs (docs/patch-format.md in Prismo), so nothing of the last one stays
+        self.audio.presets.load("pad", "Strand seven")
+        slot = self.audio.engine.slot("pad").index
+        self.assertEqual(self.audio.engine.readout(slot, 2), 100)
+        self.audio.params.set("pad.fx3_type", 2.0)
+        self.audio.presets.load("pad", "Bent sine")
+        self.assertEqual(self.audio.engine.readout(slot, 2), 64)   # the built-in table again
+        self.assertNotIn("pad", self.audio.wavetables)
+        self.assertEqual(self.audio.params["pad.fx3_type"].value, 0.0)
+        self.assertEqual(self.audio.params["pad.f1_type"].value, 0.0)
+
     def test_a_presets_own_tables_sit_beside_it(self):
         import json
         import tempfile

@@ -30,6 +30,7 @@ class Binding:
     modules: tuple = ()                 # the module ids it looks after
     libraries: dict = {}                # others it can supply: module id -> the library it's in (Audio.need)
     project_part: str | None = None     # its name in project files; None: it keeps nothing there
+    whole_presets: tuple = ()           # modules whose presets leave out what's at its default
     presets: Path | None = None         # a folder of factory presets, with a folder for each module
 
     def __init__(self, audio):
@@ -52,6 +53,9 @@ class Binding:
     def send_wavetable(self, slot, osc: str, buf, count: int, rate: float) -> None:
         """Give oscillator `osc` a table packed by host/wavetables.py."""
         self.audio.engine.load_sample(slot.index, buf, count, rate)
+
+    def clear_wavetable(self, slot, osc: str) -> None:
+        """Put back the table oscillator `osc` came with."""
 
     def uses_for(self, path) -> list:
         """What its modules could do with a sound file, for a menu (PackBrowser's):

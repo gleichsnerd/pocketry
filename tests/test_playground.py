@@ -68,7 +68,7 @@ class Playground(unittest.TestCase):
         for demo, *_rest in pg.DEMOS:
             self.assertIn(f"pocketry-playground/demos/{demo}/main.py", names)
         self.assertFalse([n for n in names if "/user/" in n])
-        for lib in ("prism", "sampler", "grain", "fm", "string", "chimera"):
+        for lib in ("prism", "sampler", "grain", "prismo_instruments", "chimera"):
             self.assertTrue([n for n in names if n.endswith(f"libpk_{lib}.so")], lib)
 
 

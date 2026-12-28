@@ -40,6 +40,7 @@
 #define MAGIC_LATER_A 7197.f /* B 7198, C 7199 */
 #define MAGIC_SIDE 7200.f
 #define MAGIC_NOISE_SIDE 7201.f
+#define MAGIC_BUILTIN 7202.f
 
 /* the engine's parameter table is handed to the host as it is */
 _Static_assert(sizeof(prismo_param) == sizeof(pk_param_info) &&
@@ -149,6 +150,7 @@ static int prism_load(void *self, const float *data, int frames, float sr) {
         if ((frames - 4) / ch < 2) return -1;
         return prismo_load_impulse(p, slot, data + 4, (frames - 4) / ch, ch, data[3] > 0.f ? data[3] : sr);
     }
+    if (magic == MAGIC_BUILTIN) return prismo_builtin_wavetable(p, (int)data[1]);
     if (magic == MAGIC_LIMITS) {
         if (frames >= 4) m->workers = (int)data[3];
         return prismo_set_limits(p, (int)data[1], frames >= 3 ? data[2] : 0.f, m->workers);

@@ -129,7 +129,14 @@ class Presets:
         prm, unknown = self.audio.params, []
         h = self.audio.app.history
         with h.group(f"preset {preset.name}"):
-            for pid, v in doc.get("values", {}).items():
+            values = doc.get("values", {})
+            binding = self.audio.bindings.get(module)
+            if binding is not None and module in binding.whole_presets:
+                values = {**{p.id: p.default for p in self.audio.engine.slot(slot_key).module.params}, **values}
+                for osc in ("a", "b", "c"):
+                    if osc not in (doc.get("wavetables") or {}):
+                        self.audio.clear_wavetable(slot_key, osc)
+            for pid, v in values.items():
                 full = f"{slot_key}.{pid}"
                 if full in prm:
                     prm.set(full, float(v))
@@ -146,7 +153,6 @@ class Presets:
                 self.audio.load_wavetable(slot_key, path, osc=osc)
             except (OSError, ValueError, KeyError, EOFError) as exc:
                 unknown.append(f"wavetable {osc}: {exc}")
-        binding = self.audio.bindings.get(module)
         if binding is not None:
             def beside(p):
                 p = Path(p)

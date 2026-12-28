@@ -90,9 +90,10 @@ class Wavetable(AppCase):
         names = factory_tables()
         self.assertGreaterEqual(len(names), 3)
         for name in names:
-            self.assertEqual(frame_length(FACTORY / f"{name}.wav"), 256)
-            self.assertEqual(self.audio.load_wavetable("wt", name), 64)
-            self.assertEqual(int(self.audio.engine.readout(self.idx, 2)), 64)
+            cycle, frames = {"Squeeze": (1024, 32), "Strands": (256, 100)}.get(name, (256, 64))
+            self.assertEqual(frame_length(FACTORY / f"{name}.wav"), cycle)
+            self.assertEqual(self.audio.load_wavetable("wt", name), frames)
+            self.assertEqual(int(self.audio.engine.readout(self.idx, 2)), frames)
             self.assertGreater(rms(self.play()[0]), 0.02, name)
         stored = self.audio._dump_wavetables()
         self.assertEqual(stored, {"wt": names[-1]})                               # a factory table by its name
