@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -125,6 +126,9 @@ class OnScreen(AppCase):
             while time.monotonic() < deadline and not list((self.app.user_dir / "reports").glob("*.txt")):
                 self.app._draw(0)  # (not self.draw: the tracker plays on its own thread, mid-comparison)
                 time.sleep(0.01)
+            for t in threading.enumerate():                                      # it writes the device's profile after
+                if t.name == "pocketry-check":
+                    t.join(30)
             text = next((self.app.user_dir / "reports").glob("*.txt")).read_text()
             self.assertIn("[ok  ] Buttons: all 15 found", text)
             self.assertIn("] Screen: the tracker playing four tracks", text)
