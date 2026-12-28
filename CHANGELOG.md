@@ -18,6 +18,11 @@ An app on 0.29 moves up as it is.
 - `Engine.reset_slot(index)`: one slot silent while the rest play on. A slot bypassed as it played carried on from
   there when it came back.
 
+### Fixed
+
+- An app that set more than 1,024 controls within one block, as opening a song can, lost the rest: they read as set
+  and weren't heard. There's room for 8,192.
+
 ### Changed
 
 - Adding many modules is quicker while there are no LFOs.

@@ -163,6 +163,18 @@ class EngineTests(unittest.TestCase):
         self.assertFalse(e.reset_slot(1))
         e.close()
 
+    def test_a_song_of_controls_set_at_once_all_arrive(self):
+        e, _store = make_engine("osc")
+        spec = next(p for p in e.slot("osc").module.params if p.id == "detune")
+        slots = [e.slot("osc")] + [e.add("osc", f"o{n}", n % 8) for n in range(100)]
+        for n in range(4000):
+            e.set_param(slots[n % 101].index, spec.index, 0.0)
+        for s in slots:
+            e.set_param(s.index, spec.index, 20.0)
+        render(e, 48000)
+        self.assertEqual({round(e.param_live(s.index, spec.index), 1) for s in slots}, {20.0})
+        e.close()
+
     def test_room_for_a_choice_of_instruments_a_track(self):
         e, _store = make_engine("osc")
         for n in range(200):

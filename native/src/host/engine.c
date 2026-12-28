@@ -32,7 +32,7 @@ static double pk_seconds(void) {
 #endif
 
 #define PK_MAX_SLOTS 256 /* most of them out of the way (bypassed) in an app with a choice of instruments a track */
-#define PK_RING 1024 /* power of two */
+#define PK_RING 8192 /* power of two: a whole song's controls can be set within one block, and one that didn't fit would be lost */
 #define PK_CHUNK 64  /* control-rate granularity in frames */
 
 typedef struct {
