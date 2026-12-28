@@ -190,8 +190,8 @@ class Schedule(unittest.TestCase):
 class Service(AppCase):
     def setUp(self):
         super().setUp()
-        self.audio.load_plugin("pk_pulse")
-        self.audio.add("pulse", "lead")
+        self.audio.load_plugin("pk_wavetable")
+        self.audio.add("wavetable", "lead")
         self.music = Music(self.app, bpm=120.0)
         self.lead = self.music.add_track("lead", slot="lead", note=60)
         self.bass = self.music.add_track("bass", slot="lead", note=36)
@@ -200,7 +200,7 @@ class Service(AppCase):
         import ctypes as C
         from test_string import peak_hz
         p = self.audio.params
-        for k, v in {"second": 0.0, "modulation": 0.0, "filter": 16000.0, "env_sustain": 1.0}.items():
+        for k, v in {"position": 0.75, "filter": 16000.0, "env_sustain": 1.0}.items():
             p.set(f"lead.{k}", v)
         self.music.set_bpm(60.0)                                      # a step of a quarter second
         self.lead.length = 1
@@ -346,7 +346,7 @@ class Service(AppCase):
         self.assertEqual(self.lead.steps[0].notes, [74])
         self.press("RIGHT")                                              # the instrument
         self.hold_a("UP")
-        names = [p.name for p in self.audio.presets.list("pulse")]
+        names = [p.name for p in self.audio.presets.list("wavetable")]
         if names:
             self.assertEqual(self.lead.steps[0].preset, names[0])
             self.press("X")

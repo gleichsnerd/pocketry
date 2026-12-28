@@ -28,21 +28,14 @@ from test_string import cents, magnitude, peak_hz, rms  # noqa: E402
 SR = 48000
 # engine: (its main controls, settings that make its pitch plain for the tuning test)
 ENGINES = {
-    "cluster": (["number", "wave_env", "spread", "unitor"], {"number": 1}),
     "digital": (["shaper", "octave", "ring", "digitalness"], {"ring": 0.0}),
-    "dimension": (["waveform", "modulation", "cutoff", "resonance"], {"modulation": 0.0}),
-    "dna": (["filter", "number", "modifier", "noise"], {}),
-    "drwave": (["type", "filter", "phase", "chorus"], {"chorus": 0.0}),
-    "dsynth": (["crossfader", "frequency", "wave1", "wave2", "env1", "env2", "cross", "cutoff"], {"crossfader": 0.0}),
-    "phase": (["shift", "amount", "filter", "tilt"], {}),
-    "pulse": (["filter", "amplitude", "second", "modulation"], {"second": 0.0}),
-    "voltage": (["modulation", "ground", "filter", "detune"], {"modulation": 0.0, "detune": 0.0}),
+    "wavetable": (["position", "warp", "unison", "detune", "filter"], {}),
     "moo": (["lowing", "cud", "herd", "pasture"], {"lowing": 0.0, "cud": 0.0, "pasture": 0.0}),
 }
 
 
-# settings where every control has something to act on (a long second envelope ...)
-LIVELY = {"dsynth": {"env2": 3000.0, "crossfader": 0.5}}
+# settings where every control has something to act on
+LIVELY = {"wavetable": {"position": 0.5, "unison": 3}}
 
 
 def library(module: str) -> str:
@@ -155,7 +148,7 @@ class EveryEngine(unittest.TestCase):
 class Denormals(unittest.TestCase):
     def test_flushed_while_rendering_and_the_callers_mode_kept(self):
         tiny = 5e-324                                    # the smallest subnormal double
-        s = Synth("pulse")
+        s = Synth("wavetable")
         self.addCleanup(s.close)
         s.e.note_on(60, 0.8)
         s.render(2048)
@@ -173,50 +166,10 @@ class WhatEachIsFor(unittest.TestCase):
         s.e.note_on(note, 1.0)
         return s.left(n)[n // 4:]
 
-    def test_cluster_unitor_locks_a_chord(self):
-        loose = self.tone(self.synth("cluster", number=4, unitor=0.0, spread=0.5))
-        locked = self.tone(self.synth("cluster", number=4, unitor=1.0, spread=0.5))
-        self.assertGreater(magnitude(locked, 440) / magnitude(locked, 220), 1.5 * magnitude(loose, 440) / magnitude(loose, 220))
-        self.assertGreater(magnitude(locked, 330), 0.1 * magnitude(locked, 220))  # the fifth
-
     def test_digitalness_quantizes(self):
         crushed = self.tone(self.synth("digital", digitalness=1.0, env_attack=0.5, level=1.0))
         clean = self.tone(self.synth("digital", digitalness=0.0, env_attack=0.5, level=1.0))
         self.assertLess(len(set(round(v, 6) for v in crushed)), len(set(round(v, 6) for v in clean)) // 10)
-
-    def test_dimension_resonance(self):
-        flat = self.tone(self.synth("dimension", cutoff=1500.0, resonance=0.0, modulation=0.0), note=45)
-        peaky = self.tone(self.synth("dimension", cutoff=1500.0, resonance=0.95, modulation=0.0), note=45)
-        near = lambda x: sum(magnitude(x, f) for f in (1320, 1430, 1540)) / magnitude(x, 110)  # noqa: E731
-        self.assertGreater(near(peaky), 3 * near(flat))
-
-    def test_dna_waves_repeat_and_differ(self):
-        a = self.tone(self.synth("dna", number=7))
-        b = self.tone(self.synth("dna", number=7))
-        c = self.tone(self.synth("dna", number=8))
-        self.assertEqual(list(a), list(b))
-        self.assertNotEqual(list(a), list(c))
-
-    def test_dsynth_second_oscillator(self):
-        x = self.tone(self.synth("dsynth", crossfader=1.0, frequency=2.0, wave2=0.0, env2=5000.0))
-        self.assertGreater(magnitude(x, 440), 10 * magnitude(x, 220))
-
-    def test_phase_at_zero_is_a_pure_tone(self):
-        x = self.tone(self.synth("phase", amount=0.0, filter=0.0))
-        self.assertLess(magnitude(x, 440), 0.01 * magnitude(x, 220))
-        bent = self.tone(self.synth("phase", amount=1.0, shift=1.0))
-        self.assertGreater(magnitude(bent, 440), 0.2 * magnitude(bent, 220))
-
-    def test_pulse_second_pulse_is_an_octave_down(self):
-        x = self.tone(self.synth("pulse", second=1.0, modulation=0.0))
-        self.assertGreater(magnitude(x, 110), 0.3 * magnitude(x, 220))
-        y = self.tone(self.synth("pulse", second=0.0, modulation=0.0))
-        self.assertLess(magnitude(y, 110), 0.02 * magnitude(y, 220))
-
-    def test_voltage_ground_noise_hums(self):
-        quiet = self.tone(self.synth("voltage", ground=0.0), note=69)
-        hum = self.tone(self.synth("voltage", ground=1.0), note=69)
-        self.assertGreater(magnitude(hum, 50), 10 * magnitude(quiet, 50))
 
 
 class MooTests(unittest.TestCase):
@@ -261,10 +214,10 @@ class MooTests(unittest.TestCase):
 
 
 class PlayModeTests(unittest.TestCase):
-    """PLAY MODE on every pk_poly engine, measured on pulse."""
+    """PLAY MODE on every pk_poly engine, measured on wavetable."""
 
     def synth(self, mode):
-        s = Synth("pulse", second=0.0, modulation=0.0, filter=16000.0, play_mode=mode,
+        s = Synth("wavetable", position=0.75, filter=16000.0, play_mode=mode,
                   env_attack=2.0, env_decay=40.0, env_sustain=0.3, env_release=20.0)
         self.addCleanup(s.close)
         return s
@@ -406,62 +359,6 @@ class VocoderTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class DboxTests(unittest.TestCase):
-    def setUp(self):
-        self.s = Synth("dbox")
-
-    def tearDown(self):
-        self.s.close()
-
-    def hit(self, note=60, n=SR // 2):
-        self.s.e.reset()
-        self.s.e.note_on(note, 1.0)
-        return self.s.left(n)
-
-    def test_listed(self):
-        ids = [p.id for p in self.s.e.modules["dbox"].params]
-        self.assertEqual(ids, ["pitch1", "wave1", "env1", "cross", "pitch2", "wave2", "env2", "cutoff", "level"])
-
-    def test_a_hit_rings_out_by_itself(self):
-        self.s.set(env1=100.0, env2=50.0)
-        self.s.e.note_on(60, 1.0)
-        self.s.e.note_off(60)            # key up does nothing
-        x = self.s.left(SR // 4)
-        self.assertGreater(rms(x[:2400]), 0.05)
-        self.assertLess(rms(x[-2400:]), 1e-4)
-        self.assertEqual(self.s.e.readout(self.s.slot.index, 0), 0.0)
-
-    def test_thump_falls_to_its_pitch(self):
-        self.s.set(wave1=0.0, env1=2000.0, env2=5.0, pitch1=110.0)
-        x = self.hit(60, SR)
-        late = x[SR // 2:]
-        self.assertLess(abs(cents(peak_hz(late, 100, 120), 110.0)), 10.0)
-        early = x[200:1400]
-        self.assertGreater(magnitude(early, 330), magnitude(late[:1200], 330))
-
-    def test_every_key_its_own_sound(self):
-        takes = [spectrum(self.hit(n, SR // 8), PROBE) for n in (60, 61, 62, 72)]
-        for i in range(len(takes)):
-            for j in range(i + 1, len(takes)):
-                diff = sum(abs(p - q) for p, q in zip(takes[i], takes[j])) / (sum(takes[i]) + sum(takes[j]))
-                self.assertGreater(diff, 0.05)
-
-    def test_every_control_changes_it_and_extremes_are_bounded(self):
-        for p in self.s.e.modules["dbox"].params:
-            # a noise has no pitch to move, and a 60 ms one is hard to hear move
-            self.s.set(**({"wave2": 0.5, "env2": 1000.0} if p.id == "pitch2" else {"wave2": 1.0, "env2": 60.0}))
-            takes = []
-            for v in (p.min, p.max):
-                self.s.set(**{p.id: v})
-                x = self.hit(60, SR // 4)
-                takes.append(spectrum(x, PROBE) + [rms(x) * 1000])
-                self.assertTrue(all(math.isfinite(t) for t in x))
-                self.assertLess(max(abs(t) for t in x), 1.5)
-            self.s.set(**{p.id: p.default})
-            a, b = takes
-            self.assertGreater(sum(abs(p_ - q) for p_, q in zip(a, b)) / (sum(a) + sum(b) + 1e-9), 0.03, p.id)
 
 
 class TransientTests(unittest.TestCase):

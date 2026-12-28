@@ -127,7 +127,7 @@ class Engines(unittest.TestCase):
 
     def test_every_kind_of_engine_follows(self):
         want = 440 * 2 ** ((60.5 - 69) / 12)                        # 269.3 Hz
-        for module, kw in (("pulse", dict(second=0.0, modulation=0.0, filter=16000.0)), ("osc", {}),
+        for module, kw in (("wavetable", dict(position=0.75, filter=16000.0)), ("osc", {}),
                            ("fm", dict(amount=0.0)), ("string", {})):
             s = self.synth(module, **kw)
             s.e.set_tuning(s.slot.index, self.quarter_sharp_c())
@@ -142,7 +142,7 @@ class Engines(unittest.TestCase):
             self.assertAlmostEqual(peak_hz(x, 250, 290), 261.6, delta=1.5, msg=module)
 
     def test_reset_keeps_the_tuning(self):
-        s = self.synth("pulse", second=0.0, modulation=0.0, filter=16000.0)
+        s = self.synth("wavetable", position=0.75, filter=16000.0)
         s.e.set_tuning(s.slot.index, self.quarter_sharp_c())
         s.left(1024)
         s.e.reset()
@@ -153,9 +153,9 @@ class Engines(unittest.TestCase):
             s.e.set_tuning(s.slot.index, [0.0] * 12)
 
     def test_one_note_bent_alone(self):
-        for module in ("pulse", "fm"):
-            s = self.synth(module, **({"second": 0.0, "modulation": 0.0, "filter": 16000.0}
-                                      if module == "pulse" else {"amount": 0.0}))
+        for module in ("wavetable", "fm"):
+            s = self.synth(module, **({"position": 0.75, "filter": 16000.0}
+                                      if module == "wavetable" else {"amount": 0.0}))
             s.e.note_on(60)
             s.e.note_on(64)
             s.left(4800)

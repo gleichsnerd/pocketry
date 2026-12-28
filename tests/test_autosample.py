@@ -51,12 +51,12 @@ class Pieces(unittest.TestCase):
 class Freeze(AppCase):
     def setUp(self):
         super().setUp()
-        for lib in ("pk_pulse", "pk_multi"):
+        for lib in ("pk_wavetable", "pk_multi"):
             self.audio.load_plugin(lib)
-        self.audio.add("pulse", "lead")
+        self.audio.add("wavetable", "lead")
         self.audio.add("multi", "frozen", 1)
         p = self.audio.params
-        for k, v in {"second": 0.0, "modulation": 0.0, "filter": 16000.0}.items():
+        for k, v in {"position": 0.75, "filter": 16000.0}.items():
             p.set(f"lead.{k}", v)
 
     def test_frozen_across_keys_and_layers(self):

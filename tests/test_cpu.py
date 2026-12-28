@@ -22,7 +22,7 @@ from test_engines import Synth  # noqa: E402
 from test_screens import AppCase  # noqa: E402
 from test_string import SR, magnitude  # noqa: E402
 
-CLEAN = dict(second=0.0, modulation=0.0, filter=16000.0, env_release=5.0)
+CLEAN = dict(position=0.75, filter=16000.0, env_release=5.0)
 
 
 def hz(note):
@@ -30,7 +30,7 @@ def hz(note):
 
 
 class Engine(unittest.TestCase):
-    def synth(self, module="pulse", **kw):
+    def synth(self, module="wavetable", **kw):
         s = Synth(module, **(kw or CLEAN))
         self.addCleanup(s.close)
         return s
@@ -54,7 +54,7 @@ class Engine(unittest.TestCase):
         self.assertEqual(s.e.load(99), 0.0)
 
     def test_cap_and_letting_go(self):
-        for module, kw in (("pulse", CLEAN), ("fm", {"amount": 0.0, "env_release": 5.0}), ("osc", {"env_release": 5.0})):
+        for module, kw in (("wavetable", CLEAN), ("fm", {"amount": 0.0, "env_release": 5.0}), ("osc", {"env_release": 5.0})):
             s = self.synth(module, **kw)
             s.e.set_polyphony(s.slot.index, 2)
             for n in (48, 60, 67):

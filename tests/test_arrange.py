@@ -22,8 +22,8 @@ from test_screens import AppCase  # noqa: E402
 class Arrange(AppCase):
     def setUp(self):
         super().setUp()
-        self.audio.load_plugin("pk_pulse")
-        self.audio.add("pulse", "lead")
+        self.audio.load_plugin("pk_wavetable")
+        self.audio.add("wavetable", "lead")
         self.music = Music(self.app)
         self.a = self.music.add_track("drums", slot="lead")
         self.b = self.music.add_track("bass", slot="lead", length=32)

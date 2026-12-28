@@ -69,9 +69,9 @@ class Files(unittest.TestCase):
 class Music_(AppCase):
     def setUp(self):
         super().setUp()
-        for lib in ("pk_pulse",):
+        for lib in ("pk_wavetable",):
             self.audio.load_plugin(lib)
-        self.audio.add("pulse", "lead")
+        self.audio.add("wavetable", "lead")
         self.music = Music(self.app, bpm=110.0)
         self.lead = self.music.add_track("lead", slot="lead", note=60)
         self.bass = self.music.add_track("bass", slot="lead", note=36)

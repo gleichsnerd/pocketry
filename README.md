@@ -17,7 +17,7 @@ core alone and runs on any processor, an instrument adds audio.
 
 An app is a folder plus a launcher script in the firmware's `ports` directory.
 
-Status: 0.28, written from scratch. Tested on desktop Linux with a headless
+Status: 0.29, written from scratch. Tested on desktop Linux with a headless
 display and a null audio device, and the Prismo app has been played on a
 TrimUI Brick Pro. See "What has and hasn't been tested" below, and
 [CHANGELOG.md](CHANGELOG.md) for what each version changed.
@@ -227,7 +227,7 @@ MIDI). SELECT on a parameter starts MIDI learn. SELECT+MENU quits from anywhere.
 
 An app of its own should build on a tagged version of Pocketry and move up when it chooses to:
 
-    git clone --depth 1 --branch v0.28.0 https://github.com/gleichsnerd/pocketry
+    git clone --depth 1 --branch v0.29.0 https://github.com/gleichsnerd/pocketry
 
 `pocketry.__version__` says which one it has. A last number going up (0.26.0 to 0.26.1) only fixes things. The
 middle one going up (0.26 to 0.27) adds things and may change some, and "Moving up" in
@@ -429,7 +429,7 @@ grain, sampler and the vocoder (whose voice it becomes). `sh web/build.sh`
 builds it, and `build/pocketry-tracker.html` beside it: four chip voices
 written row by row in the browser, phone first, with the tracker's effects
 (arp, vibrato, sweep, repeat, delay, chance, octave, length), an instrument
-column of presets, patterns A-D and a chain per track, any of 13 engines
+column of presets, patterns A-D and a chain per track, any of 18 engines
 per track, grooves, 16/32/64 rows, saved in the browser. SAVE .MID writes a
 MIDI file; SAVE SONG writes the whole song for `music.import_tracker_song`,
 which brings it into Pocketry with its engines, sounds, patterns, chains
@@ -488,16 +488,7 @@ described below the table.
 
 | Module | Library | Controls |
 |---|---|---|
-| `cluster` | `pk_cluster` | NUMBER of detuned saws, WAVE ENV, SPREAD, UNITOR |
 | `digital` | `pk_prismo_instruments` | SHAPER, OCTAVE, RING, DIGITALNESS |
-| `dimension` | `pk_dimension` | WAVEFORM, MODULATION, CUTOFF, RESONANCE |
-| `dna` | `pk_dna` | FILTER, NUMBER, MODIFIER, NOISE |
-| `drwave` | `pk_drwave` | TYPE, FILTER, PHASE, CHORUS |
-| `dsynth` | `pk_dsynth` | CROSSFADER, FREQUENCY, WAVE 1/2, ENV 1/2, CROSS, CUTOFF (drum synth, per key) |
-| `dbox` | `pk_dbox` | PITCH, WAVE and ENV for two layers, CROSS, CUTOFF, LEVEL (drum synth, one shot) |
-| `phase` | `pk_phase` | SHIFT, AMOUNT, FILTER, TILT |
-| `pulse` | `pk_pulse` | FILTER, AMPLITUDE, SECOND, MODULATION |
-| `voltage` | `pk_voltage` | MODULATION, GROUND, FILTER, DETUNE |
 | `vocoder` | `pk_prismo_instruments` | WAVEFORM, FORMANT, BANDS, MIX; whatever reaches its channel is the voice |
 | `moo` | `pk_prismo_instruments` | LOWING (how far each moo sags), CUD (a slow, uneven wobble), HERD (1-4 cows, detuned, late, spread), PASTURE (far-off reflections). Not in the guide: it was asked for |
 | `cwo` | `pk_fxbox` | FREQUENCY, DELAY, FEEDBACK, SIDEBAND (frequency shift in a feedback delay) |
@@ -514,11 +505,11 @@ described below the table.
 | `master_out` | `pk_fx` | LEFT, RIGHT, STEREO LINK, DRIVE, RELEASE (long releases pump): last on the master chain |
 | `tape` | `pk_tape` | four tracks: see below |
 
-Ten of the modules here have a Prism preset that starts from the same sound, for an app that plays `prism` anyway:
+The guide's other synths are Prism presets, played with `prism` (`audio.presets.load(slot, "Slow pulse")`). Until 0.29
+each was a module of its own:
 
-| Module | Prism preset |
+| It was | Prism preset |
 |---|---|
-| `osc` | Twin sines |
 | `pulse` | Slow pulse |
 | `dsynth` | Two decays |
 | `voltage` | Drifting saws |
@@ -724,11 +715,11 @@ own target sounds.
 same value at its own depth (saved by name like the first). The guide's
 LFO kinds are ready-made from these:
 
-    audio.add_tremolo("pulse", rate=5, pitch=0.2, volume=0.3, shape="SINE")  # pitch and volume
-    audio.add_value_lfo("dna.filter", "RAMP", 2.0, 0.4, on_notes=True)
-    audio.add_random_lfo("cluster.spread", rate=4, smooth=True)
-    audio.add_velocity_lfo("pulse.filter", 0.5, volume=0.4, slot="pulse")
-    audio.add_element_lfo("phase.amount", "INPUT")       # or "MIX", "ENVELOPE"
+    audio.add_tremolo("lead", rate=5, pitch=0.2, volume=0.3, shape="SINE")  # pitch and volume
+    audio.add_value_lfo("lead.f1_cutoff", "RAMP", 2.0, 0.4, on_notes=True)
+    audio.add_random_lfo("lead.a_detune", rate=4, smooth=True)
+    audio.add_velocity_lfo("lead.f1_cutoff", 0.5, volume=0.4, slot="lead")
+    audio.add_element_lfo("lead.a_warp", "INPUT")       # or "MIX", "ENVELOPE"
 
 The MIDI LFO is MIDI learn (any CC to any control).
 
@@ -1593,8 +1584,56 @@ A polyphonic note engine needs very little beyond its sound: `pk_poly.h`
 handles voices, glide, the envelope, LEVEL and the module boilerplate.
 Write a voice struct with `init`, `start` and `process`, list your
 controls followed by `PK_POLY_PARAMS(...)`, and end the file with
-`PK_POLY_MODULE(my_synth, "my_synth", "MY SYNTH")`. `native/src/instruments/pulse.c`
-is a short example.
+`PK_POLY_MODULE(my_synth, "my_synth", "MY SYNTH")`. A whole one, a saw through a low-pass:
+
+```c
+#include "pocketry.h"
+#include "pk_dsp.h"
+#include "pk_poly.h"
+
+enum { my_synth_FILTER, my_synth_LEVEL, my_synth_A, my_synth_D, my_synth_S, my_synth_R, my_synth_GLIDE, my_synth_MODE,
+       my_synth_COUNT };
+static const pk_param_info my_synth_params[my_synth_COUNT] = {
+    {"filter", "FILTER", "Hz", 60.f, 16000.f, 4000.f, PK_PARAM_LOG},
+    PK_POLY_PARAMS(3.f, 700.f, 0.7f, 250.f),
+};
+typedef struct {
+    const pk_ctx *ctx;
+    float sr, p[my_synth_COUNT];
+    pk_poly poly;
+    float ph[PK_POLY_VOICES];
+    pk_svf f[PK_POLY_VOICES];
+} my_synth;
+static void my_synth_init(my_synth *m) {
+    memset(m->ph, 0, sizeof(m->ph));
+    memset(m->f, 0, sizeof(m->f));
+}
+static void my_synth_start(my_synth *m, int i, int fresh) { /* fresh: the voice was silent */
+    if (!fresh) return;
+    m->ph[i] = 0.f;
+    memset(&m->f[i], 0, sizeof(m->f[i]));
+}
+static void my_synth_process(void *self, float *io, int frames) {
+    my_synth *m = (my_synth *)self;
+    PK_POLY_ENV(my_synth, m, env);
+    const float g = pk_svf_g(m->p[my_synth_FILTER], m->sr), k = pk_svf_k(0.15f);
+    const float amp = PK_POLY_LEVEL(my_synth, m) * 0.35f;
+    for (int vi = 0; vi < PK_POLY_VOICES; vi++) {
+        pk_voice *v = &m->poly.v[vi];
+        if (pk_voice_idle(v)) continue;
+        float d = fminf(0.45f, pk_note_hz(pk_poly_note(&m->poly, vi, PK_POLY_GLIDE(my_synth, m), frames)) / m->sr);
+        for (int i = 0; i < frames; i++) {
+            float x = pk_svf_run(&m->f[vi], pk_saw(m->ph[vi], d), g, k, NULL, NULL);
+            float e = pk_voice_adsr(v, &env) * v->vel * amp;
+            io[2 * i] += x * e;
+            io[2 * i + 1] += x * e;
+            m->ph[vi] += d;
+            m->ph[vi] -= floorf(m->ph[vi]);
+        }
+    }
+}
+PK_POLY_MODULE(my_synth, "my_synth", "MY SYNTH")
+```
 
 A stepped control can name its steps in its unit, separated by `|`
 (`"STACK|TWIN|FAN"`): the UI shows the names instead of numbers.
@@ -1681,11 +1720,7 @@ Tested here (desktop Linux, x86_64, no sound card), 1106 automated tests; CI run
 - Every new engine and effect: listed, in tune (note engines), silent
   after release, every control changing the output, and bounded at every
   control's limits and with a full chord. Specific checks, measured:
-  cluster's UNITOR locking a chord, DIGITALNESS quantizing, dimension's
-  resonance, dna's waves repeating and differing, dsynth's second
-  oscillator, phase at zero a pure tone, pulse's SECOND an octave down,
-  voltage's hum; dbox ringing out by itself, its thump falling to pitch
-  and each key its own sound; the vocoder following its voice, silent
+  DIGITALNESS quantizing; the vocoder following its voice, silent
   without notes and MIX passing the voice; the transient shaper's
   neutral setting, attack, release and gain; cwo shifting by hertz,
   fazer's notches, the rooms ringing on, mother's gate, nitro opening

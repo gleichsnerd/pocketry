@@ -6,6 +6,37 @@ release is the tag of the same name (`v0.26.0`). Until 1.0:
 - **0.26.0 to 0.26.1** only fixes things. An app moves up as it is.
 - **0.26 to 0.27** adds things, and may change or remove some. What an app has to do about it is under "Moving up".
 
+## 0.29.0 (2026-12-28)
+
+Nine of Pocketry's synths are gone. Prism plays their sounds.
+
+### Moving up from 0.28
+
+An app that plays `pulse`, `dsynth`, `voltage`, `drwave`, `cluster`, `dimension`, `phase`, `dna` or `dbox` plays a
+`prism` in its place, with a `Prismo(audio)` made first, and loads the preset that starts from the same sound:
+
+| Was | Prism preset |
+|---|---|
+| `pulse` | Slow pulse |
+| `dsynth` | Two decays |
+| `voltage` | Drifting saws |
+| `drwave` | Squeezed saw |
+| `cluster` | Saw cluster |
+| `dimension` | Wide trio |
+| `phase` | Bent sine |
+| `dna` | Strand seven |
+| `dbox` | Drum box |
+
+- Prism's controls have other names, so what a project or a preset of yours kept for the old module isn't carried over.
+- Prism is GPL-3.0-or-later, and so is a package with it in.
+
+An app that plays none of them moves up as it is. `osc`, `grain`, `sampler`, `multi`, `wavetable` and `wavedraw` stay.
+
+### Removed
+
+- `pk_pulse`, `pk_dsynth`, `pk_voltage`, `pk_drwave`, `pk_cluster`, `pk_dimension`, `pk_phase`, `pk_dna` and `pk_dbox`.
+  In a checkout of yours, delete the old libraries from `pocketry/audio/_native`.
+
 ## 0.28.0 (2026-12-28)
 
 Twenty-two of Pocketry's instruments are Prismo's now. They live in Prismo as [Prismo

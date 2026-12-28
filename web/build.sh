@@ -9,7 +9,7 @@
 set -e
 cd "$(dirname "$0")"
 ROOT=..
-MODS="cluster dbox dimension dna drwave dsynth grain osc phase pulse sampler voltage wavedraw wavetable prism
+MODS="grain osc sampler wavedraw wavetable prism
       instruments fx fxbox fxtime gramophone stage ensemble hall"
 SYSROOT=${WASI_SYSROOT:-/usr}
 INC=${WASI_INCLUDE:-/usr/include/wasm32-wasi}
