@@ -884,7 +884,7 @@ void pk_engine_reset(pk_engine *e) {
 }
 
 int pk_engine_set_param(pk_engine *e, int slot, int param, float value) {
-    if (!e) return -1;
+    if (!e || isnan(value)) return -1; /* it would glide from NaN for ever after */
     int li = lfo_index(slot), ri = route_index(slot);
     if (ri >= 0) {
         if (param < 0 || param >= PK_ROUTE_FIELDS) return -1;
@@ -917,7 +917,7 @@ int pk_engine_set_param(pk_engine *e, int slot, int param, float value) {
 }
 
 int pk_engine_send_event(pk_engine *e, int slot, const pk_event *ev, uint64_t when) {
-    if (!e || !ev) return -1;
+    if (!e || !ev || isnan(ev->value)) return -1;
     if (slot != PK_SLOT_ALL) {
         if (slot < 0 || slot >= e->num_slots) return -1;
         if (!e->slots[slot].desc->event) return -3;
@@ -940,7 +940,7 @@ static int push_timed(pk_engine *e, int slot, pk_event ev, uint64_t when) {
 }
 
 int pk_engine_set_param_at(pk_engine *e, int slot, int param, float value, uint64_t when, int glide) {
-    if (!e) return -1;
+    if (!e || isnan(value)) return -1;
     int li = lfo_index(slot);
     if (li >= 0) {
         if (param < 0 || param >= PK_LFO_FIELDS) return -1;
@@ -1032,7 +1032,8 @@ static void apply_param_at(pk_engine *e, const pk_timed *t) {
     pk_slot *s = &e->slots[t->slot];
     s->target[p] = t->ev.value;
     s->settled = 0;
-    if (!t->ev.channel) { /* jump: the module hears it from this chunk on */
+    /* jump: the module hears it from this chunk on (one being handed a sample glides there once it's back) */
+    if (!t->ev.channel && !atomic_load_explicit(&s->loading, memory_order_acquire)) {
         s->cur[p] = t->ev.value;
         if (!s->modded[p]) {
             atomic_store_explicit(&s->live[p], t->ev.value, memory_order_relaxed);
@@ -1337,8 +1338,15 @@ static void run_chain(pk_engine *e, int where, int strip, float *io, int n) {
         double t0 = pk_seconds();
         s->desc->process(s->self, io, n);
         s->busy += pk_seconds() - t0;
-        float pk = 0.f;
-        for (int i = 0; i < 2 * n; i++) pk = fmaxf(pk, fabsf(io[i]));
+        float pk = 0.f, bad = 0.f;
+        for (int i = 0; i < 2 * n; i++) {
+            pk = fmaxf(pk, fabsf(io[i]));
+            bad += io[i] * 0.f; /* NaN if any of it isn't a number */
+        }
+        if (isnan(bad)) { /* only this chunk is lost: an EQ or a reverb given it would never sound again */
+            memset(io, 0, sizeof(float) * 2 * (size_t)n);
+            pk = 0.f;
+        }
         s->level = pk;
     }
 }
@@ -1777,7 +1785,7 @@ float pk_engine_peak(pk_engine *e, int ch) {
 
 unsigned pk_engine_dropped(pk_engine *e) { return e ? atomic_load(&e->dropped) : 0; }
 void pk_engine_set_control(pk_engine *e, int control, float value) {
-    if (!e || control < 0 || control >= PK_CONTROLS) return;
+    if (!e || control < 0 || control >= PK_CONTROLS || isnan(value)) return;
     atomic_store_explicit(&e->controls[control], clampf(value, 0.f, 1.f), memory_order_relaxed);
 }
 
@@ -1793,7 +1801,7 @@ int pk_engine_set_tuning(pk_engine *e, int slot, const float *offsets) {
     if (!e || slot < 0 || slot >= e->num_slots) return -1;
     pk_slot *s = &e->slots[slot];
     if (!s->desc->event) return -3;
-    for (int k = 0; k < 128; k++) s->tune[k] = offsets ? offsets[k] : 0.f;
+    for (int k = 0; k < 128; k++) s->tune[k] = offsets && !isnan(offsets[k]) ? offsets[k] : 0.f;
     atomic_store_explicit(&s->tune_dirty, 1, memory_order_release);
     return 0;
 }
@@ -1878,6 +1886,10 @@ void pk_resample(const float *in, int frames, double ratio, float *out, int out_
         double f = o / ratio;
         int i = (int)f;
         float t = (float)(f - i);
+        if (i > frames) { /* past the end */
+            out[o] = 0.f;
+            continue;
+        }
         float xm = i > 0 ? in[i - 1] : in[0], x0 = i < frames ? in[i] : 0.f;
         float x1 = i + 1 < frames ? in[i + 1] : 0.f, x2 = i + 2 < frames ? in[i + 2] : 0.f;
         float c1 = 0.5f * (x1 - xm), c2 = xm - 2.5f * x0 + 2.f * x1 - 0.5f * x2, c3 = 0.5f * (x2 - xm) + 1.5f * (x0 - x1);
@@ -1903,7 +1915,7 @@ float pk_yin(const float *x, int n, float sr, float lo, float hi, float *aperiod
     double run = 0.0;
     for (int tau = 1; tau <= tmax + 1; tau++) {
         double s = 0.0;
-        for (int j = 0; j < w; j++) {
+        for (int j = 0; j < w && j + tau < n; j++) { /* tmax + 1, only for the parabola, has one fewer */
             double diff = (double)x[j] - x[j + tau];
             s += diff * diff;
         }

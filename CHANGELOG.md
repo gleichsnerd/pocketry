@@ -24,6 +24,10 @@ Sound (Pocketry's own):
 - Moving a sampler's END or loop under a held, looping note could make a single very loud click.
 - The granulator, pitched far up on a very short sample, read past the end of it: noise, or worse. The delay and the
   grid effect could, very rarely, read one sample past the end of their memory.
+- A module that gives out a broken block (NaN or infinite, as from a damaged recording) loses that moment only. It used to
+  silence the channel's EQ, or a reverb it was sent to, until the app was restarted. A control told NaN keeps its value.
+- Pitch detection read one sample past its window, and could miss on the lowest notes. Resampling for longer than the
+  sound lasts gives silence, not what's in memory after it.
 
 Playing and recording:
 
