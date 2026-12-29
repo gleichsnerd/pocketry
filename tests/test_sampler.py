@@ -130,6 +130,13 @@ class KeysTests(RigCase):
         self.assertEqual(max(abs(v) for v in x[12100:]), 0.0)  # ... and silent after its quarter
         self.assertLess(max_step(x[11800:12200]), 0.05)     # with no click where it stops
 
+    def test_pulling_the_end_in_under_a_held_loop_does_not_spike(self):
+        r = self.rig(tone(220.0, 1.0), loop=1, loop_start=0.25, xfade=1.0)
+        r.on(60)
+        r.left(36000)  # three quarters in ...
+        r.p.set("s.end", 0.5)  # ... which is now well past the end
+        self.assertLess(max(abs(v) for v in r.left(12000)), 0.6)
+
     def test_reverse_plays_backwards(self):
         r = self.rig(parts([200, 800], 0.25), reverse=1)
         r.on(60)
@@ -372,6 +379,22 @@ class ServiceTests(AppCase):
         p = self.audio.params
         self.assertEqual((p[pad_id("drums", 1, "tune")].value, p["drums.mode"].value), (5.0, 1.0))
         self.assertTrue(Path(self.audio.samples["drums"].path).name.startswith("KEEP"))
+
+    def test_a_pad_is_let_go_after_the_focus_moved(self):
+        from pocketry.core.input import InputEvent
+        from pocketry.core.ui import Screen
+        self.audio.load_kit("drums", self.files, "MOVE")
+        self.app.push(Screen(KitPads("drums")))
+        self.draw()
+        self.app.top.focus("kitpad:2")
+        self.press("A", "RIGHT")
+        self.app.top.dispatch(InputEvent("A", "release"), lambda b: False)
+        self.assertEqual(self.audio.held_notes, set())
+        self.audio.params.set("drums.base", 48)                 # FIRST PAD moved with the pads on screen
+        self.draw()
+        self.app.top.focus("kitpad:0")
+        self.press("A")
+        self.assertEqual(self.audio.held_notes, {48})
 
     def test_views(self):
         from pocketry.core.ui import Column

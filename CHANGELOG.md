@@ -6,6 +6,62 @@ release is the tag of the same name (`v0.26.0`). Until 1.0:
 - **0.26.0 to 0.26.1** only fixes things. An app moves up as it is.
 - **0.26 to 0.27** adds things, and may change or remove some. What an app has to do about it is under "Moving up".
 
+## 0.30.1 (2026-12-29)
+
+Only fixes. An app on 0.30 moves up as it is.
+
+### Fixed
+
+Sound (Prismo's engines, synced):
+
+- The hall at a SIZE under 20 could read leftover memory as sound, at random: a click, or the output stuck at full
+  level. 0.27.0 to 0.30.0 have this.
+- Drones with SHIMMER up grew without end in a big room. A struck bar bent down got louder. A held sampler note could
+  read past its sound when its loop was changed. Numbers that aren't (NaN, infinities) are turned away.
+
+Sound (Pocketry's own):
+
+- Moving a sampler's END or loop under a held, looping note could make a single very loud click.
+- The granulator, pitched far up on a very short sample, read past the end of it: noise, or worse. The delay and the
+  grid effect could, very rarely, read one sample past the end of their memory.
+- A module that gives out a broken block (NaN or infinite, as from a damaged recording) loses that moment only. It used to
+  silence the channel's EQ, or a reverb it was sent to, until the app was restarted. A control told NaN keeps its value.
+- Pitch detection read one sample past its window, and could miss on the lowest notes. Resampling for longer than the
+  sound lasts gives silence, not what's in memory after it.
+
+Playing and recording:
+
+- A key is let go where it was played: arming another track, or choosing a player, with the key down left it sounding. The
+  same goes for a note the sustain pedal keeps, when its key is played again somewhere else.
+- Keys held on a MIDI keyboard or a gamepad that's unplugged are let go. A mistake in an app's MIDI handler no longer
+  ends MIDI until the app is restarted.
+- A chord recorded late in its step kept only its first note. "Every other time round" counted wrongly played backwards.
+  Changing a track's or player's rate while playing carries on from the same beat. Tapping a tempo moves the MIDI clock
+  sent out, too.
+- A bounce that failed in an unexpected way left playback off for good.
+- Players: Tombola's balls are heard straight away when the transport starts, not after as long as they'd been going. A
+  Sketch made longer or shorter while it plays carries on in time, where it went quiet or played old notes in a burst.
+  The arpeggio's KEY trigger starts its pattern at the top with the transport stopped, too. HOLD turned off lets go.
+- A Prism multisample of more than about 16.7 million samples in all (six minutes) could be refused. A sound that can't
+  be loaded leaves the streamed one that's playing as it was, and one bad part of a slot leaves the rest to load.
+
+Projects and files:
+
+- A damaged project leaves the open one as it was. A project without a player ends the last one's. A bundle can't write
+  outside the app's folders.
+- Files deleted within a second of each other under one name are both kept in the trash.
+- Damaged MIDI files, presets and pack sounds say so instead of closing the app, and so does an undo that can't be done.
+- A long sound whose cache was cut short by a power loss loads again.
+
+Screens:
+
+- `StepGrid`, `StepLocks`, `StepPreset` and `StepComponents` showed old steps after an undo, a shift or another project.
+- `KitPads` lets go of a pad when the focus moved while A was held, and follows FIRST PAD.
+
+### Changed
+
+- `FileError` is a `ValueError`.
+
 ## 0.30.0 (2026-12-28)
 
 Room for an app that keeps a choice of instruments ready on every track.

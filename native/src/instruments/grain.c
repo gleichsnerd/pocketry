@@ -155,6 +155,13 @@ static float grain_readout(void *self, int what) {
     }
     return 0.f;
 }
+/* a place in the sample, going round it as often as it takes (a short one played high does, every step) */
+static inline double grain_wrap(double pos, int len) {
+    if (pos >= 0 && pos < len) return pos;
+    pos = fmod(pos, (double)len);
+    if (pos < 0) pos += len;
+    return pos < len ? pos : 0.0; /* a hair under 0 rounds up to the very end */
+}
 static void grain_spawn(grain_mod *m, int delay) {
     grain_t *g = NULL;
     for (int i = 0; i < GR_MAX; i++)
@@ -175,8 +182,7 @@ static void grain_spawn(grain_mod *m, int delay) {
     double inc = pow(2.0, semis / 12.0) * m->buf_sr / m->sr;
     if (gr_rand(m) < m->p[GP_REVERSE]) inc = -inc;
     double pos = m->scan_pos * m->len + gr_rand2(m) * m->p[GP_SPRAY] * 0.25 * m->len;
-    pos = fmod(pos, (double)m->len);
-    if (pos < 0) pos += m->len;
+    pos = grain_wrap(pos, m->len);
     float pan = 0.5f + 0.5f * gr_rand2(m) * m->p[GP_SPREAD];
     float overlap = m->p[GP_DENSITY] * size_s;
     float norm = vel / sqrtf(overlap < 1.f ? 1.f : overlap);
@@ -240,9 +246,7 @@ static void grain_process(void *self, float *io, int frames) {
             float s = (buf[i0] + (buf[i1] - buf[i0]) * fr) * m->win[(int)(age * g->winc)] * env[i];
             io[2 * i] += s * gl;
             io[2 * i + 1] += s * gr;
-            pos += g->inc;
-            if (pos >= blen) pos -= blen;
-            else if (pos < 0) pos += blen;
+            pos = grain_wrap(pos + g->inc, blen);
         }
         g->pos = pos;
         g->age = age;

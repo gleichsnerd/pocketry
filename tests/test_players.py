@@ -74,6 +74,15 @@ class ArpeggioTests(unittest.TestCase):
         self.assertEqual(offs, [0.5, 1.5, 2.5, 3.5])
         self.assertTrue(all(s == 0 for _, _, _, s, _ in r.e.of("on")))      # the bass slot
 
+    def test_a_note_value_changed_while_it_plays(self):
+        r = Rig(Arpeggio("bass"))
+        press(r.p, 60)
+        r.run(8)
+        r.p.set(rate="1/4")
+        self.assertEqual([at for _, at in r.run(20)[8:]], [8, 12, 16])
+        r.p.set(rate="1/16")
+        self.assertEqual([at for _, at in r.run(23)[11:]], [20, 21, 22])
+
     def test_octaves_and_chord(self):
         r = Rig(Arpeggio(type="UP", octaves=2))
         press(r.p, 60, 67)
@@ -113,6 +122,26 @@ class ArpeggioTests(unittest.TestCase):
             r.p.release(n)
         press(r.p, 60, 64, 67)
         self.assertEqual(r.notes(4)[2:], [60, 64])                      # from the bottom again
+
+    def test_key_trigger_restarts_the_pattern_when_running_free(self):
+        r = Rig(Arpeggio(trigger="KEY", pattern=[True, False, False, False]), play=False)
+        for at in (0, 100000):
+            r.e.frames = at
+            before = len(r.e.of("on"))
+            press(r.p, 60)
+            r.s.advance(at + 256 + 3 * STEP)                            # three steps: the first sounds, not the rest
+            self.assertEqual([w - at for *_, w in r.e.of("on")[before:]], [256])
+            r.p.release(60)
+            r.s.advance(at + 256 + 4 * STEP)
+
+    def test_turning_hold_off_lets_go_of_what_it_held(self):
+        r = Rig(Arpeggio(hold=True))
+        press(r.p, 60, 64)
+        r.p.release(60)
+        r.p.set(hold=False)
+        self.assertEqual(set(r.p.held), {64})                           # still under a finger
+        r.p.release(64)
+        self.assertEqual(r.notes(4), [])
 
     def test_runs_free_while_the_transport_is_stopped(self):
         r = Rig(Arpeggio(rate="1/8"), play=False)
@@ -261,6 +290,15 @@ class SketchTests(unittest.TestCase):
         self.assertEqual(p.erase(3.5), 1)
         self.assertEqual(len(p.drawn), 1)
 
+    def test_changing_its_length_while_it_plays(self):
+        for bars, to, want in ((1, 2, [(60, 64), (60, 96)]), (2, 1, [(60, 64), (60, 80), (60, 96)])):
+            p = Sketch("lead", bars=bars)
+            p.draw(0.0, 60, 0.5)
+            r = Rig(p)
+            before = len(r.run(64))
+            p.set(bars=to)
+            self.assertEqual(r.run(112)[before:], want)
+
     def test_silent_without_the_transport(self):
         p = Sketch()
         p.draw(0.0, 60)
@@ -284,6 +322,18 @@ class TombolaTests(unittest.TestCase):
         self.assertGreater(len(hits), 20)
         self.assertEqual({n for _, n, *_ in hits}, {60, 64, 67})
         self.assertTrue(all(0.0 < v <= 1.0 for _, _, v, *_ in hits))
+
+    def test_balls_are_heard_when_the_transport_starts_after_running_free(self):
+        p = Tombola(rotation=0.5, bounciness=1.0, seed=3)
+        r = Rig(p, play=False)
+        press(p, 60)
+        r.s.advance(256 + 400 * STEP)                                  # a hundred beats
+        before = len(r.e.of("on"))
+        self.assertGreater(before, 10)
+        r.e.frames = 256 + 400 * STEP
+        r.s.play()
+        r.s.advance(r.t.frame_at(0.0) + 32 * STEP)
+        self.assertGreater(len(r.e.of("on")), before)
 
     def test_no_bounce_dies_out_and_clear_stops_it(self):
         p = Tombola(bounciness=0.0, rotation=0.0, heaviness=1.0, seed=1)
@@ -382,6 +432,13 @@ class MusicTests(unittest.TestCase):
         self.music._load(saved)
         self.assertIsInstance(self.music.player, Arpeggio)
         self.assertEqual((self.music.player.type, self.music.player.rate), ("UPDOWN", "1/8"))
+
+    def test_a_project_without_a_player_ends_the_last_ones(self):
+        saved = self.music.sequencer.to_dict()
+        self.music.use_player(Arpeggio())
+        self.music._load(saved)
+        self.assertIsNone(self.music.player)
+        self.assertIsNone(self.audio.key_filter)                       # the keys play again
 
 
 class TempoTests(MusicTests):

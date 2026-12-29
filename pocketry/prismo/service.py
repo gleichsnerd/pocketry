@@ -37,6 +37,7 @@ from pathlib import Path
 
 from ..audio.host.binding import Binding
 from .drone import Drone
+from .recorded import place32
 
 MAGIC_COMMIT, MAGIC_LATER = 7196.0, {"a": 7197.0, "b": 7198.0, "c": 7199.0}
 MAGIC_SAMPLE, MAGIC_NOISE, MAGIC_LFO, MAGIC_IR, MAGIC_LIMITS = 7191.0, 7192.0, 7193.0, 7194.0, 7195.0
@@ -45,6 +46,7 @@ MAGIC_SIDE = 7200.0
 MAGIC_BUILTIN = 7202.0
 OSCS = ("a", "b", "c")
 PIN_SECONDS = 0.5
+PROBLEMS = (OSError, ValueError, KeyError, EOFError, TypeError, AttributeError, RuntimeError)  # of one part of a project: the rest loads
 READ_PENDING = 25  # PRISMO_READ_PENDING: wavetables still being made
 
 
@@ -186,7 +188,7 @@ class Prismo(Binding):
             zones = [z if z.sample is not None else ms.Zone(z.path, z.root, z.lo, z.hi, z.vlo, z.vhi,
                                                              sample=a.streams.sample(z.path) if big else load_sample(z.path))
                      for z in zones]
-        old = a._sample_streams.pop(key, None)
+        old = a._sample_streams.get(key)       # kept, and still playing, if this one can't be loaded
         n = 3 + 8 * len(zones)
         streamed = all(getattr(z.sample, "streamed", False) for z in zones)
         if streamed:
@@ -203,7 +205,7 @@ class Prismo(Binding):
         for k, z in enumerate(zones):
             s = z.sample
             buf[3 + 8 * k:3 + 8 * (k + 1)] = [float(z.root), float(z.lo), float(z.hi), float(z.vlo), float(z.vhi),
-                                              float(at), float(s.frames), float(s.sample_rate)]
+                                              float(place32(at)), float(place32(s.frames)), float(s.sample_rate)]
             if streamed:
                 a.engine.stream_pin(sid, at, int(PIN_SECONDS * s.sample_rate))
             else:
@@ -217,6 +219,7 @@ class Prismo(Binding):
             if streamed:
                 a.streams.close(sid)
             raise
+        a._sample_streams.pop(key, None)
         if streamed:
             a._sample_streams[key] = sid
         if old is not None:
@@ -292,11 +295,14 @@ class Prismo(Binding):
         a = self.audio
         slot = self._slot(slot_key)
         key = f"{slot_key}:noise"
-        old = a._sample_streams.pop(key, None)
-        old_side = a._sample_streams.pop(key + ":side", None)
+        old, old_side = a._sample_streams.get(key), a._sample_streams.get(key + ":side")   # kept if this one can't be loaded
+
+        def in_place():
+            a._sample_streams.pop(key, None), a._sample_streams.pop(key + ":side", None)
         if path is None:
             buf = (C.c_float * 2)(MAGIC_NOISE, 0.0)
             a.engine.load_sample(slot.index, buf, 2, float(a.engine.sample_rate))
+            in_place()
             self._part(slot_key).pop("noise", None)
             frames = 0
         else:
@@ -306,7 +312,12 @@ class Prismo(Binding):
                 s = a.streams.sample(path)
                 sid = a.streams.add_raw(s.raw_path, s.frames, s.sample_rate)
                 buf = (C.c_float * 4)(MAGIC_NOISE, float(s.sample_rate), -7301.0, float(sid))
-                a.engine.load_sample(slot.index, buf, 4, float(a.engine.sample_rate))
+                try:
+                    a.engine.load_sample(slot.index, buf, 4, float(a.engine.sample_rate))
+                except Exception:
+                    a.streams.close(sid)
+                    raise
+                in_place()
                 a._sample_streams[key] = sid
                 frames = s.frames
                 self._load_noise_side(slot, key, path, frames, s.raw_path)
@@ -315,6 +326,7 @@ class Prismo(Binding):
                 buf[0], buf[1] = MAGIC_NOISE, float(head.sample_rate)
                 C.memmove(C.addressof(buf) + 8, head.data, 4 * head.frames)
                 a.engine.load_sample(slot.index, buf, 2 + head.frames, float(a.engine.sample_rate))
+                in_place()
                 frames = head.frames
                 self._load_noise_side(slot, key, path, frames, None)
             self._part(slot_key)["noise"] = path
@@ -425,21 +437,21 @@ class Prismo(Binding):
                 zones = [ms.Zone(str(res(z["path"])), int(z["root"]), int(z.get("lo", 0)), int(z.get("hi", 127)),
                                  float(z.get("vlo", 0.0)), float(z.get("vhi", 1.0))) for z in zs]
                 self.load_sample(slot_key, osc, None, zones=zones)
-            except (OSError, ValueError, KeyError, EOFError) as exc:
+            except PROBLEMS as exc:
                 problems.append(f"sample {osc}: {exc}")
         if doc.get("noise"):
             try:
                 self.load_noise(slot_key, res(doc["noise"]))
-            except (OSError, ValueError, EOFError) as exc:
+            except PROBLEMS as exc:
                 problems.append(f"noise: {exc}")
         for n, pts in (doc.get("lfo_shapes") or {}).items():
             try:
                 self.set_lfo_shape(slot_key, int(n), pts)
-            except ValueError as exc:
+            except PROBLEMS as exc:
                 problems.append(f"lfo {n}: {exc}")
         for n, p in (doc.get("irs") or {}).items():
             try:
                 self.load_impulse(slot_key, res(p), int(n))
-            except (OSError, ValueError, EOFError) as exc:
+            except PROBLEMS as exc:
                 problems.append(f"ir {n}: {exc}")
         return problems

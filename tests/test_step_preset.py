@@ -57,6 +57,13 @@ class StepPresetTests(PrismoCase):
         self.assertEqual(self.material_at(6000), 0.0)                 # step 3: back
         self.music.stop()
 
+    def test_a_bounce_has_it_too(self):
+        self.track.set(0, 72)
+        plain = Path(self.music.bounce(self.app.user_dir / "plain.wav", bars=1, tail=0.0)[0]).read_bytes()
+        self.music.set_step_preset(self.track, 0, "Glass bell")
+        glass = Path(self.music.bounce(self.app.user_dir / "glass.wav", bars=1, tail=0.0)[0]).read_bytes()
+        self.assertNotEqual(plain, glass)
+
     def test_unknown_saved_undone(self):
         self.track.set(0, 72)
         self.track.history = self.app.history

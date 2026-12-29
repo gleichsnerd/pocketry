@@ -94,7 +94,8 @@ class Audio:
         self._mpe_note: dict = {}  # MIDI channel -> the note it plays
         self._mpe_bend: dict = {}  # MIDI channel -> its bend, which may come before the note
         self._sustain = False
-        self._sustained = set()
+        self._sustained: dict = {}  # (engine slot or None, note) the pedal keeps -> where it sounds
+        self._went: dict = {}       # (slot asked for, note) -> where it sounds: let go there, whatever's armed by then
         if self.midi:
             self.midi.rt_handlers.append(self._midi_note)
         self.backend = open_backend(self.engine, backend, sample_rate, block, outputs, inputs)
@@ -438,7 +439,7 @@ class Audio:
         import ctypes as C
         from . import multisample as ms
         slot = self.engine.slot(slot_key)
-        old = self._sample_streams.pop(slot_key, None)
+        old = self._sample_streams.get(slot_key)
         if zones and all(getattr(z.sample, "streamed", False) for z in zones):
             raw, frames = self.streams.joined([z.sample for z in zones])
             sid = self.streams.add_raw(raw, frames, int(self.engine.sample_rate), pinned_seconds=0.0)
@@ -466,6 +467,7 @@ class Audio:
                      ms.Zone(z.path, z.root, z.lo, z.hi, z.vlo, z.vhi, sample=load_sample(z.path)) for z in zones]
             buf, n = ms.pack(zones)
             self.engine.load_sample(slot.index, buf, n, float(self.engine.sample_rate))
+            self._sample_streams.pop(slot_key, None)
         if old is not None:
             self.streams.close(old)
         self.multisamples[slot_key] = list(zones)
@@ -730,7 +732,7 @@ class Audio:
             go = stream
             if go is None:
                 go = slot.module.id == "sampler" and load_sample(path, self.STREAM_SECONDS + 0.5).truncated
-            old = self._sample_streams.pop(slot_key, None)
+            old = self._sample_streams.get(slot_key)   # (still its own if the new one can't be read)
             if go:
                 sample = self.streams.sample(path)
                 sid = self.streams.add_raw(sample.raw_path, sample.frames, sample.sample_rate)
@@ -747,6 +749,7 @@ class Audio:
             else:
                 sample = load_sample(path)
                 self.engine.load_sample(slot.index, sample.data, sample.frames, sample.sample_rate)
+                self._sample_streams.pop(slot_key, None)
             if old is not None:  # the module has let go of it: load_sample returned
                 self.streams.close(old)
             self.samples[slot_key] = sample
@@ -762,7 +765,7 @@ class Audio:
         def run():
             try:
                 result = load()
-            except (OSError, ValueError, EOFError) as exc:
+            except Exception as exc:  # noqa: BLE001 - whatever it was, `done` is waiting to hear
                 result = exc
             finally:
                 self.loading.discard(slot_key)
@@ -859,7 +862,7 @@ class Audio:
         def run():
             try:
                 result = work()
-            except (OSError, ValueError, RuntimeError) as exc:
+            except Exception as exc:  # noqa: BLE001 - `done` puts playback back: it has to be called
                 log.exception("bounce")
                 result = exc
             if done:
@@ -1094,7 +1097,6 @@ class Audio:
         """Start a note (middle C = 60), for `note_slot` or the given slot.
         Safe from any thread."""
         key = note
-        self._sustained.discard(note)
         if slot is None and self.scale_lock is not None:
             played = self._lock_note(note)
             self._locked[note] = played
@@ -1107,10 +1109,16 @@ class Audio:
         if slot is None and (self.key_zones or self.chord_keys != "OFF"):
             outs = self._fan(key, note)
             self._fanned[key] = outs
+            self._sustained_fan = [o for o in self._sustained_fan if o not in outs]   # held again: not the pedal's
             for where, n in outs:
                 self.engine.note_on(n, velocity, **where)
         else:
-            self.engine.note_on(note, velocity, **self._where(slot))
+            where, was = self._where(slot), self._went.get((slot, note))
+            if was is not None and was != where:           # still down, on what was armed before
+                self.engine.note_off(note, **was)
+            self._went[slot, note] = where
+            self._sustained.pop((where.get("slot"), note), None)   # held again: not the pedal's
+            self.engine.note_on(note, velocity, **where)
         for fn in self.note_listeners:
             fn(note, velocity)
 
@@ -1130,12 +1138,16 @@ class Audio:
                 return
         self.held_notes.discard(note)
         kf = self.key_filter
-        if slot is None and kf is not None and kf(note, None):
-            return
+        taken = slot is None and kf is not None and kf(note, None)
+        where = self._went.pop((slot, note), None)
+        if where is None:
+            if taken:
+                return
+            where = self._where(slot)
         if self._sustain:
-            self._sustained.add(note)  # the pedal keeps it sounding
+            self._sustained[where.get("slot"), note] = where  # the pedal keeps it sounding
         else:
-            self.engine.note_off(note, **self._where(slot))
+            self.engine.note_off(note, **where)
 
     def set_scale_lock(self, key: int | None, scale: str = "MAJOR", mode: str = "SNAP") -> None:
         """Hold the keys played by hand (pads, keyboard, MIDI) to a scale.
@@ -1161,13 +1173,14 @@ class Audio:
         self._locked.clear()
         self.held_notes.clear()
         self._sustained.clear()
+        self._went.clear()
         self.engine.all_notes_off()
 
     def sustain(self, down: bool) -> None:
         self._sustain = bool(down)
         if not down:
-            for note in list(self._sustained):
-                self.engine.note_off(note, **self._where())
+            for (_slot, note), where in list(self._sustained.items()):
+                self.engine.note_off(note, **where)
             self._sustained.clear()
             for where, n in self._sustained_fan:
                 self.engine.note_off(n, **where)

@@ -175,7 +175,11 @@ def PackBrowser(folder):
         if "_preview" not in {s.key for s in audio.engine.slots}:
             audio.need("sampler")
             audio.add("sampler", "_preview")
-        audio.load_sample("_preview", it.path)
+        try:
+            audio.load_sample("_preview", it.path)
+        except (OSError, ValueError) as exc:
+            app.toast(f"Cannot play {it.name}: {exc}", 4.0)
+            return
         p = audio.params
         p.set("_preview.mode", 0)
         p.set("_preview.root", 60)
@@ -209,7 +213,16 @@ def PackBrowser(folder):
                     choices += [(label, lambda use=use: done(use())) for label, use in binding.uses_for(it.path)]
             if (it.bpm or it.key) and music:
                 choices.append(("Set the song from it", lambda: done(set_song_from(music, it))))
-        app.push(Menu("Use it", choices, dismiss="before"))
+
+        def guarded(use):
+            def go():
+                try:
+                    return use()
+                except (OSError, ValueError, KeyError) as exc:
+                    app.toast(f"Cannot use it: {exc}", 4.0)
+                    return True
+            return go
+        app.push(Menu("Use it", [(label, guarded(use)) for label, use in choices], dismiss="before"))
 
     def done(text, needs=True):
         if needs is None:

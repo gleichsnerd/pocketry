@@ -39,7 +39,10 @@ class Preset:
     factory: bool
 
     def read(self) -> dict:
-        return json.loads(self.path.read_text())
+        doc = json.loads(self.path.read_text())
+        if not isinstance(doc, dict) or not isinstance(doc.get("values", {}), dict):
+            raise ValueError(f"{self.path.name} isn't a preset")
+        return doc
 
 
 def _safe(name: str) -> str:
@@ -175,7 +178,7 @@ class Presets:
 
     def _norm(self, spec, v: float) -> float:
         if spec.log and spec.min > 0:
-            return math.log(v / spec.min) / math.log(spec.max / spec.min)
+            return math.log(max(v, spec.min) / spec.min) / math.log(spec.max / spec.min)
         return (v - spec.min) / (spec.max - spec.min) if spec.max > spec.min else 0.0
 
     def _denorm(self, spec, x: float) -> float:

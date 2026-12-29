@@ -329,6 +329,52 @@ class ScheduleTests(unittest.TestCase):
         self.seq.record_lock(self.bass, "bass.amount", 0.7)
         self.assertEqual(self.bass.steps[8].locks, {"bass.amount": 0.7})
 
+    def test_a_chord_played_on_the_beat_is_recorded_whole(self):
+        self.seq.play()
+        self.e.frames = 5 * 6000 + 200
+        self.seq.advance(self.e.frames + 5760)                    # the step's already on its way
+        for note in (64, 67, 71):
+            self.assertEqual(self.seq.record_note(self.bass, note, 0.9), 5)
+        self.assertEqual(self.bass.steps[5].notes, [64, 67, 71])
+        self.e.frames = 21 * 6000 + 200                           # the next time round: a new one replaces it
+        self.seq.advance(self.e.frames + 5760)
+        self.seq.record_note(self.bass, 60, 0.9)
+        self.assertEqual(self.bass.steps[5].notes, [60])
+
+    def test_every_counts_rounds_the_way_the_track_walks(self):
+        self.bass.length, self.bass.direction = 4, "REVERSE"
+        for i in range(4):
+            self.bass.set(i, 40 + i)
+            self.bass.set_component(i, "every", 2)
+        self.seq.play()
+        self.seq.advance(16 * 6000)
+        self.assertEqual([(n, w // 6000) for n, w in self.ons()],
+                         [(43, 0), (42, 1), (41, 2), (40, 3), (43, 8), (42, 9), (41, 10), (40, 11)])
+
+    def test_a_tracks_rate_changed_while_it_plays(self):
+        for i in range(16):
+            self.bass.set(i, 40 + i)
+        self.seq.play()
+        self.seq.advance(8 * 6000)
+        for rate, frames in ((0.5, 12000), (0.125, 3000)):
+            before = self.ons()
+            at = self.seq.transport.frame_at(self.bass._next * self.bass.rate)
+            self.bass.rate = rate
+            self.seq.advance(at + 4 * frames)
+            new = self.ons()[len(before):]
+            self.assertEqual([w for _n, w in new], [at + k * frames for k in range(4)])
+            self.assertEqual([n for n, _w in new], [40 + (before[-1][0] - 39 + k) % 16 for k in range(4)])
+
+    def test_a_part_with_a_pattern_the_track_lacks(self):
+        self.bass.set(0, 40)
+        saved = self.seq.to_dict()
+        saved["song"] = [{"patterns": {"bass": 99}, "repeats": 1}, {"patterns": {"bass": -3}}]
+        saved["song_mode"] = True
+        self.seq.load_dict(saved)
+        self.seq.play()
+        self.seq.advance(48000)
+        self.assertEqual([e.patterns["bass"] for e in self.seq.song], [7, 0])
+
     def test_saved_and_loaded(self):
         self.bass.set(3, [40, 47], velocity=0.5, gate=0.75, chance=0.5, locks={"bass.amount": 0.1})
         self.bass.length, self.seq.swing = 12, 62.0

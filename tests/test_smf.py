@@ -8,8 +8,10 @@ tempo, a long file filling patterns and becoming a song, one undo step.
 python3 -m unittest discover -s tests -v
 """
 import os
+import random
 import struct
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -64,6 +66,34 @@ class Files(unittest.TestCase):
         (self.dir / "c.mid").write_bytes(b"RIFF....")
         with self.assertRaises(ValueError):
             smf.read(self.dir / "c.mid")
+
+
+class Damaged(unittest.TestCase):
+    def test_any_damage_is_a_value_error_or_reads(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.mid"
+            smf.write(p, 120, [("a", 1, [(k / 4, "on", 60 + k, .8) for k in range(4)] + [(k / 4 + .2, "off", 60 + k, 0) for k in range(4)])])
+            good, rng = p.read_bytes(), random.Random(1)
+            for _ in range(2000):
+                b = bytearray(good)
+                for _ in range(rng.randint(1, 4)):
+                    b[rng.randrange(len(b))] = rng.randrange(256)
+                p.write_bytes(b[:rng.randrange(len(b))] if rng.random() < .4 else b)
+                try:
+                    smf.read(p)
+                except ValueError:
+                    pass
+            at = good.index(b"\xff\x51\x03") + 3
+            p.write_bytes(good[:at] + b"\0\0\0" + good[at + 3:])                      # a tempo of nothing
+            self.assertEqual(smf.read(p).bpm, 120.0)
+
+    def test_chunks_it_doesnt_know_are_passed_over(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.mid"
+            smf.write(p, 120, [("a", 1, [(0, "on", 60, .8), (1, "off", 60, 0)])])
+            b = p.read_bytes()
+            p.write_bytes(b[:14] + b"XFIH\0\0\0\x03abc" + b[14:])
+            self.assertEqual([n.note for t in smf.read(p).tracks for n in t.notes], [60])
 
 
 class Music_(AppCase):

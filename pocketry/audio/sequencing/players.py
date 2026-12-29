@@ -94,7 +94,12 @@ class Player:
             for name, value in fields.items():
                 if name == "recording" and value and not getattr(self, "recording", True):
                     self.start_recording()
+                at = self._next * self.step_beats() if name == "rate" else 0.0
                 setattr(self, name, value)
+                if name == "hold" and not value:       # only what's under a finger goes on
+                    self.held = {n: v for n, v in self.held.items() if n in self._down}
+                if name == "rate":     # carry on from the same beat, not the same count of other steps
+                    self._next = max(0, math.ceil(at / self.step_beats() - 1e-9))
 
     def now_step(self, frame: int):
         """The step being heard at engine frame `frame`, or None while it is
@@ -252,6 +257,11 @@ class Arpeggio(Player):
         if self.trigger == "KEY" and len(self._down) == 1:
             self._i = 0                          # a fresh chord: the run and its pattern start over
             self.pattern_origin = self._next
+
+    def start(self, seq, frame, beat=0.0):
+        super().start(seq, frame, beat)
+        if self.trigger == "KEY" and not seq.transport.playing:
+            self.pattern_origin = self._next     # the count began again after the key was pressed
 
     def run(self) -> list:
         notes = list(self.held)
@@ -572,7 +582,6 @@ class Sketch(Player):
 
     def start(self, seq, frame, beat=0.0):
         super().start(seq, frame, beat)
-        self._loop = math.floor(beat / self.beats)
         self._cursor = beat
 
     def advance(self, seq, until):
@@ -585,7 +594,7 @@ class Sketch(Player):
             end = self.beat_at(until)
             shift = (min(self.held) - 60) if self.held else 0
             while self._cursor < end:
-                loop_start = self._loop * self.beats
+                loop_start = math.floor(self._cursor / self.beats + 1e-9) * self.beats   # BARS can change as it plays
                 upto = min(end, loop_start + self.beats)
                 for start, length, note, vel in self.drawn:
                     b = loop_start + start
@@ -593,8 +602,6 @@ class Sketch(Player):
                         f = self.frame_at(b)
                         self.play(note + shift, vel, f, max(1, self.frame_at(b + length) - f))
                 self._cursor = upto
-                if upto >= loop_start + self.beats:
-                    self._loop += 1
 
 
 # ---------------------------------------------------------------------------
@@ -649,6 +656,8 @@ class Tombola(Player):
     def start(self, seq, frame, beat=0.0):
         super().start(seq, frame, beat)
         self._t = beat
+        for b in self.balls:
+            b[6] = beat - 1.0                      # its last hit was by another clock
 
     def walls(self):
         n = max(3, min(8, int(self.shape)))

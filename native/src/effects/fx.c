@@ -140,6 +140,7 @@ static void delay_set_param(void *self, int i, float v) {
 static inline float delay_tap(const float *b, int size, int w, float d) {
     float rp = (float)w - d;
     if (rp < 0) rp += size;
+    if (rp >= size) rp = 0.f; /* a hair under 0 rounds up to the very end */
     int i0 = (int)rp;
     float fr = rp - i0;
     int i1 = i0 + 1;

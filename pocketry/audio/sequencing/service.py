@@ -358,7 +358,7 @@ class Music:
         from .sequencer import GROOVES, MAX_STEPS
         if not isinstance(song, dict):
             song = _json.loads(Path(song).read_text())
-        if song.get("format") != "pocketry-tracker":
+        if not isinstance(song, dict) or song.get("format") != "pocketry-tracker":
             raise ValueError("not a song from the browser tracker")
         audio = self.audio
         length = max(1, min(MAX_STEPS, int(song.get("len", 16))))
@@ -848,13 +848,14 @@ class Music:
             return None
         gap = (taps[-1] - taps[0]) / (len(taps) - 1)
         bpm = max(20.0, min(300.0, 60.0 / gap))
-        self.sequencer.set_bpm(bpm)
+        self.set_bpm(bpm)
         return bpm
 
     def metronome(self, on: bool = True, level: float = 0.6, sound: str = "BEEP") -> None:
         """A click on every beat while playing, louder on the bar. It goes
         on the master chain and is never part of a bounce."""
         audio = self.audio
+        self.sequencer.click_until = None   # one left over from a count-in that was stopped
         if on:
             if "click" not in audio.engine.modules:
                 audio.load_plugin("pk_fx")
@@ -952,6 +953,9 @@ class Music:
                 self.use_player(pl)
             except (KeyError, ValueError, TypeError):
                 log.info("project has a player this version does not know: %s", saved.get("kind"))
+                self.use_player(None)
+        elif self.player is not None:
+            self.use_player(None)      # not the last project's
         unknown = self.sequencer.load_dict(stored)
         if unknown:
             log.info("project has tracks this app does not: %s", unknown)

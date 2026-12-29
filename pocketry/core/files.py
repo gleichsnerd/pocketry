@@ -27,7 +27,7 @@ class Entry:
     mtime: float
 
 
-class FileError(Exception):
+class FileError(ValueError):
     pass
 
 
@@ -47,9 +47,11 @@ class FileStore:
         added = []
         for parent in MOUNT_PARENTS:
             base = Path(parent)
-            if not base.is_dir():
+            try:
+                inside = sorted(base.iterdir()) if base.is_dir() else []
+            except OSError:                       # not ours to look in
                 continue
-            for p in sorted(base.iterdir()):
+            for p in inside:
                 try:
                     if p.is_dir() and os.path.ismount(p):
                         label = f"USB:{p.name}"
@@ -166,6 +168,10 @@ class FileStore:
         trash = root / TRASH
         trash.mkdir(exist_ok=True)
         dst = trash / f"{int(time.time())}_{src.name}"
+        n = 2
+        while dst.exists():      # another of that name, deleted within the second
+            dst = trash / f"{int(time.time())}_{n}_{src.name}"
+            n += 1
         try:
             src.rename(dst)
         except OSError:  # a different filesystem, e.g. a mounted stick
@@ -176,6 +182,7 @@ class FileStore:
         """Put a file back from the trash where it was (or beside, if that
         name has been taken since). Returns where it went."""
         src, dst = Path(trashed), Path(original)
+        dst.parent.mkdir(parents=True, exist_ok=True)   # its folder may have gone since
         if dst.exists():
             dst = self.unique(dst.parent, dst.stem, dst.suffix)
         try:

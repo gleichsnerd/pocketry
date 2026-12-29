@@ -96,12 +96,19 @@ class Streams:
         """The decoded file for `path` (made if it isn't there): (raw path, frames, rate)."""
         out = self.cache_path(path)
         meta = out.with_suffix(".rate")
-        if out.exists() and meta.exists():
-            rate = int(meta.read_text())
-            return out, out.stat().st_size // 4, rate
+        try:
+            rate, frames = int(meta.read_text()), out.stat().st_size // 4
+            if rate > 0 and frames > 0:
+                return out, frames, rate
+        except (OSError, ValueError):
+            pass                                  # not there, or cut short as it was written: made again
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         tmp = out.with_suffix(".part")
-        frames, rate = decode_to_raw(path, tmp)
+        try:
+            frames, rate = decode_to_raw(path, tmp)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
         os.replace(tmp, out)
         meta.write_text(str(rate))
         return out, frames, rate

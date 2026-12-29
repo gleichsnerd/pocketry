@@ -112,7 +112,11 @@ def decode_to_raw(path, out_path, max_seconds: float = 3 * 3600) -> tuple[int, i
 
 
 def load_wav(path) -> Sample:
-    with wave.open(str(path), "rb") as w:
+    try:
+        w = wave.open(str(path), "rb")
+    except (wave.Error, EOFError) as exc:
+        raise ValueError(f"cannot read {path}: {exc}") from None
+    with w:
         ch, width, sr, n = w.getnchannels(), w.getsampwidth(), w.getframerate(), w.getnframes()
         if ch < 1 or sr < 1 or n < 1:
             raise ValueError("empty or invalid WAV")

@@ -41,6 +41,19 @@ class FileTests(unittest.TestCase):
             with self.assertRaises(FileError):
                 fs.copy_into(outside, sub)
 
+    def test_two_of_one_name_deleted_at_once_are_both_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            fs = FileStore()
+            root = fs.add_root("samples", Path(d) / "samples")
+            gone = []
+            for sub in ("a", "b"):
+                (root / sub).mkdir()
+                (root / sub / "kick.wav").write_text(sub)
+                gone.append(fs.delete(root / sub / "kick.wav"))
+            self.assertEqual([p.read_text() for p in gone], ["a", "b"])
+            (root / "a").rmdir()
+            self.assertEqual(fs.restore(gone[0], root / "a" / "kick.wav").read_text(), "a")   # its folder too
+
     def test_atomic_json_write_replaces_whole_file_and_leaves_no_temp(self):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d) / "deep" / "state.json"

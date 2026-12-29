@@ -269,6 +269,18 @@ class FileBrowserTests(AppCase):
         self.assertEqual(([p.name for p in got], app.screens), (["a.wav"], []))
 
 
+class UndoTests(AppCase):
+    def test_an_undo_that_cant_be_done_says_so(self):
+        from pocketry.core.files import FileError
+
+        def gone():
+            raise FileError("the file is gone")
+        self.app.history.record("delete a.wav", gone, gone)
+        self.app.undo()
+        self.assertIn("the file is gone", self.app._toast[0])
+        self.assertFalse(self.app.history.can_undo)            # the step before it can still be taken back
+
+
 class MapperTests(AppCase):
     def test_maps_buttons_hat_and_skips_on_timeout(self):
         app = self.app

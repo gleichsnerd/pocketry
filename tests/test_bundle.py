@@ -45,6 +45,21 @@ class Core(unittest.TestCase):
             app.project_part("things", lambda app=app: app.things,
                              lambda d, name=name: self.got.__setitem__(name, d))
 
+    def test_a_name_cant_lead_out_of_the_folders(self):
+        z = self.outside / "x.zip"
+        with zipfile.ZipFile(z, "w") as f:
+            f.writestr("project.json", json.dumps({"format": 1, "name": "../../../up/there", "things": 1}))
+            f.writestr("files/a.txt", "hello")
+        target = self.b.import_bundle(z)
+        self.assertEqual(target.parent, self.b.projects_dir)
+        self.assertFalse((self.b.user_dir.parent / "up").exists() or (self.b.user_dir.parent.parent / "up").exists())
+
+    def test_a_damaged_zip_is_a_value_error(self):
+        z = self.outside / "x.zip"
+        z.write_bytes(b"PK nothing like a zip")
+        with self.assertRaises(ValueError):
+            self.b.import_bundle(z)
+
     def tearDown(self):
         self.a.close()
         self.b.close()

@@ -161,6 +161,22 @@ class IndexTests(LibraryCase):
         self.assertTrue(info.error)
         self.assertEqual(info.overview(10), [])
 
+    def test_a_file_that_breaks_the_reader_doesnt_end_the_scan(self):
+        from unittest import mock
+
+        from pocketry.audio.host import library
+        real, names = library._measure, []
+
+        def measure(path):
+            names.append(path.name)
+            if len(names) == 1:
+                raise RuntimeError("something nobody thought of")
+            return real(path)
+        with mock.patch.object(library, "_measure", measure):
+            self.lib.scan()
+        self.assertGreater(len(names), 1)
+        self.assertEqual(sum(bool(i.error) for i in self.lib.query()), 1)
+
     def test_background_scan_reports_when_done(self):
         import threading
         got = threading.Event()

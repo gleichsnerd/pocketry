@@ -106,6 +106,7 @@ class Settings:
             self._dirty_since = None
         except OSError as exc:
             log.warning("settings not saved: %s", exc)
+            self._dirty_since = time.monotonic()   # try again in a while, not every frame
 
     def tick(self, now: float | None = None) -> None:
         """Save if a change has settled for `delay` seconds. The app calls

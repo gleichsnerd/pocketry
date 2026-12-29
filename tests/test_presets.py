@@ -79,6 +79,27 @@ class PresetTests(PrismoCase):
         self.audio.presets.load("wd", p)
         self.assertEqual(d.waves[0], saved)
 
+    def test_a_damaged_preset_says_so(self):
+        self.add("struck", "bars")
+        folder = self.audio.presets.dir / "struck"
+        folder.mkdir(parents=True, exist_ok=True)
+        for k, text in enumerate(("{half", "[1, 2]")):
+            (folder / f"0 broken {k}.json").write_text(text)
+        self.app.push(Screen(PresetBrowser("bars")))
+        self.draw()
+        self.app.top.focus("presets")
+        names = [p.name for p in self.audio.presets.list("struck")]
+        for k in range(2):
+            i = names.index(f"0 broken {k}")
+            for _ in range(i if k == 0 else 1):
+                self.press("DOWN")
+            self.app.toast("")
+            self.press("A")
+            self.assertIn("Cannot load", self.app._toast[0])
+        (folder / "0 broken 1.json").unlink()                    # gone from under the list
+        self.press("X")
+        self.assertIn("Cannot delete", self.app._toast[0])
+
     def test_browser_by_buttons(self):
         self.add("struck", "bars")
         self.app.push(Screen(PresetBrowser("bars")))

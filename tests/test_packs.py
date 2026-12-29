@@ -146,6 +146,17 @@ class Using(PrismoCase):
         self.pick("Night Bundle")
         self.assertTrue(any("Night Bundle: 9 of 9" in t for t in texts(self.app.top.root)))
 
+    def test_a_damaged_file_says_so(self):
+        for p in self.pack.root.rglob("*.wav"):
+            p.write_bytes(b"not a sound")
+        self.app.push(PackBrowser(self.pack.root))
+        self.draw()
+        self.press("R1", "A")
+        self.assertIn("Cannot play", self.app._toast[0])
+        self.press("X")
+        self.press("A")                                                      # "Onto a new track"
+        self.assertIn("Cannot use", self.app._toast[0])
+
     def test_the_browser(self):
         self.app.push(PackBrowser(self.pack.root))
         self.draw()
