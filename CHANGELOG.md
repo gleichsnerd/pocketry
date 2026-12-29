@@ -15,7 +15,7 @@ Only fixes. An app on 0.30 moves up as it is.
 Sound (Prismo's engines, synced):
 
 - The hall at a SIZE under 20 could read leftover memory as sound, at random: a click, or the output stuck at full
-  level. 0.30.0 and the versions just before it have this.
+  level. 0.27.0 to 0.30.0 have this.
 - Drones with SHIMMER up grew without end in a big room. A struck bar bent down got louder. A held sampler note could
   read past its sound when its loop was changed. Numbers that aren't (NaN, infinities) are turned away.
 
