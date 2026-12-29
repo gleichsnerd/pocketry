@@ -184,6 +184,7 @@ class SampleLibrary:
                             fn(count)
                     with self._lock:
                         if not self._again:
+                            self._thread = None   # whoever asks from here on starts another
                             return
                         callbacks, self._again = self._again, []
 
@@ -218,8 +219,8 @@ class SampleLibrary:
             for n, (key, path, st) in enumerate(todo, 1):
                 try:
                     m = _measure(path)
-                except (OSError, ValueError, EOFError) as exc:
-                    m = {"error": str(exc)[:200]}
+                except Exception as exc:  # noqa: BLE001 - one odd file mustn't hide the rest
+                    m = {"error": (str(exc) or type(exc).__name__)[:200]}
                 m.update(size=st.st_size, mtime=st.st_mtime)
                 with self._lock:
                     self._measured[key] = m

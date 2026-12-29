@@ -358,7 +358,7 @@ class Music:
         from .sequencer import GROOVES, MAX_STEPS
         if not isinstance(song, dict):
             song = _json.loads(Path(song).read_text())
-        if song.get("format") != "pocketry-tracker":
+        if not isinstance(song, dict) or song.get("format") != "pocketry-tracker":
             raise ValueError("not a song from the browser tracker")
         audio = self.audio
         length = max(1, min(MAX_STEPS, int(song.get("len", 16))))

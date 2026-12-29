@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import glob
 import json
+import logging
 import os
 import queue
 import re
@@ -26,6 +27,8 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+
+log = logging.getLogger("pocketry")
 
 NOTE_OFF, NOTE_ON, POLY_AT, CC, PROGRAM, CHAN_AT, BEND = 0x80, 0x90, 0xA0, 0xB0, 0xC0, 0xD0, 0xE0
 CLOCK, START, CONTINUE, STOP = 0xF8, 0xFA, 0xFB, 0xFC
@@ -131,6 +134,7 @@ class FdPort:
         self.decode = decode or (lambda b: b)
         self.encode = encode or (lambda b: b)
         self.parser = MidiParser()
+        self.down: dict = {}      # keys and pedals held on it: what lets each go
         self.alive = True
         self._wlock = threading.Lock()
 
@@ -168,6 +172,7 @@ class PmPort:
         self.pm_in, self.pm_out = pm_in, pm_out
         self.read_fd = None  # polled, not selected
         self.parser = MidiParser()
+        self.down: dict = {}      # keys and pedals held on it: what lets each go
         self.alive = True
         self._sysex = False
         self._lock = threading.Lock()
@@ -244,7 +249,8 @@ class MidiHub:
         self._pm_ready = False
         if self.bindings_path and self.bindings_path.exists():
             try:
-                self.bindings = json.loads(self.bindings_path.read_text())
+                stored = json.loads(self.bindings_path.read_text())
+                self.bindings = stored if isinstance(stored, dict) else {}
             except (OSError, ValueError):
                 self.bindings = {}
         self._thread = threading.Thread(target=self._loop, name="pk-midi", daemon=True)
@@ -261,6 +267,9 @@ class MidiHub:
             port = self.ports.pop(key, None)
         if port:
             port.close()
+            if self._run:                        # keys down when it was pulled out won't come up by themselves
+                for msg in list(port.down.values()):
+                    self._heard(msg)
 
     def rescan_desktop(self, pm=None) -> list[str]:
         """(Re)open every desktop MIDI port through pygame.midi. PortMidi
@@ -269,7 +278,7 @@ class MidiHub:
         pm = pm or self.pm or _pygame_midi()
         if pm is None:
             return []
-        for key in [k for k in self.ports if k.startswith("pm:")]:
+        for key in [k for k in list(self.ports) if k.startswith("pm:")]:
             self.remove_port(key)
         try:
             if self._pm_ready:
@@ -312,7 +321,7 @@ class MidiHub:
                     self.pm = False  # no pygame.midi here: stop trying
             return
         present = dict(list_ports())
-        for path in [k for k in self.ports if k.startswith("/dev/snd/") and k not in present]:
+        for path in [k for k in list(self.ports) if k.startswith("/dev/snd/") and k not in present]:
             self.remove_port(path)
         for path, name in present.items():
             if path not in self.ports:
@@ -322,7 +331,7 @@ class MidiHub:
                     pass
 
     def port_names(self) -> list[str]:
-        return [p.name for p in self.ports.values()]
+        return [p.name for p in list(self.ports.values())]
 
     # -- sending -----------------------------------------------------------
     def send(self, msg: MidiMessage) -> None:
@@ -369,6 +378,8 @@ class MidiHub:
         self.last_activity = time.monotonic()
         if msg.kind == "clock":
             now = time.perf_counter()
+            if self._ticks and now - self._ticks[-1] > 0.25:    # slower than 10 BPM: it had stopped
+                self._ticks.clear()
             self._ticks.append(now)
             if len(self._ticks) > 25:
                 self._ticks.pop(0)
@@ -402,6 +413,26 @@ class MidiHub:
         except queue.Full:
             pass
 
+    def _heard(self, msg: MidiMessage) -> None:
+        """One message on the MIDI thread, which has to outlive whatever a handler does."""
+        try:
+            self.handle(msg)
+        except Exception:  # noqa: BLE001
+            log.exception("midi: %s", msg)
+
+    def _feed(self, port, data: bytes) -> None:
+        for msg in port.parser.feed(data, port.name):
+            if msg.kind == "note_on":
+                port.down[msg.channel, msg.a] = MidiMessage("note_off", msg.channel, msg.a, 0, port.name)
+            elif msg.kind == "note_off":
+                port.down.pop((msg.channel, msg.a), None)
+            elif msg.kind == "cc" and msg.a == 64:
+                if msg.b >= 64:
+                    port.down[msg.channel, "pedal"] = MidiMessage("cc", msg.channel, 64, 0, port.name)
+                else:
+                    port.down.pop((msg.channel, "pedal"), None)
+            self._heard(msg)
+
     def _loop(self) -> None:
         while self._run:
             with self._lock:
@@ -427,15 +458,18 @@ class MidiHub:
                 if not data:  # unplugged or disconnected
                     self.remove_port(key)
                     continue
-                for msg in port.parser.feed(port.decode(data), port.name):
-                    self.handle(msg)
+                try:
+                    data = port.decode(data)
+                except Exception:  # noqa: BLE001
+                    log.exception("midi: %s", port.name)
+                    continue
+                self._feed(port, data)
             for port in polled:
                 try:
                     data = port.read()
                 except Exception:
                     continue
-                for msg in port.parser.feed(data, port.name):
-                    self.handle(msg)
+                self._feed(port, data)
 
     def close(self) -> None:
         self._run = False

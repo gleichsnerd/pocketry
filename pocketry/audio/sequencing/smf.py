@@ -60,7 +60,7 @@ def write(path, bpm: float, tracks: list, ppq: int = PPQ) -> Path:
     """`tracks`: (name, channel 1-16, events) with events (beat, kind, a, b):
     "on" (note, velocity 0-1), "off" (note), "cc" (number, value 0-1),
     "program" (number)."""
-    tempo = _meta(0x51, struct.pack(">I", int(round(60_000_000 / bpm)))[1:])
+    tempo = _meta(0x51, struct.pack(">I", min(0xFFFFFF, int(round(60_000_000 / bpm))))[1:])
     head = [(0, 0, _meta(0x03, b"tempo")), (0, 1, tempo), (0, 2, _meta(0x58, bytes([4, 2, 24, 8])))]
     chunks = [_track(head)]
     for name, channel, events in tracks:
@@ -110,7 +110,14 @@ class MidiFile:
 
 
 def read(path) -> MidiFile:
-    data = Path(path).read_bytes()
+    """A MIDI file's notes and tempo. ValueError for one that isn't, or is too damaged to read."""
+    try:
+        return _read(Path(path).read_bytes())
+    except (struct.error, IndexError):
+        raise ValueError("the MIDI file is damaged") from None
+
+
+def _read(data: bytes) -> MidiFile:
     if data[:4] != b"MThd":
         raise ValueError("not a MIDI file")
     hlen = struct.unpack(">I", data[4:8])[0]
@@ -124,7 +131,9 @@ def read(path) -> MidiFile:
     out = MidiFile()
     tempo_set = False
     for _ in range(ntracks):
-        if data[pos:pos + 4] != b"MTrk":
+        while data[pos:pos + 4] != b"MTrk" and pos + 8 <= len(data):      # a chunk of someone else's
+            pos += 8 + struct.unpack(">I", data[pos + 4:pos + 8])[0]
+        if pos + 8 > len(data):
             break
         length = struct.unpack(">I", data[pos + 4:pos + 8])[0]
         body = data[pos + 8:pos + 8 + length]
@@ -160,7 +169,7 @@ def read(path) -> MidiFile:
                 i += n
                 if kind == 0x03 and not tr.name:
                     tr.name = payload.decode("utf-8", "replace").strip()
-                elif kind == 0x51 and len(payload) == 3 and not tempo_set:
+                elif kind == 0x51 and len(payload) == 3 and any(payload) and not tempo_set:
                     out.bpm = round(60_000_000 / int.from_bytes(payload, "big"), 3)
                     tempo_set = True
                 elif kind == 0x2F:

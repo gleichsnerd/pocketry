@@ -179,6 +179,25 @@ class AppStreams(PrismoCase):
             want = (12000 * math.sin(2 * math.pi * 220.0 * i / SR) * (1 - 1 / 3)) / 2 / 32768
             self.assertAlmostEqual(raw[i], want, places=3)          # the two sides mixed
 
+    def test_a_cache_cut_short_is_made_again(self):
+        from unittest import mock
+
+        from pocketry.audio.host import streams
+        with tempfile.TemporaryDirectory() as d:
+            src = self.wav(d, "a.wav", 1.0)
+            st = streams.Streams(self.audio.engine, Path(d) / "cache")
+            raw, frames, rate = st.raw(src)
+            raw.with_suffix(".rate").write_text("")                       # the power went as it was written
+            self.assertEqual(st.raw(src), (raw, frames, rate))
+            other = self.wav(d, "b.wav", 1.0)
+
+            def full(path, out):
+                Path(out).write_bytes(b"half")
+                raise OSError("no space left")
+            with mock.patch.object(streams, "decode_to_raw", full), self.assertRaises(OSError):
+                st.raw(other)
+            self.assertEqual(list((Path(d) / "cache").glob("*.part")), [])   # nothing left taking up room
+
     def test_long_sounds_stream_short_ones_dont(self):
         self.audio.load_plugin("pk_prismo_instruments")
         self.audio.add("drone", "dr")
