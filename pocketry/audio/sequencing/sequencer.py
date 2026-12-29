@@ -161,7 +161,7 @@ class Track:
         self.pattern = 0          # the pattern shown and edited (and played, outside song mode)
         self.cued = None          # a pattern to switch to when the playing one comes round
         self.cued_mute = None     # and a mute to take on then (from a scene)
-        self.rate = float(rate)   # beats per step
+        self.rate = rate          # beats per step
         self.groove = None        # step lengths relative to each other (GROOVES), cycling; None: even
         self.direction = "FORWARD"  # DIRECTIONS: the order its steps play in
         self.chain = []           # pattern indices played in turn outside song mode (a tracker's chain)
@@ -178,8 +178,27 @@ class Track:
         self.history = None       # a core History: step edits are recorded into it
         self._next = 0            # the next step number (counting from play) to schedule
         self._skip = set()        # step numbers already played by hand while recording
+        self._taken = set()       # step numbers recorded into since play: another note there joins the chord
         self._origin = 0          # the step number the playing pattern started at
         self._rounds = 0          # times the playing pattern has come back to its first step
+
+    @property
+    def rate(self) -> float:
+        """Beats per step. Changed while it plays, the track carries on from the
+        same beat and the same step."""
+        return self._rate
+
+    @rate.setter
+    def rate(self, value) -> None:
+        value, was = float(value), getattr(self, "_rate", None)
+        self._rate = value
+        n = getattr(self, "_next", 0)
+        if was and was != value and n:
+            along = n - self._origin
+            self._next = math.ceil(n * was / value - 1e-9)
+            self._origin = self._next - along
+            self._skip.clear()
+            self._taken.clear()
 
     # -- patterns ------------------------------------------------------------------
     @property
@@ -450,7 +469,7 @@ class Track:
                 if 0 <= int(i) < MAX_STEPS:
                     self._patterns[int(p)][int(i)] = Step.from_dict(sd)
         self.pattern = max(0, min(self.patterns - 1, int(d.get("pattern", 0))))
-        self.cued = None
+        self.cued = self.cued_mute = None
 
 
 class Sequencer:
@@ -720,6 +739,7 @@ class Sequencer:
                 t._origin = 0
                 t._rounds = 0
                 t._skip.clear()
+                t._taken.clear()
                 t._link = 0
                 if t.chain and not self.song_mode:
                     t.pattern = t.chain[0]
@@ -880,7 +900,9 @@ class Sequencer:
             self.late += 1
         p, index = self.locate(track, n)
         step = track.pattern_steps(p)[index]
-        if index == 0 and n > 0:
+        k = n - track._origin
+        around = 2 * track.length - 2 if track.direction == "PINGPONG" and track.length > 1 else track.length
+        if n > 0 and k >= 0 and k % around == 0:   # back where its direction starts, whichever step that is
             track._rounds += 1
         locks = step.locks
         if step.preset and self.preset_values is not None and track.slot:   # the step's own sound, then its locks
@@ -1033,11 +1055,12 @@ class Sequencer:
             offset = max(-MAX_OFFSET, min(MAX_OFFSET, offset))
             p, index = self.locate(track, n)  # into the pattern playing there
             step = track.pattern_steps(p)[index]
-            if n in track._skip and step.on:       # same pass, same step: a chord
+            if n in track._taken and step.on:      # same pass, same step: a chord
                 if note not in step.notes:
                     track.edit(index, pattern=p, notes=step.notes + [note])
             else:
                 track.edit(index, merge=False, pattern=p, on=True, notes=[note], velocity=velocity, offset=offset)
+            track._taken.add(n)
             if n >= track._next:                   # not scheduled yet: it was just played by hand
                 track._skip.add(n)
             return index
@@ -1066,6 +1089,7 @@ class Sequencer:
             copy.song = [SongEntry(dict(e.patterns), e.repeats, dict(e.mutes)) for e in self.song]
             copy.song_mode = self.song_mode
             copy.transposer.load_dict(self.transposer.to_dict())
+            copy.preset_values = self.preset_values
             for t in self.tracks:
                 copy.add_track(t.name, t.slot, patterns=t.patterns).load_dict(t.to_dict())
             pl = self.player
@@ -1109,4 +1133,8 @@ class Sequencer:
             track.load_dict(td)
             if td.get("slot") in have:   # a track that can switch engines keeps the one it had
                 track.slot = td["slot"]
+        for track in self.tracks:    # a part can only play a pattern its track has
+            for entry in self.song:
+                if track.name in entry.patterns:
+                    entry.patterns[track.name] = max(0, min(track.patterns - 1, entry.patterns[track.name]))
         return unknown

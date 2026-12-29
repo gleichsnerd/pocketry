@@ -848,13 +848,14 @@ class Music:
             return None
         gap = (taps[-1] - taps[0]) / (len(taps) - 1)
         bpm = max(20.0, min(300.0, 60.0 / gap))
-        self.sequencer.set_bpm(bpm)
+        self.set_bpm(bpm)
         return bpm
 
     def metronome(self, on: bool = True, level: float = 0.6, sound: str = "BEEP") -> None:
         """A click on every beat while playing, louder on the bar. It goes
         on the master chain and is never part of a bounce."""
         audio = self.audio
+        self.sequencer.click_until = None   # one left over from a count-in that was stopped
         if on:
             if "click" not in audio.engine.modules:
                 audio.load_plugin("pk_fx")

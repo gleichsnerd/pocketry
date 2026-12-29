@@ -235,10 +235,7 @@ class App:
             doc = json.load(f)
         if not isinstance(doc, dict) or doc.get("format", 0) > PROJECT_FORMAT:
             raise ValueError("unsupported project file")
-        with self.history.paused():  # loading is not an edit
-            for key, (_dump, load) in self._project_parts.items():
-                if key in doc:  # a part that is missing from an older file is simply left alone
-                    load(doc[key])
+        self._load_parts(doc)
         self.history.clear()
         self.autosave.dirty = False   # just loaded: nothing to keep yet
         if self.settings.get("open_unsaved"):
@@ -246,6 +243,29 @@ class App:
         self.project_name = Path(path).stem
         self.settings["last_project"] = self.relative(path)
         self.toast(f"Loaded {self.project_name}")
+
+    def _load_parts(self, doc: dict) -> None:
+        """Hand each part its share of a project. One it can't make sense of
+        puts them all back as they were, and is a ValueError."""
+        damage = (ValueError, KeyError, TypeError, AttributeError, IndexError)
+        was = {}
+        for key, (dump, _load) in self._project_parts.items():
+            if key in doc:
+                try:
+                    was[key] = dump()
+                except damage:   # nothing there to keep yet
+                    pass
+        with self.history.paused():  # loading is not an edit
+            try:
+                for key, (_dump, load) in self._project_parts.items():
+                    if key in doc:  # a part that is missing from an older file is simply left alone
+                        load(doc[key])
+            except damage as exc:
+                log.warning("damaged project", exc_info=True)
+                for key, (_dump, load) in self._project_parts.items():
+                    if key in was:
+                        load(was[key])
+                raise ValueError(f"the file is damaged ({exc})") from exc
 
     def reopen_last_project(self) -> bool:
         """Load the project last saved or loaded, if it is still there. `run`
@@ -311,12 +331,13 @@ class App:
             items.append((f"Redo {self.history.redo_label}", lambda: self.redo() or True))
         if self._project_parts:
             items += [
-                ("Save project", lambda: self.save() and None),  # None: close the menu
-                ("Save as...", lambda: self.push(ui.TextEntry("Save as", self.project_name, self.save)) or True),
+                ("Save project", lambda: self._guarded(self.save) and None),  # None: close the menu
+                ("Save as...", lambda: self.push(ui.TextEntry("Save as", self.project_name,
+                                                                      lambda name: self._guarded(lambda: self.save(name)))) or True),
                 ("Load project", lambda: self.push(ui.FileBrowser(
                     "Load project", self.projects_dir, {".json"}, self._load_guarded)) or True),
                 ("Export bundle", lambda: self._guarded(self.export_bundle) and None),
-                *([("Recover autosave", lambda: (self.autosave.recover() and self.toast("Recovered")) and None)]
+                *([("Recover autosave", lambda: (self._guarded(self.autosave.recover) and self.toast("Recovered")) and None)]
                   if self.autosave.path().is_file() else []),
                 ("Import bundle", lambda: self.push(ui.FileBrowser(
                     "Import bundle", self.projects_dir, {".zip"},

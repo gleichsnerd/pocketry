@@ -22,6 +22,11 @@ PREFIX = "bundle:"
 FORMAT = 1
 
 
+def safe_name(name) -> str:
+    """A project's name as a file's: a bundle comes from anywhere, and "../x" would be written elsewhere."""
+    return "".join("-" if c in '/\\\0' else c for c in str(name)).strip(" .") or "project"
+
+
 def _walk(doc, fn):
     """A copy of a JSON value with every string passed through fn."""
     if isinstance(doc, dict):
@@ -70,14 +75,19 @@ def export(app, doc: dict, path) -> Path:
 
 def unpack(app, path) -> tuple[dict, Path]:
     """The project in a bundle, its files written out; (doc, folder)."""
-    with zipfile.ZipFile(path) as z:
+    try:
+        packed = zipfile.ZipFile(path)
+    except zipfile.BadZipFile:
+        raise ValueError("not a bundle: the zip is damaged") from None
+    with packed as z:
         try:
             doc = json.loads(z.read("project.json"))
         except KeyError:
             raise ValueError("not a bundle: no project.json") from None
         if not isinstance(doc, dict) or doc.get("bundle", 0) > FORMAT:
             raise ValueError("a bundle from a newer version")
-        name = str(doc.get("name") or Path(path).stem)
+        name = safe_name(doc.get("name") or Path(path).stem)
+        doc["name"] = name
         base = app.user_dir / "imported"
         folder, n = base / name, 2
         while folder.exists():

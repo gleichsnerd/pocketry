@@ -67,6 +67,28 @@ class Keys(AppCase):
         with self.assertRaises(KeyError):
             a.set_key_zones([("nope", 0, 127)])
 
+    def test_a_key_is_let_go_where_it_was_played(self):
+        a = self.audio
+        a.note_slot = "bass"
+        a.note_on(48, 0.8)
+        a.note_slot = "pad"                                      # another track armed with the key still down
+        a.note_off(48)
+        self.assertEqual(self.sent, [("on", "bass", 48), ("off", "bass", 48)])
+        self.sent.clear()
+        a.sustain(True)
+        a.note_on(50, 0.8, slot="bass")
+        a.note_off(50, slot="bass")
+        a.note_on(52, 0.8)
+        a.note_off(52)
+        a.note_slot = "bass"
+        a.sustain(False)
+        self.assertEqual(sorted(self.sent[2:]), [("off", "bass", 50), ("off", "pad", 52)])
+        self.sent.clear()
+        a.note_on(55, 0.8)
+        a.key_filter = lambda note, velocity: True               # a player chosen with the key down
+        a.note_off(55)
+        self.assertEqual(self.sent, [("on", "bass", 55), ("off", "bass", 55)])
+
     def test_chords_lock_pedal_project(self):
         a = self.audio
         a.set_scale_lock(9, "MINOR", "SNAP")

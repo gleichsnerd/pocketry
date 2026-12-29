@@ -166,6 +166,10 @@ class FileStore:
         trash = root / TRASH
         trash.mkdir(exist_ok=True)
         dst = trash / f"{int(time.time())}_{src.name}"
+        n = 2
+        while dst.exists():      # another of that name, deleted within the second
+            dst = trash / f"{int(time.time())}_{n}_{src.name}"
+            n += 1
         try:
             src.rename(dst)
         except OSError:  # a different filesystem, e.g. a mounted stick
@@ -176,6 +180,7 @@ class FileStore:
         """Put a file back from the trash where it was (or beside, if that
         name has been taken since). Returns where it went."""
         src, dst = Path(trashed), Path(original)
+        dst.parent.mkdir(parents=True, exist_ok=True)   # its folder may have gone since
         if dst.exists():
             dst = self.unique(dst.parent, dst.stem, dst.suffix)
         try:

@@ -123,6 +123,9 @@ class Input:
         for ev in events:
             if ev.type in (pygame.JOYDEVICEADDED, pygame.JOYDEVICEREMOVED):
                 self.rescan()
+                if ev.type == pygame.JOYDEVICEREMOVED:   # what was held down on it never says it was let go
+                    for button in list(self._down):
+                        self._set(out, button, False, now)
                 continue
             if ev.type == pygame.JOYAXISMOTION:
                 self._axes[ev.axis] = ev.value

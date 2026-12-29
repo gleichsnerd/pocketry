@@ -80,13 +80,13 @@ class Autosave:
                 log.warning("autosave: %s", exc)
                 self.dirty = True
                 return False
+        self.dirty = False        # before it's written: a failed write sets it again
         if beside:
             self._writing = threading.Thread(target=write, name="pk-autosave", daemon=True)
             self._writing.start()
         elif not write():
             return False
         self.app.settings["open_unsaved"] = self.app.project_name
-        self.dirty = False
         self.last = time.monotonic() if now is None else now
         self.saved_at = time.time()
         return True
@@ -122,10 +122,7 @@ class Autosave:
         name = self.app.project_name
         with open(auto, "r", encoding="utf-8") as f:
             doc = json.load(f)
-        with self.app.history.paused():
-            for key, (_dump, load) in self.app._project_parts.items():
-                if key in doc:
-                    load(doc[key])
+        self.app._load_parts(doc)
         self.app.history.clear()
         self.app.project_name = name
         self.recovered = True

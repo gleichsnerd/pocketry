@@ -94,7 +94,10 @@ class Player:
             for name, value in fields.items():
                 if name == "recording" and value and not getattr(self, "recording", True):
                     self.start_recording()
+                at = self._next * self.step_beats() if name == "rate" else 0.0
                 setattr(self, name, value)
+                if name == "rate":     # carry on from the same beat, not the same count of other steps
+                    self._next = max(0, math.ceil(at / self.step_beats() - 1e-9))
 
     def now_step(self, frame: int):
         """The step being heard at engine frame `frame`, or None while it is

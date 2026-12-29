@@ -44,6 +44,22 @@ class Saves(unittest.TestCase):
         a.state = {"n": n}
         a.history.record("n", lambda: a.state.update(n=old), lambda: a.state.update(n=n))
 
+    def test_a_damaged_project_leaves_the_open_one_as_it_was(self):
+        a = self.app()
+
+        def strict(d):
+            a.other = d["must"]["have"]
+        a.other = 7
+        a.project_part("other", lambda: {"must": {"have": a.other}}, strict)
+        self.change(a, 3)
+        bad = a.projects_dir / "Bad.json"
+        bad.write_text('{"format": 1, "state": {"n": 9}, "other": null}')
+        with self.assertRaises(ValueError):
+            a.load(bad)
+        self.assertEqual((a.state, a.other, a.project_name), ({"n": 3}, 7, "UNTITLED"))
+        self.assertTrue(a.history.can_undo)
+        a._load_guarded(bad)                                 # from the menu, or at start: said, not a crash
+
     def test_interval_save_and_recover(self):
         a = self.app()
         auto = a.autosave

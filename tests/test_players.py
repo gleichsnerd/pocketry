@@ -74,6 +74,15 @@ class ArpeggioTests(unittest.TestCase):
         self.assertEqual(offs, [0.5, 1.5, 2.5, 3.5])
         self.assertTrue(all(s == 0 for _, _, _, s, _ in r.e.of("on")))      # the bass slot
 
+    def test_a_note_value_changed_while_it_plays(self):
+        r = Rig(Arpeggio("bass"))
+        press(r.p, 60)
+        r.run(8)
+        r.p.set(rate="1/4")
+        self.assertEqual([at for _, at in r.run(20)[8:]], [8, 12, 16])
+        r.p.set(rate="1/16")
+        self.assertEqual([at for _, at in r.run(23)[11:]], [20, 21, 22])
+
     def test_octaves_and_chord(self):
         r = Rig(Arpeggio(type="UP", octaves=2))
         press(r.p, 60, 67)
