@@ -27,7 +27,7 @@ class Entry:
     mtime: float
 
 
-class FileError(Exception):
+class FileError(ValueError):
     pass
 
 
@@ -47,9 +47,11 @@ class FileStore:
         added = []
         for parent in MOUNT_PARENTS:
             base = Path(parent)
-            if not base.is_dir():
+            try:
+                inside = sorted(base.iterdir()) if base.is_dir() else []
+            except OSError:                       # not ours to look in
                 continue
-            for p in sorted(base.iterdir()):
+            for p in inside:
                 try:
                     if p.is_dir() and os.path.ismount(p):
                         label = f"USB:{p.name}"

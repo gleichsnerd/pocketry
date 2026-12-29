@@ -295,11 +295,21 @@ class App:
 
     # -- undo ----------------------------------------------------------------
     def undo(self) -> None:
-        label = self.history.undo()
+        try:
+            label = self.history.undo()
+        except Exception as exc:  # noqa: BLE001 - what it would bring back may be gone: no reason to close the app
+            log.exception("undo")
+            self.toast(f"Cannot undo: {exc}", 4.0)
+            return
         self.toast(f"Undo {label}" if label else "Nothing to undo")
 
     def redo(self) -> None:
-        label = self.history.redo()
+        try:
+            label = self.history.redo()
+        except Exception as exc:  # noqa: BLE001
+            log.exception("redo")
+            self.toast(f"Cannot redo: {exc}", 4.0)
+            return
         self.toast(f"Redo {label}" if label else "Nothing to redo")
 
     # -- screens -----------------------------------------------------------

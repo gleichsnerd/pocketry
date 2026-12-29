@@ -39,7 +39,10 @@ class Preset:
     factory: bool
 
     def read(self) -> dict:
-        return json.loads(self.path.read_text())
+        doc = json.loads(self.path.read_text())
+        if not isinstance(doc, dict) or not isinstance(doc.get("values", {}), dict):
+            raise ValueError(f"{self.path.name} isn't a preset")
+        return doc
 
 
 def _safe(name: str) -> str:

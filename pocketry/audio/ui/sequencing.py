@@ -30,12 +30,14 @@ def StepCell(track, index: int):
     on it, changes."""
     music = use_music()
     seq = music.sequencer
-    step = track.steps[index]
     pending = use_ref(lambda: [False, False])  # [A went down and nothing was adjusted yet, A is down]
     app = use_app()
-    on, notes, gate, locked, comps, now = use_watch(
-        lambda: (step.on, tuple(step.notes), round(step.gate, 3), bool(step.locks or step.preset), bool(step.comps),
-                 seq.current_step(track) == index))
+
+    def state():
+        step = track.steps[index]     # looked up each time: an undo, a shift or a project puts another in its place
+        return (step.on, tuple(step.notes), round(step.gate, 3), bool(step.locks or step.preset), bool(step.comps),
+                seq.current_step(track) == index)
+    on, notes, gate, locked, comps, now = use_watch(state)
 
     def on_button(ev) -> bool:
         if ev.button == "A":
@@ -229,8 +231,7 @@ def StepLocks(track, index: int, pattern: int | None = None):
     change is one undo step per run of moves."""
     audio, app = use_audio(), use_app()
     p = track.pattern if pattern is None else pattern
-    step = track.pattern_steps(p)[index]
-    locks = use_watch(lambda: tuple(sorted(step.locks.items())))
+    locks = use_watch(lambda: tuple(sorted(track.pattern_steps(p)[index].locks.items())))
     store = audio.params
     shown = [(pid, v) for pid, v in locks if pid in store]
 
@@ -281,8 +282,7 @@ def StepPreset(track, index: int, pattern: int | None = None):
     step (played like locks, back after the step), X takes it away."""
     audio, app = use_audio(), use_app()
     p = track.pattern if pattern is None else pattern
-    step = track.pattern_steps(p)[index]
-    name = use_watch(lambda: step.preset)
+    name = use_watch(lambda: track.pattern_steps(p)[index].preset)
     if not track.slot:
         return None
 
@@ -316,8 +316,7 @@ def StepComponents(track, index: int, pattern: int | None = None):
     takes it off; the last row puts another on. Each says what it does."""
     app = use_app()
     p = track.pattern if pattern is None else pattern
-    step = track.pattern_steps(p)[index]
-    comps = use_watch(lambda: tuple(sorted(step.comps.items())))
+    comps = use_watch(lambda: tuple(sorted(track.pattern_steps(p)[index].comps.items())))
 
     def row(name, value):
         lo, hi, _d, whole, what = COMPONENTS[name]

@@ -16,7 +16,7 @@ from __future__ import annotations
 import pygame
 
 from ...core import paint
-from ...core.ui import Box, Draw, Grid, Text, component, use_memo, use_rect, use_theme, use_watch
+from ...core.ui import Box, Draw, Grid, Text, component, use_memo, use_rect, use_ref, use_theme, use_watch
 from ..host.kit import FIELDS, PADS, pad_id
 from .views import ParamKnob, use_audio
 
@@ -103,7 +103,9 @@ def KitPads(slot_key: str, velocity: float = 0.9, cols: int = 4):
     for as long as A is) and picks it for PadKnobs and SamplerView. Pads
     light while they sound, from here or from MIDI."""
     audio = use_audio()
-    base = int(audio.params[f"{slot_key}.base"].value)
+    base = use_watch(lambda: int(audio.params[f"{slot_key}.base"].value))
+    use_watch(lambda: tuple(audio.params[pad_id(slot_key, i, "choke")].value for i in range(PADS)))
+    down = use_ref(set)   # notes these pads are holding
     lit = use_watch(lambda: frozenset(audio.held_notes))
     picked = use_watch(lambda: picked_pad(audio, slot_key))
 
@@ -116,9 +118,12 @@ def KitPads(slot_key: str, velocity: float = 0.9, cols: int = 4):
                 return False
             if ev.kind == "press":
                 pick_pad(audio, slot_key, i)
+                down.current.add(note)
                 audio.note_on(note, velocity, slot=slot_key)
-            elif ev.kind == "release":
-                audio.note_off(note, slot=slot_key)
+            elif ev.kind == "release":   # the focus may have moved since the press: let go of everything
+                for held in list(down.current):
+                    audio.note_off(held, slot=slot_key)
+                down.current.clear()
             return True
 
         group = choke.spec.choices[int(choke.value)] if choke.value >= 0.5 else ""

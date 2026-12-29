@@ -25,21 +25,33 @@ def PresetBrowser(slot_key: str, focus_id: str = "presets"):
 
     def load(i: int) -> None:
         if 0 <= i < len(found):
-            store.load(slot_key, found[i])
-            app.toast(f"{found[i].name} loaded")
+            try:
+                store.load(slot_key, found[i])
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                app.toast(f"Cannot load {found[i].name}: {exc}", 4.0)
+            else:
+                app.toast(f"{found[i].name} loaded")
 
     def on_button(ev) -> bool:
         if ev.kind != "press":
             return False
         if ev.button == "SELECT":
-            made = store.save(slot_key, store.next_name(slot_key))
+            try:
+                made = store.save(slot_key, store.next_name(slot_key))
+            except OSError as exc:
+                app.toast(f"Cannot save: {exc}", 4.0)
+                return True
             names = [p.name for p in store.list(module.id)]
             set_cur(names.index(made.name) if made.name in names else 0)
             app.toast(f"saved {made.name}")
             return True
         if ev.button == "X" and found and not found[cur].factory:
-            store.delete(found[cur])
-            app.toast(f"{found[cur].name} to the trash")
+            try:
+                store.delete(found[cur])
+            except (OSError, ValueError) as exc:
+                app.toast(f"Cannot delete {found[cur].name}: {exc}", 4.0)
+            else:
+                app.toast(f"{found[cur].name} to the trash")
             return True
         return False
 

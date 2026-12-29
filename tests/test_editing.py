@@ -119,6 +119,30 @@ class StepLockTests(AppCase):
         self.app.undo()
         self.assertEqual(self.track.steps[3].locks, {})
 
+    def test_grid_shows_steps_changed_from_elsewhere(self):
+        t = self.track
+        self.app.push(Screen(StepGrid(t)))
+        self.draw()
+
+        def shown(i):
+            self.draw()
+            cell = next(n for n in self.app.top.focusables if n.fid == f"step:{t.name}:{i}")
+            return cell.hosts[0].element.args[0]
+        t.clear(0), t.clear(1)
+        self.app.history.clear()
+        t.edit(0, on=True, notes=[60])
+        self.assertEqual(shown(0), "C4")
+        self.app.history.undo()
+        self.assertEqual(shown(0), "1")
+        self.app.history.redo()
+        t.shift(1)
+        self.assertEqual((shown(0) == "C4", shown(1)), (False, "C4"))
+        saved = self.music.sequencer.to_dict()
+        t.edit(1, notes=[64])
+        self.assertEqual(shown(1), "E4")
+        self.music._load(saved)                                 # another project
+        self.assertEqual(shown(1), "C4")
+
     def test_y_on_a_step_opens_its_locks(self):
         self.app.push(Screen(StepGrid(self.track)))
         self.draw()

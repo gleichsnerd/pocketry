@@ -6,6 +6,46 @@ release is the tag of the same name (`v0.26.0`). Until 1.0:
 - **0.26.0 to 0.26.1** only fixes things. An app moves up as it is.
 - **0.26 to 0.27** adds things, and may change or remove some. What an app has to do about it is under "Moving up".
 
+## 0.30.1
+
+Only fixes. An app on 0.30 moves up as it is.
+
+### Fixed
+
+Sound (Prismo's engines, synced):
+
+- The hall at a SIZE under 20 could read leftover memory as sound, at random: a click, or the output stuck at full
+  level. 0.30.0 and the versions just before it have this.
+- Drones with SHIMMER up grew without end in a big room. A struck bar bent down got louder. A held sampler note could
+  read past its sound when its loop was changed. Numbers that aren't (NaN, infinities) are turned away.
+
+Playing and recording:
+
+- A key is let go where it was played: arming another track, or choosing a player, with the key down left it sounding.
+- Keys held on a MIDI keyboard or a gamepad that's unplugged are let go. A mistake in an app's MIDI handler no longer
+  ends MIDI until the app is restarted.
+- A chord recorded late in its step kept only its first note. "Every other time round" counted wrongly played backwards.
+  Changing a track's or player's rate while playing carries on from the same beat. Tapping a tempo moves the MIDI clock
+  sent out, too.
+- A bounce that failed in an unexpected way left playback off for good.
+
+Projects and files:
+
+- A damaged project leaves the open one as it was. A project without a player ends the last one's. A bundle can't write
+  outside the app's folders.
+- Files deleted within a second of each other under one name are both kept in the trash.
+- Damaged MIDI files, presets and pack sounds say so instead of closing the app, and so does an undo that can't be done.
+- A long sound whose cache was cut short by a power loss loads again.
+
+Screens:
+
+- `StepGrid`, `StepLocks`, `StepPreset` and `StepComponents` showed old steps after an undo, a shift or another project.
+- `KitPads` lets go of a pad when the focus moved while A was held, and follows FIRST PAD.
+
+### Changed
+
+- `FileError` is a `ValueError`.
+
 ## 0.30.0 (2026-12-28)
 
 Room for an app that keeps a choice of instruments ready on every track.
