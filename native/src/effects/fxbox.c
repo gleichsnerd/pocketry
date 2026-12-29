@@ -29,6 +29,7 @@ static inline float line_tap(const fb_line *l, float d) { /* d samples ago, frac
     if (d < 1.f) d = 1.f;
     float rp = (float)l->w - d;
     if (rp < 0.f) rp += (float)l->n;
+    if (rp >= (float)l->n) rp = 0.f; /* a hair under 0 rounds up to the very end */
     int i = (int)rp;
     float f = rp - (float)i;
     int j = i + 1 == l->n ? 0 : i + 1;

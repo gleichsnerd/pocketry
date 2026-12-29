@@ -381,6 +381,8 @@ static void sampler_process(void *self, float *io, int frames) {
         double X = (double)m->p[SP_XFADE] * 0.001 * m->buf_sr; /* crossfade, source frames */
         if (X > 0.5 * L) X = 0.5 * L;
         if (X > lsu) X = lsu; /* the fade needs material before the loop to blend from */
+        if (loop == LOOP_FORWARD && L > 0.0 && s->u >= len) /* the end or the loop moved under a held note */
+            s->u = lsu + fmod(s->u - lsu, L);
         const double tail = 64.0 * step; /* an un-looped part fades over its last 64 frames */
         const int fade_in = (a > 0.5 && !rev) || (rev && b < m->len - 1.5); /* cut mid-sound: no click in */
         for (int i = 0; i < frames; i++) {

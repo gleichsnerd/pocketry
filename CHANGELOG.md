@@ -6,7 +6,7 @@ release is the tag of the same name (`v0.26.0`). Until 1.0:
 - **0.26.0 to 0.26.1** only fixes things. An app moves up as it is.
 - **0.26 to 0.27** adds things, and may change or remove some. What an app has to do about it is under "Moving up".
 
-## 0.30.1
+## 0.30.1 (2026-12-29)
 
 Only fixes. An app on 0.30 moves up as it is.
 
@@ -18,6 +18,12 @@ Sound (Prismo's engines, synced):
   level. 0.27.0 to 0.30.0 have this.
 - Drones with SHIMMER up grew without end in a big room. A struck bar bent down got louder. A held sampler note could
   read past its sound when its loop was changed. Numbers that aren't (NaN, infinities) are turned away.
+
+Sound (Pocketry's own):
+
+- Moving a sampler's END or loop under a held, looping note could make a single very loud click.
+- The granulator, pitched far up on a very short sample, read past the end of it: noise, or worse. The delay and the
+  grid effect could, very rarely, read one sample past the end of their memory.
 
 Playing and recording:
 

@@ -59,6 +59,7 @@ class Saves(unittest.TestCase):
         self.assertEqual((a.state, a.other, a.project_name), ({"n": 3}, 7, "UNTITLED"))
         self.assertTrue(a.history.can_undo)
         a._load_guarded(bad)                                 # from the menu, or at start: said, not a crash
+        a.close()
 
     def test_interval_save_and_recover(self):
         a = self.app()

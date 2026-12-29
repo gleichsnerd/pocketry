@@ -223,6 +223,20 @@ class GrainNoteTests(unittest.TestCase):
         left = render(self.e, SR)[0::2]
         self.assertGreater(strength(left, 220.0), 5 * strength(left, 440.0))
 
+    def test_a_sample_shorter_than_one_step_is_only_read_inside(self):
+        """Pitched up, a grain steps over a tiny sample more than once at a time. All of it is 0.5, so its length can't be heard."""
+        self.store.set("grain.pitch", 24)
+        self.store.set("grain.gate", 1)
+        heard = []
+        for frames in (SR, 16):
+            data = (C.c_float * frames)(*[0.5] * frames)
+            self.e.load_sample(0, data, frames, SR)
+            self.e.reset()
+            self.e.note_on(108)
+            heard.append(render(self.e, SR // 2))
+        self.assertGreater(max(heard[0]), 0.05)
+        self.assertLess(max(abs(a - b) for a, b in zip(*heard)), 1e-4)
+
     def test_held_notes_share_the_grains(self):
         self.store.set("grain.gate", 1)
         for n in (60, 72):
