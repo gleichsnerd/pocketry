@@ -38,6 +38,11 @@ Playing and recording:
   Changing a track's or player's rate while playing carries on from the same beat. Tapping a tempo moves the MIDI clock
   sent out, too.
 - A bounce that failed in an unexpected way left playback off for good.
+- Players: Tombola's balls are heard straight away when the transport starts, not after as long as they'd been going. A
+  Sketch made longer or shorter while it plays carries on in time, where it went quiet or played old notes in a burst.
+  The arpeggio's KEY trigger starts its pattern at the top with the transport stopped, too. HOLD turned off lets go.
+- A Prism multisample of more than about 16.7 million samples in all (six minutes) could be refused. A sound that can't
+  be loaded leaves the streamed one that's playing as it was, and one bad part of a slot leaves the rest to load.
 
 Projects and files:
 

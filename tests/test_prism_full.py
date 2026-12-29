@@ -1004,6 +1004,31 @@ class InTheApp(AppCase):
             w.setnchannels(1), w.setsampwidth(2), w.setframerate(SR), w.writeframes(pcm.tobytes())
         return path
 
+    def test_a_multisample_too_long_for_a_float_to_count(self):
+        from pocketry.audio.host.multisample import Zone
+        from pocketry.audio.host.samples import Sample
+        long, short = (1 << 24) + 3, 4800                    # as a float the first's length rounds up, past its end
+        tone = (C.c_float * short)(*sine(220.0, 0.1))
+        zones = [Zone("long", 48, 0, 59, sample=Sample((C.c_float * long)(), long, SR)),
+                 Zone("short", 69, 60, 127, sample=Sample(tone, short, SR))]
+        self.assertEqual(len(self.prismo.load_sample("pad", "a", None, zones=zones)), 2)
+
+    def test_one_that_cant_be_loaded_leaves_the_stream_that_plays(self):
+        a = self.audio
+        a.STREAM_SECONDS = 0.2
+        self.prismo.load_noise("pad", self.wav("hum.wav", 60.0, 1.5))
+        playing = a._sample_streams["pad:noise"]
+        with self.assertRaises((ValueError, OSError)):
+            self.prismo.load_noise("pad", self.d / "gone.wav")
+        self.assertEqual(a._sample_streams.get("pad:noise"), playing)
+        self.prismo.load_noise("pad", None)
+        self.assertNotIn("pad:noise", a._sample_streams)
+
+    def test_a_part_that_makes_no_sense_leaves_the_rest(self):
+        wrong = self.prismo.restore("pad", {"samples": {"a": [7]}, "lfo_shapes": {"2": [0, None], "3": [0, 1, -1]}})
+        self.assertEqual(len(wrong), 2)
+        self.assertIn("3", self.prismo.held["pad"]["lfo"])
+
     def test_extras_load_and_come_back_with_the_project(self):
         a = self.audio
         self.prismo.load_sample("pad", "b", self.wav("Keys C4.wav", 261.63, 0.5))

@@ -40,6 +40,13 @@ class Zone:
     tune: float = 0.0             # semitones, whether or not its pitch follows the key
 
 
+def place32(n: int) -> int:
+    """A count of frames as the engine will read it from a float: past 2^24 not every one can be said, and one
+    rounded up could be past the end."""
+    spare = max(0, int(n).bit_length() - 24)
+    return int(n) >> spare << spare
+
+
 def pack(magic: float, sounds: list, places: list) -> tuple:
     """(buffer, how many floats): see native/src/prismo/pack.h."""
     head = 3 + 5 * len(sounds) + PLACE * len(places)
@@ -50,7 +57,7 @@ def pack(magic: float, sounds: list, places: list) -> tuple:
     at = 0
     for i, (s, n) in enumerate(zip(sounds, counts)):
         k = 3 + 5 * i
-        buf[k:k + 5] = [float(at // 65536), float(at % 65536), float(s.frames), float(n // s.frames), float(s.sample_rate)]
+        buf[k:k + 5] = [float(at // 65536), float(at % 65536), float(place32(s.frames)), float(n // s.frames), float(s.sample_rate)]
         C.memmove(C.byref(buf, 4 * (head + at)), s.data, 4 * n)
         at += n
     for i, p in enumerate(places):
