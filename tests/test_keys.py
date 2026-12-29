@@ -89,6 +89,36 @@ class Keys(AppCase):
         a.note_off(55)
         self.assertEqual(self.sent, [("on", "bass", 55), ("off", "bass", 55)])
 
+    def test_the_same_key_again_somewhere_else(self):
+        a = self.audio
+        a.note_slot = "bass"
+        a.sustain(True)
+        a.note_on(48, 0.8)
+        a.note_off(48)
+        a.note_slot = "pad"                                      # the pedal keeps it on the bass; now the pad has it too
+        a.note_on(48, 0.8)
+        a.note_off(48)
+        a.sustain(False)
+        self.assertEqual(sorted(self.sent[2:]), [("off", "bass", 48), ("off", "pad", 48)])
+        self.sent.clear()
+        a.sustain(True)
+        a.note_on(50, 0.8)
+        a.note_off(50)
+        a.key_filter = lambda note, velocity: True               # a player takes the key this time
+        a.note_on(50, 0.8)
+        a.note_off(50)
+        a.sustain(False)
+        self.assertEqual(self.sent, [("on", "pad", 50), ("off", "pad", 50)])
+        a.key_filter = None
+        self.sent.clear()
+        a.note_on(52, 0.8)                                       # two keyboards on one note, another track armed between
+        a.note_slot = "bass"
+        a.note_on(52, 0.8)
+        a.note_off(52)
+        a.note_off(52)
+        self.assertIn(("off", "pad", 52), self.sent)
+        self.assertIn(("off", "bass", 52), self.sent)
+
     def test_chords_lock_pedal_project(self):
         a = self.audio
         a.set_scale_lock(9, "MINOR", "SNAP")

@@ -94,7 +94,7 @@ class Audio:
         self._mpe_note: dict = {}  # MIDI channel -> the note it plays
         self._mpe_bend: dict = {}  # MIDI channel -> its bend, which may come before the note
         self._sustain = False
-        self._sustained: dict = {}  # note the pedal keeps -> where it sounds
+        self._sustained: dict = {}  # (engine slot or None, note) the pedal keeps -> where it sounds
         self._went: dict = {}       # (slot asked for, note) -> where it sounds: let go there, whatever's armed by then
         if self.midi:
             self.midi.rt_handlers.append(self._midi_note)
@@ -1097,7 +1097,6 @@ class Audio:
         """Start a note (middle C = 60), for `note_slot` or the given slot.
         Safe from any thread."""
         key = note
-        self._sustained.pop((slot, note), None)
         if slot is None and self.scale_lock is not None:
             played = self._lock_note(note)
             self._locked[note] = played
@@ -1114,8 +1113,11 @@ class Audio:
             for where, n in outs:
                 self.engine.note_on(n, velocity, **where)
         else:
-            self._sustained.pop((slot, note), None)
-            where = self._went[slot, note] = self._where(slot)
+            where, was = self._where(slot), self._went.get((slot, note))
+            if was is not None and was != where:           # still down, on what was armed before
+                self.engine.note_off(note, **was)
+            self._went[slot, note] = where
+            self._sustained.pop((where.get("slot"), note), None)   # held again: not the pedal's
             self.engine.note_on(note, velocity, **where)
         for fn in self.note_listeners:
             fn(note, velocity)
@@ -1143,7 +1145,7 @@ class Audio:
                 return
             where = self._where(slot)
         if self._sustain:
-            self._sustained[slot, note] = where  # the pedal keeps it sounding
+            self._sustained[where.get("slot"), note] = where  # the pedal keeps it sounding
         else:
             self.engine.note_off(note, **where)
 

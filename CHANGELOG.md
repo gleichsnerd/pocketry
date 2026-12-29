@@ -31,7 +31,8 @@ Sound (Pocketry's own):
 
 Playing and recording:
 
-- A key is let go where it was played: arming another track, or choosing a player, with the key down left it sounding.
+- A key is let go where it was played: arming another track, or choosing a player, with the key down left it sounding. The
+  same goes for a note the sustain pedal keeps, when its key is played again somewhere else.
 - Keys held on a MIDI keyboard or a gamepad that's unplugged are let go. A mistake in an app's MIDI handler no longer
   ends MIDI until the app is restarted.
 - A chord recorded late in its step kept only its first note. "Every other time round" counted wrongly played backwards.
