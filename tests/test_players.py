@@ -392,6 +392,13 @@ class MusicTests(unittest.TestCase):
         self.assertIsInstance(self.music.player, Arpeggio)
         self.assertEqual((self.music.player.type, self.music.player.rate), ("UPDOWN", "1/8"))
 
+    def test_a_project_without_a_player_ends_the_last_ones(self):
+        saved = self.music.sequencer.to_dict()
+        self.music.use_player(Arpeggio())
+        self.music._load(saved)
+        self.assertIsNone(self.music.player)
+        self.assertIsNone(self.audio.key_filter)                       # the keys play again
+
 
 class TempoTests(MusicTests):
     def test_tap_tempo(self):

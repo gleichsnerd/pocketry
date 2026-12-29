@@ -171,6 +171,19 @@ class AudioBounceTests(BounceCase):
         self.assertEqual(result[0], [self.dir / "bg.wav"])
         self.assertFalse(self.audio.bouncing)
 
+    def test_a_background_bounce_that_breaks_reports_back(self):
+        import threading
+        got, result = threading.Event(), []
+
+        def broken():
+            raise KeyError("an app's own mistake")
+        with self.assertLogs("pocketry", "ERROR"):
+            self.audio.bounce(0.2, self.dir / "bg.wav", prepare=broken, background=True,
+                              done=lambda r: (result.append(r), got.set()))
+            self.assertTrue(got.wait(5))
+        self.assertIsInstance(result[0], KeyError)
+        self.assertFalse(self.audio.bouncing)
+
     def test_the_default_path_is_a_new_file_in_bounces(self):
         p1 = self.audio.bounce(0.05)[0]
         p2 = self.audio.bounce(0.05)[0]

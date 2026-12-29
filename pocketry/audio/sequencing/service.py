@@ -953,6 +953,9 @@ class Music:
                 self.use_player(pl)
             except (KeyError, ValueError, TypeError):
                 log.info("project has a player this version does not know: %s", saved.get("kind"))
+                self.use_player(None)
+        elif self.player is not None:
+            self.use_player(None)      # not the last project's
         unknown = self.sequencer.load_dict(stored)
         if unknown:
             log.info("project has tracks this app does not: %s", unknown)

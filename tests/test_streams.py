@@ -266,6 +266,20 @@ class SamplerStreams(PrismoCase):
         self.assertNotIn("s", self.audio._sample_streams)
         self.assertNotIn(sid, self.audio.streams.open_streams)
 
+    def test_a_file_that_wont_load_leaves_the_sound_and_its_stream(self):
+        from unittest import mock
+
+        from pocketry.audio.host.native import NativeError
+        self.audio.add("sampler", "s")
+        self.audio.load_sample("s", self.wav("long.wav", 14.0, 220.0))
+        sid = self.audio._sample_streams["s"]
+        with mock.patch.object(self.audio.engine, "load_sample", side_effect=NativeError("no room")):
+            with self.assertRaises(NativeError):
+                self.audio.load_sample("s", self.wav("other.wav", 1.0, 330.0))
+        self.assertEqual(self.audio._sample_streams.get("s"), sid)          # still the one that plays
+        self.audio.load_sample("s", self.wav("short.wav", 1.0, 330.0))
+        self.assertNotIn(sid, self.audio.streams.open_streams)              # and let go when it's replaced
+
     def test_a_moved_start_is_held_in_memory_too(self):
         self.audio.add("sampler", "s")
         self.audio.params.set("s.root", 57)
