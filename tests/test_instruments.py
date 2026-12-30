@@ -176,8 +176,9 @@ class Files(unittest.TestCase):
         got = instruments.read(self.dir / "t.sfz")
         self.assertEqual([z.waits for z in got.zones], [False, False, False, True])          # the last's for a key coming up
         self.assertAlmostEqual(got.values["amp_release"], .7, delta=1e-4)
-        self.assertEqual([f.name for f in instruments.files_of(self.dir / "t.sfz")], ["t.sfz", "more.txt", "Low C3.wav", "hi.wav", "soft.wav"])
-        self.assertNotIn("..", [p for f in instruments.files_of(self.dir / "t.sfz") for p in f.parts])
+        needs = instruments.files_of(self.dir / "t.sfz")                                    # (HI.wav is hi.wav on a Mac's disk)
+        self.assertEqual([f.name.lower() for f in needs], ["t.sfz", "more.txt", "low c3.wav", "hi.wav", "soft.wav"])
+        self.assertTrue(all(f.is_file() and ".." not in f.parts for f in needs))
         load_zones(self.e, "s", got.zones)
         self.assertAlmostEqual(self.play(48)[0], 200 * 2 ** (1 / 12), delta=1)
         self.assertAlmostEqual(self.play(72)[0], 400, delta=1)
