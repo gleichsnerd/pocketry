@@ -2,7 +2,8 @@
  *
  * The pool is a fixed number of blocks shared by every stream. A stream
  * knows, for each of its blocks, which pool slot holds it (or -1). The
- * audio thread only ever reads that table, stamps the slots it uses with
+ * audio thread (and the crew that makes channels beside it, all done before
+ * its render is) only ever reads that table, stamps the slots it uses with
  * the frame it is rendering, and posts what it wants into a lock-free
  * ring; it never waits and never touches a file. pk_engine_stream_service,
  * on a thread of the caller's, takes the wants, reads blocks from disk into

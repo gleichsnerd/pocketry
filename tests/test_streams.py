@@ -118,6 +118,39 @@ class EngineStreams(unittest.TestCase):
         self.assertGreater(rms(x[SR * 4:]), 0.02)                  # past the first misses, it sounds
         self.assertLessEqual(st.e.stream_stats()["used"], 24)
 
+    def test_shared_between_cores_like_any_sound(self):
+        """Four streamed sounds on four channels: the crew makes them, to the bit as one thread does."""
+        def play(threads):
+            e = Engine(SR, 1024)
+            self.addCleanup(e.close)
+            e.load_plugin("pk_prismo_instruments")
+            params, slots = ParamStore(e), []
+            for c in range(4):
+                slots.append(e.add("drone", f"d{c}", c))
+                params.register_slot(slots[-1])
+                for k, v in DRY.items():
+                    params.set(f"d{c}.{k}", v)
+                e.add_strip(c, f"s{c}")
+            e.reset()
+            sid = e.stream_add(self.raw, len(self.xs), 16384)
+            for s in slots:
+                e.load_sample(s.index, (C.c_float * 6)(7300.0, 0.0, 57.0, float(SR), -7301.0, float(sid)), 6, float(SR))
+            self.assertEqual(e.set_threads(threads), threads)
+            fresh, out, buf = e.sharing(), array.array("f"), (C.c_float * 2048)()
+            for c, s in enumerate(slots):
+                e.note_on(50 + 5 * c, .5, slot=s.index)
+            for _ in range(5 * SR // 1024):
+                e.render_multi(buf, 1024, 2)
+                out.extend(buf)
+                e.stream_service(64)
+            return out, e.sharing() != fresh
+        one, _ = play(0)
+        self.assertGreater(rms(one), .01)
+        for n in (1, 3):
+            got, shared = play(n)
+            self.assertTrue(shared, f"{n} threads: never used")
+            self.assertEqual(got.tobytes(), one.tobytes(), f"{n} threads")
+
     def test_the_loader_thread_keeps_up(self):
         import time
         from pocketry.audio.host.streams import Streams

@@ -693,8 +693,10 @@ void pk_engine_stream_stats(pk_engine *e, int *out4) {
     st_pool *p = e ? atomic_load(&e->streams) : NULL;
     out4[0] = out4[1] = out4[2] = out4[3] = 0;
     if (!p) return;
+    st_lock(p); /* the loader may be moving them */
     out4[0] = p->nslots;
     for (int i = 0; i < p->nslots; i++) out4[1] += p->owner[i] >= 0;
+    st_unlock(p);
     out4[2] = (int)atomic_load(&p->misses);
     out4[3] = (int)atomic_load(&p->reads);
 }
@@ -1459,10 +1461,10 @@ int pk_engine_set_threads(pk_engine *e, int n) {
     unlock(e);
     return n;
 }
-/* Whether this block is worth sharing. Not when sounds are streamed: the pool is the audio thread's alone. */
+/* Whether this block is worth sharing. Streamed sounds can be: their blocks are read by any of the crew (see stream.h). */
 static int crew_begin(pk_engine *e) {
     pk_crew *c = &e->crew;
-    if (!c->n || atomic_load(&e->streams)) return 0;
+    if (!c->n) return 0;
     if (c->rest > 0) {
         if (--c->rest == 0) c->worth = 0.7f;
         return 0;

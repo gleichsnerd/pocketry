@@ -6,6 +6,16 @@ release is the tag of the same name (`v0.26.0`). Until 1.0:
 - **0.26.0 to 0.26.1** only fixes things. An app moves up as it is.
 - **0.26 to 0.27** adds things, and may change or remove some. What an app has to do about it is under "Moving up".
 
+## 0.32.1 (2026-12-30)
+
+An app on 0.32 moves up as it is.
+
+### Fixed
+
+- With a long sound streamed from disk, the mixer's channels were made on one core from then on, whatever `set_threads`
+  had said, and even once the sound was gone. They're shared as they are without one. The sound is the same to the bit.
+- `stream_stats` could read what the loader was changing.
+
 ## 0.32.0 (2026-12-30)
 
 One wavetable can turn into another, and things can move as fast as sound.
