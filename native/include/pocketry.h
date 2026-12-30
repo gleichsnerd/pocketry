@@ -61,8 +61,10 @@ enum {
                           * in semitones (a tuning); note < 0 puts every key back */
     PK_EV_SLIDE = 8,     /* value = 0..1, the third MPE dimension (CC74) for
                           * `note`; modules may ignore it, the mod matrix reads it */
-    PK_EV_POLYPHONY = 9  /* value = how many voices a module may use (0: all
+    PK_EV_POLYPHONY = 9, /* value = how many voices a module may use (0: all
                           * it has); voices past it are let go */
+    PK_EV_CONTROL = 10   /* note = a MIDI controller's number, 0..127 (1: the
+                          * wheel, 64: the pedal), value = where it is, 0..1 */
 };
 
 typedef struct pk_event {

@@ -24,7 +24,7 @@ class PrismPackageTest(unittest.TestCase):
         for name, theirs in (("prism", "prismo_engine.h"), ("fx", "prismo_engine.h"), ("sampled", "prismo_sampler.h"), ("kit", "prismo_kit.h"),
                              ("instruments", "prismo_instruments.h")):
             adapter = (ROOT / "native" / "src" / "prismo" / f"{name}.c").read_text()
-            self.assertEqual(set(re.findall(r'#include "([^"]+)"', adapter)) - {"pack.h"}, {"pocketry.h", theirs}, name)
+            self.assertEqual(set(re.findall(r'#include "([^"]+)"', adapter)) - {"pack.h", "prismo_fonts.h"}, {"pocketry.h", theirs}, name)
 
     def test_factory_patches_match(self):
         ours = {p.name for p in (ROOT / "pocketry" / "prismo" / "presets" / "prism").glob("*.json")}

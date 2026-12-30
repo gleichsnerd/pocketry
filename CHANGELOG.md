@@ -6,6 +6,29 @@ release is the tag of the same name (`v0.26.0`). Until 1.0:
 - **0.26.0 to 0.26.1** only fixes things. An app moves up as it is.
 - **0.26 to 0.27** adds things, and may change or remove some. What an app has to do about it is under "Moving up".
 
+## 0.31.0
+
+SoundFonts and `.sfz` files play with all that moves in them.
+
+An app on 0.30 moves up as it is, unless it used what `prismo/instruments.py` kept to itself (names with a `_`). One
+that reads SoundFonts or `.sfz` files needs `libpk_sampled`, even to list what's in one.
+
+### Added
+
+- `sampled` plays a SoundFont's or an `.sfz`'s own vibrato, tremolo and moving filters, crossfades, release sounds, and
+  what the wheel, pedals, pressure, velocity and the key do to them.
+- An `.sfz` with several ways of playing lists each of them (`contents`), to be read by its id.
+- `instruments.files_of(path)`: every file an instrument needs, to copy it whole.
+- `PK_EV_CONTROL` and `Engine.control(number, value)`: a MIDI controller, for modules with uses of their own for it. Those
+  that come in from a keyboard are sent to the armed slot.
+- `Zone.fade_lo`, `fade_hi`, `fade_soft` and `fade_hard`: crossfades between zones.
+
+### Changed
+
+- SoundFonts and `.sfz` files are read by Prismo Sampler (`prismo-sampler/fonts`, synced from Prismo), as in Prismo's
+  DAW. The reader in Python is gone. Levels, envelopes and filters are closer to what the files say, so some sounds
+  are louder or softer than they were.
+
 ## 0.30.1 (2026-12-29)
 
 Only fixes. An app on 0.30 moves up as it is.

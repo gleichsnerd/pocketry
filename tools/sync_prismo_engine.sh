@@ -34,6 +34,8 @@ for part in kit sampler instruments; do   # only what the libraries are built fr
   rm -rf "prismo-$part/include" "prismo-$part/src"
   cp -R "$TMP/prismo/$part/include" "$TMP/prismo/$part/src" "$TMP/prismo/$part/README.md" "$TMP/prismo/$part/CHANGELOG.md" "prismo-$part/"
 done
+rm -rf prismo-sampler/fonts               # and the sampler's reader of SoundFonts and .sfz files
+cp -R "$TMP/prismo/sampler/fonts" prismo-sampler/
 for folder in "$TMP"/prismo/instruments/presets/*/; do
   rm -rf "pocketry/prismo/presets/$(basename "$folder")"
   cp -R "$folder" "pocketry/prismo/presets/$(basename "$folder")"
@@ -42,7 +44,7 @@ rm -rf pocketry/prismo/presets/prism
 cp -R "$TMP/prismo/engine/presets" pocketry/prismo/presets/prism
 cp "$TMP"/prismo/engine/wavetables/*.wav pocketry/audio/wavetables/
 python3 tools/build_native.py >/dev/null
-python3 -m pytest -q tests/test_prism_package.py
+python3 -m pytest -q tests/test_prism_package.py tests/test_instruments.py
 git add -A prismo-engine prismo-kit prismo-sampler prismo-instruments pocketry/prismo/presets \
   pocketry/audio/wavetables
 if git diff --cached --quiet; then

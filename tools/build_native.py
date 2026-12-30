@@ -142,8 +142,8 @@ def main() -> None:
                 ["-I", str(pe / "include"), "-I", str(pe / "src")], math + threads, True)]
     # and the drums are Prismo Kit, which plays recordings with Prismo Sampler
     pk, ps = ROOT / "prismo-kit", ROOT / "prismo-sampler"
-    prismo += [("pk_sampled", [src / "prismo" / "sampled.c"] + sorted((ps / "src").glob("*.c")),
-              ["-I", str(ps / "include")], math + threads, True)]
+    prismo += [("pk_sampled", [src / "prismo" / "sampled.c"] + sorted((ps / "src").glob("*.c")) + sorted((ps / "fonts").glob("*.c")),
+              ["-I", str(ps / "include"), "-DPRISMO_SAMPLER_SHARED"], math + threads, True)]
     # the harp, the hurdy-gurdy, the drone and the rest are Prismo Instruments
     pi = ROOT / "prismo-instruments"
     prismo += [("pk_prismo_instruments", [src / "prismo" / "instruments.c"] + sorted((pi / "src").glob("*.c")),
