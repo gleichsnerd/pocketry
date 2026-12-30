@@ -17,7 +17,7 @@ core alone and runs on any processor, an instrument adds audio.
 
 An app is a folder plus a launcher script in the firmware's `ports` directory.
 
-Status: 0.30, written from scratch. Tested on desktop Linux with a headless
+Status: 0.31, written from scratch. Tested on desktop Linux with a headless
 display and a null audio device, and the Prismo app has been played on a
 TrimUI Brick Pro. See "What has and hasn't been tested" below, and
 [CHANGELOG.md](CHANGELOG.md) for what each version changed.
@@ -227,7 +227,7 @@ MIDI). SELECT on a parameter starts MIDI learn. SELECT+MENU quits from anywhere.
 
 An app of its own should build on a tagged version of Pocketry and move up when it chooses to:
 
-    git clone --depth 1 --branch v0.30.0 https://github.com/gleichsnerd/pocketry
+    git clone --depth 1 --branch v0.31.0 https://github.com/gleichsnerd/pocketry
 
 `pocketry.__version__` says which one it has. A last number going up (0.26.0 to 0.26.1) only fixes things. The
 middle one going up (0.26 to 0.27) adds things and may change some, and "Moving up" in
@@ -1651,10 +1651,15 @@ and counts it (`engine.dropped`) instead of waiting.
 
 ## Other programs' instruments, and Akai's plugins
 
-`host/instruments.py` reads SoundFonts (`.sf2`, `.sf3`), `.sfz` and Akai MPC programs (`.xpm`, keygroups and
+`prismo/instruments.py` reads SoundFonts (`.sf2`, `.sf3`), `.sfz` and Akai MPC programs (`.xpm`, keygroups and
 drums) as zones for `sampled` or pads for `kit`; `contents(file)` lists what's in one, `read(file, id)` and
-`read_pads(file, id)` fetch it. A SoundFont's own LFOs and modulators, `.sfz` effects and an MPC program's
-envelopes are left out.
+`read_pads(file, id)` fetch it, and `files_of(file)` names every file it needs. SoundFonts and `.sfz` files are read
+by Prismo Sampler's own reader (`prismo-sampler/fonts`, in `libpk_sampled`), the one Prismo's DAW has, so they
+keep their vibrato and tremolo, and what the wheel, the pedals, pressure and velocity do to them. `.sfz` effects and
+curves are left out, and so are an MPC program's envelopes.
+
+MIDI controllers that come in reach `sampled` by themselves. `engine.control(number, value, slot=...)` moves one from
+the app (1 is the wheel, 64 the pedal; 0..1): a module gets it as `PK_EV_CONTROL`.
 
 `pk_mpc` (`host/mpc.py`) runs plugins made with Akai's MPC Plugin SDK: `mpc` is an instrument, `mpcfx` an effect.
 They are ARM64 Linux libraries in a folder called `VST2 Plugins`, as on a 64-bit MPC. Each new one is first

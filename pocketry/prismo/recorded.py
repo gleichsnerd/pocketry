@@ -12,7 +12,7 @@ from __future__ import annotations
 import ctypes as C
 from dataclasses import dataclass
 
-ZONES, LAYERS, PLACE = 7420.0, 7421.0, 20       # PLACE: PACK_PLACE in pack.h
+ZONES, LAYERS, PLACE = 7420.0, 7421.0, 24       # PLACE: PACK_PLACE in pack.h
 OFF, FORWARD, PINGPONG, SUSTAIN = range(4)
 
 
@@ -38,6 +38,12 @@ class Zone:
     robin: int = 0                # zones of one round robin take turns; turn: this one's, from 1
     turn: int = 0
     tune: float = 0.0             # semitones, whether or not its pitch follows the key
+    fade_lo: float = 0.0          # keys from its lowest it fades in over, and to its highest it fades out over
+    fade_hi: float = 0.0
+    fade_soft: float = 0.0        # and strengths
+    fade_hard: float = 0.0
+    rest: object = None           # what else a font says of it (instruments.py): envelopes, vibrato, wheels and pedals
+    waits: bool = False           # it isn't for a key pressed as things are: a pedal's thump, a key coming up
 
 
 def place32(n: int) -> int:
@@ -47,11 +53,11 @@ def place32(n: int) -> int:
     return int(n) >> spare << spare
 
 
-def pack(magic: float, sounds: list, places: list) -> tuple:
-    """(buffer, how many floats): see native/src/prismo/pack.h."""
+def pack(magic: float, sounds: list, places: list, more=()) -> tuple:
+    """(buffer, how many floats): see native/src/prismo/pack.h. `more`: arrays of floats to go after the audio."""
     head = 3 + 5 * len(sounds) + PLACE * len(places)
     counts = [s.frames * max(1, min(2, _channels(s))) for s in sounds]
-    total = head + sum(counts)
+    total = head + sum(counts) + sum(map(len, more))
     buf = (C.c_float * max(4, total))()
     buf[0], buf[1], buf[2] = magic, float(len(sounds)), float(len(places))
     at = 0
@@ -63,6 +69,10 @@ def pack(magic: float, sounds: list, places: list) -> tuple:
     for i, p in enumerate(places):
         k = 3 + 5 * len(sounds) + PLACE * i
         buf[k:k + PLACE] = [float(x) for x in p] + [0.0] * (PLACE - len(p))
+    at += head
+    for x in more:
+        buf[at:at + len(x)] = x
+        at += len(x)
     return buf, len(buf)
 
 
@@ -84,8 +94,11 @@ def load_zones(engine, slot_key: str, zones: list) -> None:
     """Give a "sampled" slot its recordings, in place of what it had. None: silence."""
     sounds, index = _once(z.sound for z in zones)
     places = [(index[id(z.sound)], z.root, z.lo, z.hi, z.soft, z.hard, z.start, z.end, z.loop, z.loop_start, z.loop_end,
-               z.loop_fade, z.follow, z.one_shot, z.gain, z.choke, z.pan, z.robin, z.turn, z.tune) for z in zones]
-    buf, n = pack(ZONES, sounds, places)
+               z.loop_fade, z.follow, z.one_shot, z.gain, z.choke, z.pan, z.robin, z.turn, z.tune,
+               z.fade_lo, z.fade_hi, z.fade_soft, z.fade_hard) for z in zones]
+    rests = [z.rest or () for z in zones]
+    more = [x for r in rests for x in ((float(len(r)),), r)] if any(rests) else ()
+    buf, n = pack(ZONES, sounds, places, more)
     engine.load_sample(engine.slot(slot_key).index, buf, n, float(engine.sample_rate))
 
 

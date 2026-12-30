@@ -10,32 +10,33 @@
     load_zones(engine, "s", got.zones)          # and got.values: the sampler's controls to go with them
 
 Only what's asked for is read off the disk, so a big font costs no more than
-the preset chosen. What the sampler has one of for the whole instrument
-(envelope, filter) is taken from the zone nearest middle C. Left out: a
-SoundFont's own LFOs and modulators, .sfz effects and curves, and an MPC
-program's envelopes and filters (its file doesn't say what their numbers mean).
+the preset chosen. SoundFonts and .sfz files are read by Prismo Sampler's own
+reader (prismo-sampler/fonts), as they are in Prismo's DAW, with their vibrato
+and tremolo and what the wheel, the pedals and pressure do to them. Left out:
+.sfz effects and curves, and an MPC program's envelopes and filters (its file
+doesn't say what their numbers mean).
 """
 from __future__ import annotations
 
 import array
 import ctypes as C
+import json
 import math
-import mmap
 import os
 import re
 import struct
 import tempfile
-import wave  # noqa: F401 -- the plain reader load_sample falls back on
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ..audio.host.multisample import root_from_name
-from ..audio.host.native import engine_lib
-from .recorded import FORWARD, OFF, SUSTAIN, Zone
+from ..audio.host.native import LIB_EXT, engine_lib, native_dir
 from ..audio.host.samples import Sample, load_sample
+from .recorded import FORWARD, Zone
 
-KINDS = (".sf2", ".sf3", ".sfz", ".xpm")
+FONTS = (".sf2", ".sf3", ".sfz")
+KINDS = (*FONTS, ".xpm")
 ROOM = 16_000_000                  # floats an instrument may take in memory: 64 MB
 LONGEST = 30.0                     # seconds of any one recording
 # General MIDI's drums in the order of sixteen pads: kick, rim, snare, clap, closed hat, open hat, three toms,
@@ -62,14 +63,21 @@ def contents(path) -> list:
     """What a file has in it: [Choice]. Quick: no sound is read."""
     path = Path(path)
     kind = path.suffix.lower()
-    if kind in (".sf2", ".sf3"):
+    if kind in FONTS:
         with _Font(path) as f:
-            return f.presets()
+            return f.choices()
     if kind == ".xpm":
         return [Choice("", path.stem, _program(path).get("type", "").lower() == "drum")]
-    if kind == ".sfz":
-        return [Choice("", path.stem)]
     raise ValueError(f"{path.name} isn't a SoundFont, SFZ or MPC program")
+
+
+def files_of(path) -> list:
+    """Every file an instrument needs that's there: itself, then the recordings beside it."""
+    path = Path(path)
+    if path.suffix.lower() in FONTS:
+        with _Font(path) as f:
+            return f.files()
+    return list(dict.fromkeys([path, *(z.sound for z in _read(path, "", None).zones)]))
 
 
 def settings(path, choice: str = "") -> dict:
@@ -91,7 +99,7 @@ def read_pads(path, choice: str = "", room: int = ROOM) -> list:
     keys = [first + i for i in range(16)] if Path(path).suffix.lower() == ".xpm" else GM_PADS
     out = []
     for pad, key in enumerate(keys):
-        here = [z for z in got.zones if z.lo <= key <= z.hi]
+        here = [z for z in got.zones if z.lo <= key <= z.hi and not z.waits]
         edges = sorted({z.soft for z in here} | {min(1.0, z.hard + 1e-4) for z in here if z.hard < .999})
         for i, soft in enumerate(edges):
             hard = edges[i + 1] - 1e-4 if i + 1 < len(edges) else 1.0
@@ -140,11 +148,9 @@ def _together(zones: list, key: int) -> Sample:
 
 def _read(path: Path, choice: str, room: int | None) -> Instrument:
     kind = path.suffix.lower()
-    if kind in (".sf2", ".sf3"):
+    if kind in FONTS:
         with _Font(path) as f:
             return f.read(choice, room)
-    if kind == ".sfz":
-        return _sfz(path, room)
     if kind == ".xpm":
         return _xpm(path, room)
     raise ValueError(f"{path.name} isn't a SoundFont, SFZ or MPC program")
@@ -166,7 +172,7 @@ def _fit(places: list, size, room: int) -> list:
         places = [z for z in places if (z.soft, z.hard) != soft]
         for z in places:                                    # who's above it takes its strengths too
             if z.soft <= soft[1] + .01 and any(g.lo <= z.hi and z.lo <= g.hi for g in gone):
-                z.soft = 0.0
+                z.soft = z.fade_soft = 0.0
     while total(places) > room:
         spans = sorted({(z.lo, z.hi) for z in places})
         if len(spans) < 3:
@@ -174,229 +180,123 @@ def _fit(places: list, size, room: int) -> list:
         kept = spans[::2]
         reach = {k: (0 if i == 0 else (kept[i - 1][1] + k[0]) // 2 + 1, 127 if i + 1 == len(kept) else (k[1] + kept[i + 1][0]) // 2)
                  for i, k in enumerate(kept)}
-        places = [replace(z, lo=reach[(z.lo, z.hi)][0], hi=reach[(z.lo, z.hi)][1]) for z in places if (z.lo, z.hi) in reach]
+        places = [replace(z, lo=reach[(z.lo, z.hi)][0], hi=reach[(z.lo, z.hi)][1], fade_lo=0.0, fade_hi=0.0) for z in places if (z.lo, z.hi) in reach]
     return places
 
 
-# ---- SoundFonts ------------------------------------------------------------------------------------------
-_START, _END, _LOOP, _LOOPEND, _START_C, _FC, _FQ, _END_C, _PAN = 0, 1, 2, 3, 4, 8, 9, 12, 17
-_DELAY, _ATTACK, _HOLD, _DECAY, _SUSTAIN, _RELEASE = 33, 34, 35, 36, 37, 38
-_INSTRUMENT, _KEYS, _VELS, _LOOP_C, _ATTEN, _LOOPEND_C, _COARSE, _FINE, _SAMPLE, _MODES = 41, 43, 44, 45, 48, 50, 51, 52, 53, 54
-_SCALE, _CHOKE, _ROOT = 56, 57, 58
-_PLAIN = {_FC: 13500, _DELAY: -12000, _ATTACK: -12000, _HOLD: -12000, _DECAY: -12000, _RELEASE: -12000, _SCALE: 100, _ROOT: -1}
-_NOT_IN_A_PRESET = {_START, _END, _LOOP, _LOOPEND, _START_C, _END_C, _LOOP_C, _LOOPEND_C, _MODES, _CHOKE, _ROOT}
+# ---- SoundFonts and .sfz: Prismo Sampler's own reader --------------------------------------------------------
+_lib = None
+
+
+def _reader():
+    """The library the sampler's in, which reads what it plays."""
+    global _lib
+    if _lib is None:
+        path = native_dir() / f"libpk_sampled{LIB_EXT}"
+        try:
+            lib = C.CDLL(str(path))
+            text, handle, size = C.c_char_p, C.c_void_p, C.c_int
+            for name, gives, *takes in (
+                    ("open", handle, text, text, size), ("close", None, handle), ("count", size, handle), ("id", text, handle, size),
+                    ("name", text, handle, size), ("file_count", size, handle), ("file", text, handle, size),
+                    ("read", handle, handle, text, text, size), ("sound_free", None, handle), ("json", text, handle),
+                    ("audio", size, handle, size, C.POINTER(C.c_float)), ("packed", size, handle, size, handle),
+                    ("numbers", size, handle, size, C.POINTER(C.c_float), size)):
+                fn = getattr(lib, f"prismo_font_{name}")
+                fn.restype, fn.argtypes = gives, takes
+        except (OSError, AttributeError):
+            raise ValueError("SoundFonts and .sfz files need the sampler's library (libpk_sampled)") from None
+        _lib = lib
+    return _lib
 
 
 class _Font:
-    """A SoundFont, open. Its tables are read a record at a time, where they lie."""
+    """A SoundFont or an .sfz, open."""
 
     def __init__(self, path: Path):
-        self.path = path
-        self.file = open(path, "rb")
-        try:
-            self.m = mmap.mmap(self.file.fileno(), 0, access=mmap.ACCESS_READ)
-        except ValueError:
-            self.file.close()
-            raise ValueError("the file is empty") from None
-        try:
-            if self.m[:4] != b"RIFF" or self.m[8:12] != b"sfbk":
-                raise ValueError("it isn't a SoundFont")
-            self.at = {}
-            self._walk(12, min(len(self.m), 8 + struct.unpack_from("<I", self.m, 4)[0]))
-            if not {b"phdr", b"pbag", b"pgen", b"inst", b"ibag", b"igen", b"shdr", b"smpl"} <= set(self.at):
-                raise ValueError("the SoundFont is incomplete")
-        except (struct.error, ValueError):
-            self.close()
-            raise
-
-    def _walk(self, at: int, end: int) -> None:
-        while at + 8 <= end:
-            name, n = self.m[at:at + 4], struct.unpack_from("<I", self.m, at + 4)[0]
-            if name == b"LIST":
-                self._walk(at + 12, min(end, at + 8 + n))
-            else:
-                self.at[name] = (at + 8, min(n, len(self.m) - at - 8))
-            at += 8 + n + (n & 1)
+        self.lib, why = _reader(), C.create_string_buffer(200)
+        self.at = self.lib.prismo_font_open(os.fsencode(path), why, len(why))
+        if not self.at:
+            raise ValueError(why.value.decode("utf-8", "replace"))
+        self.font = path.suffix.lower() != ".sfz"
 
     def __enter__(self):
         return self
 
     def __exit__(self, *_a):
-        self.close()
+        self.lib.prismo_font_close(self.at)
 
-    def close(self) -> None:
-        self.m.close()
-        self.file.close()
-
-    def _row(self, table: bytes, fmt: str, i: int) -> tuple:
-        at, n = self.at[table]
-        size = struct.calcsize(fmt)
-        if not 0 <= i < n // size:
-            raise ValueError("the SoundFont is damaged")
-        return struct.unpack_from(fmt, self.m, at + i * size)
-
-    def _count(self, table: bytes, size: int) -> int:
-        return self.at[table][1] // size
-
-    PHDR, INST, SHDR = "<20sHHHIII", "<20sH", "<20s5IBbHH"
-
-    def presets(self) -> list:
-        out = []
-        for i in range(self._count(b"phdr", 38) - 1):                 # (the last is a full stop)
-            name, prog, bank = self._row(b"phdr", self.PHDR, i)[:3]
-            out.append((bank, prog, Choice(f"{bank}:{prog}", _text(name) or f"{bank}:{prog}", bank == 128)))
-        return [c for _b, _p, c in sorted(out, key=lambda x: x[:2])]
-
-    def _bags(self, bags: bytes, gens: bytes, a: int, b: int) -> list:
-        """The zones from one bag to another, each {what: value}, with what's said for all of them put in."""
-        out, common = [], {}
-        last = _INSTRUMENT if bags == b"pbag" else _SAMPLE
-        for i in range(a, b):
-            g0, g1 = self._row(bags, "<HH", i)[0], self._row(bags, "<HH", i + 1)[0]
-            zone = {}
-            for g in range(g0, g1):
-                what, value = self._row(gens, "<Hh", g)
-                zone[what] = value & 0xffff if what in (_KEYS, _VELS, last) else value
-            if last in zone:
-                out.append({**common, **zone})
-            elif i == a:
-                common = zone
+    def choices(self) -> list:
+        lib, out = self.lib, []
+        for i in range(lib.prismo_font_count(self.at)):
+            id_ = lib.prismo_font_id(self.at, i).decode()
+            out.append(Choice(id_, lib.prismo_font_name(self.at, i).decode("utf-8", "replace"), self._drums(id_)))
         return out
+
+    def _drums(self, choice: str) -> bool:
+        return self.font and choice.startswith("128:")
+
+    def files(self) -> list:
+        return [Path(os.path.normpath(os.fsdecode(self.lib.prismo_font_file(self.at, i)))) for i in range(self.lib.prismo_font_file_count(self.at))]
 
     def read(self, choice: str, room: int | None) -> Instrument:
-        bank, _, prog = choice.partition(":")
-        rows = [self._row(b"phdr", self.PHDR, i) for i in range(self._count(b"phdr", 38))]
-        i = next((i for i, r in enumerate(rows[:-1]) if (str(r[2]), str(r[1])) == (bank, prog)), None)
-        if i is None:
-            raise ValueError("that sound isn't in the SoundFont any more")
-        found = []
-        for p in self._bags(b"pbag", b"pgen", rows[i][3], rows[i + 1][3]):
-            n = p[_INSTRUMENT]
-            for z in self._bags(b"ibag", b"igen", self._row(b"inst", self.INST, n)[1], self._row(b"inst", self.INST, n + 1)[1]):
-                keys, vels = _meet(p.get(_KEYS), z.get(_KEYS)), _meet(p.get(_VELS), z.get(_VELS))
-                if keys and vels:
-                    g = {**_PLAIN, **z}
-                    for what, x in p.items():
-                        if what not in _NOT_IN_A_PRESET and what not in (_KEYS, _VELS, _INSTRUMENT, _SAMPLE):
-                            g[what] = g.get(what, 0) + x
-                    found.append((keys, vels, g))
-        places, gens = [], []
-        for keys, vels, g in found:
-            head = self._row(b"shdr", self.SHDR, g[_SAMPLE])
-            _n, start, end, loop, loopend, rate, root, cents, _link, kind = head
-            if kind & 0x8000 or end <= start or not rate:             # a sound in a card's own memory
-                continue
-            packed = bool(kind & 0x10)                                 # .sf3: its loop's from its own start
-            base = 0 if packed else start
-            a = g.get(_START, 0) + 32768 * g.get(_START_C, 0)
-            b = 0 if packed else end - start + g.get(_END, 0) + 32768 * g.get(_END_C, 0)
-            la = loop - base + g.get(_LOOP, 0) + 32768 * g.get(_LOOP_C, 0)
-            lb = loopend - base + g.get(_LOOPEND, 0) + 32768 * g.get(_LOOPEND_C, 0)
-            mode = {1: FORWARD, 3: SUSTAIN}.get(g.get(_MODES, 0) & 3, OFF)
-            note = g[_ROOT] if 0 <= g[_ROOT] <= 127 else root if root <= 127 else 60
-            soft, hard = _strength(*vels)
-            z = Zone((g[_SAMPLE],), note, keys[0], keys[1], soft, hard,
-                     max(0, a), max(0, b), mode if lb > la + 1 else OFF, max(0, la), max(0, lb), follow=g[_SCALE] / 100, tune=g.get(_COARSE, 0) + (g.get(_FINE, 0) + cents) / 100,
-                     gain=-.04 * max(0, g.get(_ATTEN, 0)), choke=g.get(_CHOKE, 0), pan=max(-1.0, min(1.0, g.get(_PAN, 0) / 500)))
-            places.append(z)
-            gens.append(g)
-        drums = bank == "128"
-        values = self._values(places, gens, drums)
-        if room is None or not places:
-            return Instrument(places, values, drums)
-        places = self._pairs(places)
-        was = len(places)
-        places = _fit(places, lambda k: self._size(k), room)
-        sounds = {}
-        for z in places:
-            if z.sound not in sounds:
-                sounds[z.sound] = self._sound(z.sound)
-            z.sound = sounds[z.sound]
-        return Instrument(places, values, drums, was - len(places))
+        lib, why = self.lib, C.create_string_buffer(200)
+        x = lib.prismo_font_read(self.at, choice.encode(), why, len(why))
+        if not x:
+            raise ValueError(why.value.decode("utf-8", "replace"))
+        try:
+            got = json.loads(lib.prismo_font_json(x) or b"null")
+            if got is None:
+                raise ValueError("there isn't the memory for it")
+            got["values"].pop("polyphony", None)          # how many may sound is the machine's affair
+            if room is None:
+                return Instrument([], got["values"], self._drums(choice), got["missing"])
+            places = [self._zone(x, i, p) for i, p in enumerate(got["places"])]
+            zones, gone = _load(places, room, lambda i: self._size(got["sources"][i]), lambda i: self._sound(x, i, got["sources"][i]))
+            return Instrument(zones, got["values"], self._drums(choice), got["missing"] + gone)
+        finally:
+            lib.prismo_font_sound_free(x)
+
+    def _zone(self, x, i: int, p: dict) -> Zone:
+        n = self.lib.prismo_font_numbers(x, i, None, 0)
+        rest = (C.c_float * n)()
+        self.lib.prismo_font_numbers(x, i, rest, n)
+        whole = {k: int(p[k]) for k in ("source", "start", "end", "loop_mode", "loop_start", "loop_end", "choke_group", "rr_group", "rr_slot")}
+        return Zone(whole["source"], p["root"], int(p["key_lo"]), int(p["key_hi"]), p["vel_lo"], p["vel_hi"], whole["start"], whole["end"],
+                    whole["loop_mode"], whole["loop_start"], whole["loop_end"], p["loop_fade"], follow=p["key_track"], one_shot=bool(p["one_shot"]),
+                    gain=p["gain_db"], choke=whole["choke_group"], pan=p["pan"], robin=whole["rr_group"], turn=whole["rr_slot"], tune=p["tune"],
+                    fade_lo=p["key_fade_lo"], fade_hi=p["key_fade_hi"], fade_soft=p["vel_fade_lo"], fade_hard=p["vel_fade_hi"],
+                    rest=rest, waits=not p["rests"])
 
     @staticmethod
-    def _values(places: list, gens: list, drums: bool) -> dict:
-        if not places:
-            return {}
-        _z, g = min(zip(places, gens), key=lambda x: (not x[0].lo <= 60 <= x[0].hi, abs(x[0].lo + x[0].hi - 120), -x[0].hard))
-        secs = lambda what: 0.0 if g[what] <= -11950 else 2 ** (g[what] / 1200)          # noqa: E731
-        out = {"amp_attack": max(.001, secs(_ATTACK)), "amp_hold": secs(_HOLD), "amp_sustain": 10 ** (-max(0, g.get(_SUSTAIN, 0)) / 200),
-               "amp_decay": max(.001, .6 * secs(_DECAY)), "amp_release": max(.01, .6 * secs(_RELEASE)),     # they count to -100 dB, it to -60
-               "vel_amp": 1.0, "filter": 1.0}
-        if out["amp_sustain"] < .001:
-            out["amp_sustain"] = 0.0
-        if g[_FC] < 13500:
-            out["cutoff"] = min(20000.0, 8.176 * 2 ** (g[_FC] / 1200))
-            out["resonance"] = min(.9, max(0.0, g.get(_FQ, 0) / 10 / 40))
-        return {k: round(v, 5) for k, v in out.items()}
+    def _size(s: dict) -> int:
+        """About how many floats a recording is."""
+        if s["path"]:
+            return _file_size(Path(s["path"]))
+        return int(s["packed"]) * 5 or int(s["channels"] * s["frames"])
 
-    def _pairs(self, places: list) -> list:
-        """A left and a right that go together become one stereo place: half the work to play."""
-        out, waiting = [], {}
-        for z in places:
-            head = self._row(b"shdr", self.SHDR, z.sound[0])
-            if head[9] & 0x10 or not head[9] & 6 or abs(z.pan) < .9:
-                out.append(z)
-                continue
-            same = (z.lo, z.hi, z.soft, z.hard, z.root, round(z.tune, 3), z.start, z.end, z.loop, z.loop_start, z.loop_end, round(z.gain, 1), head[5])
-            other = waiting.pop((*same, head[8]), None)
-            if other is None:
-                waiting[(*same, z.sound[0])] = z
-                out.append(z)
-            elif other.pan * z.pan < 0:
-                left, right = (other, z) if other.pan < 0 else (z, other)
-                out[out.index(other)] = replace(left, sound=(left.sound[0], right.sound[0]), pan=0.0)
-            else:
-                out.append(z)
-        return out
-
-    def _size(self, key: tuple) -> int:
-        return sum((h := self._row(b"shdr", self.SHDR, i))[2] - h[1] if not self._row(b"shdr", self.SHDR, i)[9] & 0x10 else
-                   10 * (self._row(b"shdr", self.SHDR, i)[2] - self._row(b"shdr", self.SHDR, i)[1]) // 2 for i in key)
-
-    def _sound(self, key: tuple) -> Sample:
-        parts, rate = [], 44100
-        for i in key:
-            _n, start, end, _a, _b, rate, _r, _c, _l, kind = self._row(b"shdr", self.SHDR, i)
-            at, n = self.at[b"smpl"]
-            if kind & 0x10:                                   # Ogg Vorbis, whole, in the middle of the file
-                fd, tmp = tempfile.mkstemp(".ogg")
-                try:
-                    with os.fdopen(fd, "wb") as f:
-                        f.write(self.m[at + start:at + min(n, end)])
-                    s = load_sample(tmp, LONGEST)
-                finally:
-                    os.unlink(tmp)
-                return s
-            end = min(end, n // 2, start + int(LONGEST * rate))
-            if end <= start:
+    def _sound(self, x, i: int, s: dict) -> Sample:
+        if s["path"]:
+            return load_sample(s["path"], LONGEST, stereo=True)
+        if s["packed"]:                                    # Ogg Vorbis, whole, in the middle of the file
+            data = C.create_string_buffer(int(s["packed"]))
+            if self.lib.prismo_font_packed(x, i, data):
                 raise ValueError("the SoundFont is damaged")
-            raw = self.m[at + 2 * start:at + 2 * end]
-            f = (C.c_float * (end - start))()
-            engine_lib().pk_s16_to_mono_f32((C.c_int16 * (end - start)).from_buffer_copy(raw), end - start, 1, f)
-            parts.append(f)
-        if len(parts) == 1:
-            return Sample(parts[0], len(parts[0]), rate)
-        n = min(map(len, parts))
-        both = array.array("f", bytes(8 * n))
-        for side, f in enumerate(parts):
-            one = array.array("f")
-            one.frombytes(memoryview(f).cast("B")[:4 * n])
-            both[side::2] = one
-        return Sample((C.c_float * (2 * n)).from_buffer(both), n, rate, "", 2)
-
-
-def _text(b: bytes) -> str:
-    return b.split(b"\0")[0].decode("latin-1").strip()
-
-
-def _meet(a: int | None, b: int | None) -> tuple | None:
-    """Two ranges (low byte, high byte) both hold: (lowest, highest), or None if they don't touch."""
-    lo, hi = 0, 127
-    for r in (a, b):
-        if r is not None:
-            lo, hi = max(lo, r & 0xff), min(hi, r >> 8)
-    return (lo, hi) if lo <= hi else None
+            fd, tmp = tempfile.mkstemp(".ogg")
+            try:
+                with os.fdopen(fd, "wb") as f:
+                    f.write(data)
+                return load_sample(tmp, LONGEST, stereo=True)
+            finally:
+                os.unlink(tmp)
+        channels, frames, rate = int(s["channels"]), int(s["frames"]), int(s["rate"])
+        data = (C.c_float * (channels * frames))()
+        if self.lib.prismo_font_audio(x, i, data):
+            raise ValueError("the SoundFont is damaged")
+        kept = min(frames, int(LONGEST * rate))
+        if kept < frames:
+            data = (C.c_float * (channels * kept)).from_buffer_copy(memoryview(data).cast("B")[:4 * channels * kept])
+        return Sample(data, kept, rate, "", channels)
 
 
 # ---- recordings beside a file ------------------------------------------------------------------------------
@@ -453,129 +353,27 @@ def _smpl(path: Path) -> dict:
     return out
 
 
-def _load(places: list, room: int) -> tuple:
-    """Read the recordings places name by path. ([zones], how many went without)."""
-    def size(p):
-        return p.stat().st_size // 2 if p.suffix.lower() == ".wav" else p.stat().st_size * 3
+def _file_size(path: Path) -> int:
+    """About how many floats a recording is, read."""
+    size = path.stat().st_size
+    return size // 2 if path.suffix.lower() == ".wav" else size * 3
+
+
+def _load(places: list, room: int, size, read) -> tuple:
+    """Read the recordings places name, each once, thinned till they fit. ([zones], how many went without)."""
     was, places, sounds, out = len(places), _fit(places, size, room), {}, []
     for z in places:
         if z.sound not in sounds:
             try:
-                sounds[z.sound] = load_sample(z.sound, LONGEST, stereo=True)
+                sounds[z.sound] = read(z.sound)
             except ValueError:
                 sounds[z.sound] = None
         if sounds[z.sound] is not None:
             z.sound = sounds[z.sound]
+            if z.loop_fade:                                # (a font counts it in seconds)
+                z.loop_fade = int(z.loop_fade * z.sound.sample_rate)
             out.append(z)
     return out, was - len(out)
-
-
-# ---- .sfz ---------------------------------------------------------------------------------------------------
-_TAG = re.compile(r"<(\w+)>|([\w$]+)=(.*?)(?=\s+[\w$]+=|\s*<\w+>|\s*$)", re.M)
-
-
-def _note(text: str, else_: int = -1) -> int:
-    text = text.strip()
-    try:
-        return int(float(text))
-    except ValueError:
-        m = re.fullmatch(r"([a-gA-G])([#b]?)(-?\d+)", text)
-        return {"c": 0, "d": 2, "e": 4, "f": 5, "g": 7, "a": 9, "b": 11}[m[1].lower()] + {"#": 1, "b": -1}.get(m[2], 0) + 12 * int(m[3]) + 12 if m else else_
-
-
-def _sfz_text(path: Path, files: _Beside, defined: dict, deep: int = 0) -> str:
-    text = re.sub(r"/\*.*?\*/", " ", path.read_text(encoding="utf-8", errors="replace"), flags=re.S)
-    out = []
-    for line in text.splitlines():
-        line = line.split("//")[0].rstrip()
-        for m in re.finditer(r"#define\s+\$(\w+)\s+(\S+)", line):
-            defined[m[1]] = m[2]
-        line = re.sub(r"#define\s+\$\w+\s+\S+", "", line)
-        for k in sorted(defined, key=len, reverse=True):
-            line = line.replace(f"${k}", defined[k])
-        m = re.search(r'#include\s+"([^"]+)"', line)
-        if m:
-            at = files.find(m[1])
-            if at and deep < 8:
-                out.append(_sfz_text(at, files, defined, deep + 1))
-        elif line:
-            out.append(line)
-    return "\n".join(out)
-
-
-def _sfz(path: Path, room: int | None) -> Instrument:
-    files = _Beside(path.parent)
-    levels = ("global", "master", "group", "region")
-    said, regions, control, where = {k: {} for k in levels}, [], {}, None
-    for tag, key, value in _TAG.findall(_sfz_text(path, files, {})):
-        if tag:
-            where = tag
-            if tag in levels:
-                for k in levels[levels.index(tag):]:
-                    said[k] = {}
-                if tag == "region":
-                    said["region"] = {"_": 1}
-                    regions.append([said["global"], said["master"], said["group"], said["region"], dict(control)])
-        elif where == "control":
-            control[key.lower()] = value.strip()
-        elif where in levels:
-            said[where][key.lower()] = value.strip()
-    places, first, missing = [], None, 0
-    chokes: dict = {}
-    for g, m, group, r, ctl in regions:
-        o = {**g, **m, **group, **r}
-        name = o.get("sample", "")
-        if not name or name.startswith("*") or o.get("trigger", "attack") not in ("attack", "first") or o.get("end") == "-1":
-            continue
-        if "sw_last" in o and _note(o["sw_last"]) != _note(o.get("sw_default", o["sw_last"])):
-            continue                                                    # another way of playing it, behind a switch
-        if any(k.startswith("locc") and _num(v) > 0 for k, v in o.items()):
-            continue                                                    # waiting for a knob or a pedal
-        at = files.find(ctl.get("default_path", "") + name)
-        if at is None:
-            missing += 1
-            continue
-        own = _smpl(at)
-        key = _note(o["key"]) if "key" in o else None
-        lo, hi = (_note(o.get("lokey", str(key if key is not None else 0)), 0), _note(o.get("hikey", str(key if key is not None else 127)), 127))
-        if hi < 0 or lo > hi:
-            continue
-        centre = o.get("pitch_keycenter")
-        root = own.get("root", 60) if centre == "sample" else _note(centre, 60) if centre else key if key is not None else 60
-        up = ctl.get("note_offset", "0")
-        shift = int(_num(up)) + 12 * int(_num(ctl.get("octave_offset", "0")))
-        mode = o.get("loop_mode", o.get("loopmode", "loop_continuous" if own.get("loop") else "no_loop"))
-        loop = (int(_num(o.get("loop_start", o.get("loopstart", str(own.get("loop", (0, 0))[0]))))),
-                int(_num(o["loop_end"] if "loop_end" in o else o["loopend"])) + 1 if "loop_end" in o or "loopend" in o else own.get("loop", (0, 0))[1])
-        soft, hard = _strength(int(_num(o.get("lovel", "1"))), int(_num(o.get("hivel", "127"))))
-        turns = int(_num(o.get("seq_length", "1")))
-        z = Zone(at, root + shift, max(0, lo + shift), min(127, hi + shift), soft, hard,
-                 int(_num(o.get("offset", "0"))), int(_num(o["end"])) + 1 if "end" in o else 0,
-                 {"loop_continuous": FORWARD, "loop_sustain": SUSTAIN}.get(mode, OFF), loop[0], loop[1],
-                 follow=_num(o.get("pitch_keytrack", "100")) / 100, one_shot=mode == "one_shot",
-                 tune=_num(o.get("transpose", "0")) + _num(o.get("tune", o.get("pitch", "0"))) / 100, gain=_num(o.get("volume", "0")),
-                 pan=max(-1.0, min(1.0, _num(o.get("pan", "0")) / 100)))
-        if o.get("off_by") and o.get("group") == o["off_by"]:
-            z.choke = chokes.setdefault(o["group"], len(chokes) + 1)
-        if turns > 1:
-            z.robin, z.turn = 1 + hash((lo, hi, soft)) % 30000, int(_num(o.get("seq_position", "1")))
-        places.append(z)
-        if first is None or abs(lo + hi - 120) < first[0]:
-            first = (abs(lo + hi - 120), o)
-    values = {"filter": 1.0}
-    if first:
-        o = first[1]
-        for ours, theirs, else_ in (("amp_attack", "ampeg_attack", .001), ("amp_hold", "ampeg_hold", 0), ("amp_decay", "ampeg_decay", .001),
-                                    ("amp_release", "ampeg_release", .03)):
-            values[ours] = max(else_, _num(o.get(theirs, str(else_))))
-        values["amp_sustain"] = min(1.0, max(0.0, _num(o.get("ampeg_sustain", "100")) / 100))
-        values["vel_amp"] = min(1.0, max(0.0, _num(o.get("amp_veltrack", "100")) / 100))
-        if _num(o.get("cutoff", "0")) > 0 and o.get("fil_type", "lpf_2p").startswith("lpf"):
-            values["cutoff"], values["resonance"] = min(20000.0, _num(o["cutoff"])), min(.9, max(0.0, _num(o.get("resonance", "0")) / 40))
-    if room is None:
-        return Instrument(places, values)
-    zones, gone = _load(places, room)
-    return Instrument(zones, values, False, gone + missing)
 
 
 def _num(text: str) -> float:
@@ -639,5 +437,5 @@ def _xpm(path: Path, room: int | None) -> Instrument:
     values = {"filter": 1.0, "amp_release": .05 if drums else .2}
     if room is None:
         return Instrument(places, values, drums)
-    zones, gone = _load(places, room)
+    zones, gone = _load(places, room, _file_size, lambda p: load_sample(p, LONGEST, stereo=True))
     return Instrument(zones, values, drums, gone + missing)

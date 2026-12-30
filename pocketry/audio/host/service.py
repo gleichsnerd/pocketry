@@ -1257,10 +1257,12 @@ class Audio:
             self.note_off(msg.a)
         elif msg.kind == "bend":
             self.engine.bend(((msg.a | (msg.b << 7)) - 8192) / 8192.0 * self.bend_range, **self._where())
-        elif msg.kind == "cc" and msg.a == 64:
-            self.sustain(msg.b >= 64)
-        elif msg.kind == "cc" and msg.a == 1:          # the mod wheel, for the mod matrix
-            self.engine.set_control(0, msg.b / 127.0)
+        elif msg.kind == "cc" and msg.a < 120:
+            if msg.a == 64:
+                self.sustain(msg.b >= 64)
+            elif msg.a == 1:                            # the mod wheel, for the mod matrix
+                self.engine.set_control(0, msg.b / 127.0)
+            self.engine.control(msg.a, msg.b / 127.0, **self._where())      # and for instruments with uses of their own for it
         elif msg.kind == "chan_at":                     # pressure, for the mod matrix and engines that want it
             self.engine.pressure(msg.a / 127.0, -1, **self._where())
         elif msg.kind == "cc" and msg.a in (120, 123):

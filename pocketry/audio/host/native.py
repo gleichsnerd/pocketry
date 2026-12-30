@@ -57,7 +57,7 @@ def lfo_slot(i: int) -> int:
 
 SLOT_ALL = -2  # events: every module that takes them
 EV_NOTE_ON, EV_NOTE_OFF, EV_ALL_OFF, EV_BEND, EV_PRESSURE = 1, 2, 3, 4, 5
-EV_NOTE_BEND, EV_TUNE, EV_SLIDE, EV_POLYPHONY = 6, 7, 8, 9
+EV_NOTE_BEND, EV_TUNE, EV_SLIDE, EV_POLYPHONY, EV_CONTROL = 6, 7, 8, 9, 10
 PARAM_LOG, PARAM_STEPPED, PARAM_TOGGLE = 1, 2, 4
 
 
@@ -456,6 +456,10 @@ class Engine:
 
     def pressure(self, value: float, note: int = -1, **where) -> bool:
         return self.send_event(EV_PRESSURE, note, value, **where)
+
+    def control(self, number: int, value: float, **where) -> bool:
+        """A MIDI controller moved to 0..1 (1 the wheel, 64 the pedal), for modules that do something of their own with it."""
+        return self.send_event(EV_CONTROL, number, value, **where)
 
     def note_bend(self, note: int, semitones: float, **where) -> bool:
         """Bend one sounding note only (MPE), on top of the slot's bend."""

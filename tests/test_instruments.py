@@ -162,7 +162,7 @@ class Files(unittest.TestCase):
         wav(self.dir / "Samples" / "soft.wav", 1000)
         (self.dir / "more.txt").write_text("<region> sample=$WHICH.wav pitch_keycenter=sample lokey=60 hikey=127 lovel=64\n")
         (self.dir / "t.sfz").write_text("""// a comment
-<control> default_path=samples\\
+<control> default_path=samples\\..\\samples\\
 #define $WHICH HI
 <global> ampeg_release=0.7 ampeg_attack=.01
 <group> /* and another */ lokey=0 hikey=b3
@@ -174,13 +174,62 @@ class Files(unittest.TestCase):
 <region> sample=*sine key=20
 """)
         got = instruments.read(self.dir / "t.sfz")
-        self.assertEqual(len(got.zones), 3)
-        self.assertAlmostEqual(got.values["amp_release"], .7)
+        self.assertEqual([z.waits for z in got.zones], [False, False, False, True])          # the last's for a key coming up
+        self.assertAlmostEqual(got.values["amp_release"], .7, delta=1e-4)
+        needs = instruments.files_of(self.dir / "t.sfz")                                    # (HI.wav is hi.wav on a Mac's disk)
+        self.assertEqual([f.name.lower() for f in needs], ["t.sfz", "more.txt", "low c3.wav", "hi.wav", "soft.wav"])
+        self.assertTrue(all(f.is_file() and ".." not in f.parts for f in needs))
         load_zones(self.e, "s", got.zones)
         self.assertAlmostEqual(self.play(48)[0], 200 * 2 ** (1 / 12), delta=1)
         self.assertAlmostEqual(self.play(72)[0], 400, delta=1)
         self.assertGreater(self.play(72, blocks=150, skip=60000)[1], .1)                    # the loop's the recording's own
         self.assertAlmostEqual(self.play(60, .2)[0], 1000, delta=3)
+
+    def test_what_moves_in_an_sfz(self):
+        wav(self.dir / "a.wav", 400, seconds=2)
+        (self.dir / "t.sfz").write_text("<region> sample=a.wav lfo01_freq=5 lfo01_pitch_oncc1=100 volume_oncc20=-20 amplitude_oncc11=100\n"
+                                        "<region> sample=a.wav on_locc64=64 on_hicc64=127 volume=-6\n")
+        load_zones(self.e, "s", instruments.read(self.dir / "t.sfz").zones)
+
+        def heard(**moved):
+            for cc, x in moved.items():
+                self.e.control(int(cc[2:]), x, slot=self.s.index)
+            self.e.reset()
+            self.e.note_on(60, 1.0, slot=self.s.index)
+            buf, left = (ctypes.c_float * 1024)(), []
+            for _ in range(90):
+                self.e.render_f32(buf, 512)
+                left += buf[0::2]
+            left = left[4800:]
+            ups = [i + a / (a - b) for i, (a, b) in enumerate(zip(left, left[1:])) if a < 0 <= b]
+            hz = [48000 * 8 / (b - a) for a, b in zip(ups, ups[8:])]
+            return 1200 * math.log2(max(hz) / min(hz)), max(left)
+        still, loud = heard()
+        self.assertLess(still, 5)
+        self.assertGreater(heard(cc1=1.0)[0], 120)                                           # the wheel's vibrato, a semitone either way
+        self.assertAlmostEqual(20 * math.log10(heard(cc1=0.0, cc20=1.0)[1] / loud), -20, delta=1)
+        self.assertLess(heard(cc20=0.0)[0], 5)
+        self.e.all_notes_off(slot=self.s.index)
+        buf = (ctypes.c_float * 1024)()
+        for _ in range(20):
+            self.e.render_f32(buf, 512)
+        self.assertLess(max(buf), 1e-4)
+        self.e.control(64, 1.0, slot=self.s.index)                                           # the pedal's own noise
+        self.e.render_f32(buf, 512)
+        self.e.render_f32(buf, 512)
+        self.assertGreater(max(buf), .05)
+        load_zones(self.e, "s", instruments.read(self.dir / "t.sfz").zones)                   # another in its place begins afresh
+        self.assertAlmostEqual(heard()[1], loud, delta=.01)
+
+    def test_ways_of_playing_an_sfz(self):
+        wav(self.dir / "a.wav", 200)
+        wav(self.dir / "b.wav", 400)
+        (self.dir / "t.sfz").write_text("<global> sw_lokey=24 sw_hikey=25 sw_default=24\n<region> sample=a.wav sw_last=24 sw_label=Bowed\n"
+                                        "<region> sample=b.wav sw_last=25 sw_label=Plucked\n")
+        self.assertEqual([(c.id, c.name) for c in instruments.contents(self.dir / "t.sfz")], [("24", "t (Bowed)"), ("25", "t (Plucked)")])
+        for id_, hz in (("", 200), ("25", 400)):
+            load_zones(self.e, "s", instruments.read(self.dir / "t.sfz", id_).zones)
+            self.assertAlmostEqual(self.play(60)[0], hz, delta=1)
 
     def test_an_mpc_keygroup_program(self):
         wav(self.dir / "Bass C2.WAV", 100)
@@ -193,6 +242,7 @@ class Files(unittest.TestCase):
         self.assertEqual([c.drums for c in instruments.contents(self.dir / "t.xpm")], [False])
         got = instruments.read(self.dir / "t.xpm")
         self.assertEqual((len(got.zones), got.left_out), (2, 0))
+        self.assertEqual({f.name for f in instruments.files_of(self.dir / "t.xpm")}, {"t.xpm", "Bass C2.WAV", "Top.wav"})
         load_zones(self.e, "s", got.zones)
         self.assertAlmostEqual(self.play(36)[0], 100, delta=.5)                             # its note's in its name
         hz, left, right = self.play(72)
