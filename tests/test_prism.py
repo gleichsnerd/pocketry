@@ -1,6 +1,7 @@
 """Prism: the deep wavetable synth (pk_prism)."""
 import ctypes as C
 import math
+import time
 import unittest
 
 from test_engines import SR, Synth
@@ -92,6 +93,32 @@ class Prism(unittest.TestCase):
         left, right = st[0::2], st[1::2]
         diff = sum((a - b) ** 2 for a, b in zip(left, right))
         self.assertGreater(diff, 1e-3)                      # the copies spread out
+
+    def test_one_table_morphs_to_another(self):
+        """To one an octave up, made beside the sound and taken away again."""
+        from pocketry.prismo.service import MAGIC_COMMIT, MAGIC_MORPH, READ_PENDING
+        s = self.synth(a_position=0.0, a_random=0, f1_type=0, a_morph=1)
+
+        def tell(*what):
+            s.e.load_sample(s.slot.index, (C.c_float * len(what))(*what), len(what), float(SR))
+
+        def heard():
+            """How much there is of the note, and of the octave over it."""
+            s.e.reset()
+            x = self.play(s)[SR // 8:]
+            return magnitude(x, 220.0), magnitude(x, 440.0)
+        low, high = heard()
+        self.assertGreater(low, 20 * high)
+        tell(MAGIC_MORPH["a"], 512.0, *(math.sin(4 * math.pi * i / 512) for i in range(512)))
+        until = time.monotonic() + 10
+        while s.e.readout(s.slot.index, READ_PENDING) > 0 and time.monotonic() < until:
+            time.sleep(.002)
+        tell(MAGIC_COMMIT, 0.0)
+        low, high = heard()
+        self.assertGreater(high, 20 * low)
+        tell(MAGIC_MORPH["a"], 0.0)
+        low, high = heard()
+        self.assertGreater(low, 20 * high)
 
     def test_wavetable_into_b(self):
         n = 2048

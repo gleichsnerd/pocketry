@@ -6,6 +6,19 @@ release is the tag of the same name (`v0.26.0`). Until 1.0:
 - **0.26.0 to 0.26.1** only fixes things. An app moves up as it is.
 - **0.26 to 0.27** adds things, and may change or remove some. What an app has to do about it is under "Moving up".
 
+## 0.32.0 (2026-12-30)
+
+One wavetable can turn into another, and things can move as fast as sound.
+
+An app on 0.31 moves up as it is.
+
+### Added
+
+- `Prismo.send_morph` and `clear_morph`: a second table for one of the synth's oscillators, that its MORPH goes to. It's
+  made ready beside the music, as `send_wavetable` does.
+- With the engine, synced from Prismo: `a_morph` to `c_morph`; the oscillators, sub, noise and filters as sources in the
+  matrix; and LFOs with FAST, up to 1000 Hz.
+
 ## 0.31.0 (2026-12-30)
 
 SoundFonts and `.sfz` files play with all that moves in them.

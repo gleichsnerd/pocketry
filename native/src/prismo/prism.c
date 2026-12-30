@@ -10,6 +10,7 @@
  *   [7178 | 7179 | 7190, frame length, frames...]   a wavetable for A, B or C
  *   [7197 + osc, frame length, frames...]           the same, built off to the side; [7196]
  *                                                    swaps in every one that is ready
+ *   [7203 + osc, frame length, frames...]           the table MORPH goes to, off to the side too; no frames: none
  *   [7191, osc, zones, zones x (root, key lo, key hi, vel lo, vel hi, start, frames, rate),
  *    audio...]                                       a sample map
  *   [7200, osc, side...]                             a sample's side, (left - right) / 2
@@ -41,6 +42,7 @@
 #define MAGIC_SIDE 7200.f
 #define MAGIC_NOISE_SIDE 7201.f
 #define MAGIC_BUILTIN 7202.f
+#define MAGIC_MORPH_A 7203.f /* B 7204, C 7205 */
 
 /* the engine's parameter table is handed to the host as it is */
 _Static_assert(sizeof(prismo_param) == sizeof(pk_param_info) &&
@@ -114,6 +116,11 @@ static int prism_load(void *self, const float *data, int frames, float sr) {
         int count = flen > 0 ? (frames - 2) / flen : 0;
         return later ? prismo_load_wavetable_later(p, osc, data + 2, flen, count)
                      : prismo_load_wavetable(p, osc, data + 2, flen, count);
+    }
+    if (magic >= MAGIC_MORPH_A && magic <= MAGIC_MORPH_A + 2.f) {
+        int osc = (int)(magic - MAGIC_MORPH_A), flen = (int)data[1];
+        return frames == 2 ? prismo_load_morph(p, osc, NULL, 0, 0)
+                           : prismo_load_morph_later(p, osc, data + 2, flen, flen > 0 ? (frames - 2) / flen : 0);
     }
     if (magic == MAGIC_COMMIT) return prismo_commit_wavetables(p);
     if (magic == MAGIC_SAMPLE) {

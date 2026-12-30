@@ -44,6 +44,7 @@ MAGIC_SAMPLE, MAGIC_NOISE, MAGIC_LFO, MAGIC_IR, MAGIC_LIMITS = 7191.0, 7192.0, 7
 MAGIC_NOISE_SIDE = 7201.0
 MAGIC_SIDE = 7200.0
 MAGIC_BUILTIN = 7202.0
+MAGIC_MORPH = {"a": 7203.0, "b": 7204.0, "c": 7205.0}
 OSCS = ("a", "b", "c")
 PIN_SECONDS = 0.5
 PROBLEMS = (OSError, ValueError, KeyError, EOFError, TypeError, AttributeError, RuntimeError)  # of one part of a project: the rest loads
@@ -112,8 +113,21 @@ class Prismo(Binding):
     # -- an oscillator's wavetable (Audio.load_wavetable) ---------------------------
     def send_wavetable(self, slot, osc: str, buf, count: int, rate: float) -> None:
         """Made ready off to the side while the old table plays on, then swapped in."""
-        engine = self.audio.engine
         buf[0] = MAGIC_LATER[osc]
+        self._send_beside(slot, buf, count, rate)
+
+    def send_morph(self, slot, osc: str, buf, count: int, rate: float) -> None:
+        """The table an oscillator's MORPH goes to, made ready in the same way. `buf`: as for a wavetable, two
+        floats and then the frames, the second how long each is."""
+        buf[0] = MAGIC_MORPH[osc]
+        self._send_beside(slot, buf, count, rate)
+
+    def clear_morph(self, slot, osc: str) -> None:
+        """No table to go to: MORPH does nothing."""
+        self.audio.engine.load_sample(slot.index, (C.c_float * 2)(MAGIC_MORPH[osc], 0.0), 2, float(self.audio.engine.sample_rate))
+
+    def _send_beside(self, slot, buf, count: int, rate: float) -> None:
+        engine = self.audio.engine
         engine.load_sample(slot.index, buf, count, rate)
         deadline = time.monotonic() + 30.0
         while engine.readout(slot.index, READ_PENDING) > 0 and time.monotonic() < deadline:
