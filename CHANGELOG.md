@@ -6,7 +6,7 @@ release is the tag of the same name (`v0.26.0`). Until 1.0:
 - **0.26.0 to 0.26.1** only fixes things. An app moves up as it is.
 - **0.26 to 0.27** adds things, and may change or remove some. What an app has to do about it is under "Moving up".
 
-## 0.31.0
+## 0.31.0 (2026-12-30)
 
 SoundFonts and `.sfz` files play with all that moves in them.
 
