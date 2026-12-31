@@ -2066,7 +2066,9 @@ Bold with its licence. The `voice` module and speech (`native/rust/pk_chimera`)
 are built on CHIMERA by Jameson Hodge (github.com/jamesondh/chimera-vocal-synth,
 MIT, `native/rust/pk_chimera/CHIMERA-LICENSE.txt`), fetched by cargo at a
 pinned commit; `pocketry/audio/data/cmudict.txt.gz` is the CMU Pronouncing
-Dictionary with its licence beside it. Everything else is original.
+Dictionary with its licence beside it. The reeds of the `shawm` and `pipes`
+instruments follow the Synthesis ToolKit (STK) by Perry R. Cook and Gary P.
+Scavone (`prismo-instruments/src/STK-LICENSE.txt`). Everything else is original.
 
 **More than one core.** `audio.engine.set_threads(2)` renders the mixer's
 channels side by side, on up to three threads beside the audio thread. The
