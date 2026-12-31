@@ -6,6 +6,16 @@ release is the tag of the same name (`v0.26.0`). Until 1.0:
 - **0.26.0 to 0.26.1** only fixes things. An app moves up as it is.
 - **0.26 to 0.27** adds things, and may change or remove some. What an app has to do about it is under "Moving up".
 
+## 0.32.3 (2026-12-31)
+
+An app on 0.32 moves up as it is.
+
+### Added
+
+- A packaged app has a `licences/` folder: the licence of each library that's in it, by Pocketry, Prismo or anyone else,
+  and a `NOTICE.txt` that says which is whose and whether the GPL covers the whole. `tools/licences.py` knows which.
+- `ruff.toml`: one set of rules for `ruff check`, in place of a note on every line.
+
 ## 0.32.2 (2026-12-31)
 
 An app on 0.32 moves up as it is.
