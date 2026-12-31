@@ -8,6 +8,8 @@ The zip unpacks into the firmware's ports folder as:
   <slug>/          the app and a private copy of the pocketry layers it
                    imports; with the audio layer, the native libraries for
                    the target only
+  <slug>/licences/ the licences of what's in it, and NOTICE.txt to say which
+                   is whose
 An app that uses only pocketry.core contains no native code and runs on any
 processor. The device must provide python3 and pygame (KNULLI does).
 """
@@ -20,6 +22,8 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
+
+import licences
 
 ROOT = Path(__file__).resolve().parent.parent
 SKIP_DIRS = {"__pycache__", "user", ".git", "dist"}
@@ -211,6 +215,8 @@ def main() -> None:
             return True
 
         add_tree(z, ROOT / "pocketry", f"{slug}/pocketry", wanted)
+        for file, words in licences.texts(args.name, __version__, z.namelist()).items():
+            z.writestr(f"{slug}/licences/{file}", words)
         z.writestr(f"{slug}/port.json", json.dumps({
             "version": 1, "name": f"{slug}.zip", "items": [f"{args.name}.sh", slug],
             "attr": {"title": args.name, "desc": f"{args.name}, built with pocketry {__version__}",

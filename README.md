@@ -111,7 +111,7 @@ its modules, and says what to load into one when it's added, saved or opened aga
 | Benchmark | `pocketry/bench.py` | Measures startup, engine speed, the audio device and UI frame times on whatever it runs on |
 | Build | `tools/build_native.py` | Compiles the audio layer's libraries, with cross-compiling for the handheld and Windows |
 | Releases | `tools/release.py` | Checks that the version, `CHANGELOG.md` and a tag agree; see [Versions](#versions) |
-| Packager | `tools/package_port.py` | Bundles an app with only the layers it imports, and what it names in a `uses.txt`: single files, or whole apps to carry as `demos/` |
+| Packager | `tools/package_port.py`, `tools/licences.py` | Bundles an app with only the layers it imports, and what it names in a `uses.txt`: single files, or whole apps to carry as `demos/` |
 
 No NumPy anywhere: an audio app packages to about half a megabyte, a
 core-only app to under 100 KB.
@@ -2061,14 +2061,21 @@ Known limits:
 ## Third-party code
 
 `native/third_party/miniaudio.h` (audio device access) is by David Reid,
-public domain or MIT No Attribution. `themes/fonts/` holds DejaVu Sans Mono
-Bold with its licence. The `voice` module and speech (`native/rust/pk_chimera`)
-are built on CHIMERA by Jameson Hodge (github.com/jamesondh/chimera-vocal-synth,
-MIT, `native/rust/pk_chimera/CHIMERA-LICENSE.txt`), fetched by cargo at a
-pinned commit; `pocketry/audio/data/cmudict.txt.gz` is the CMU Pronouncing
-Dictionary with its licence beside it. The reeds of the `shawm` and `pipes`
-instruments follow the Synthesis ToolKit (STK) by Perry R. Cook and Gary P.
-Scavone (`prismo-instruments/src/STK-LICENSE.txt`). Everything else is original.
+public domain or MIT No Attribution, and `stb_vorbis.c` (Ogg Vorbis) by Sean
+Barrett, public domain or MIT. `mpc_vst2_abi.h` is from Akai's MPC Plugin SDK
+(MIT). `themes/fonts/` holds DejaVu Sans Mono Bold, Rajdhani, Share Tech Mono
+and VT323, each with its licence. The `voice` module and speech
+(`native/rust/pk_chimera`) are built on CHIMERA by Jameson Hodge
+(github.com/jamesondh/chimera-vocal-synth, MIT,
+`native/rust/pk_chimera/CHIMERA-LICENSE.txt`), fetched by cargo at a pinned
+commit; `pocketry/audio/data/cmudict.txt.gz` is the CMU Pronouncing Dictionary
+with its licence beside it. The reeds of the `shawm` and `pipes` instruments
+follow the Synthesis ToolKit (STK) by Perry R. Cook and Gary P. Scavone
+(`prismo-instruments/src/STK-LICENSE.txt`). Everything else is original.
+
+A packaged app has a `licences/` folder with the licence of each of these
+that's in it, and a `NOTICE.txt` that says which is whose and whether the GPL
+covers the whole. An app's own files are its own to account for.
 
 **More than one core.** `audio.engine.set_threads(2)` renders the mixer's
 channels side by side, on up to three threads beside the audio thread. The

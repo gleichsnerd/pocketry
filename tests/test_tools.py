@@ -1,4 +1,5 @@
 """The packaging tool.  python3 -m unittest discover -s tests -v"""
+import re
 import subprocess
 import sys
 import tempfile
@@ -7,6 +8,9 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tools"))
+import licences  # noqa: E402
+
 TOOL = str(ROOT / "tools" / "package_port.py")
 
 
@@ -83,6 +87,42 @@ class PackageTests(unittest.TestCase):
                               "--no-build", "--layers", "core,video"], capture_output=True, text=True)
         self.assertNotEqual(bad.returncode, 0)
         self.assertIn("unknown layer", bad.stderr)
+
+
+class Licences(unittest.TestCase):
+    def files(self, *libs, data=()):
+        return licences.texts("Test", "1.0", [f"test/pocketry/audio/_native/linux-aarch64/lib{x}.so" for x in libs] + list(data))
+
+    def test_an_app_without_sound_is_pocketrys_alone(self):
+        path, _log = package("checklist", "Checklist")
+        with zipfile.ZipFile(path) as z:
+            names = [n for n in z.namelist() if "/licences/" in n]
+            notice = z.read("checklist/licences/NOTICE.txt").decode()
+            self.assertEqual(z.read("checklist/licences/Pocketry.txt").decode(), (ROOT / "LICENSE").read_text())
+        self.assertEqual(sorted(names), ["checklist/licences/NOTICE.txt", "checklist/licences/Pocketry.txt"])
+        self.assertNotIn("General Public", notice)
+
+    def test_prismos_engines_make_the_whole_gpl(self):
+        for lib in licences.GPL:
+            files = self.files("pocketry", lib)
+            self.assertIn("GNU GENERAL PUBLIC LICENSE", files["Prismo.txt"], lib)
+            self.assertIn("as a whole is under the GNU", files["NOTICE.txt"], lib)
+        self.assertNotIn("Prismo.txt", self.files("pocketry", "pk_audio", "pk_osc", "pk_fx"))
+
+    def test_every_part_by_others_brings_its_licence(self):
+        files = self.files("pk_audio", "pk_mpc", "pk_chimera", "pk_prismo_instruments",
+                           data=["test/pocketry/audio/data/cmudict.txt.gz"])
+        for file, whose in {"miniaudio.txt": "David Reid", "stb_vorbis.txt": "Sean Barrett", "MPC-SDK.txt": "inMusic",
+                            "CHIMERA.txt": "Jameson Hodge", "CHIMERA-crates.txt": "serde_json", "STK.txt": "Gary P. Scavone",
+                            "CMUdict.txt": "Carnegie Mellon"}.items():
+            self.assertIn(whose, files[file], file)
+            self.assertIn(file, files["NOTICE.txt"])
+            self.assertLess(len(files[file]), 30000, file)      # the licence, and not the source it was in
+
+    def test_every_library_over_prismo_is_known_to_be(self):
+        build = (ROOT / "tools" / "build_native.py").read_text()
+        over = set(re.findall(r'prismo \+?= \[\("(\w+)"', build))
+        self.assertEqual(over, licences.GPL)
 
 
 if __name__ == "__main__":

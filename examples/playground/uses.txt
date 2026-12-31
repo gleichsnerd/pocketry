@@ -7,5 +7,3 @@
 ../scrapbook/
 ../checklist/
 ../check/
-# two of them play Prism, which makes the whole package GPL
-../../prismo-engine/LICENSE
