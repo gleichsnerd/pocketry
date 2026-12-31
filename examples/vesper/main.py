@@ -26,18 +26,18 @@ if not (HERE / "pocketry").is_dir():  # running from the repo, not a packaged po
 if str(HERE) not in sys.path:
     sys.path.append(str(HERE))
 
-import pygame  # noqa: E402
+import pygame
 
-import song  # noqa: E402
-import sounds  # noqa: E402
-from scene import TOWERS, Scene  # noqa: E402
+import song
+import sounds
+from scene import TOWERS, Scene
 
-from pocketry.audio import Audio, Music, use_param  # noqa: E402
-from pocketry.audio.sequencing.sequencer import Step  # noqa: E402
-from pocketry.core import App  # noqa: E402
-from pocketry.core.ui import (Column, Draw, Grid, KnobCard, Screen, Text, component, use_app,  # noqa: E402
+from pocketry.audio import Audio, Music, use_param
+from pocketry.audio.sequencing.sequencer import Step
+from pocketry.core import App
+from pocketry.core.ui import (Column, Draw, Grid, KnobCard, Screen, component, use_app,
                               use_ref, use_state, use_theme, use_watch)
-from pocketry.prismo import Prismo  # noqa: E402
+from pocketry.prismo import Prismo
 
 NOTE_BUTTONS = [b for b, _ in TOWERS]      # lowest note first
 TRACKS = (("pad", "pad"), ("arp", "arp"), ("bass", "bass"), ("kick", "kick"), ("hats", "drums"), ("snare", "drums"))

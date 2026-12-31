@@ -21,12 +21,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import SampleBrowser  # noqa: E402
-from pocketry.audio.host import library as library_mod  # noqa: E402
-from pocketry.audio.host.library import SampleLibrary  # noqa: E402
-from pocketry.audio.host.native import Engine  # noqa: E402
-from pocketry.core.files import FileStore  # noqa: E402
-from test_screens import AppCase  # noqa: E402
+from pocketry.audio import SampleBrowser
+from pocketry.audio.host import library as library_mod
+from pocketry.audio.host.library import SampleLibrary
+from pocketry.audio.host.native import Engine
+from pocketry.core.files import FileStore
+from test_screens import AppCase
 
 SR = 48000
 

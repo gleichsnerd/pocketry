@@ -149,9 +149,9 @@ if __name__ == "__main__":
     unittest.main()
 
 
-from test_screens import AppCase  # noqa: E402
+from test_screens import AppCase
 
-from pocketry.prismo import Prismo  # noqa: E402
+from pocketry.prismo import Prismo
 
 
 class PrismInTheApp(AppCase):

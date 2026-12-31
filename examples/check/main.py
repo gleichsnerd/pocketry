@@ -28,7 +28,7 @@ if not (HERE / "pocketry").is_dir():  # running from the repo, not a packaged po
 if str(HERE) not in sys.path:
     sys.path.append(str(HERE))  # for checks.py (appended: never in front of anyone else's main)
 
-import checks  # noqa: E402
+import checks
 
 
 # ---- the screens -----------------------------------------------------------------------------

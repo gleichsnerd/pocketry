@@ -19,9 +19,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio.host.autosample import cut, note_name, peak_db, plan, safe_name  # noqa: E402
-from test_screens import AppCase  # noqa: E402
-from test_string import SR, peak_hz  # noqa: E402
+from pocketry.audio.host.autosample import cut, note_name, peak_db, plan, safe_name
+from test_screens import AppCase
+from test_string import SR, peak_hz
 
 
 def left(path):
@@ -90,7 +90,7 @@ class Freeze(AppCase):
         with self.assertRaises(ValueError):
             a.autosample("frozen", "frozen")                            # itself
         with self.assertRaises(ValueError):
-            a.autosample("lead", "frozen", notes=range(0, 128), velocities=(0.5, 1.0))
+            a.autosample("lead", "frozen", notes=range(128), velocities=(0.5, 1.0))
         got = []
         ev = threading.Event()
         a.autosample("lead", "frozen", notes=(60,), hold=0.2, release=0.1,

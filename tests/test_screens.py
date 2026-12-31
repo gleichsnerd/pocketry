@@ -14,13 +14,13 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import pygame  # noqa: E402
+import pygame
 
-from pocketry.audio import Audio, ParamPages, SampleView  # noqa: E402
-from pocketry.audio.ui import views as audio_ui  # noqa: E402
-from pocketry.core import App, paint, theme as themes  # noqa: E402
-from pocketry.core.input import BUTTONS, InputEvent  # noqa: E402
-from pocketry.core.ui import (ButtonMapper, Button, Column, FileBrowser, Menu, Screen, Text,  # noqa: E402
+from pocketry.audio import Audio, ParamPages, SampleView
+from pocketry.audio.ui import views as audio_ui
+from pocketry.core import App, paint, theme as themes
+from pocketry.core.input import BUTTONS, InputEvent
+from pocketry.core.ui import (ButtonMapper, Button, Column, FileBrowser, Menu, Screen, Text,
                               component, runtime, screens, use_app, use_state)
 
 PAGES = [("GRAIN", ["grain.position", "grain.size", "grain.pitch"]),

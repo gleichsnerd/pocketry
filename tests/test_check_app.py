@@ -29,9 +29,9 @@ def check_main():
     spec.loader.exec_module(mod)
     return mod
 
-from test_screens import AppCase, FakeTime  # noqa: E402
+from test_screens import AppCase, FakeTime
 
-from pocketry.core.input import BUTTONS, InputEvent  # noqa: E402
+from pocketry.core.input import BUTTONS, InputEvent
 
 
 class Headless(unittest.TestCase):

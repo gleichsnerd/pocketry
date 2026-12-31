@@ -15,6 +15,7 @@ from test_engines import SR
 from test_string import rms
 
 from pocketry.audio import Engine, ParamStore
+from pocketry.audio.host.native import NativeError
 
 SECONDS = 20
 DRY = {"reverb_mix": 0.0, "lfo1_swell": 0.0, "env_attack": 1.0, "env_release": 50.0, "s2_type": 0, "beds_space": 0.0,
@@ -178,13 +179,13 @@ class EngineStreams(unittest.TestCase):
         self.addCleanup(e.close)
         e.stream_pool(8)
         e.stream_add(self.raw, len(self.xs), 0)
-        with self.assertRaises(Exception):
+        with self.assertRaises(NativeError):
             e.stream_pool(64)
-        with self.assertRaises(Exception):
+        with self.assertRaises(NativeError):
             e.stream_add(Path(self.tmp.name) / "missing.f32", 100, 0)
 
 
-from test_screens import PrismoCase  # noqa: E402
+from test_screens import PrismoCase
 
 
 class AppStreams(PrismoCase):
@@ -321,7 +322,6 @@ class SamplerStreams(PrismoCase):
     def test_a_file_that_wont_load_leaves_the_sound_and_its_stream(self):
         from unittest import mock
 
-        from pocketry.audio.host.native import NativeError
         self.audio.add("sampler", "s")
         self.audio.load_sample("s", self.wav("long.wav", 14.0, 220.0))
         sid = self.audio._sample_streams["s"]

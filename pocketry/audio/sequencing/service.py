@@ -369,7 +369,7 @@ class Music:
                 key = td["name"].lower()
                 try:
                     audio.need(engine)
-                except Exception as exc:  # noqa: BLE001 - a library this build lacks
+                except Exception as exc:  # a library this build lacks
                     raise ValueError(f"no {engine} engine here: {exc}") from None
                 if not audio.engine.has_slot(key):
                     audio.add(engine, key, k % 8)

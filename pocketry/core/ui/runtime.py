@@ -722,7 +722,7 @@ class Tree:
             return
         gen = _theme.generation
         hosts = _collect_hosts([self.root], [])
-        for attempt in (0, 1):
+        for _ in range(2):
             self.focusables, self._live = [], []
             for i, host in enumerate(hosts):
                 self._style(host, frozenset(), str(i), gen)

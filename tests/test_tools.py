@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
-import licences  # noqa: E402
+import licences
 
 TOOL = str(ROOT / "tools" / "package_port.py")
 

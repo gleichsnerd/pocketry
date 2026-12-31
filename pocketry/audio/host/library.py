@@ -219,7 +219,7 @@ class SampleLibrary:
             for n, (key, path, st) in enumerate(todo, 1):
                 try:
                     m = _measure(path)
-                except Exception as exc:  # noqa: BLE001 - one odd file mustn't hide the rest
+                except Exception as exc:  # one odd file mustn't hide the rest
                     m = {"error": (str(exc) or type(exc).__name__)[:200]}
                 m.update(size=st.st_size, mtime=st.st_mtime)
                 with self._lock:

@@ -16,13 +16,13 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio.host.native import SLOT_ALL, Engine  # noqa: E402
-from pocketry.audio.host.params import ParamStore  # noqa: E402
-from pocketry.core.input import InputEvent  # noqa: E402
-from pocketry.core.ui import Column  # noqa: E402
-from pocketry.audio import Music, Sequencer, StepGrid, Transport, TransportBar, render_wav  # noqa: E402
-from pocketry.audio import ParamPages  # noqa: E402
-from test_screens import AppCase  # noqa: E402
+from pocketry.audio.host.native import SLOT_ALL, Engine
+from pocketry.audio.host.params import ParamStore
+from pocketry.core.input import InputEvent
+from pocketry.core.ui import Column
+from pocketry.audio import Music, Sequencer, StepGrid, Transport, TransportBar, render_wav
+from pocketry.audio import ParamPages
+from test_screens import AppCase
 
 SR = 48000
 

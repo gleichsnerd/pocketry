@@ -11,11 +11,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from pocketry.audio.host.native import Engine, NativeError  # noqa: E402
-from pocketry.prismo.recorded import ZONES, Zone, load_layers, load_zones, pack  # noqa: E402
-from pocketry.audio.host.samples import Sample, load_sample  # noqa: E402
-from pocketry.audio.sequencing.clock import Transport  # noqa: E402
-from pocketry.audio.sequencing.sequencer import Sequencer  # noqa: E402
+from pocketry.audio.host.native import Engine, NativeError
+from pocketry.prismo.recorded import ZONES, Zone, load_layers, load_zones, pack
+from pocketry.audio.host.samples import Sample, load_sample
+from pocketry.audio.sequencing.clock import Transport
+from pocketry.audio.sequencing.sequencer import Sequencer
 
 SR = 48000
 

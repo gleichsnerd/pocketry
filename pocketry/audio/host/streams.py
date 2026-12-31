@@ -141,7 +141,7 @@ class Streams:
             if not self.open_streams:
                 try:
                     self.engine.stream_pool(max(16, int(self.pool_mb * 1048576 / (4 * self.engine.STREAM_BLOCK))))
-                except Exception:  # noqa: BLE001 -- the pool is already made: its size stands
+                except Exception:  # the pool is already made: its size stands
                     pass
             sid = self.engine.stream_add(raw, frames, int(pinned_seconds * rate))
             self.open_streams[sid] = {"path": str(raw), "frames": frames, "rate": rate}

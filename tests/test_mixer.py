@@ -17,11 +17,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import fader_db, fader_position  # noqa: E402
-from pocketry.audio.host.midi import MidiMessage  # noqa: E402
-from pocketry.audio.host.native import Engine  # noqa: E402
-from pocketry.audio.host.params import ParamStore  # noqa: E402
-from test_screens import AppCase  # noqa: E402
+from pocketry.audio import fader_db, fader_position
+from pocketry.audio.host.midi import MidiMessage
+from pocketry.audio.host.native import Engine, NativeError
+from pocketry.audio.host.params import ParamStore
+from test_screens import AppCase
 
 SR = 48000
 
@@ -151,7 +151,7 @@ class RoutingTests(unittest.TestCase):
         r.p.set("ch1.solo", 1)
         r.settle()
         x = r.render(SR // 2)[0::2]
-        f = lambda hz: abs(sum(v * complex(math.cos(2 * math.pi * hz * i / SR), -math.sin(2 * math.pi * hz * i / SR))  # noqa: E731
+        f = lambda hz: abs(sum(v * complex(math.cos(2 * math.pi * hz * i / SR), -math.sin(2 * math.pi * hz * i / SR))
                                for i, v in enumerate(x))) / len(x)
         self.assertLess(f(220.0), 1e-5)                              # ch0 soloed out, and so is its send
         self.assertGreater(f(440.0), 0.05)
@@ -228,7 +228,7 @@ class RoutingTests(unittest.TestCase):
         e.add("reverb", "rv", "b")
         e.add("filter", "m", "master")
         self.assertEqual(len(e.slots), 21)
-        with self.assertRaises(Exception):
+        with self.assertRaises(NativeError):
             e.add_strip(0, "again")
         e.close()
 

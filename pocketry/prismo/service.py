@@ -84,7 +84,7 @@ class Prismo(Binding):
     looks after the drones' samples."""
 
     modules = ("prism", "prismo_convolve")
-    libraries = {m: "pk_prismo_instruments" for m in INSTRUMENTS}
+    libraries = dict.fromkeys(INSTRUMENTS, "pk_prismo_instruments")
     project_part = "prism"
     whole_presets = ("prism",)
     presets = Path(__file__).resolve().parent / "presets"
@@ -229,7 +229,7 @@ class Prismo(Binding):
             buf[n], buf[n + 1] = -7301.0, float(sid)
         try:
             a.engine.load_sample(slot.index, buf, total, float(a.engine.sample_rate))
-        except Exception:
+        except Exception:  # the sample still plays, in the middle
             if streamed:
                 a.streams.close(sid)
             raise
@@ -296,7 +296,7 @@ class Prismo(Binding):
                     C.memmove(C.addressof(buf) + 4 * (2 + at), side, 4 * z.sample.frames)
                 at += z.sample.frames
             a.engine.load_sample(slot.index, buf, 2 + total, float(a.engine.sample_rate))
-        except Exception:  # noqa: BLE001 -- the sample still plays, in the middle
+        except Exception:  # the noise still plays, in the middle
             pass
         finally:
             if old is not None:
@@ -386,7 +386,7 @@ class Prismo(Binding):
                 a.streams.close(sid)
                 raise
             a._sample_streams[key + ":side"] = sid
-        except Exception:  # noqa: BLE001 -- the noise still plays, in the middle
+        except Exception:
             pass
 
     # -- drawn LFOs -----------------------------------------------------------------------

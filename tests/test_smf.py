@@ -20,9 +20,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import Music  # noqa: E402
-from pocketry.audio.sequencing import smf  # noqa: E402
-from test_screens import AppCase  # noqa: E402
+from pocketry.audio import Music
+from pocketry.audio.sequencing import smf
+from test_screens import AppCase
 
 
 class Files(unittest.TestCase):

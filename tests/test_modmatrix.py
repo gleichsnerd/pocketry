@@ -17,12 +17,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import ModMatrixView  # noqa: E402
-from pocketry.audio.host.midi import MidiMessage  # noqa: E402
-from pocketry.core.input import InputEvent  # noqa: E402
-from pocketry.core.ui import Screen  # noqa: E402
-from test_screens import AppCase  # noqa: E402
-from test_string import peak_hz  # noqa: E402
+from pocketry.audio import ModMatrixView
+from pocketry.audio.host.midi import MidiMessage
+from pocketry.core.input import InputEvent
+from pocketry.core.ui import Screen
+from test_screens import AppCase
+from test_string import peak_hz
 
 SR = 48000
 

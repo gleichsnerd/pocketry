@@ -21,9 +21,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import Engine, ParamStore  # noqa: E402
-from pocketry.prismo.service import INSTRUMENTS  # noqa: E402
-from test_string import cents, magnitude, peak_hz, rms  # noqa: E402
+from pocketry.audio import Engine, ParamStore
+from pocketry.prismo.service import INSTRUMENTS
+from test_string import cents, magnitude, peak_hz, rms
 
 SR = 48000
 # engine: (its main controls, settings that make its pitch plain for the tuning test)
@@ -169,7 +169,7 @@ class WhatEachIsFor(unittest.TestCase):
     def test_digitalness_quantizes(self):
         crushed = self.tone(self.synth("digital", digitalness=1.0, env_attack=0.5, level=1.0))
         clean = self.tone(self.synth("digital", digitalness=0.0, env_attack=0.5, level=1.0))
-        self.assertLess(len(set(round(v, 6) for v in crushed)), len(set(round(v, 6) for v in clean)) // 10)
+        self.assertLess(len({round(v, 6) for v in crushed}), len({round(v, 6) for v in clean}) // 10)
 
 
 class MooTests(unittest.TestCase):
@@ -392,14 +392,14 @@ class TransientTests(unittest.TestCase):
     def test_attack_sharpens_and_softens(self):
         x, sharp = self.shape(attack=1.0)
         _, soft = self.shape(attack=-1.0)
-        head = lambda y: rms(y[:960]) / rms(x[:960])  # noqa: E731
+        head = lambda y: rms(y[:960]) / rms(x[:960])
         self.assertGreater(head(sharp), 1.3)
         self.assertLess(head(soft), 0.8)
 
     def test_release_lengthens_and_shortens(self):
         x, long_ = self.shape(release=1.0)
         _, short = self.shape(release=-1.0)
-        tail = lambda y: rms(y[12000:20000]) / rms(x[12000:20000])  # noqa: E731
+        tail = lambda y: rms(y[12000:20000]) / rms(x[12000:20000])
         self.assertGreater(tail(long_), 1.3)
         self.assertLess(tail(short), 0.8)
 

@@ -15,10 +15,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
 
-from pocketry.audio import Engine, ParamStore  # noqa: E402
-from pocketry.prismo import Prismo  # noqa: E402
-from test_screens import AppCase  # noqa: E402
-from test_string import magnitude, rms  # noqa: E402
+from pocketry.audio import Engine, ParamStore
+from pocketry.prismo import Prismo
+from test_screens import AppCase
+from test_string import magnitude, rms
 
 SR = 48000
 RACK = ["reverb", "delay", "chorus", "flanger", "phaser", "comp", "multiband", "eq", "distortion", "filter", "dimension",

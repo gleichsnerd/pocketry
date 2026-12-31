@@ -17,11 +17,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import Audio, Music, ParamPages  # noqa: E402
-from pocketry.core import App  # noqa: E402
-from pocketry.core.input import InputEvent  # noqa: E402
-from test_music import import_example  # noqa: E402
-from test_string import rms  # noqa: E402
+from pocketry.audio import Audio, Music, ParamPages
+from pocketry.core import App
+from pocketry.core.input import InputEvent
+from test_music import import_example
+from test_string import rms
 
 SR = 48000
 

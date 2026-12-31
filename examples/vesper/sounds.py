@@ -3,8 +3,8 @@ from __future__ import annotations
 
 # Prism's numbers for the choices used here
 LOW24, LADDER, HIGH12, FORMANT = 2, 14, 3, 13
-CHORUS, FLANGER, PHASER, DIMENSION = 3, 4, 5, 11
-SAW, SINE = 2, 0
+CHORUS, FLANGER, PHASER = 3, 4, 5
+SINE = 0
 ENV2, LFO1, VEL, MACRO1, MACRO2 = 2, 4, 8, 10, 11
 CUTOFF, PITCH, A_POS = 17, 31, 4
 MONO, LEGATO = 1, 2

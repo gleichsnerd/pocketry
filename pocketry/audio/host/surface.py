@@ -97,7 +97,7 @@ class ControlSurface:
         self.refresh()
 
     # -- incoming ---------------------------------------------------------------------
-    def _match(self, msg, control: dict, index_ok=True):
+    def _match(self, msg, control: dict):
         """The strip index a message is for under this control, or None."""
         kind = control.get("type")
         channel = control.get("channel", self.layout.get("channel", 0))

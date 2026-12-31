@@ -765,7 +765,7 @@ class Audio:
         def run():
             try:
                 result = load()
-            except Exception as exc:  # noqa: BLE001 - whatever it was, `done` is waiting to hear
+            except Exception as exc:  # whatever it was, `done` is waiting to hear
                 result = exc
             finally:
                 self.loading.discard(slot_key)
@@ -862,7 +862,7 @@ class Audio:
         def run():
             try:
                 result = work()
-            except Exception as exc:  # noqa: BLE001 - `done` puts playback back: it has to be called
+            except Exception as exc:  # `done` puts playback back: it has to be called
                 log.exception("bounce")
                 result = exc
             if done:

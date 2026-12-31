@@ -19,10 +19,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from pocketry.audio.host import mpc  # noqa: E402
-from pocketry.audio.host.native import Engine  # noqa: E402
-from pocketry.prismo import instruments  # noqa: E402
-from pocketry.prismo.recorded import load_layers, load_zones  # noqa: E402
+from pocketry.audio.host import mpc
+from pocketry.audio.host.native import Engine
+from pocketry.prismo import instruments
+from pocketry.prismo.recorded import load_layers, load_zones
 
 SR = 44100
 
@@ -54,7 +54,7 @@ def font(path):
         smpl += a.tobytes() + bytes(92)
         at += len(a) + 46
     shdr += struct.pack("<20s5IBbHH", b"EOS", 0, 0, 0, 0, 0, 0, 0, 0, 0)
-    keys = lambda lo, hi: (43, lo | hi << 8)          # noqa: E731
+    keys = lambda lo, hi: (43, lo | hi << 8)
     izones = [[(38, -1200)], [keys(0, 59), (54, 1), (53, 0)], [keys(60, 127), (52, 50), (54, 1), (53, 1)],       # a global one first
               [keys(38, 38), (17, -500), (53, 2)], [keys(38, 38), (17, 500), (53, 3)], [keys(36, 36), (53, 0)]]
     igen, ibag = [], []
@@ -69,7 +69,7 @@ def font(path):
              b"inst": struct.pack("<20sH", b"halves", 0) + struct.pack("<20sH", b"kit", 3) + struct.pack("<20sH", b"EOI", 6),
              b"ibag": b"".join(struct.pack("<HH", x, 0) for x in ibag), b"imod": bytes(10),
              b"igen": b"".join(struct.pack("<Hh", w, struct.unpack("<h", struct.pack("<H", v & 0xffff))[0]) for w, v in igen + [(0, 0)]), b"shdr": shdr}
-    chunk = lambda n, d: n + struct.pack("<I", len(d)) + d + bytes(len(d) & 1)          # noqa: E731
+    chunk = lambda n, d: n + struct.pack("<I", len(d)) + d + bytes(len(d) & 1)
     lists = [b"LIST" + struct.pack("<I", len(x)) + x for x in (b"INFO" + chunk(b"ifil", struct.pack("<HH", 2, 1)), b"sdta" + chunk(b"smpl", smpl),
                                                               b"pdta" + b"".join(chunk(k, v) for k, v in parts.items()))]
     body = b"sfbk" + b"".join(lists)
@@ -77,7 +77,7 @@ def font(path):
 
 
 def program(kind, instruments_, extra=""):
-    layers = lambda ls: "".join("<Layer number=\"%d\">%s</Layer>" % (i + 1, "".join(f"<{k}>{v}</{k}>" for k, v in x.items())) for i, x in enumerate(ls))          # noqa: E731
+    layers = lambda ls: "".join("<Layer number=\"%d\">%s</Layer>" % (i + 1, "".join(f"<{k}>{v}</{k}>" for k, v in x.items())) for i, x in enumerate(ls))
     ins = "".join("<Instrument number=\"%d\">%s<Layers>%s</Layers></Instrument>" % (i + 1, "".join(f"<{k}>{v}</{k}>" for k, v in head.items()), layers(ls))
                   for i, (head, ls) in enumerate(instruments_))
     return f'<?xml version="1.0" encoding="UTF-8"?>\n<MPCVObject><Version/><Program type="{kind}"><ProgramName>x</ProgramName>{extra}<Instruments>{ins}</Instruments></Program></MPCVObject>'
@@ -260,7 +260,7 @@ class Files(unittest.TestCase):
         self.assertTrue(instruments.contents(self.dir / "t.xpm")[0].drums)
         pads = instruments.read_pads(self.dir / "t.xpm")
         load_layers(self.e, "k", pads)
-        near = lambda note, hz, vel=.9: self.assertAlmostEqual(self.play(note, vel, self.k, blocks=8, skip=600)[0], hz, delta=hz * .1)          # noqa: E731
+        near = lambda note, hz, vel=.9: self.assertAlmostEqual(self.play(note, vel, self.k, blocks=8, skip=600)[0], hz, delta=hz * .1)
         base = self.play(36, .9, self.k, blocks=8, skip=600)[0]          # (the kit tunes its pads: they're compared with each other)
         near(37, base * 6)
         near(37, base * 3, .3)
@@ -368,7 +368,8 @@ class Plugins(unittest.TestCase):
         e = Engine(48000, 512)
         self.addCleanup(e.close)
         e.load_plugin("pk_mpc")
-        s, x = e.add("mpc", "m"), e.add("mpcfx", "x")
+        s = e.add("mpc", "m")
+        e.add("mpcfx", "x")
         buf = (ctypes.c_float * 1024)()
 
         def top():

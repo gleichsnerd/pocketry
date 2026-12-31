@@ -14,9 +14,9 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from pocketry.core import App, theme as themes  # noqa: E402
-from pocketry.core.input import InputEvent  # noqa: E402
-from pocketry.core.ui import Screen, Text, component, use_app, use_watch  # noqa: E402
+from pocketry.core import App, theme as themes
+from pocketry.core.input import InputEvent
+from pocketry.core.ui import Screen, Text, component, use_app, use_watch
 
 LAYERS = ["core", "audio", "prismo"]  # each may import the ones before it, never the ones after
 
@@ -69,7 +69,7 @@ class DependencyTests(unittest.TestCase):
                     names = [a.name for a in node.names]
                 else:
                     continue
-                if any(n.startswith("pocketry.audio.sequencing") or n.startswith("pocketry.audio.ui.sequencing")
+                if any(n.startswith(("pocketry.audio.sequencing", "pocketry.audio.ui.sequencing"))
                        for n in names):
                     problems.append(str(path.relative_to(ROOT)))
         self.assertEqual(problems, [])

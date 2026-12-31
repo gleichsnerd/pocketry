@@ -19,8 +19,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import Engine, ParamStore  # noqa: E402
-from test_string import magnitude, peak_hz, rms  # noqa: E402
+from pocketry.audio import Engine, ParamStore
+from test_string import magnitude, peak_hz, rms
 
 SR = 48000
 EFFECTS = {
@@ -163,7 +163,7 @@ class WhatEachDoes(unittest.TestCase):
 
     def test_terminal_steps(self):
         y = self.fx("terminal", bits=3, rate=0.0, mix=1.0).run(self.sine(200))[0::2][2400:]
-        self.assertLessEqual(len(set(round(v, 5) for v in y)), 9)
+        self.assertLessEqual(len({round(v, 5) for v in y}), 9)
         dry = self.fx("terminal", mix=0.0).run(self.sine(200))[0::2]
         self.assertLess(max(abs(a - b) for a, b in zip(dry, self.sine(200))), 1e-6)
 

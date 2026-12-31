@@ -15,9 +15,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.core import App, History, Settings  # noqa: E402
-from pocketry.core.input import InputEvent  # noqa: E402
-from test_screens import AppCase  # noqa: E402
+from pocketry.core import App, History, Settings
+from pocketry.core.input import InputEvent
+from test_screens import AppCase
 
 
 class SettingsTests(unittest.TestCase):

@@ -138,7 +138,7 @@ def RouteList(slot: str, first: int = 1, count: int = 6):
                 return True
             return False
         style = "step step.now" if on else "step"
-        name = lambda xs, i: xs[i] if i < len(xs) else "?"  # noqa: E731
+        name = lambda xs, i: xs[i] if i < len(xs) else "?"
         return [Box(Text(f"{r}. {name(SOURCES, src)}", style="step.label"), style=style,
                     focusable=True, focus_id=f"route:{slot}:{r}:s", adjust="hold",
                     on_adjust=stepper("source", len(SOURCES) - 1), on_button=clear, key=f"{r}s"),
@@ -172,8 +172,8 @@ def FxSlots(slot: str, first: int = 1, count: int = 2):
 
 def prism_pages(slot: str) -> list:
     hint = "hold A + up/down change   X clear"
-    lfo = lambda ns: _ids(slot, [f"lfo{n}_{k}" for n in ns for k in ("rate", "sync", "shape", "mode", "phase", "rise", "smooth")])  # noqa: E731
-    env = lambda n: [f"env{n}_{k}" for k in ("attack", "hold", "decay", "sustain", "release", "curve_a", "curve_d", "curve_r")]  # noqa: E731
+    lfo = lambda ns: _ids(slot, [f"lfo{n}_{k}" for n in ns for k in ("rate", "sync", "shape", "mode", "phase", "rise", "smooth")])
+    env = lambda n: [f"env{n}_{k}" for k in ("attack", "hold", "decay", "sustain", "release", "curve_a", "curve_d", "curve_r")]
     return [
         ("OSC A", _ids(slot, [f"a_{n}" for n in OSC]), "knobs"),
         ("OSC B", _ids(slot, [f"b_{n}" for n in OSC]), "knobs"),

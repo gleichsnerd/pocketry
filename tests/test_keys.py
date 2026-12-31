@@ -15,11 +15,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import KeysView  # noqa: E402
-from pocketry.audio.host.scales import chord  # noqa: E402
-from pocketry.core.input import InputEvent  # noqa: E402
-from pocketry.core.ui import Screen  # noqa: E402
-from test_screens import AppCase  # noqa: E402
+from pocketry.audio import KeysView
+from pocketry.audio.host.scales import chord
+from pocketry.core.input import InputEvent
+from pocketry.core.ui import Screen
+from test_screens import AppCase
 
 
 class Chords(AppCase):

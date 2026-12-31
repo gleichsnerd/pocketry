@@ -20,10 +20,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import Sequencer, Transport  # noqa: E402
-from pocketry.audio.sequencing.players import (Arpeggio, Endless, Finger, Hold, Sketch,  # noqa: E402
+from pocketry.audio import Sequencer, Transport
+from pocketry.audio.sequencing.players import (Arpeggio, Endless, Finger, Hold, Sketch,
                                                Tombola, make)
-from test_music import FakeEngine  # noqa: E402
+from test_music import FakeEngine
 
 SR = 48000
 STEP = 6000          # a sixteenth at 120 bpm

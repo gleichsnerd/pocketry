@@ -16,9 +16,9 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-from pocketry.audio import Audio  # noqa: E402
-from pocketry.core.app import App  # noqa: E402
-from pocketry.audio import Music  # noqa: E402
+from pocketry.audio import Audio
+from pocketry.core.app import App
+from pocketry.audio import Music
 
 SR = 48000
 
@@ -203,7 +203,7 @@ class ResampleTests(BounceCase):
         s = self.audio.samples["re"]
         self.assertEqual(s.frames, SR // 2)
         mix = read(self.audio.bounce(0.5, self.dir / "ref.wav", prepare=self.notes)[0])
-        left = [s.data[i] for i in range(0, 2000)]
+        left = [s.data[i] for i in range(2000)]
         self.assertAlmostEqual(max(abs(v) for v in left), max(abs(mix[2 * i]) for i in range(2000)) / 32767, delta=0.02)
 
     def test_one_strip_and_a_chop(self):

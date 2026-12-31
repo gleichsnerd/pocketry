@@ -209,7 +209,7 @@ class Pack:
 
 def read_item(root: Path, path: Path) -> PackItem:
     rel = path.relative_to(root)
-    folders = [f for f in rel.parts[:-1]]
+    folders = rel.parts[:-1]
     folder_words = [t for f in folders for t in _tokens(f)]
     name_words = _tokens(path.stem)
     ext = path.suffix.lower()

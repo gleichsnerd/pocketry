@@ -20,11 +20,11 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-from pocketry.audio import Audio  # noqa: E402
-from pocketry.audio.host.native import DIVISIONS, LFO_RATE, LFO_SYNC, Engine  # noqa: E402
-from pocketry.audio.host.params import ParamStore  # noqa: E402
-from pocketry.audio.host.samples import load_sample  # noqa: E402
-from pocketry.core.app import App  # noqa: E402
+from pocketry.audio import Audio
+from pocketry.audio.host.native import DIVISIONS, LFO_RATE, LFO_SYNC, Engine
+from pocketry.audio.host.params import ParamStore
+from pocketry.audio.host.samples import load_sample
+from pocketry.core.app import App
 
 SR = 48000
 QUARTER, EIGHTH = DIVISIONS.index("1/4"), DIVISIONS.index("1/8")

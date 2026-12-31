@@ -15,11 +15,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import SCALES, Music, Sequencer, Transport, Transposer, TransposeView  # noqa: E402
-from pocketry.core.input import InputEvent  # noqa: E402
-from pocketry.core.ui import Screen  # noqa: E402
-from test_music import FakeEngine, fake_params  # noqa: E402
-from test_screens import AppCase  # noqa: E402
+from pocketry.audio import SCALES, Music, Sequencer, Transport, Transposer, TransposeView
+from pocketry.core.input import InputEvent
+from pocketry.core.ui import Screen
+from test_music import FakeEngine, fake_params
+from test_screens import AppCase
 
 BAR = 96000            # four beats at 120
 

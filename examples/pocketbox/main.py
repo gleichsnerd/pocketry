@@ -29,16 +29,16 @@ HERE = Path(__file__).resolve().parent
 if not (HERE / "pocketry").is_dir():  # running from the repo, not a packaged port
     sys.path.insert(0, str(HERE.parent.parent))
 
-from pocketry.audio import (Audio, ChannelStrip, EnvelopeView, LfoView, NotePads, ParamKnob,  # noqa: E402
+from pocketry.audio import (Audio, ChannelStrip, EnvelopeView, LfoView, NotePads, ParamKnob,
                             ParamPages, use_audio)
-from pocketry.core import App  # noqa: E402
-from pocketry.core.ui import Column, Grid, KnobCard, Row, Text, component, use_watch  # noqa: E402
-from pocketry.audio import (RATES, GenerateView, MidiTrackView, Music, PatternRow, SceneRow, SongList, StepGrid, TransportBar,  # noqa: E402
+from pocketry.core import App
+from pocketry.core.ui import Column, Grid, KnobCard, Row, Text, component, use_watch
+from pocketry.audio import (RATES, GenerateView, MidiTrackView, Music, PatternRow, SceneRow, SongList, StepGrid, TransportBar,
                             TransposeView, use_music)
-from pocketry.audio import PlayerKnobs, PlayerView, SketchPad, TapeDeck, TapeKnobs  # noqa: E402
+from pocketry.audio import PlayerKnobs, PlayerView, SketchPad, TapeDeck, TapeKnobs
 from pocketry.audio import (CritterView, PresetBrowser, PunchPads, ScaleLockView, VoiceHead, WaveDrawEditor, ModMatrixView, MacroKnobs, WavetableView,
                             TuningView, CpuView, TrackerView, SoundLab, KeysView, SongTimeline, FillPad, ChainRow, LockLane, SessionGrid)
-from pocketry.prismo import ChipFace, DroneFace, FrogsView, GooseView, OrganView, PrismFace, Prismo, StruckView  # noqa: E402
+from pocketry.prismo import ChipFace, DroneFace, FrogsView, GooseView, OrganView, PrismFace, Prismo, StruckView
 
 KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
 
@@ -188,7 +188,7 @@ def build(engine, params, make_strip=None):
         try:
             if module not in engine.modules:
                 engine.load_plugin(lib)
-        except Exception:  # noqa: BLE001 -- a library not built here (CHIMERA needs cargo): leave it out
+        except Exception:  # a library not built here (CHIMERA needs cargo): leave it out
             continue
         params.register_slot(engine.add(module, module, 2))
     engine.load_plugin("pk_fxtime")

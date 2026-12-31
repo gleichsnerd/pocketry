@@ -18,8 +18,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.core.app import App  # noqa: E402
-from pocketry.core.autosave import battery  # noqa: E402
+from pocketry.core.app import App
+from pocketry.core.autosave import battery
 
 
 class Saves(unittest.TestCase):

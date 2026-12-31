@@ -39,7 +39,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from pocketry.audio.host.native import lib_ext, platform_tag  # noqa: E402
+from pocketry.audio.host.native import lib_ext, platform_tag
 
 ZIG_TARGETS = {"linux-aarch64": "aarch64-linux-gnu.2.28", "linux-x86_64": "x86_64-linux-gnu.2.28",
                "linux-armv7l": "arm-linux-gnueabihf.2.28", "windows-x86_64": "x86_64-windows-gnu"}

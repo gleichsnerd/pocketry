@@ -19,12 +19,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import Engine, KitPads, PadKnobs, ParamStore, SamplerView, build_kit, chop, pad_id  # noqa: E402
-from pocketry.audio.host.kit import resample, transients  # noqa: E402
-from pocketry.audio.host.samples import Sample, load_sample  # noqa: E402
-from test_library import write_wav  # noqa: E402
-from test_screens import AppCase  # noqa: E402
-from test_string import cents, magnitude, peak_hz, rms  # noqa: E402
+from pocketry.audio import Engine, KitPads, PadKnobs, ParamStore, SamplerView, build_kit, chop, pad_id
+from pocketry.audio.host.kit import resample, transients
+from pocketry.audio.host.samples import Sample, load_sample
+from test_library import write_wav
+from test_screens import AppCase
+from test_string import cents, magnitude, peak_hz, rms
 
 SR = 48000
 

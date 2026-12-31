@@ -17,11 +17,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import WavetableView, factory_tables  # noqa: E402
-from pocketry.audio.host.wavetables import FACTORY, frame_length  # noqa: E402
-from pocketry.core.ui import Screen  # noqa: E402
-from test_screens import AppCase  # noqa: E402
-from test_string import cents, magnitude, peak_hz, rms  # noqa: E402
+from pocketry.audio import WavetableView, factory_tables
+from pocketry.audio.host.native import NativeError
+from pocketry.audio.host.wavetables import FACTORY, frame_length
+from pocketry.core.ui import Screen
+from test_screens import AppCase
+from test_string import cents, magnitude, peak_hz, rms
 
 SR = 48000
 
@@ -101,7 +102,7 @@ class Wavetable(AppCase):
         self.audio._load_wavetables(stored)
         self.assertEqual(Path(self.audio.wavetables["wt"]).stem, names[-1])
         bad = (C.c_float * 4)(1.0, 2.0, 3.0, 4.0)
-        with self.assertRaises(Exception):
+        with self.assertRaises(NativeError):
             self.audio.engine.load_sample(self.idx, bad, 4, SR)
 
     def test_view(self):

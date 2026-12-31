@@ -130,7 +130,7 @@ def bench_engines(seconds: float, sr: int = 48000, chord=(36, 43, 48, 55, 60, 64
         probe = Engine(sr, 1024)
         try:
             ids = probe.load_plugin(lib)
-        except Exception:  # noqa: BLE001 -- a library for another machine, or not a module library
+        except Exception:  # a library for another machine, or not a module library
             probe.close()
             continue
         notes = [m for m in ids if probe.modules[m].accepts_notes and probe.modules[m].kind == 0]

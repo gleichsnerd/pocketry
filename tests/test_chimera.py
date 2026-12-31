@@ -20,10 +20,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import Audio, Engine, ParamStore  # noqa: E402
-from pocketry.audio.host import speech  # noqa: E402
-from pocketry.core.app import App  # noqa: E402
-from test_string import cents, peak_hz, rms  # noqa: E402
+from pocketry.audio import Audio, Engine, ParamStore
+from pocketry.audio.host import speech
+from pocketry.core.app import App
+from test_string import cents, peak_hz, rms
 
 SR = 48000
 

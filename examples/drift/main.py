@@ -21,9 +21,9 @@ HERE = Path(__file__).resolve().parent
 if not (HERE / "pocketry").is_dir():  # running from the repo, not a packaged port
     sys.path.insert(0, str(HERE.parent.parent))
 
-from pocketry.audio import Audio, EnvelopeView, LfoView, NotePads, ParamKnob, ParamPages, SampleView  # noqa: E402
-from pocketry.core import App  # noqa: E402
-from pocketry.core.ui import Column, Grid  # noqa: E402
+from pocketry.audio import Audio, EnvelopeView, LfoView, NotePads, ParamKnob, ParamPages, SampleView
+from pocketry.core import App
+from pocketry.core.ui import Column, Grid
 
 KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
 DEMO = "SHORE.wav"

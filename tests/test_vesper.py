@@ -19,15 +19,15 @@ HERE = Path(__file__).resolve().parent
 APP = HERE.parent / "examples" / "vesper"
 sys.path.insert(0, str(HERE.parent))
 
-import pygame  # noqa: E402
+import pygame
 
-from pocketry.core import devices  # noqa: E402
-from pocketry.core.input import Input, InputEvent  # noqa: E402
+from pocketry.core import devices
+from pocketry.core.input import Input, InputEvent
 
 sys.path.insert(0, str(APP))
-import song  # noqa: E402
-import sounds  # noqa: E402
-import importlib.util  # noqa: E402
+import song
+import sounds
+import importlib.util
 
 spec = importlib.util.spec_from_file_location("vesper_main", APP / "main.py")
 vesper = importlib.util.module_from_spec(spec)

@@ -22,9 +22,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import Engine, ParamStore  # noqa: E402
-from test_engines import PROBE, Synth, spectrum  # noqa: E402
-from test_string import cents, magnitude, peak_hz, rms  # noqa: E402
+from pocketry.audio import Engine, ParamStore
+from test_engines import PROBE, Synth, spectrum
+from test_string import cents, magnitude, peak_hz, rms
 
 SR = 48000
 ENGINES = {

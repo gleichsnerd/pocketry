@@ -22,11 +22,11 @@ The engines are Prismo's own (github.com/gleichsnerd/prismo), GPL-3.0-or-later:
 an app that ships any of these five libraries is covered by the GPL as a
 whole. Nothing in pocketry.core or pocketry.audio needs them.
 """
-from .drone_ui import DroneFace, DronePages, drone_pages  # noqa: F401
-from .faces import ChipFace, FrogsView, GooseView, MooView, OrganView, StruckView  # noqa: F401
-from .recorded import Zone, load_layers, load_zones  # noqa: F401
-from .service import Prismo  # noqa: F401
-from .ui import FxSlots, PrismFace, PrismPages, RouteList, prism_pages  # noqa: F401
+from .drone_ui import DroneFace, DronePages, drone_pages
+from .faces import ChipFace, FrogsView, GooseView, MooView, OrganView, StruckView
+from .recorded import Zone, load_layers, load_zones
+from .service import Prismo
+from .ui import FxSlots, PrismFace, PrismPages, RouteList, prism_pages
 
 __all__ = ["Prismo", "Zone", "load_zones", "load_layers", "PrismFace", "PrismPages", "RouteList", "FxSlots", "prism_pages",
            "DroneFace", "DronePages", "drone_pages", "ChipFace", "FrogsView", "GooseView", "MooView", "OrganView", "StruckView"]

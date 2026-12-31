@@ -99,7 +99,7 @@ def chop(sample: Sample, count: int = PADS, how: str = "even", sensitivity: floa
     if how == "beats":
         if not bpm or bpm <= 0:
             raise ValueError("chopping by beats needs a tempo")
-        cuts = [c for c in grid(sample, bpm, division)[:count]]
+        cuts = list(grid(sample, bpm, division)[:count])
     elif how == "transients":
         cuts = transients(sample, count, sensitivity)
         if snap and bpm:

@@ -18,12 +18,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from pocketry.audio.host import blemidi  # noqa: E402
-from pocketry.audio.host.device import AlsaBackend, NativeBackend, NullBackend, open_backend, render_wav  # noqa: E402
-from pocketry.audio.host.midi import FdPort, MidiHub, MidiMessage, MidiParser  # noqa: E402
-from pocketry.audio.host.native import Engine, NativeError, lib_ext  # noqa: E402
-from pocketry.audio.host.params import ParamStore  # noqa: E402
-from pocketry.audio.host.samples import load_wav  # noqa: E402
+from pocketry.audio.host import blemidi
+from pocketry.audio.host.device import AlsaBackend, NativeBackend, NullBackend, open_backend, render_wav
+from pocketry.audio.host.midi import FdPort, MidiHub, MidiMessage, MidiParser
+from pocketry.audio.host.native import Engine, NativeError, lib_ext
+from pocketry.audio.host.params import ParamStore
+from pocketry.audio.host.samples import load_wav
 
 SR = 48000
 

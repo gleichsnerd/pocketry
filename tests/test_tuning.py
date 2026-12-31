@@ -16,15 +16,15 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import TuningView  # noqa: E402
-from pocketry.audio.host.midi import MidiMessage  # noqa: E402
-from pocketry.core.input import InputEvent  # noqa: E402
-from pocketry.core.ui import Screen  # noqa: E402
-from pocketry.audio.host.native import MOD_SOURCES  # noqa: E402
-from pocketry.audio.host.tuning import FACTORY, Mapping, Tuning, resolve  # noqa: E402
-from test_engines import Synth  # noqa: E402
-from test_screens import AppCase  # noqa: E402
-from test_string import SR, magnitude, peak_hz  # noqa: E402
+from pocketry.audio import TuningView
+from pocketry.audio.host.midi import MidiMessage
+from pocketry.core.input import InputEvent
+from pocketry.core.ui import Screen
+from pocketry.audio.host.native import MOD_SOURCES
+from pocketry.audio.host.tuning import FACTORY, Mapping, Tuning, resolve
+from test_engines import Synth
+from test_screens import AppCase
+from test_string import SR, magnitude, peak_hz
 
 
 def key_hz(offsets, k):

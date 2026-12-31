@@ -7,10 +7,10 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from pocketry.audio.host.native import Engine  # noqa: E402
-from pocketry.audio.sequencing import smf  # noqa: E402
-from pocketry.audio.sequencing.clock import Transport  # noqa: E402
-from pocketry.audio.sequencing.sequencer import Sequencer  # noqa: E402
+from pocketry.audio.host.native import Engine
+from pocketry.audio.sequencing import smf
+from pocketry.audio.sequencing.clock import Transport
+from pocketry.audio.sequencing.sequencer import Sequencer
 
 
 class LongNotes(unittest.TestCase):

@@ -17,12 +17,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import GROOVES, Music, Sequencer, Transport  # noqa: E402
-from pocketry.audio.ui.tracker import TrackerView, effect_text, note_text  # noqa: E402
-from pocketry.core.input import InputEvent  # noqa: E402
-from pocketry.core.ui import Screen  # noqa: E402
-from test_music import FakeEngine, fake_params  # noqa: E402
-from test_screens import AppCase  # noqa: E402
+from pocketry.audio import GROOVES, Music, Sequencer, Transport
+from pocketry.audio.ui.tracker import TrackerView, effect_text, note_text
+from pocketry.core.input import InputEvent
+from pocketry.core.ui import Screen
+from test_music import FakeEngine, fake_params
+from test_screens import AppCase
 
 STEP = 6000   # a sixteenth at 120
 
@@ -107,7 +107,7 @@ class Schedule(unittest.TestCase):
         h = self.t.history = History()
         for i, n in ((0, 60), (1, 62), (3, 65)):
             self.t.set(i, n)
-        notes = lambda: [s.notes[0] if s.on else None for s in self.t.steps[:self.t.length]]   # noqa: E731
+        notes = lambda: [s.notes[0] if s.on else None for s in self.t.steps[:self.t.length]]
         self.t.shift(1)
         self.assertEqual(notes(), [65, 60, 62, None])
         self.t.reverse()

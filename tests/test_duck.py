@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from test_screens import AppCase  # noqa: E402
+from test_screens import AppCase
 
 SR = 48000
 

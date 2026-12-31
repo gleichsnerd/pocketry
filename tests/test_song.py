@@ -16,10 +16,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import Music, PatternRow, Sequencer, SongList, StepGrid, Transport  # noqa: E402
-from pocketry.core.ui import Column, Screen  # noqa: E402
-from test_music import FakeEngine, fake_params  # noqa: E402
-from test_screens import AppCase  # noqa: E402
+from pocketry.audio import Music, PatternRow, Sequencer, SongList, StepGrid, Transport
+from pocketry.core.ui import Column, Screen
+from test_music import FakeEngine, fake_params
+from test_screens import AppCase
 
 STEP = 6000  # a sixteenth at 120 BPM
 BAR = 16 * STEP

@@ -17,15 +17,15 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import pygame  # noqa: E402
+import pygame
 
-from pocketry.audio import Audio, NotePads, ParamPages, note_name  # noqa: E402
-from pocketry.audio.host.midi import MidiMessage  # noqa: E402
-from pocketry.audio.host.native import Engine, SLOT_ALL  # noqa: E402
-from pocketry.audio.host.params import ParamStore  # noqa: E402
-from pocketry.audio.host.samples import load_wav  # noqa: E402
-from pocketry.core import App, theme as themes  # noqa: E402
-from pocketry.core.input import InputEvent  # noqa: E402
+from pocketry.audio import Audio, NotePads, ParamPages, note_name
+from pocketry.audio.host.midi import MidiMessage
+from pocketry.audio.host.native import Engine, SLOT_ALL
+from pocketry.audio.host.params import ParamStore
+from pocketry.audio.host.samples import load_wav
+from pocketry.core import App, theme as themes
+from pocketry.core.input import InputEvent
 
 SR = 48000
 

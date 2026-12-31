@@ -21,13 +21,13 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(HERE))
 
-import pygame  # noqa: E402
+import pygame
 
 # public imports only, as an app would write them
-from pocketry.audio import ParamKnob, ParamPages, lfo_shape, use_audio, use_param  # noqa: E402
-from pocketry.core.ui import Draw, Row, Text, component  # noqa: E402
-from pocketry.audio import Music, bar_beat_step, use_music  # noqa: E402
-from test_screens import AppCase  # noqa: E402
+from pocketry.audio import ParamKnob, ParamPages, lfo_shape, use_audio, use_param
+from pocketry.core.ui import Draw, Row, Text, component
+from pocketry.audio import Music, bar_beat_step, use_music
+from test_screens import AppCase
 
 VIEW_MODULES = ["pocketry/audio/ui/views.py", "pocketry/audio/ui/browser.py", "pocketry/audio/ui/sequencing.py", "pocketry/audio/ui/sampler.py",
                 "pocketry/audio/ui/tape.py", "pocketry/audio/ui/players.py", "pocketry/audio/ui/faces.py", "pocketry/audio/ui/creatures.py", "pocketry/audio/ui/presets.py", "pocketry/audio/ui/perform.py", "pocketry/audio/ui/modmatrix.py", "pocketry/audio/ui/tracker.py", "pocketry/audio/ui/arrange.py"]

@@ -17,6 +17,7 @@ from test_engines import SR, Synth
 from test_screens import AppCase
 from test_string import peak_hz, rms
 
+from pocketry.audio.host.native import NativeError
 from pocketry.prismo import Prismo
 
 SRC = "OFF|ENV 1|ENV 2|ENV 3|LFO 1|LFO 2|LFO 3|LFO 4|VELOCITY|KEY|MACRO 1|MACRO 2|MACRO 3|MACRO 4|NOTE RANDOM|ENV 4|LFO 5|LFO 6|LFO 7|LFO 8|LFO 9|LFO 10|MACRO 5|MACRO 6|MACRO 7|MACRO 8|PRESSURE|PITCH BEND|NOTE RANDOM 2|SLIDE|RISE|FALL|MOD WHEEL|ALTERNATE|ONE".split("|")
@@ -142,7 +143,7 @@ class Full(unittest.TestCase):
         self.assertEqual(s.e.readout(s.slot.index, 26), 64.0)
         x = self.play(s, 69, SR // 2)                   # 440 Hz: the sound's own pitch left behind
         self.assertAlmostEqual(peak_hz(x[SR // 10:], 300, 1000), 440.0, delta=8)
-        thirds = lambda v: tone_at(v, 1320.0)           # noqa: E731
+        thirds = lambda v: tone_at(v, 1320.0)
         s.e.all_notes_off()
         s.left(SR // 4)
         s.set(a_position=1.0)
@@ -216,7 +217,7 @@ class Full(unittest.TestCase):
         s.e.note_on(60, 0.9)
         x = s.render(SR // 4)
         self.assertAlmostEqual(rms(x[4800::2]) / rms(x[4801::2]), 3.0, delta=0.05)
-        with self.assertRaises(Exception):                                     # a side of another length is refused
+        with self.assertRaises(NativeError):                                     # a side of another length is refused
             self.load(s, [7200.0, 0.0] + mid[:100])
         self.load(s, [7191.0, 0.0, 1.0, 60, 0, 127, 0.0, 1.0, 0, len(mid), SR] + mid)   # a new sample drops it
         s.e.note_on(60, 0.9)
@@ -280,7 +281,7 @@ class Full(unittest.TestCase):
         s.e.note_on(60, 0.9)
         x = s.render(SR // 4)
         self.assertAlmostEqual(rms(x[4800::2]) / rms(x[4801::2]), 3.0, delta=0.05)
-        with self.assertRaises(Exception):
+        with self.assertRaises(NativeError):
             self.load(s, [7201.0, 0.0] + mid[:100])
         s.e.all_notes_off()
         s.left(SR // 2)

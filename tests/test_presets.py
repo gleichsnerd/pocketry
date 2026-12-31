@@ -16,11 +16,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import PresetBrowser  # noqa: E402
-from pocketry.core.input import InputEvent  # noqa: E402
-from pocketry.core.ui import Screen  # noqa: E402
-from pocketry.prismo.service import Prismo  # noqa: E402
-from test_screens import PrismoCase  # noqa: E402
+from pocketry.audio import PresetBrowser
+from pocketry.core.input import InputEvent
+from pocketry.core.ui import Screen
+from pocketry.prismo.service import Prismo
+from test_screens import PrismoCase
 
 
 FACTORY = Prismo.presets

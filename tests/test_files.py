@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from pocketry.core.files import FileError, FileStore, write_json_atomic  # noqa: E402
+from pocketry.core.files import FileError, FileStore, write_json_atomic
 
 
 class FileTests(unittest.TestCase):

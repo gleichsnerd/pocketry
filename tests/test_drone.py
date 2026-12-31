@@ -8,6 +8,8 @@ import unittest
 from test_engines import SR, Synth
 from test_string import cents, peak_hz, rms
 
+from pocketry.audio.host.native import NativeError
+
 DRY = {"reverb_mix": 0.0, "lfo1_swell": 0.0, "env_attack": 1.0, "env_release": 50.0, "s2_type": 0, "beds_space": 0.0}
 TYPES = ["OFF", "CHOIR", "ORGAN", "REED", "BOWED", "GLASS", "AIR", "SAMPLE 1"]
 
@@ -116,7 +118,7 @@ class Drone(unittest.TestCase):
         empty = self.synth(s1_type=9)                                # SAMPLE 3: nothing loaded, nothing heard
         self.assertLess(rms(self.hold(empty)), 1e-6)
         bad = (C.c_float * 8)(7300.0, 7.0, 60.0, 48000.0, 0, 0, 0, 0)
-        with self.assertRaises(Exception):
+        with self.assertRaises(NativeError):
             s.e.load_sample(s.slot.index, bad, 8, float(SR))
 
     def test_comb_filter_and_lfos(self):
@@ -177,7 +179,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-from test_screens import PrismoCase  # noqa: E402
+from test_screens import PrismoCase
 
 
 class DroneInTheApp(PrismoCase):

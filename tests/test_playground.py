@@ -23,7 +23,7 @@ spec = importlib.util.spec_from_file_location("playground_main", APP / "main.py"
 pg = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pg)
 
-import pygame  # noqa: E402
+import pygame
 
 
 class Playground(unittest.TestCase):

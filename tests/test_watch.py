@@ -8,8 +8,8 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from pocketry.audio.host.native import Engine  # noqa: E402
-from pocketry.audio.host.watch import HEAD, Watch  # noqa: E402
+from pocketry.audio.host.native import Engine
+from pocketry.audio.host.watch import HEAD, Watch
 
 
 class Record(unittest.TestCase):
@@ -49,7 +49,7 @@ class Helpers(unittest.TestCase):
         helpers = {int(t) for t in os.listdir("/proc/self/task")} - before
         self.assertEqual(len(helpers), 2)
         buf = (ctypes.c_float * 1024)()
-        place = lambda t: (os.sched_getscheduler(t) & ~0x40000000, os.sched_getparam(t).sched_priority)          # noqa: E731
+        place = lambda t: (os.sched_getscheduler(t) & ~0x40000000, os.sched_getparam(t).sched_priority)
         e.render_f32(buf, 512)
         self.assertEqual({place(t) for t in helpers}, {(os.SCHED_OTHER, 0)})
         got = []

@@ -16,10 +16,10 @@ needs only this layer runs on any machine pygame does.
 
 This layer imports nothing from pocketry.audio.
 """
-from . import ui  # noqa: F401
-from .app import App  # noqa: F401
-from .history import History  # noqa: F401
-from .settings import Settings, use_setting  # noqa: F401
-from .theme import Theme, ThemeError  # noqa: F401
+from . import ui
+from .app import App
+from .history import History
+from .settings import Settings, use_setting
+from .theme import Theme, ThemeError
 
 __all__ = ["App", "History", "Settings", "Theme", "ThemeError", "ui", "use_setting"]

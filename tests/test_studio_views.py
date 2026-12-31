@@ -18,11 +18,11 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import (Music, PlayerKnobs, PlayerView, SketchPad, TapeDeck, TapeKnobs,  # noqa: E402
+from pocketry.audio import (Music, PlayerKnobs, PlayerView, SketchPad, TapeDeck, TapeKnobs,
                             TunerView)
-from pocketry.core.input import InputEvent  # noqa: E402
-from pocketry.core.ui import Column, Screen  # noqa: E402
-from test_screens import PrismoCase  # noqa: E402
+from pocketry.core.input import InputEvent
+from pocketry.core.ui import Column, Screen
+from test_screens import PrismoCase
 
 SR = 48000
 

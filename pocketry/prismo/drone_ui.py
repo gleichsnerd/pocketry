@@ -127,7 +127,7 @@ def DroneSamples(slot: str):
 
 
 def drone_pages(slot: str) -> list:
-    srcs = lambda *names: [f"{slot}.s{k}_{n}" for n in names for k in range(1, 5)]  # noqa: E731 -- a column a source
+    srcs = lambda *names: [f"{slot}.s{k}_{n}" for n in names for k in range(1, 5)]  # a column a source
     return [
         ("SOURCES", srcs("type", "level", "octave", "interval"), "knobs"),
         ("VOICES", srcs("beat", "spread", "tone", "mode"), "knobs"),

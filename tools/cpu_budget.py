@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from pocketry.audio.host.native import Engine  # noqa: E402
+from pocketry.audio.host.native import Engine
 
 SR, BLOCK = 48000, 256
 CHORD = (48, 55, 60, 64, 67, 71, 74, 79)
@@ -39,11 +39,11 @@ def measure(module: str, notes: int, seconds: float) -> float | None:
         for lib in plugins():
             try:
                 e.load_plugin(lib)
-            except Exception:  # noqa: BLE001 - a library this build lacks
+            except Exception:  # a library this build lacks
                 pass
         try:
             slot = e.add(module, "m")
-        except Exception:  # noqa: BLE001
+        except Exception:
             return None
         if not slot.module.accepts_notes:
             return None
@@ -72,7 +72,7 @@ def main() -> int:
     for lib in plugins():
         try:
             probe.load_plugin(lib)
-        except Exception:  # noqa: BLE001
+        except Exception:
             pass
     names = args.modules or sorted(m for m, spec in probe.modules.items() if spec.accepts_notes)
     probe.close()

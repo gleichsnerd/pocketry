@@ -17,8 +17,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import Music  # noqa: E402
-from test_screens import PrismoCase  # noqa: E402
+from pocketry.audio import Music
+from test_screens import PrismoCase
 
 SONG = HERE / "data" / "web-tracker-song.json"
 

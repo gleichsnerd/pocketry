@@ -19,43 +19,43 @@ are in pocketry.prismo.
 Needs the native libraries (python3 tools/build_native.py). Builds on
 pocketry.core; core knows nothing about it.
 """
-from .host.native import Engine, NativeError  # noqa: F401
-from .host.params import ParamStore  # noqa: F401
-from .host.service import Audio  # noqa: F401
-from .host.mixer import Mixer, Strip, fader_db, fader_position  # noqa: F401
-from .host.library import SampleInfo, SampleLibrary  # noqa: F401
-from .sequencing.clock import Transport  # noqa: F401
-from .sequencing.render import render_wav  # noqa: F401
-from .sequencing.transpose import SCALES, Transposer, fold, scale_notes, snap  # noqa: F401
-from .sequencing.generate import dice_notes, dice_rhythm, dice_velocity, euclid, fill_euclid  # noqa: F401
-from .sequencing.sequencer import COMPONENTS, DIRECTIONS, GROOVES, PATTERNS, RATES, SCENES, Scene, Sequencer, SongEntry, Step, Track  # noqa: F401
-from .sequencing.service import Music  # noqa: F401
-from .sequencing.players import PLAYERS, Arpeggio, Endless, Finger, Hold, Sketch, Tombola  # noqa: F401
-from .host.pitch import Pitch, Tuner, detect  # noqa: F401
-from .host.tape import STYLES as TAPE_STYLES, Tape  # noqa: F401
-from .host.kit import build_kit, chop, pad_id  # noqa: F401
-from .ui.browser import SampleBrowser, SampleOverview  # noqa: F401
-from .ui.tape import TapeDeck, TapeKnobs, TapeView  # noqa: F401
-from .ui.players import PlayerKnobs, PlayerView, SketchPad, TunerView  # noqa: F401
-from .ui.faces import VoiceHead  # noqa: F401
-from .ui.presets import PresetBrowser, SoundLab  # noqa: F401
-from .ui.tracker import TrackerView  # noqa: F401
-from .host.packs import Pack, PackItem  # noqa: F401
-from .ui.packs import PackBrowser, set_song_from, use_loop, use_midi, use_oneshot, use_starter  # noqa: F401
-from .ui.arrange import LockLane, SessionGrid, SongTimeline  # noqa: F401
-from .ui.perform import CpuView, KeysView, PunchPads, ScaleLockView, TuningView  # noqa: F401
-from .host.tuning import Mapping, Tuning  # noqa: F401
-from .ui.modmatrix import MacroKnobs, ModMatrixView  # noqa: F401
-from .host.modmatrix import ModMatrix, Route  # noqa: F401
-from .host.native import MOD_SOURCES  # noqa: F401
-from .host.presets import Preset, Presets  # noqa: F401
-from .ui.creatures import CritterView, WaveDrawEditor, WavetableView  # noqa: F401
-from .host.wavetables import factory_tables  # noqa: F401
-from .ui.sampler import KitPads, MultiSampleView, PadKnobs, SamplerView, pick_pad, picked_pad  # noqa: F401
-from .host.multisample import Zone, root_from_name  # noqa: F401
-from .ui.sequencing import (ChainRow, FillPad, MusicStatus, PatternRow, SongList, StepCell, StepComponents, StepPreset, SceneRow, StepGrid, TransposeView, GenerateView, MidiTrackView, StepLocks, TransportBar,  # noqa: F401
+from .host.native import Engine, NativeError
+from .host.params import ParamStore
+from .host.service import Audio
+from .host.mixer import Mixer, Strip, fader_db, fader_position
+from .host.library import SampleInfo, SampleLibrary
+from .sequencing.clock import Transport
+from .sequencing.render import render_wav
+from .sequencing.transpose import SCALES, Transposer, fold, scale_notes, snap
+from .sequencing.generate import dice_notes, dice_rhythm, dice_velocity, euclid, fill_euclid
+from .sequencing.sequencer import COMPONENTS, DIRECTIONS, GROOVES, PATTERNS, RATES, SCENES, Scene, Sequencer, SongEntry, Step, Track
+from .sequencing.service import Music
+from .sequencing.players import PLAYERS, Arpeggio, Endless, Finger, Hold, Sketch, Tombola
+from .host.pitch import Pitch, Tuner, detect
+from .host.tape import STYLES as TAPE_STYLES, Tape
+from .host.kit import build_kit, chop, pad_id
+from .ui.browser import SampleBrowser, SampleOverview
+from .ui.tape import TapeDeck, TapeKnobs, TapeView
+from .ui.players import PlayerKnobs, PlayerView, SketchPad, TunerView
+from .ui.faces import VoiceHead
+from .ui.presets import PresetBrowser, SoundLab
+from .ui.tracker import TrackerView
+from .host.packs import Pack, PackItem
+from .ui.packs import PackBrowser, set_song_from, use_loop, use_midi, use_oneshot, use_starter
+from .ui.arrange import LockLane, SessionGrid, SongTimeline
+from .ui.perform import CpuView, KeysView, PunchPads, ScaleLockView, TuningView
+from .host.tuning import Mapping, Tuning
+from .ui.modmatrix import MacroKnobs, ModMatrixView
+from .host.modmatrix import ModMatrix, Route
+from .host.native import MOD_SOURCES
+from .host.presets import Preset, Presets
+from .ui.creatures import CritterView, WaveDrawEditor, WavetableView
+from .host.wavetables import factory_tables
+from .ui.sampler import KitPads, MultiSampleView, PadKnobs, SamplerView, pick_pad, picked_pad
+from .host.multisample import Zone, root_from_name
+from .ui.sequencing import (ChainRow, FillPad, MusicStatus, PatternRow, SongList, StepCell, StepComponents, StepPreset, SceneRow, StepGrid, TransposeView, GenerateView, MidiTrackView, StepLocks, TransportBar,
                             bar_beat_step, use_music)
-from .ui.views import (ENV_IDS, AudioStatus, ChannelStrip, EnvelopeView, Fader, LfoView, MiniParam,  # noqa: F401
+from .ui.views import (ENV_IDS, AudioStatus, ChannelStrip, EnvelopeView, Fader, LfoView, MiniParam,
                        NotePads, ParamHandle, ParamKnob, ParamPages, ParamRow, SampleView, Toggle, lfo_shape,
                        midi_tag, note_name, use_audio, use_param)
 

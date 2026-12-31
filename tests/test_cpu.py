@@ -14,13 +14,13 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import CpuView  # noqa: E402
-from pocketry.audio.host import speech  # noqa: E402
-from pocketry.core.input import InputEvent  # noqa: E402
-from pocketry.core.ui import Screen  # noqa: E402
-from test_engines import Synth  # noqa: E402
-from test_screens import AppCase  # noqa: E402
-from test_string import SR, magnitude  # noqa: E402
+from pocketry.audio import CpuView
+from pocketry.audio.host import speech
+from pocketry.core.input import InputEvent
+from pocketry.core.ui import Screen
+from test_engines import Synth
+from test_screens import AppCase
+from test_string import SR, magnitude
 
 CLEAN = dict(position=0.75, filter=16000.0, env_release=5.0)
 

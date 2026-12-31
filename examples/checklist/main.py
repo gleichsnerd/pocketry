@@ -13,8 +13,8 @@ HERE = Path(__file__).resolve().parent
 if not (HERE / "pocketry").is_dir():  # running from the repo, not a packaged port
     sys.path.insert(0, str(HERE.parent.parent))
 
-from pocketry.core import App  # noqa: E402
-from pocketry.core.ui import List, Screen, Text, TextEntry, component, use_app, use_state, use_watch  # noqa: E402
+from pocketry.core import App
+from pocketry.core.ui import List, Screen, Text, TextEntry, component, use_app, use_state, use_watch
 
 
 class Tasks:

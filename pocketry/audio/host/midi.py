@@ -417,7 +417,7 @@ class MidiHub:
         """One message on the MIDI thread, which has to outlive whatever a handler does."""
         try:
             self.handle(msg)
-        except Exception:  # noqa: BLE001
+        except Exception:
             log.exception("midi: %s", msg)
 
     def _feed(self, port, data: bytes) -> None:
@@ -460,7 +460,7 @@ class MidiHub:
                     continue
                 try:
                     data = port.decode(data)
-                except Exception:  # noqa: BLE001
+                except Exception:
                     log.exception("midi: %s", port.name)
                     continue
                 self._feed(port, data)

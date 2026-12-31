@@ -15,11 +15,11 @@ HERE = Path(__file__).resolve().parent
 if not (HERE / "pocketry").is_dir():  # running from the repo, not a packaged port
     sys.path.insert(0, str(HERE.parent.parent))
 
-import pygame  # noqa: E402
+import pygame
 
-from pocketry.audio import Audio, EnvelopeView, LfoView, NotePads, ParamKnob, ParamPages, use_audio  # noqa: E402
-from pocketry.core import App, paint  # noqa: E402
-from pocketry.core.ui import Column, Draw, Grid, component, use_theme  # noqa: E402
+from pocketry.audio import Audio, EnvelopeView, LfoView, NotePads, ParamKnob, ParamPages, use_audio
+from pocketry.core import App, paint
+from pocketry.core.ui import Column, Draw, Grid, component, use_theme
 
 KNOB_HINTS = "A+d-pad adjust   X reset   SELECT learn"
 

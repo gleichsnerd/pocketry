@@ -14,12 +14,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import Music, StepGrid, StepLocks  # noqa: E402
-from pocketry.audio.host import edit  # noqa: E402
-from pocketry.audio.host.samples import Sample, load_sample  # noqa: E402
-from pocketry.core.ui import Screen  # noqa: E402
-from test_library import write_wav  # noqa: E402
-from test_screens import AppCase  # noqa: E402
+from pocketry.audio import Music, StepGrid, StepLocks
+from pocketry.audio.host import edit
+from pocketry.audio.host.samples import Sample, load_sample
+from pocketry.core.ui import Screen
+from test_library import write_wav
+from test_screens import AppCase
 
 
 def ramp(n=100, rate=100):

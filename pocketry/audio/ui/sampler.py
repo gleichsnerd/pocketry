@@ -161,7 +161,7 @@ def MultiSampleView(slot_key: str, height: int = 120, low: int = 21, high: int =
         inner = pygame.Rect(rect).inflate(-2 * t.dim("sm"), -2 * t.dim("sm"))
         keys = pygame.Rect(inner.left, inner.bottom - 14, inner.width, 14)
         span = high - low + 1
-        kx = lambda n: inner.left + (n - low) * inner.width / span  # noqa: E731
+        kx = lambda n: inner.left + (n - low) * inner.width / span
         for n in range(low, high + 1):                      # a little keyboard along the bottom
             black = n % 12 in (1, 3, 6, 8, 10)
             pygame.draw.rect(surf, t.color("track" if black else "muted"),

@@ -20,8 +20,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import Music  # noqa: E402
-from test_screens import AppCase  # noqa: E402
+from pocketry.audio import Music
+from test_screens import AppCase
 
 SR = 48000
 HITS = (0, 3, 6, 8, 12)          # sixteenths of a bar at 120 BPM

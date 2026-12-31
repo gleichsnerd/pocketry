@@ -17,8 +17,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE))
 
-from pocketry.audio import Engine, ParamStore  # noqa: E402
-from test_string import magnitude  # noqa: E402
+from pocketry.audio import Engine, ParamStore
+from test_string import magnitude
 
 SR = 48000
 

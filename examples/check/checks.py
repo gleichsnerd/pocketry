@@ -305,7 +305,7 @@ def check_engines(run: Run) -> Result:
         e = Engine(SR, 1024)
         try:
             kinds = e.load_plugin(lib)
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             rows.append({"plugin": lib, "error": str(exc)})
             e.close()
             continue
@@ -324,7 +324,7 @@ def check_engines(run: Run) -> Result:
                 rows.append({"plugin": lib, "module": kind, "one_note": round(100 * one, 1),
                              "eight_notes": round(100 * eight, 1)})
                 worst = max(worst, eight)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 rows.append({"plugin": lib, "module": kind, "error": str(exc)})
             e.close()
     rows.sort(key=lambda r: -r.get("eight_notes", 0))
@@ -560,7 +560,7 @@ profile's "audio" "sample_rate" says so, and the whole app runs at it). Writes t
         return Result("Prism", SKIP, "not built for this machine")
     cores = os.cpu_count() or 1
     rows = {}
-    for t in range(0, min(3, cores - 1) + 1):
+    for t in range(min(3, cores - 1) + 1):
         run.say(f"Prism on {t + 1} core{'s' if t else ''}")
         rows[t] = round(100 * cost(t, 16), 1)
     threads = min(rows, key=rows.get)
@@ -595,7 +595,7 @@ def run_all(run: Run, checks=None) -> list:
         t0 = time.perf_counter()
         try:
             r = fn(run)
-        except Exception as exc:  # noqa: BLE001 -- one broken check mustn't lose the rest
+        except Exception as exc:  # one broken check mustn't lose the rest
             r = Result(name.capitalize(), ERROR, f"{type(exc).__name__}: {exc}", {"trace": traceback.format_exc()})
         r.seconds = round(time.perf_counter() - t0, 1)
         run.results.append(r)

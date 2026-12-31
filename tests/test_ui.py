@@ -12,13 +12,13 @@ os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import pygame  # noqa: E402
+import pygame
 
-from pocketry.core import gallery, paint, theme as themes  # noqa: E402
-from pocketry.core.input import InputEvent  # noqa: E402
-from pocketry.core.ui import (Box, Button, Column, Component, Draw, List, Row, Text, Tree, component,  # noqa: E402
+from pocketry.core import gallery, paint, theme as themes
+from pocketry.core.input import InputEvent
+from pocketry.core.ui import (Box, Button, Column, Component, Draw, List, Row, Text, Tree, component,
                          use_effect, use_memo, use_rect, use_ref, use_state, use_watch)
-from pocketry.core.ui.runtime import resolve_style  # noqa: E402
+from pocketry.core.ui.runtime import resolve_style
 
 pygame.display.init()
 pygame.font.init()

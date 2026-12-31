@@ -168,7 +168,7 @@ def _pages(folder: Path, names: list) -> list:
             links = page["Q-Links"]
             grid = [[13, 14, 15, 16], [9, 10, 11, 12], [5, 6, 7, 8], [1, 2, 3, 4]]                  # as they sit, from the top
             rows = [[links.get(f"Q-Link {k}", -1) for k in row] for row in grid]
-            jumps = lambda g: sum(abs(b - a) for four in g for a, b in zip(four, four[1:]) if a >= 0 and b >= 0)          # noqa: E731
+            jumps = lambda g: sum(abs(b - a) for four in g for a, b in zip(four, four[1:]) if a >= 0 and b >= 0)
             for i in (i for four in min((rows, [list(x) for x in zip(*rows)]), key=jumps) for i in four):      # along or down: whichever keeps
                 if isinstance(i, int) and 0 <= i < count and i not in order:                                   # what belongs together together
                     order.append(i)
@@ -259,7 +259,7 @@ def _probe(path: str) -> dict:
 if __name__ == "__main__":
     try:
         said = _probe(sys.argv[1])
-    except Exception as exc:  # noqa: BLE001 -- told to whoever asked
+    except Exception as exc:  # told to whoever asked
         said = {"wrong": str(exc) or type(exc).__name__}
     sys.stdout.flush()
     print("\nPLUGIN " + json.dumps(said), flush=True)
