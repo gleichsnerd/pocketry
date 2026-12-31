@@ -2,7 +2,7 @@
 
 A theme is a JSON file layered over the defaults below, so a theme only
 lists what it changes. An app gets its own look by shipping `theme.json`
-next to `main.py` (see themes/ for examples and README for the token list).
+next to `main.py` (see themes/ for examples and docs/themes.md for the token list).
 
     {"name": "amber", "colors": {"accent": "#ffb000"}, "font": {"file": "fonts/Mono.ttf"}}
 

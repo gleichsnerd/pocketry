@@ -4,8 +4,8 @@ knobs bound to the engine, the sample view, and the header's audio status.
 They are ordinary components built from pocketry.core.ui, and they use only
 what any app can use: `use_audio()`, `use_param()`, and the public methods
 of the service, its ParamStore and Engine. A view written outside the
-library can do everything these do; see "Writing your own views" in the
-README.
+library can do everything these do; see "Writing your own views" in
+docs/screens.md.
 """
 from __future__ import annotations
 

@@ -208,7 +208,7 @@ Build the native libraries again.
 ### Added
 
 - Ten Prism presets that start where Pocketry's own synths do (Twin sines for `osc`, Slow pulse for `pulse` and so on:
-  the table is in the README), and two factory wavetables, Squeeze and Strands. The synths are still here.
+  the table is in docs/instruments.md), and two factory wavetables, Squeeze and Strands. The synths are still here.
 - `audio.need(module)` loads the library a module is in, if it isn't loaded.
 - `Binding.libraries`, the modules a layer can supply and where they are, and `Binding.uses_for`, what it can do with a
   sound file, for the pack browser's menu.
