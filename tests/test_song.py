@@ -25,6 +25,38 @@ STEP = 6000  # a sixteenth at 120 BPM
 BAR = 16 * STEP
 
 
+class Lengths(unittest.TestCase):
+    def test_a_songs_length_follows_whatever_it_comes_from(self):
+        """It's remembered between askings; written to in any way there is, it's right the next time."""
+        seq = Sequencer(FakeEngine(), fake_params(), seed=1)
+        a, b = seq.add_track("a", slot="bass"), seq.add_track("b", slot="bass")
+        part, _other = seq.add_entry(1, {"a": 0, "b": 0}), seq.add_entry(1, {"a": 1})
+
+        def check(want):
+            self.assertAlmostEqual(seq.song_beats(), want)
+            self.assertAlmostEqual(sum(seq.entry_beats(e) for e in seq.song), want)
+            with seq.steady():
+                self.assertEqual(seq.entry_at(want - .01)[0], len(seq.song) - 1)
+        seq.song_mode = True
+        check(8)
+        part.repeats = 3
+        check(16)
+        a._lengths[1] = 32
+        check(20)
+        part.patterns["b"] = 2
+        b._lengths[2] = 64
+        check(56)
+        b.rate = .5
+        check(104)
+        b.pattern = 2                       # what a part that doesn't name it plays
+        check(128)
+        del seq.song[0]
+        check(32)
+        seq.add_track("c", slot="bass")._lengths[0] = 64
+        seq.tracks[-1].rate = 1.0
+        check(64)
+
+
 class PatternTests(unittest.TestCase):
     def setUp(self):
         self.e = FakeEngine()

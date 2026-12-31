@@ -488,6 +488,7 @@ class Sequencer:
         self.song_mode = False        # play the song (entries in turn) rather than each track's pattern
         self._jumps: list = []        # (beat, offset, part): from that beat on, the song is offset beats along
         self._lengths_now = None      # each part's beats, inside steady()
+        self._measured = None     # what the parts' lengths came from last time, and what they were (_song_lengths)
         self._start_part = 0          # the part play() starts from in song mode
         self.scenes: list = [None] * SCENES   # Scene or None
         self.scene = None             # the scene last recalled (None after an edit by hand)
@@ -553,8 +554,22 @@ class Sequencer:
                       default=4.0)
         return longest * entry.repeats
 
+    def _song_lengths(self) -> list:
+        """entry_beats of every part. It's asked for many times a second, so it's only worked out again when something
+        it comes from has changed. (That's looked at each time: patterns and parts are plain lists and dicts, that
+        anyone may write to.)"""
+        tracks, song = self.tracks, self.song
+        lengths = [t._lengths for t in tracks]
+        rest = [(t.name, t._rate, t.pattern) for t in tracks]
+        parts = [e.patterns for e in song]
+        times = [e.repeats for e in song]
+        had = self._measured
+        if had is None or had[0] != lengths or had[1] != rest or had[2] != parts or had[3] != times:
+            had = self._measured = ([list(x) for x in lengths], rest, [dict(x) for x in parts], times, [self.entry_beats(e) for e in song])
+        return had[4]
+
     def song_beats(self) -> float:
-        return sum(self.entry_beats(e) for e in self.song)
+        return sum(self._song_lengths())
 
     def add_entry(self, repeats: int = 1, patterns: dict | None = None) -> SongEntry:
         """Add a part to the end of the song: the patterns every track shows
@@ -572,7 +587,7 @@ class Sequencer:
         with self._lock:
             was = self._lengths_now
             if was is None and self.song_mode and self.song:
-                self._lengths_now = [self.entry_beats(e) for e in self.song]
+                self._lengths_now = self._song_lengths()
             try:
                 yield self
             finally:
@@ -581,7 +596,7 @@ class Sequencer:
     def entry_at(self, beat: float):
         """(index, entry, beat within it) of the song at `beat` (beats since
         play, jumps included); the song loops."""
-        lengths = self._lengths_now or [self.entry_beats(e) for e in self.song]
+        lengths = self._lengths_now or self._song_lengths()
         total = sum(lengths)
         if not self.song or total <= 0:
             return None

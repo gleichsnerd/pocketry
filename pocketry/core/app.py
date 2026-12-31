@@ -96,6 +96,7 @@ class App:
         self._toast = ("", 0.0)
         self._script = [b for b in os.environ.get("PK_SCRIPT", "").split(",") if b]
         self.frame_no = 0
+        self.spent = [0.0, 0.0, 0.0]    # seconds so far: working out what's new, drawing it, putting it on the display
         self.presented: list = []       # canvas rectangles pushed to the display last frame
         self._shown = None              # the screen the canvas currently shows
         self._toast_shown = None        # (message, rect) of the toast on the canvas
@@ -394,6 +395,7 @@ class App:
             while self.running and self.screens:
                 clock.tick(self.fps)
                 now = time.monotonic()
+                began, showing = time.perf_counter(), self.spent[2]
                 events = pygame.event.get()
                 if any(e.type == pygame.QUIT for e in events):
                     break
@@ -412,7 +414,10 @@ class App:
                     fn()
                 self.settings.tick(now)
                 self.autosave.tick()
+                drawing = time.perf_counter()
                 self._draw(now)
+                self.spent[0] += drawing - began
+                self.spent[1] += time.perf_counter() - drawing - (self.spent[2] - showing)
                 frame += 1
                 if max_frames and frame >= max_frames:
                     shot = os.environ.get("PK_SCREENSHOT")
@@ -463,7 +468,9 @@ class App:
             rects.append(want[1])
         self.presented = rects
         if rects:
+            began = time.perf_counter()
             self._present(rects)
+            self.spent[2] += time.perf_counter() - began
         if self._debug_paint and now - self._stats_at >= 1.0 and top:
             self._stats_at = now
             log.info("ui stats: %s", dict(top.stats))

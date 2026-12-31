@@ -6,6 +6,20 @@ release is the tag of the same name (`v0.26.0`). Until 1.0:
 - **0.26.0 to 0.26.1** only fixes things. An app moves up as it is.
 - **0.26 to 0.27** adds things, and may change or remove some. What an app has to do about it is under "Moving up".
 
+## 0.32.2 (2026-12-31)
+
+An app on 0.32 moves up as it is.
+
+### Added
+
+- `App.spent`: the seconds that have gone into working out what's new on the screen, drawing it, and putting it on the
+  display, so an app can say why its picture is slow.
+
+### Changed
+
+- A song's parts are measured when something in them changes, and not every time the sequencer or a picture asks where it
+  has got to. With eight parts and two dozen tracks that was a third of what an app did between frames.
+
 ## 0.32.1 (2026-12-30)
 
 An app on 0.32 moves up as it is.
