@@ -2,6 +2,8 @@
 
 Each is a folder in `examples/`, made to be read and copied from.
 
+![FM: four operators wired in a row over four knobs](images/fm.png)
+
 | App | Shows |
 |---|---|
 | `examples/scrapbook` | A sampling sketchpad: a caught sound cut at its hits onto sixteen pads (KitPads, PadKnobs), and the same sound played across the keys from a looping START. Two `sampler` slots on one sound. `--render demo.wav` too |

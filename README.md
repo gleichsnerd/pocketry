@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/images/vesper.png" alt="Vesper, one of the example apps: a moonlit gothic skyline over a row of chords" width="512">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/pocketry-lockup-dark.svg">
+    <img src="brand/pocketry-lockup-light.svg" alt="Pocketry" width="466">
+  </picture>
 </p>
 
 # Pocketry
@@ -23,13 +26,12 @@ A file manager uses core alone. A groovebox uses all three, as
 
 | | | |
 |---|---|---|
-| ![A step sequencer in amber and black](docs/images/sequencer.png) | ![A mixer with five faders and meters](docs/images/mixer.png) | ![A waveform over eight sliders](docs/images/drift.png) |
-| **Pocketbox**, a groovebox, in the `dust` theme | **Pocketbox**'s mixer | **Drift**, a slow texture machine |
-| ![A sound cut onto sixteen pads](docs/images/scrapbook.png) | ![Four operators wired in a row over four knobs](docs/images/fm.png) | ![One screen in four themes](docs/images/themes.png) |
-| **Scrapbook**, a sampling sketchpad | **FM**, a four-operator synth | The four [themes](docs/themes.md) it comes with |
+| ![A moonlit gothic skyline over a row of chords](docs/images/vesper.png) | ![A step sequencer in amber and black](docs/images/sequencer.png) | ![A waveform over eight sliders](docs/images/drift.png) |
+| **Vesper**, a darkwave band that plays along with you | **Pocketbox**, a groovebox, in the `dust` theme | **Drift**, a slow texture machine |
+| ![A sound cut onto sixteen pads](docs/images/scrapbook.png) | ![A mixer with five faders and meters](docs/images/mixer.png) | ![One screen in four themes](docs/images/themes.png) |
+| **Scrapbook**, a sampling sketchpad | **Pocketbox**'s mixer | The four [themes](docs/themes.md) it comes with |
 
-These and the rest are in [`examples/`](examples), made to be [read and copied from](docs/examples.md). The picture at
-the top is **Vesper**, a darkwave band that plays along with you.
+These and the rest are in [`examples/`](examples), made to be [read and copied from](docs/examples.md).
 
 ## Try it
 
@@ -115,6 +117,7 @@ has to do to move up, so build on a [tagged version](docs/making-apps.md#version
 | [`pocketry/`](pocketry) | The toolkit, a folder for each layer |
 | [`native/`](native) | The audio engine, instruments and effects, in C |
 | [`examples/`](examples), [`themes/`](themes), [`web/`](web) | The example apps, the themes and the browser playground |
+| [`brand/`](brand) | The logo |
 | [`tools/`](tools), [`tests/`](tests) | Building, packaging and releasing, and the tests |
 | `prismo-engine/`, `prismo-sampler/`, `prismo-kit/`, `prismo-instruments/` | Copies from [Prismo](https://github.com/gleichsnerd/prismo), brought across by `tools/sync_prismo_engine.sh`. Change them there, or the next sync undoes it |
 
