@@ -26,7 +26,7 @@ SHA=$(git -C "$TMP/prismo" rev-parse --short HEAD)
 rm -rf prismo-engine
 cp -R "$TMP/prismo/engine" prismo-engine
 # the preset converters stay in Prismo
-rm -rf prismo-engine/tools/*_convert.py prismo-engine/tools/serum_compare.py prismo-engine/tools/sounds.py prismo-engine/tools/reaper \
+rm -rf prismo-engine/tools/*_convert.py prismo-engine/tools/serum prismo-engine/tools/serum_compare.py prismo-engine/tools/sounds.py prismo-engine/tools/reaper \
   prismo-engine/tests/test_*_convert.py prismo-engine/tests/test_serum_compare.py prismo-engine/docs/converting.md
 grep -v 'docs/converting.md' "$TMP/prismo/engine/README.md" > prismo-engine/README.md
 for part in kit sampler instruments; do   # only what the libraries are built from
